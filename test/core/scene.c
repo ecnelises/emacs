@@ -243,12 +243,16 @@ main (void)
       {
         double scale = quarters / 4.0;
         struct emacs_glyph_phase p = emacs_glyph_phase_for (offset, scale);
-        CHECK (p.phase < 4);
-        double error = p.pixel * 256 + (int) p.phase * 64 - offset * scale;
-        CHECK (error > -32 && error <= 32);
+        CHECK (p.phase < EMACS_GLYPH_PHASES);
+        double error = p.pixel * 256 + (int) p.phase - offset * scale;
+        CHECK (error > -0.5 && error <= 0.5);
       }
+  int total_height = 0;
+  for (int j = 0; j < 300; ++j)
+    total_height += emacs_row_height (61.0 / 3, j);
+  CHECK (total_height == 6100);
   CHECK (emacs_glyph_phase_for (-32, 2).pixel == -1);
-  CHECK (emacs_glyph_phase_for (-32, 2).phase == 3);
+  CHECK (emacs_glyph_phase_for (-32, 2).phase == 192);
 
   for (size_t cap = 0; cap <= 12; ++cap)
     for (size_t used = 0; used <= cap; ++used)

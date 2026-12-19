@@ -297,6 +297,9 @@ struct font
   /* Unrounded space advance for tabs, or zero for integer layout.  */
   double cell_advance;
 
+  /* Native baseline distance, or zero for integer line metrics.  */
+  double line_advance;
+
   /* Height of the font.  On X window system, this is the same as
      (font->ascent + font->descent).  */
   int height;

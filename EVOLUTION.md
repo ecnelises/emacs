@@ -5756,7 +5756,7 @@ the original remainder for subsequent positions. Reversed rows reflect
 the end boundary. The offset affects glyph comparison and overhangs.
 Default Cocoa passes it directly to Core Graphics for antialiased
 outlines. Hardware and the rasterizer determine actual coverage. Only
-atlas and verification recording quantize positions to four phases per
+atlas and verification recording quantize positions to 256 phases per
 backing pixel. Color bitmaps and non-antialiased glyphs skip this path.
 
 To reproduce on a graphical frame with IBM Plex installed, run this
@@ -5786,8 +5786,47 @@ Menlo and Helvetica hit positions, following ink and cursor cleanup.
 The scene test covers 30,000 advances of 31/3 and atlas scales from
 1× to 3× in steps of 0.25. Only 2× was measured on a real window.
 
-The glyph matrix, cursor, selection rectangles and hit testing retain
-integer cells. No change to the Elisp or Scheme interfaces is needed.
+### Shared Cocoa text boundaries
+
+The matrix and Elisp position APIs retain integer logical coordinates.
+For adjacent ordinary text glyphs, the glyph on the visual right owns
+the boundary residual. Cocoa snaps the boundary to a backing pixel
+and uses it for both background fills, the Metal backdrop, cursor
+geometry and overhang clipping. Native mouse events map back into
+the integer interval of the cell containing the point. At 2× this
+distinguishes half-point edges. Glyph ink keeps its finer precision.
+Row ends, stretch glyphs, boxes and stippled or specially clipped fills
+retain conservative bounds. Decorations still use nominal run widths.
+
+For fractional font sizes on ordinary Cocoa text rows, subtract adjacent
+rounded baseline positions using the display iterator's row number.
+Menlo 12.5 pt measures 14.55078125 pt per row here. Twelve advances
+cover 175 logical points. A third of a point of additional line spacing
+adds four points across those rows. Float line spacing and line-height
+factors use cumulative rounding at integer sizes too. Integer-sized
+fonts retain nominal ascent and descent to keep mixed-font scrolling
+stable. Explicit height overrides and taller fallback glyphs can still
+determine the final line box. The vertical matrix remains integral.
+
+Run the Cocoa GUI and Metal checks. `core-cocoa-cell-boundaries` compares
+the selected space pixels with both expected edges, probes native hits
+on each side, moves box, hollow, bar and horizontal bar cursors, and
+checks cleanup and cumulative height. `core-cocoa-cell-advance` catches
+overhang clipping differences between incremental and full redraws.
+The atlas retains its page limit. More phases can increase cache misses.
+
+On the 2× arm64 Release build, with the same 30-character range as
+above but using `(make-string 30 ?M)` at 17 pt, Input Mono Narrow
+measured 307 pt and Input Mono Condensed measured 289 pt. The native
+advances were 10.2309 and 9.6436 pt. The final local run passed 19 core
+checks, 55 each for terminal and Cocoa, 217 Cocoa GUI checks and 234
+Metal checks. An earlier Metal run counted full paints during local
+input. Both isolated replay and the final suite saw zero full paints
+for all twelve input steps. Long-session reproducibility remains open.
+
+No Elisp or Scheme migration is needed. The optional font property
+`:core-text-line-advance` reports the unrounded native distance.
+
 Set the `variable-pitch` face family to select a proportional font
 independently of the default. This does not activate variable-pitch mode.
 
@@ -6116,7 +6155,7 @@ main-thread P95. The repeated-step path still has a cold comparison
 cost, and dense content can require copying every column. All visibility
 samples were zero. The experiment does not measure display intervals.
 
-### Four-phase Metal glyph atlas
+### Metal glyph atlas
 
 Run the offscreen renderer independently on a Mac with Metal support.
 The `check-cocoa-metal` target also runs this check before its window tests.
@@ -6128,7 +6167,7 @@ MTL_DEBUG_LAYER=1 cmake --build --preset cocoa --target check-cocoa-atlas
 `src/nsglyphatlas.m` rasterizes grayscale CoreText masks on demand and
 draws instanced quads with premultiplied source-over blending. A page
 holds 256 fixed 64 by 64 alpha slots (1 MiB) for one retained CTFont
-and backing scale. The glyph ID and quarter-pixel phase select a slot.
+and backing scale. The glyph ID and 1/256-pixel phase select a slot.
 Color and clipping belong to the draw, so different colors reuse masks.
 The render queue retains up to four pages in least-recently-used order.
 Each page has a font identity, scale and rasterization mode. A full page

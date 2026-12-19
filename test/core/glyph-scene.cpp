@@ -33,7 +33,7 @@ verify (const emacs::glyph_scene &frame, unsigned serial)
       unsigned j = 0;
       for (const auto &g : frame.glyphs ().subspan (cmd.first, cmd.count))
         {
-          if (g.glyph != j || g.phase != j % 4 || g.x != static_cast<int> (j) - 3
+          if (g.glyph != j || g.phase != j || g.x != static_cast<int> (j) - 3
               || g.baseline != static_cast<int> (i + serial))
             return false;
           ++j;
@@ -68,7 +68,7 @@ main ()
   CHECK (!recorder.append (1, std::numeric_limits<double>::infinity (), 0, input));
   CHECK (!recorder.append (1, 0, 0, input));
   CHECK (recorder.append (1, 2, 0, input));
-  input.back ().phase = 4;
+  input.back ().phase = EMACS_GLYPH_PHASES;
   CHECK (!recorder.append (1, 2, 0, input));
   CHECK (recorder.size () == 1);
   recorder.clear ();
@@ -94,7 +94,7 @@ main ()
         if (!recorder.fill ({{i, serial, 1, 1}, 0xff000000u | serial, EMACS_FILL_DECORATION}))
           return false;
         for (int j = 0; j < 256; ++j)
-          input[j] = {uint16_t (j), uint16_t (j % 4), j - 3, int (i + serial)};
+          input[j] = {uint16_t (j), uint16_t (j), j - 3, int (i + serial)};
         if (!recorder.append (i % 3, 1.5, serial, input, {i, serial, 256, 20}))
           return false;
       }

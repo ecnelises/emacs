@@ -50,9 +50,9 @@ emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presenter,
       double x = (origin.x + positions[i].x) * scale;
       double y = (origin.y - positions[i].y) * scale;
       if (!(x >= -64 && x <= 65536 && y >= 0 && y <= 65536)
-          || y != floor (y) || x * 4 != floor (x * 4))
+          || y != floor (y) || x * EMACS_GLYPH_PHASES != floor (x * EMACS_GLYPH_PHASES))
         return NO;
-      batch[i] = (struct emacs_scene_glyph){glyphs[i], (x - floor (x)) * 4,
+      batch[i] = (struct emacs_scene_glyph){glyphs[i], (x - floor (x)) * EMACS_GLYPH_PHASES,
                                           floor (x), y};
     }
   struct emacs_pixel_rect bounds = {0};

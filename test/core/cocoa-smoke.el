@@ -1732,7 +1732,6 @@
       (redisplay t)
       (let ((origin (posn-x-y (posn-at-point 2)))
             (scale (core-cocoa-zoom-probe 'scale))
-            (atlas (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
             (samples (make-hash-table))
             (quarters (make-hash-table)))
         (dolist (height (append (number-sequence 125 140) '(125)))
@@ -1745,23 +1744,20 @@
                            (font-get space :core-text-size) ?\s))
                  (offset (round (* 256 (- advance 8))))
                  (quarter (floor (+ 0.5 (/ (* scale offset) 64.0))))
-                 (key (if atlas quarter offset))
                  (update (secure-hash 'sha256 (core-cocoa-text-pixels))))
             (redraw-frame)
             (redisplay t)
             (should (equal update (secure-hash 'sha256 (core-cocoa-text-pixels))))
-            (when-let* ((old (gethash key samples)))
+            (when-let* ((old (gethash offset samples)))
               (should (equal old update)))
             (puthash quarter t quarters)
-            (puthash key update samples)))
+            (puthash offset update samples)))
         (let ((distinct (length (delete-dups (hash-table-values samples)))))
           (should (>= distinct 4))
-          (if atlas
-              (should (= distinct (hash-table-count quarters)))
-            ;; Native rasterization should distinguish origins that
-            ;; previously shared an atlas phase on a Retina screen.
-            (when (= scale 2)
-              (should (> distinct (hash-table-count quarters))))))))))
+          ;; Both renderers should distinguish more than four phases
+          ;; per backing pixel on a Retina screen.
+          (when (= scale 2)
+            (should (> distinct (hash-table-count quarters)))))))))
 
 (ert-deftest core-cocoa-fractional-space-width ()
   (save-window-excursion
@@ -1872,6 +1868,67 @@
           (redraw-frame)
           (redisplay t)
           (should (equal update (secure-hash 'sha256 (core-cocoa-text-pixels)))))))))
+
+(ert-deftest core-cocoa-cell-boundaries ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil transient-mark-mode t)
+      (insert (propertize (apply #'concat (make-list 14 "            M\n"))
+                          'face '(:family "Menlo" :height 125)))
+      (goto-char 1)
+      (redraw-frame)
+      (redisplay t)
+      (let* ((font (font-at 1))
+             (height (font-get font :core-text-line-advance))
+             (width (font-get font :core-text-advance))
+             (scale (core-cocoa-zoom-probe 'scale))
+             (edges (window-inside-pixel-edges))
+             (x (car edges))
+             (y (+ 2.0 (cadr edges)))
+             (plain (core-cocoa-text-pixels)))
+        (dotimes (i 12)
+          (should (= (cdr (posn-x-y (posn-at-point (+ 1 (* i 14)))))
+                     (floor (+ 0.5 (* i height))))))
+        (dotimes (i 10)
+          (let* ((ideal (* (1+ i) width))
+                 (cell (+ x (floor (+ 0.5 ideal))))
+                 (edge (+ x (/ (floor (+ 0.5 (* scale ideal))) scale))))
+            (should (< (core-cocoa-zoom-probe (- edge 0.125) y) cell))
+            (should (= (core-cocoa-zoom-probe (+ edge 0.125) y) cell))))
+        (push-mark 8 t t)
+        (goto-char 2)
+        (redisplay t)
+        (let ((selected (core-cocoa-text-pixels)))
+          (should-not (equal selected plain))
+          ;; These spaces contain no ink. Check both physical edges.
+          (let* ((stride (* 4 340 (round scale)))
+                 (base (* (round (* y scale)) stride))
+                 (left (round (* (+ x width) scale)))
+                 (right (round (* (+ x (* 7 width)) scale))))
+            (cl-loop for col from (1- left) to right
+                     for i = (+ base (* 4 col))
+                     do (should (eq (equal (substring selected i (+ i 4))
+                                           (substring plain i (+ i 4)))
+                                    (or (< col left) (>= col right))))))
+          (redraw-frame)
+          (redisplay t)
+          (should (equal selected (core-cocoa-text-pixels))))
+        (deactivate-mark)
+        (dolist (kind '(box hollow bar hbar))
+          (setq-local cursor-type kind)
+          (dolist (pos '(2 4 6 8 10))
+            (goto-char pos)
+            (redisplay t))
+          (setq-local cursor-type nil)
+          (redisplay t)
+          (should (equal (secure-hash 'sha256 plain)
+                         (secure-hash 'sha256 (core-cocoa-text-pixels)))))
+        (setq-local line-spacing (/ 1.0 (* 3 (frame-char-height))))
+        (redisplay t)
+        (should (= (cdr (posn-x-y (posn-at-point (+ 1 (* 12 14)))))
+                   (+ 4 (floor (+ 0.5 (* 12 height))))))))))
 
 (ert-deftest core-cocoa-cell-advance ()
   (save-window-excursion
@@ -2420,7 +2477,8 @@
                             core-cocoa-replacements core-cocoa-ax-text core-cocoa-ax-lines
                             core-cocoa-font-catalog core-cocoa-supplementary-cascade
                             core-cocoa-default-size core-cocoa-font-size core-cocoa-family-override
-                            core-cocoa-cell-advance core-cocoa-mixed-advances
+                            core-cocoa-cell-advance core-cocoa-cell-boundaries
+                            core-cocoa-mixed-advances
                             core-cocoa-fractional-space-width
                             core-cocoa-accent-advance core-cocoa-glyph-phases
                             core-cocoa-logical-changes core-cocoa-scene core-cocoa-scroll

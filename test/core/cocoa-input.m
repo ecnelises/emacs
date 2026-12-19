@@ -713,6 +713,10 @@ sheet_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
   return env->intern (env, "nil");
 }
 
+@protocol CoreTextHit
+- (NSPoint)textHitPoint:(NSPoint)point;
+@end
+
 /* Return native rectangles, independent of Emacs's frame bookkeeping.  */
 static emacs_value
 zoom_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
@@ -721,6 +725,13 @@ zoom_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
     if ([window isVisible]
         && [[window delegate] isKindOfClass:NSClassFromString (@"EmacsView")])
       {
+        if (nargs == 2)
+          {
+            id<CoreTextHit> view = (id)[window delegate];
+            NSPoint p = NSMakePoint (env->extract_float (env, args[0]),
+                                     env->extract_float (env, args[1]));
+            return env->make_integer (env, [view textHitPoint:p].x);
+          }
         if (nargs && env->eq (env, args[0], env->intern (env, "scale")))
           return env->make_float (env, [window backingScaleFactor]);
         if (nargs && env->eq (env, args[0], env->intern (env, "toolbar-activate")))
@@ -968,7 +979,7 @@ emacs_module_init (struct emacs_runtime *runtime)
                                 "Return t for Open or the Save As name.  An argument cancels.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-zoom-probe");
-  args[1] = env->make_function (env, 0, 1, zoom_probe,
+  args[1] = env->make_function (env, 0, 2, zoom_probe,
                                 "Return bounds, zoom with t, count toolbar items or read scale.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   return env->non_local_exit_check (env) == emacs_funcall_exit_return ? 0 : 1;

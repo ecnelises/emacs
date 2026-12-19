@@ -24444,6 +24444,28 @@ clear_position (struct it *it)
   it->position.bytepos = 0;
 }
 
+/* Newline padding and normal glyphs must use the same rounded spacing.  */
+static inline void
+row_line_spacing (struct it *it, int *total, int *top)
+{
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+  if (FRAME_NS_P (it->f) && it->area == TEXT_AREA)
+    {
+      Lisp_Object space = BVAR (current_buffer, extra_line_spacing);
+      int unit = FRAME_LINE_HEIGHT (it->f);
+      if (FLOATP (space) && XFLOAT_DATA (space) > 0)
+        *total = emacs_row_height (XFLOAT_DATA (space) * unit, it->vpos);
+      else if (CONSP (space) && FLOATP (XCAR (space)) && FLOATP (XCDR (space)))
+        {
+          double above = XFLOAT_DATA (XCAR (space)) * unit;
+          double below = XFLOAT_DATA (XCDR (space)) * unit;
+          *total = emacs_row_height (above + below, it->vpos);
+          *top = min (*total, emacs_row_height (above, it->vpos));
+        }
+    }
+#endif
+}
+
 /* Append one space to the glyph row of iterator IT if doing a
    window-based redisplay.  The space has the same face as
    IT->face_id.  Value is true if a space was added.
@@ -24565,6 +24587,7 @@ append_space_for_newline (struct it *it, bool default_face_p)
 	      Lisp_Object height, total_height;
 	      int extra_line_spacing = it->extra_line_spacing;
 	      int extra_line_spacing_above = it->extra_line_spacing_above;
+	      row_line_spacing (it, &extra_line_spacing, &extra_line_spacing_above);
 	      int boff = font->baseline_offset;
 
 	      if (font->vertical_centering)
@@ -33513,7 +33536,14 @@ calc_line_height_property (struct it *it, Lisp_Object val, struct font *font,
  scale:
   /* FIXME: Check for overflow in multiplication or conversion.  */
   if (FLOATP (val))
-    height = (int)(XFLOAT_DATA (val) * height);
+    {
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+      if (FRAME_NS_P (it->f) && XFLOAT_DATA (val) > 0)
+        height = emacs_row_height (XFLOAT_DATA (val) * height, it->vpos);
+      else
+#endif
+        height = (int)(XFLOAT_DATA (val) * height);
+    }
   else if (INTEGERP (val))
     {
       intmax_t v;
@@ -33834,6 +33864,7 @@ gui_produce_glyphs (struct it *it)
 {
   int extra_line_spacing = it->extra_line_spacing;
   int extra_line_spacing_above = it->extra_line_spacing_above;
+  row_line_spacing (it, &extra_line_spacing, &extra_line_spacing_above);
 
   it->glyph_not_available_p = false;
   int subpixel_x = 0;
@@ -34632,6 +34663,22 @@ gui_produce_glyphs (struct it *it)
 	it->wrap_prefix_width = it->current_x;
     }
 
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+  if (FRAME_NS_P (it->f) && it->area == TEXT_AREA
+      && it->base_face_id == DEFAULT_FACE_ID && it->override_ascent < 0
+      && (it->what == IT_CHARACTER || it->what == IT_COMPOSITION)
+      && !it->constrain_row_ascent_descent_p)
+    {
+      struct font *font = FACE_FROM_ID (it->f, it->face_id)->font;
+      if (font && font->line_advance && font->exact_pixel_size != font->pixel_size
+          && it->ascent + it->descent == font->height)
+        {
+          int height = emacs_row_height (font->line_advance, it->vpos);
+          if (height > it->ascent)
+            it->descent = height - it->ascent;
+        }
+    }
+#endif
   if (extra_line_spacing > 0)
     {
       it->descent += extra_line_spacing - extra_line_spacing_above;

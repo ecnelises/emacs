@@ -1140,6 +1140,11 @@ struct glyph_string;
 void ns_dump_glyphstring (struct glyph_string *s) EXTERNALLY_VISIBLE;
 #endif
 
+struct glyph_string;
+#if defined EMACS_CORE && defined NS_IMPL_COCOA && defined __OBJC__
+extern NSRect ns_run_rect (struct glyph_string *, NSRect);
+#endif
+
 /* Implemented in nsterm.m, published in or needed from nsfns.m.  */
 extern Lisp_Object ns_list_fonts (struct frame *f, Lisp_Object pattern,
                                   int size, int maxnames);

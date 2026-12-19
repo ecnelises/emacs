@@ -4,6 +4,7 @@
 
 #include <stdint.h>
 #include "regions.h"
+#include "scene.h"
 
 /* Opaque target-space BGRA in top-down backing pixels.  A fill is
    eligible for independent replay only if final pixels still match.  */
@@ -42,7 +43,7 @@ emacs_fill_period_valid (struct emacs_scene_fill fill)
     }
 }
 
-/* Backing pixels from the top left.  Phase selects a quarter pixel.
+/* Backing pixels from the top left.  Phase is in 1/256 pixel units.
    Commands refer to a frame-local resource table by integer index.  */
 struct emacs_scene_glyph
 {
@@ -124,7 +125,7 @@ public:
         || (frame_ && input.size () > UINT32_MAX - frame_->glyphs_.size ()))
       return false;
     for (auto &g : input)
-      if (g.phase > 3)
+      if (g.phase >= EMACS_GLYPH_PHASES)
         return false;
     try
       {

@@ -160,7 +160,7 @@ rasterize (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   CGContextSetShouldSubpixelQuantizeFonts (ctx, false);
   CGContextSetShouldSmoothFonts (ctx, false);
   CGContextScaleCTM (ctx, scale, scale);
-  CGPoint pos = CGPointMake ((-origin.x + phase * 0.25) / scale,
+  CGPoint pos = CGPointMake ((-origin.x + (double) phase / EMACS_GLYPH_PHASES) / scale,
                              (side + origin.y) / scale);
   CTFontDrawGlyphs (font, &glyph, &pos, 1, ctx);
   CGContextRelease (ctx);
@@ -194,7 +194,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   CGContextScaleCTM (ctx, scale, scale);
   CGContextSetFont (ctx, cg);
   CGContextSetFontSize (ctx, CTFontGetSize (font));
-  CGPoint pos = {(-origin.x + phase * 0.25) / scale, (side + origin.y) / scale};
+  CGPoint pos = {(-origin.x + (double) phase / EMACS_GLYPH_PHASES) / scale, (side + origin.y) / scale};
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
   CGContextShowGlyphsAtPositions (ctx, &glyph, &pos, 1);
@@ -221,7 +221,7 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   if (!ctx)
     return NO;
   CGContextScaleCTM (ctx, scale, scale);
-  CGPoint pos = {(-origin.x + phase * 0.25) / scale, (side + origin.y) / scale};
+  CGPoint pos = {(-origin.x + (double) phase / EMACS_GLYPH_PHASES) / scale, (side + origin.y) / scale};
   CTFontDrawGlyphs (font, &glyph, &pos, 1, ctx);
   CGContextRelease (ctx);
   int left = side, top = side, right = 0, bottom = 0;
@@ -312,9 +312,9 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
       for (i = 0; i < count; i++)
         {
           struct emacs_scene_glyph g = glyphs[i];
-          if (g.phase >= 4)
+          if (g.phase >= EMACS_GLYPH_PHASES)
             return NO;
-          NSNumber *key = @(((uint64_t)bg << 32) | (4u * g.glyph + g.phase));
+          NSNumber *key = @(((uint64_t)bg << 32) | (EMACS_GLYPH_PHASES * g.glyph + g.phase));
           NSNumber *slot = slots[key];
           if (slot)
             _hits++;

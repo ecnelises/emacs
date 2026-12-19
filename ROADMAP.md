@@ -101,9 +101,13 @@ has Unicode cells, incremental output, scrolling, RGB, opt-in Kitty
 disambiguation and synchronized output.
 
 The [fractional rasterization trial](EVOLUTION.md#fractional-rasterization-on-cocoa)
-uses native Cocoa ink positions and preserves scaled space widths.
-Next, test shared fractional edges for adjacent backgrounds, selections
-and decorations, including partial redraws and display scale changes.
+uses native Cocoa ink positions and a 256-phase Metal atlas. Ordinary
+text backgrounds, selections, cursors and native hits share backing
+pixel edges. Fractional font heights and float spacing accumulate over
+rows. See [coverage and limits](EVOLUTION.md#shared-cocoa-text-boundaries).
+Next, extend the same geometry to decorations, special fills and
+integer-size mixed-font line metrics. Verify scrolling across display
+scales and measure atlas misses on long mixed-script sessions.
 
 1. Separate snapshot layout, immutable scene and damage tracking.
    Share scene semantics across backends. Keep live Lisp objects off

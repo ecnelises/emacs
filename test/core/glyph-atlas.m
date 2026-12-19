@@ -169,8 +169,8 @@ color_glyphs (void)
       struct emacs_scene_glyph run[4];
       for (int i = 0; i < 4; ++i)
         {
-          run[i] = (struct emacs_scene_glyph){ids[0], i % 2, 10 + i * 60, scale * 56};
-          CGPoint pos = {(run[i].x + run[i].phase * .25) / scale,
+          run[i] = (struct emacs_scene_glyph){ids[0], (i % 2) * 64, 10 + i * 60, scale * 56};
+          CGPoint pos = {(run[i].x + (double) run[i].phase / EMACS_GLYPH_PHASES) / scale,
                          (height - run[i].baseline) / (CGFloat)scale};
           CTFontDrawGlyphs (font, ids, &pos, 1, ctx);
         }
@@ -290,7 +290,7 @@ matched_runs (id<MTLDevice> device, id<MTLCommandQueue> queue,
       for (unsigned i = 0; i < n; ++i)
         run[i] = (struct emacs_scene_glyph){ids[0], 0, 8, row * 36 + 26};
       if (row < 3)
-        run[n - 1] = (struct emacs_scene_glyph){ids[1], row, 180, row * 36 + 26};
+        run[n - 1] = (struct emacs_scene_glyph){ids[1], row * 64, 180, row * 36 + 26};
       struct emacs_pixel_rect cell = {0, row * 36, width, 36};
       CHECK ([atlas drawMatching:run count:n font:font scale:1 backdrop:cell
                           pixels:(unsigned char *)pixels stride:sizeof pixels[0]
@@ -554,10 +554,10 @@ exercise (void)
       CGContextScaleCTM (ctx, scale, scale);
       for (int i = 0; i < 8; i++)
         {
-          struct emacs_glyph_phase p = emacs_glyph_phase_for ((i % 4 - 2) * 64 / scale, scale);
+          struct emacs_glyph_phase p = emacs_glyph_phase_for ((i % 4 - 2) * 62 / scale, scale);
           int x = 1 + i * 35 + p.pixel, baseline = 34 + row * 48;
           run[i] = (struct emacs_scene_glyph){glyph, p.phase, x, baseline};
-          CGPoint pos = {(x + p.phase * 0.25) / scale, (height - baseline) / scale};
+          CGPoint pos = {(x + (double) p.phase / EMACS_GLYPH_PHASES) / scale, (height - baseline) / scale};
           CTFontDrawGlyphs (font, &glyph, &pos, 1, ctx);
         }
       CGContextRestoreGState (ctx);
@@ -590,7 +590,7 @@ exercise (void)
                        color:ink size:size encoder:encoder]);
           CHECK (atlas.pages == 4 && atlas.hits == 21);
         }
-      run[0].phase = 4;
+      run[0].phase = EMACS_GLYPH_PHASES;
       CHECK (![atlas draw:run count:1 font:font scale:scale color:ink size:size encoder:encoder]);
       CFRelease (font);
     }

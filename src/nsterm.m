@@ -2415,6 +2415,95 @@ frame_set_mouse_pixel_position (struct frame *f, int pix_x, int pix_y)
 #endif
 }
 
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+/* A boundary belongs to the glyph on its visual right.  Round it once
+   in backing pixels, leaving the two outer edges of the row alone.  */
+static CGFloat
+ns_cell_edge (struct glyph_row *row, struct glyph *g, CGFloat scale)
+{
+  struct glyph *first = row->glyphs[TEXT_AREA];
+  if (row->full_width_p || g <= first || g >= first + row->used[TEXT_AREA]
+      || (g->type != CHAR_GLYPH && g->type != COMPOSITE_GLYPH)
+      || (g[-1].type != CHAR_GLYPH && g[-1].type != COMPOSITE_GLYPH)
+      || g->left_box_line_p || g[-1].right_box_line_p || scale <= 0)
+    return 0;
+  return floor (0.5 + scale * g->subpixel_x / 256.0) / scale;
+}
+
+static NSRect
+ns_cell_rect (struct frame *f, struct glyph_row *row, struct glyph *g,
+              int count, NSRect r, bool bar)
+{
+  CGFloat scale = ns_frame_scale_factor (f);
+  CGFloat left = ns_cell_edge (row, g, scale);
+  CGFloat right = ns_cell_edge (row, g + count, scale);
+  if (bar)
+    r.origin.x += (g->resolved_level & 1) ? right : left;
+  else if (r.size.width + right > left)
+    {
+      r.origin.x += left;
+      r.size.width += right - left;
+    }
+  return r;
+}
+
+NSRect
+ns_run_rect (struct glyph_string *s, NSRect r)
+{
+  if (s->area != TEXT_AREA || s->for_overlaps || s->row->clip
+      || s->stippled_p || s->face->box != FACE_NO_BOX
+      || (s->first_glyph->type != CHAR_GLYPH
+          && s->first_glyph->type != COMPOSITE_GLYPH))
+    return r;
+  int count = s->first_glyph->type == CHAR_GLYPH ? s->nchars : 1;
+  NSRect cell = ns_cell_rect (s->f, s->row, s->first_glyph, count, r, false);
+  if (r.size.width > s->width)
+    cell.size.width = NSMaxX (r) - NSMinX (cell);
+  return cell;
+}
+#endif
+
+/* Map a native point into the integer interval of the same glyph before
+   constructing the Lisp event.  Keep non-text coordinates unchanged.  */
+static NSPoint
+ns_text_point (struct frame *f, NSPoint p)
+{
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+  if (!f || !f->glyphs_initialized_p)
+    return p;
+  enum window_part part;
+  Lisp_Object window = window_from_coordinates (f, floor (p.x), floor (p.y),
+                                               &part, false, false, false);
+  if (NILP (window) || part != ON_TEXT)
+    return p;
+  struct window *w = XWINDOW (window);
+  struct glyph_matrix *m = w->current_matrix;
+  if (!m || w->pseudo_window_p)
+    return p;
+  int y = floor (p.y) - WINDOW_TOP_EDGE_Y (w);
+  struct glyph_row *bottom = MATRIX_BOTTOM_TEXT_ROW (m, w);
+  for (struct glyph_row *row = MATRIX_FIRST_TEXT_ROW (m);
+       row <= bottom && row->enabled_p; ++row)
+    if (row->y <= y && y < row->y + row->height)
+      {
+        int x = window_box_left (w, TEXT_AREA) + row->x;
+        CGFloat scale = ns_frame_scale_factor (f);
+        struct glyph *g = row->glyphs[TEXT_AREA];
+        if (p.x < x)
+          break;
+        for (int i = 0; i < row->used[TEXT_AREA]; ++i, ++g)
+          {
+            int end = x + g->pixel_width;
+            if (end > x && p.x < end + ns_cell_edge (row, g + 1, scale))
+              return NSMakePoint (max (x, min (end - 1, floor (p.x))), floor (p.y));
+            x = end;
+          }
+        return NSMakePoint (floor (p.x), floor (p.y));
+      }
+#endif
+  return p;
+}
+
 static int
 ns_note_mouse_movement (struct frame *frame, CGFloat x, CGFloat y,
 			BOOL dragging)
@@ -2563,6 +2652,7 @@ ns_mouse_position (struct frame **fp, int insist, Lisp_Object *bar_window,
 
       view_position = [[view window] mouseLocationOutsideOfEventStream];
       view_position = [view convertPoint: view_position fromView: nil];
+      view_position = ns_text_point (f, view_position);
       remember_mouse_glyph (f, view_position.x, view_position.y,
                             &dpyinfo->last_mouse_glyph);
       NSTRACE_POINT ("view_position", view_position);
@@ -3395,6 +3485,10 @@ ns_draw_window_cursor (struct window *w, struct glyph_row *glyph_row,
   r.size.height = h;
   r.size.width = w->phys_cursor_width;
 
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+  r = ns_cell_rect (f, glyph_row, phys_cursor_glyph, 1, r,
+                    cursor_type == BAR_CURSOR);
+#endif
   /* Prevent the cursor from being drawn outside the text area.  */
   r = NSIntersectionRect (r, ns_row_rect (w, glyph_row, TEXT_AREA));
 
@@ -3561,6 +3655,26 @@ ns_get_glyph_string_clip_rect (struct glyph_string *s, NativeRectangle *nr)
    -------------------------------------------------------------------------- */
 {
   int n = get_glyph_string_clip_rects (s, nr, 2);
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+  if (s->area == TEXT_AREA && !s->row->full_width_p && !s->row->clip
+      && (s->hl == DRAW_CURSOR || s->clip_head || s->clip_tail))
+    for (int i = 0; i < n; ++i)
+      {
+        /* Foreground-only overhangs must stop at the very same edges
+           as the backgrounds they redraw.  */
+        struct glyph_string *head = s->hl == DRAW_CURSOR ? s : s->clip_head;
+        struct glyph_string *tail = s->hl == DRAW_CURSOR ? s : s->clip_tail;
+        CGFloat left = NSMinX (nr[i]), right = NSMaxX (nr[i]);
+        if (head && left == head->x)
+          left = NSMinX (ns_run_rect (head, NSMakeRect (head->x, 0, head->width, 1)));
+        if (tail && right == tail->x + tail->background_width)
+          right = NSMaxX (ns_run_rect (tail, NSMakeRect (tail->x, 0,
+                                                         tail->background_width, 1)));
+        nr[i].origin.x = left;
+        nr[i].size.width = max (0, right - left);
+        nr[i] = NSIntersectionRect (nr[i], ns_row_rect (s->w, s->row, TEXT_AREA));
+      }
+#endif
   return n;
 }
 
@@ -4188,6 +4302,11 @@ ns_maybe_dumpglyphs_background (struct glyph_string *s, char force_p)
     {
       int box_line_width = max (s->face->box_horizontal_line_width, 0);
 
+      r = NSMakeRect (s->x, s->y + box_line_width, s->background_width,
+                      s->height - 2 * box_line_width);
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+      r = ns_run_rect (s, r);
+#endif
       if (s->stippled_p)
 	{
 	  struct ns_display_info *dpyinfo = FRAME_DISPLAY_INFO (s->f);
@@ -4251,9 +4370,6 @@ ns_maybe_dumpglyphs_background (struct glyph_string *s, char force_p)
 #ifndef NS_IMPL_COCOA
 	fill:
 #endif /* !NS_IMPL_COCOA */
-	  r = NSMakeRect (s->x, s->y + box_line_width,
-			  s->background_width,
-			  s->height - 2 * box_line_width);
 	  NSRectFill (r);
 	  s->background_filled_p = 1;
 	}
@@ -8563,11 +8679,17 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
 /*****************************************************************************/
 
 
+- (NSPoint)textHitPoint:(NSPoint)point
+{
+  return ns_text_point (emacsframe, point);
+}
+
 /* This is what happens when the user presses a mouse button.  */
 - (void)mouseDown: (NSEvent *)theEvent
 {
   struct ns_display_info *dpyinfo = FRAME_DISPLAY_INFO (emacsframe);
   NSPoint p = [self convertPoint: [theEvent locationInWindow] fromView: nil];
+  p = [self textHitPoint:p];
   EmacsWindow *window;
 
   NSTRACE ("[EmacsView mouseDown:]");
@@ -8792,6 +8914,7 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
 
   dpyinfo->last_mouse_movement_time = EV_TIMESTAMP (e);
   pt = [self convertPoint: [e locationInWindow] fromView: nil];
+  pt = [self textHitPoint:pt];
   dpyinfo->last_mouse_motion_x = pt.x;
   dpyinfo->last_mouse_motion_y = pt.y;
 

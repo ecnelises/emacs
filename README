@@ -582,7 +582,7 @@ Set EMACS_COCOA_METAL=1 before launching the CMake Cocoa app to try
 asynchronous Metal presentation of those pixels.  The default uses
 the original Cocoa layer.  The Metal path repairs only changed tiles
 when reusing CPU buffers and skips identical frames.  To try the
-four-phase glyph atlas in an editor window, use EMACS_COCOA_METAL=atlas.
+256-phase glyph atlas in an editor window, use EMACS_COCOA_METAL=atlas.
 Atlas mode draws multiple fonts on one line and copies remaining
 pixels from the CPU image.  Both modes keep a complete CPU image.
 Atlas mode can reuse previously rasterized text on repeated redraws.
@@ -599,10 +599,15 @@ accumulate across font changes, including Chinese fallback fonts,
 proportional text and simple combining accents.  Adjacent cells of a
 monospace font can differ by one logical pixel.  Default Cocoa passes
 outline glyph origins to Core Graphics in 1/256 point increments.
-The Metal atlas keeps four phases per backing pixel.  Scaled spaces
+The Metal atlas keeps 256 phases per backing pixel.  Ordinary text
+backgrounds, selections, cursors and native mouse hits share edges
+rounded to backing pixels (0.5 pt at 2x).  Scaled spaces
 carry fractional widths into the next character.  Use posn-at-point
 for displayed cell coordinates and
-window-text-pixel-size for buffer ranges.  Terminal rendering is
+window-text-pixel-size for buffer ranges.  Both return integer logical
+coordinates.  Fractional point sizes use cumulative line heights on
+ordinary rows.  Inspect :core-text-line-advance with font-get.
+Integer sizes retain nominal line metrics.  Terminal rendering is
 unchanged.
 
 Cocoa keeps fractional trackpad movement per frame.  Enable

@@ -241,10 +241,20 @@ emacs_plan_run (const emacs_run *run)
 emacs_glyph_phase
 emacs_glyph_phase_for (int offset, double scale)
 {
-  // Nearest quarter, with half-way cases rounded toward positive X.
-  double quarters = std::floor (offset * scale / 64 + 0.5);
-  int pixel = static_cast<int> (std::floor (quarters / 4));
-  return {pixel, static_cast<unsigned> (quarters - 4 * pixel)};
+  double units = std::floor (offset * scale + 0.5);
+  int pixel = static_cast<int> (std::floor (units / EMACS_GLYPH_PHASES));
+  return {pixel, static_cast<unsigned> (units - EMACS_GLYPH_PHASES * pixel)};
+}
+
+// Difference adjacent rounded boundaries without converting the
+// cumulative position to an integer.  A copied iterator needs only vpos.
+int
+emacs_row_height (double height, int row)
+{
+  if (!(height > 0 && height <= INT_MAX))
+    return 0;
+  double y = height * row;
+  return static_cast<int> (std::floor (y + height + 0.5) - std::floor (y + 0.5));
 }
 
 int

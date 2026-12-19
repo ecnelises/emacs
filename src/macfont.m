@@ -2875,6 +2875,9 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
   else
     font->descent = descent + leading + 0.5f;
   font->height = font->ascent + font->descent;
+  if (font->cell_advance)
+    font->line_advance = ascent + descent
+      + ((CONSP (val) && !NILP (XCDR (val))) ? 0 : leading);
 
   font->underline_position = - CTFontGetUnderlinePosition (macfont) + 0.5f;
   font->underline_thickness = CTFontGetUnderlineThickness (macfont) + 0.5f;
@@ -2895,6 +2898,9 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
                   cfstring_to_lisp_nodecode (font_name));
   if (native)
     CFRelease (font_name);
+  if (font->line_advance)
+    font_put_extra (font_object, QCcore_text_line_advance,
+                    make_float (font->line_advance));
   if (font->cell_advance)
     font_put_extra (font_object, QCcore_text_advance,
                     make_float (font->cell_advance));
@@ -3259,7 +3265,7 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
 
   double scale = 0;
 #ifdef EMACS_CORE
-  /* Only atlas replay needs a four-phase cache key.  Native Cocoa
+  /* Only atlas replay needs a device-space cache key.  Native Cocoa
      can rasterize at the original logical origin, including when the
      context has a non-integral device scale.  */
   bool atlas = false;
@@ -3316,7 +3322,7 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
               {
                 struct emacs_glyph_phase p
                   = emacs_glyph_phase_for (cluster->subpixel_x, scale);
-                positions[i].x = total_width + (p.pixel + p.phase * 0.25) / scale;
+                positions[i].x = total_width + (p.pixel + (double) p.phase / EMACS_GLYPH_PHASES) / scale;
               }
             else
               positions[i].x = total_width + cluster->subpixel_x / 256.0;
@@ -3342,6 +3348,9 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
         }
       else
         CG_SET_FILL_COLOR_WITH_FACE_BACKGROUND (context, face);
+#ifdef EMACS_CORE
+      background_rect = ns_run_rect (s, background_rect);
+#endif
       CGContextFillRects (context, &background_rect, 1);
     }
 
@@ -3375,7 +3384,7 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
                  margins against the final pixels before reserving them.  */
               CGRect backdrop = CGRectZero;
               if (!s->for_overlaps && !s->stippled_p)
-                backdrop = CGRectMake (s->x, s->y, s->width, s->height);
+                backdrop = ns_run_rect (s, CGRectMake (s->x, s->y, s->width, s->height));
               drawn = emacs_metal_record (runs, presenter, context, ink,
                                           macfont_info->macfont, recording_scale,
                                           CGPointMake (x, y), glyphs,
@@ -4536,6 +4545,7 @@ syms_of_macfont (void)
   DEFSYM (Qmac_ct, "mac-ct");
   DEFSYM (QCcore_text_size, ":core-text-size");
   DEFSYM (QCcore_text_name, ":core-text-name");
+  DEFSYM (QCcore_text_line_advance, ":core-text-line-advance");
   DEFSYM (QCcore_text_advance, ":core-text-advance");
 
   /* The font property key specifying the font design destination.  The
