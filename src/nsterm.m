@@ -10684,9 +10684,17 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
     return;
 #endif
 
+  /* AppKit mirrors insertions across toolbars with the same identifier.
+     A detached toolbar may still be alive when this frame gets a new
+     one, with a different number of items.  Give each attachment its
+     own family.  */
+#ifdef NS_IMPL_COCOA
+  NSString *identifier = [[NSUUID UUID] UUIDString];
+#else
+  NSString *identifier = [NSString stringWithFormat:@"%p", f];
+#endif
   EmacsToolbar *toolbar = [[EmacsToolbar alloc]
-                            initForView:view
-                            withIdentifier:[NSString stringWithFormat:@"%p", f]];
+                            initForView:view withIdentifier:identifier];
 
   [self setToolbar:toolbar];
   update_frame_tool_bar_1 (f, toolbar);
