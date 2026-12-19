@@ -2011,8 +2011,12 @@ whole backing array independently of the optimized mark bound.
 Expect two dirty and changed owners with zero misses and overflow.
 A miss means a changed owner received no notification. A second write
 to a dirty owner or a change undone before GC can escape detection.
-Overflow counts owners without a baseline. Redirected symbols retire
-and weak tables cannot be watched. The audit is off by default. Full
+Overflow counts owners without a baseline. Records, overlay plists,
+char-table top-level slots, variable aliases and buffer-local binding
+slots are also supported. An old watch now survives a switch to an
+alias or local binding. Forwarded symbols retire. Weak tables cannot
+be watched. For changes inside a plist or a value cell, watch the
+cons itself. The audit is off by default. Full
 stop-the-world marking still determines liveness. CTest editor.gc-barrier
 covers bytecode, callbacks, throws, cycles, growth, free-list reuse and
 weak lifetimes.
@@ -2036,6 +2040,63 @@ after five warmups per capacity. Process order was ABBAAB.
 This isolates unused trailing capacity. Scattered high entries can
 still require a long scan. These numbers do not predict interactive
 latency or the cost of enabling the verifier.
+
+### Budgeted mark steps
+
+The nonmoving collector drains an explicit stack in steps. A nested
+object scan enqueues more work instead of recursively draining the
+stack. Each outer root visit still completes synchronously. This keeps
+borrowed root ranges valid and preserves the fixed point for weak
+tables. The step budget carries across short root visits.
+
+```elisp
+(let ((gc-mark-step-budget 31))
+  (garbage-collect)
+  (gc-mark-stats))
+```
+
+The default budget is 16,384 work units. Values below one select one
+unit. A work unit covers a scanned slot, a direct list or symbol hop,
+a native tree node, a glyph or a trailing hash key check. Scalar and
+duplicate runs stop at the boundary. Only bit-identical values share a
+mark because distinct positioned symbols can compare equal in Lisp.
+Char-tables use tagged ranges that skip native subtable metadata. Text
+intervals, overlays and glyph runs use native continuation entries.
+The mark stack may grow during a push. Copy the current entry before
+enqueuing its children.
+
+The last completed mark reports its effective `:budget`, total `:work`,
+full and partial `:steps`, boundaries with pending work (`:resumes`)
+and maximum pending entries (`:peak-stack`). No clock reads occur in
+the inner loop. Cache enumeration, the weak-table pass and sweep still
+have unbounded work outside individual steps. The collector keeps
+Lisp paused throughout. Letting Lisp run would first require stable
+handles for borrowed arrays and native trees, complete mutation
+coverage and a protocol for revisiting roots before weak closure.
+
+The GC tests exercise a 20,000-level string property graph, distinct
+positioned symbols, large trailing holes, overlay trees, callbacks
+that throw, signal or quit, and budgets as small as one. To stress
+the VM and heap tests together, run
+
+```sh
+out/terminal/editor/src/emacs -Q --batch --eval '(setq gc-mark-step-budget 1)' \
+  -l test/core/vm-roots-tests.el -l test/core/gc-barrier-tests.el \
+  -f ert-run-tests-batch-and-exit
+```
+
+The local terminal comparison with abf6ce88e29 used the default
+budget and disabled write audit. Run `(core-benchmark-gc 100)` from
+test/core/gc-benchmark.el. The table shows medians of three process
+percentiles in milliseconds, in ABBAAB order with five warmups.
+
+| Extra slots | Mark P50 before / after | Pause P95 before / after |
+|---:|---:|---:|
+| 0 | 2.740 / 2.549 | 3.000 / 2.767 |
+| 1,000,000 | 4.034 / 3.763 | 4.315 / 4.259 |
+
+The million-slot pause P95 ranges overlap (4.176–4.904 and
+3.997–4.557 ms). This run does not establish a tail latency improvement.
 
 ### Segmented bytecode stacks and precise roots
 

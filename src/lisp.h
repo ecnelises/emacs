@@ -4046,6 +4046,7 @@ INLINE void
 set_overlay_plist (Lisp_Object overlay, Lisp_Object plist)
 {
   XOVERLAY (overlay)->plist = plist;
+  gc_note_write (XVECTOR (overlay));
 }
 
 /* Get text properties of S.  */
@@ -4071,11 +4072,13 @@ INLINE void
 set_char_table_defalt (Lisp_Object table, Lisp_Object val)
 {
   XCHAR_TABLE (table)->defalt = val;
+  gc_note_write (XVECTOR (table));
 }
 INLINE void
 set_char_table_purpose (Lisp_Object table, Lisp_Object val)
 {
   XCHAR_TABLE (table)->purpose = val;
+  gc_note_write (XVECTOR (table));
 }
 
 /* Set different slots in (sub)character tables.  */
@@ -4085,6 +4088,7 @@ set_char_table_extras (Lisp_Object table, ptrdiff_t idx, Lisp_Object val)
 {
   eassert (0 <= idx && idx < CHAR_TABLE_EXTRA_SLOTS (XCHAR_TABLE (table)));
   XCHAR_TABLE (table)->extras[idx] = val;
+  gc_note_write (XVECTOR (table));
 }
 
 INLINE void
@@ -4092,12 +4096,14 @@ set_char_table_contents (Lisp_Object table, ptrdiff_t idx, Lisp_Object val)
 {
   eassert (0 <= idx && idx < (1 << CHARTAB_SIZE_BITS_0));
   XCHAR_TABLE (table)->contents[idx] = val;
+  gc_note_write (XVECTOR (table));
 }
 
 INLINE void
 set_sub_char_table_contents (Lisp_Object table, ptrdiff_t idx, Lisp_Object val)
 {
   XSUB_CHAR_TABLE (table)->contents[idx] = val;
+  gc_note_write (XVECTOR (table));
 }
 
 /* Defined in bignum.c.  This part of bignum.c's API does not require

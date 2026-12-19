@@ -1268,27 +1268,6 @@ make_interval (void)
 }
 
 
-/* Mark Lisp objects in interval I.  */
-
-static void
-mark_interval_tree_1 (INTERVAL i, void *dummy)
-{
-  /* Intervals should never be shared.  So, if extra internal checking is
-     enabled, GC aborts if it seems to have visited an interval twice.  */
-  eassert (!interval_marked_p (i));
-  set_interval_marked (i);
-  mark_object (i->plist);
-}
-
-/* Mark the interval tree rooted in I.  */
-
-static void
-mark_interval_tree (INTERVAL i)
-{
-  if (i && !interval_marked_p (i))
-    traverse_intervals_noorder (i, mark_interval_tree_1, NULL);
-}
-
 /***********************************************************************
 			  String Allocation
  ***********************************************************************/
@@ -5759,6 +5738,35 @@ maybe_garbage_collect (void)
 
 static inline bool mark_stack_empty_p (void);
 
+/* Work units are slots examined, including skipped runs, tail calls and
+   individual tree nodes.  Native cache enumeration and sweeping are not
+   timed or preempted.  A step can span many synchronous root visits.  */
+struct mark_progress
+{
+  ptrdiff_t budget, left, peak;
+  uintmax_t full_steps, resumes;
+  bool draining;
+};
+
+static struct mark_progress progress, last_mark;
+
+DEFUN ("gc-mark-stats", Fgc_mark_stats, Sgc_mark_stats, 0, 0, 0,
+       doc: /* Return work counters from the last completed mark phase.
+:budget is the step limit in work units, :work the total and :steps
+the number of full and partial steps.  :resumes counts boundaries with
+pending work, :peak-stack the maximum number of pending entries.
+All steps run while Lisp is paused.  See `gc-mark-step-budget'.  */)
+  (void)
+{
+  struct mark_progress m = last_mark;
+  uintmax_t partial = m.budget - m.left;
+  return CALLN (Flist, intern (":budget"), make_int (m.budget),
+                intern (":work"), make_uint (m.full_steps * m.budget + partial),
+                intern (":steps"), make_uint (m.full_steps + (partial != 0)),
+                intern (":resumes"), make_uint (m.resumes),
+                intern (":peak-stack"), make_int (m.peak));
+}
+
 /* Contiguous strong edges.  Only the tagged prefix of a pseudovector
    belongs here.  External arrays have their own layout and weak tables
    must stay on the weak fixed-point path.  */
@@ -5775,21 +5783,6 @@ vector_edges (struct Lisp_Vector *v)
   if (n & PSEUDOVECTOR_FLAG)
     n &= PSEUDOVECTOR_SIZE_MASK;
   return (struct gc_edges) { v->contents, n };
-}
-
-static inline struct gc_edges
-strong_hash_edges (struct Lisp_Hash_Table *h)
-{
-  eassert (h->weakness == Weak_None);
-  /* Never use count as an upper bound: holes can precede live keys.
-     Trim the unused suffix once per mark after any number of removals.
-     Interior holes contain HASH_UNUSED_ENTRY_KEY, accepted by the marker.  */
-  ptrdiff_t end = h->count ? h->gc_limit : 0;
-  while (end > h->count && hash_unused_entry_key_p (HASH_KEY (h, end - 1)))
-    --end;
-  eassert (h->count <= end && end <= h->table_size);
-  h->gc_limit = end;
-  return (struct gc_edges) { h->key_and_value, 2 * end };
 }
 
 /* These fields are not a C array.  Copy values, never treat their
@@ -5875,7 +5868,7 @@ forget_watched_cons (struct Lisp_Cons *p)
 }
 
 static struct gc_edges
-watch_edges (struct gc_watch *w, Lisp_Object scratch[3])
+watch_edges (struct gc_watch *w, Lisp_Object scratch[5])
 {
   Lisp_Object obj = w->object;
   if (CONSP (obj))
@@ -5890,9 +5883,26 @@ watch_edges (struct gc_watch *w, Lisp_Object scratch[3])
       struct gc_symbol_edges e = symbol_edges (XBARE_SYMBOL (obj));
       scratch[0] = e.function;
       scratch[1] = e.plist;
+      struct Lisp_Symbol *sym = XBARE_SYMBOL (obj);
+      if (sym->u.s.redirect == SYMBOL_LOCALIZED)
+        {
+          struct Lisp_Buffer_Local_Value *blv = SYMBOL_BLV (sym);
+          scratch[2] = blv->where;
+          scratch[3] = blv->valcell;
+          scratch[4] = blv->defcell;
+          return (struct gc_edges) { scratch, 5 };
+        }
+      if (sym->u.s.redirect == SYMBOL_VARALIAS)
+        {
+          scratch[2] = make_lisp_symbol (SYMBOL_ALIAS (sym));
+          scratch[3] = Qnil; /* Distinguish an alias from a plain value.  */
+          return (struct gc_edges) { scratch, 4 };
+        }
       scratch[2] = e.value;
       return (struct gc_edges) { scratch, 3 };
     }
+  if (OVERLAYP (obj))
+    return (struct gc_edges) { &XOVERLAY (obj)->plist, 1 };
   if (w->hash)
     {
       /* Audit the entire backing array independently of the GC bound.  */
@@ -5911,7 +5921,7 @@ snapshot_watches (struct gc_watch_set *set)
   for (int i = 0; i < set->count; i++)
     {
       struct gc_watch *w = &set->entries[i];
-      Lisp_Object scratch[3];
+      Lisp_Object scratch[5];
       struct gc_edges e = watch_edges (w, scratch);
       w->offset = used;
       w->length = e.count;
@@ -5938,9 +5948,9 @@ verify_writes (void)
       s.writes += w.writes;
       if (!w.address || !survives_gc_p (w.object)
           || (BARE_SYMBOL_P (w.object)
-              && XBARE_SYMBOL (w.object)->u.s.redirect != SYMBOL_PLAINVAL))
+              && XBARE_SYMBOL (w.object)->u.s.redirect == SYMBOL_FORWARDED))
         continue;
-      Lisp_Object scratch[3];
+      Lisp_Object scratch[5];
       struct gc_edges e = watch_edges (&w, scratch);
       s.dirty += w.writes != 0;
       if (w.length < 0)
@@ -5968,10 +5978,11 @@ verify_writes (void)
 
 DEFUN ("gc-barrier-watch", Fgc_barrier_watch, Sgc_barrier_watch, 1, 1, 0,
        doc: /* Replace the process-wide GC write audit with OWNERS, or nil to stop.
-OWNERS is a vector of at most 1024 cons cells, plain vectors, plain
-unredirected symbols or strong hash tables.  Return the distinct count.
-The audit does not keep objects alive.  GC retires dead owners and symbols
-that acquire redirection.  Snapshots share a budget of 65536 slots.
+OWNERS is a vector of at most 1024 cons cells, plain vectors, records,
+overlays, char-tables, non-forwarded symbols or strong hash tables.
+Only direct slots are watched.  Return the distinct count.
+GC retires dead owners and forwarded symbols.  Snapshots share a budget
+of 65536 slots.
 Use `gc-barrier-stats' after collection to check coverage.  */)
   (Lisp_Object owners)
 {
@@ -5985,9 +5996,10 @@ Use `gc-barrier-stats' after collection to check coverage.  */)
       for (ptrdiff_t i = 0; i < n; i++)
         {
           Lisp_Object o = AREF (owners, i);
-          if (!(CONSP (o) || VECTORP (o)
+          if (!(CONSP (o) || VECTORP (o) || RECORDP (o)
+                || OVERLAYP (o) || CHAR_TABLE_P (o)
                 || (BARE_SYMBOL_P (o)
-                    && XBARE_SYMBOL (o)->u.s.redirect == SYMBOL_PLAINVAL)
+                    && XBARE_SYMBOL (o)->u.s.redirect != SYMBOL_FORWARDED)
                 || (HASH_TABLE_P (o) && XHASH_TABLE (o)->weakness == Weak_None)))
             error ("Unsupported GC barrier owner at index %td", i);
         }
@@ -6120,6 +6132,8 @@ garbage_collect (void)
   shrink_regexp_cache ();
 
   gc_in_progress = 1;
+  ptrdiff_t budget = min (max (gc_mark_step_budget, 1), PTRDIFF_MAX);
+  progress = (struct mark_progress) { .budget = budget, .left = budget };
   intmax_t mark_token = jank_begin (JANK_MARK);
 
   /* Mark all the special slots that serve as the roots of accessibility.  */
@@ -6206,6 +6220,7 @@ garbage_collect (void)
 
   eassert (mark_stack_empty_p ());
 
+  last_mark = progress;
   if (gc_barrier_active)
     verify_writes ();
   jank_end (mark_token);
@@ -6373,6 +6388,8 @@ Returns non-nil if GC happened, and nil otherwise.  */)
     return Qnil;
 }
 
+static void queue_glyphs (struct glyph *, ptrdiff_t);
+
 /* Mark Lisp objects in glyph matrix MATRIX.  Currently the
    only interesting objects referenced from glyphs are strings.  */
 
@@ -6384,21 +6401,8 @@ mark_glyph_matrix (struct glyph_matrix *matrix)
 
   for (; row < end; ++row)
     if (row->enabled_p)
-      {
-	int area;
-	for (area = LEFT_MARGIN_AREA; area < LAST_AREA; ++area)
-	  {
-	    struct glyph *glyph = row->glyphs[area];
-	    struct glyph *end_glyph = glyph + row->used[area];
-
-	    for (; glyph < end_glyph; ++glyph)
-	      {
-		if (STRINGP (glyph->object)
-		    && !string_marked_p (XSTRING (glyph->object)))
-		  mark_object (glyph->object);
-	      }
-	  }
-      }
+      for (int area = LEFT_MARGIN_AREA; area < LAST_AREA; ++area)
+        queue_glyphs (row->glyphs[area], row->used[area]);
 }
 
 #if GC_REMEMBER_LAST_MARKED
@@ -6435,35 +6439,8 @@ mark_vectorlike (union vectorlike_header *header)
   mark_objects (edges.slots, edges.count);
 }
 
-/* Like mark_vectorlike but optimized for char-tables (and
-   sub-char-tables) assuming that the contents are mostly integers or
-   symbols.  */
-
-static void
-mark_char_table (struct Lisp_Vector *ptr, enum pvec_type pvectype)
-{
-  int size = ptr->header.size & PSEUDOVECTOR_SIZE_MASK;
-  /* Consult the Lisp_Sub_Char_Table layout before changing this.  */
-  int i, idx = (pvectype == PVEC_SUB_CHAR_TABLE ? SUB_CHAR_TABLE_OFFSET : 0);
-
-  eassert (!vector_marked_p (ptr));
-  set_vector_marked (ptr);
-  for (i = idx; i < size; i++)
-    {
-      Lisp_Object val = ptr->contents[i];
-
-      if (FIXNUMP (val) ||
-          (BARE_SYMBOL_P (val) && symbol_marked_p (XBARE_SYMBOL (val))))
-	continue;
-      if (SUB_CHAR_TABLE_P (val))
-	{
-	  if (! vector_marked_p (XVECTOR (val)))
-	    mark_char_table (XVECTOR (val), PVEC_SUB_CHAR_TABLE);
-	}
-      else
-	mark_object (val);
-    }
-}
+static void mark_interval_tree (INTERVAL);
+static void mark_overlays (struct itree_node *);
 
 /* Mark the chain of overlays starting at PTR.  */
 
@@ -6475,18 +6452,6 @@ mark_overlay (struct Lisp_Overlay *ov)
   eassert (BASE_EQ (ov->interval->data, make_lisp_ptr (ov, Lisp_Vectorlike)));
   set_vectorlike_marked (&ov->header);
   mark_object (ov->plist);
-}
-
-/* Mark the overlay subtree rooted at NODE.  */
-
-static void
-mark_overlays (struct itree_node *node)
-{
-  if (node == NULL)
-    return;
-  mark_object (node->data);
-  mark_overlays (node->left);
-  mark_overlays (node->right);
 }
 
 /* Mark Lisp_Objects and special pointers in BUFFER.  */
@@ -6514,14 +6479,13 @@ mark_buffer (struct buffer *buffer)
     mark_overlays (buffer->overlays->root);
 
   /* If this is an indirect buffer, mark its base buffer.  */
-  if (buffer->base_buffer &&
-      !vectorlike_marked_p (&buffer->base_buffer->header))
-    mark_buffer (buffer->base_buffer);
+  if (buffer->base_buffer
+      && !vectorlike_marked_p (&buffer->base_buffer->header))
+    mark_object (make_lisp_ptr (buffer->base_buffer, Lisp_Vectorlike));
 }
 
 /* Mark Lisp faces in the face cache C.  */
 
-NO_INLINE /* To reduce stack depth in mark_object.  */
 static void
 mark_face_cache (struct face_cache *c)
 {
@@ -6599,13 +6563,21 @@ mark_window (struct Lisp_Vector *ptr)
     }
 }
 
-/* Entry of the mark stack.  */
+/* Positive lengths borrow stable ranges until the enclosing root visit
+   returns.  Negative tags represent native work.  A run of N glyphs
+   uses MARK_GLYPH_END - N, keeping each entry two words.  */
+enum { MARK_INTERVAL = -1, MARK_OVERLAYS = -2, MARK_HASH_TAIL = -3,
+       MARK_GLYPH_END = MARK_HASH_TAIL };
 struct mark_entry
 {
-  ptrdiff_t n;		        /* number of values, or 0 if a single value */
+  ptrdiff_t n;
   union {
     Lisp_Object value;		/* when n = 0 */
-    Lisp_Object *values;	/* when n > 0 */
+    Lisp_Object *values;        /* when n > 0 */
+    INTERVAL interval;
+    struct itree_node *overlays;
+    struct glyph *glyphs;
+    struct Lisp_Hash_Table *hash;
   } u;
 };
 
@@ -6626,34 +6598,6 @@ mark_stack_empty_p (void)
   return mark_stk.sp <= 0;
 }
 
-/* Pop and return a value from the mark stack (which must be nonempty).  */
-static inline Lisp_Object
-mark_stack_pop (void)
-{
-  eassume (!mark_stack_empty_p ());
-  struct mark_entry *e = &mark_stk.stack[mark_stk.sp - 1];
-  if (e->n == 0)		/* single value */
-    {
-      --mark_stk.sp;
-      return e->u.value;
-    }
-  /* Skip immediates and nil (a built-in root).  Adjacent references
-     to the same object need one visit.  Commit the remaining range
-     before traversal, which can grow and relocate the mark stack.  */
-  Lisp_Object *p = e->u.values;
-  Lisp_Object *last = p + (e->n - 1);
-  while (p < last && (FIXNUMP (*p) || NILP (*p) || EQ (*p, p[1])))
-    ++p;
-  if (p == last)
-    --mark_stk.sp;
-  else
-    {
-      e->u.values = p + 1;
-      e->n = last - p;
-    }
-  return *p;
-}
-
 NO_INLINE static void
 grow_mark_stack (void)
 {
@@ -6664,26 +6608,175 @@ grow_mark_stack (void)
   eassert (ms->sp < ms->size);
 }
 
-/* Push VALUE onto the mark stack.  */
 static inline void
-mark_stack_push_value (Lisp_Object value)
+push_mark_entry (struct mark_entry entry)
 {
   if (mark_stk.sp >= mark_stk.size)
     grow_mark_stack ();
-  mark_stk.stack[mark_stk.sp++] = (struct mark_entry){.n = 0, .u.value = value};
+  mark_stk.stack[mark_stk.sp++] = entry;
+  if (mark_stk.sp > progress.peak)
+    progress.peak = mark_stk.sp;
 }
 
-/* Push the N values at VALUES onto the mark stack.  */
+static inline void
+mark_stack_push_value (Lisp_Object value)
+{
+  push_mark_entry ((struct mark_entry) { .u.value = value });
+}
+
 static inline void
 mark_stack_push_values (Lisp_Object *values, ptrdiff_t n)
 {
   eassume (n >= 0);
-  if (n == 0)
-    return;
-  if (mark_stk.sp >= mark_stk.size)
-    grow_mark_stack ();
-  mark_stk.stack[mark_stk.sp++] = (struct mark_entry){.n = n,
-						      .u.values = values};
+  if (n)
+    push_mark_entry ((struct mark_entry) { .n = n, .u.values = values });
+}
+
+static void
+mark_interval_tree (INTERVAL i)
+{
+  if (i && !interval_marked_p (i))
+    push_mark_entry ((struct mark_entry) { .n = MARK_INTERVAL, .u.interval = i });
+}
+
+static void
+mark_overlays (struct itree_node *node)
+{
+  if (node)
+    push_mark_entry ((struct mark_entry) { .n = MARK_OVERLAYS,
+                                           .u.overlays = node });
+}
+
+/* Never use count alone as an upper bound: holes can precede live
+   keys.  Only tables with holes need a backwards scan.  */
+static void
+queue_strong_table (struct Lisp_Hash_Table *h)
+{
+  eassert (h->weakness == Weak_None);
+  eassert (h->count <= h->gc_limit && h->gc_limit <= h->table_size);
+  if (!h->count)
+    h->gc_limit = 0;
+  else if (h->count == h->gc_limit)
+    mark_stack_push_values (h->key_and_value, 2 * (ptrdiff_t) h->count);
+  else
+    push_mark_entry ((struct mark_entry) { .n = MARK_HASH_TAIL, .u.hash = h });
+}
+
+/* A long sequence of removals can leave a large suffix.  Save the
+   cursor in gc_limit and replace the job in place once the end is known.
+   Interior holes contain HASH_UNUSED_ENTRY_KEY, accepted by the marker.  */
+static void
+trim_hash_tail (struct mark_entry *e, ptrdiff_t *left)
+{
+  struct Lisp_Hash_Table *h = e->u.hash;
+  ptrdiff_t end = h->gc_limit;
+  do
+    {
+      --*left;
+      if (!hash_unused_entry_key_p (HASH_KEY (h, end - 1)))
+        break;
+      --end;
+      if (end == h->count)
+        break;
+      if (!*left)
+        {
+          h->gc_limit = end;
+          return;
+        }
+    }
+  while (true);
+  h->gc_limit = end;
+  e->n = 2 * end;
+  e->u.values = h->key_and_value;
+}
+
+/* Delay scanning each row area instead of queuing duplicate strings for
+   every glyph before the first one has had a chance to mark them.  */
+static void
+queue_glyphs (struct glyph *glyphs, ptrdiff_t n)
+{
+  if (n > 0)
+    push_mark_entry ((struct mark_entry) { .n = MARK_GLYPH_END - n,
+                                           .u.glyphs = glyphs });
+}
+
+static Lisp_Object
+pop_glyph_run (struct mark_entry *e, ptrdiff_t *left)
+{
+  Lisp_Object obj = Qnil;
+  do
+    {
+      Lisp_Object candidate = e->u.glyphs->object;
+      ++e->u.glyphs;
+      ++e->n;
+      --*left;
+      if (STRINGP (candidate) && !string_marked_p (XSTRING (candidate)))
+        {
+          obj = candidate;
+          break;
+        }
+    }
+  while (*left && e->n < MARK_GLYPH_END);
+  if (e->n == MARK_GLYPH_END)
+    --mark_stk.sp;
+  return obj;
+}
+
+/* Copy the node before pushing children: a push can relocate the stack.  */
+static Lisp_Object
+pop_mark_tree (struct mark_entry entry)
+{
+  if (entry.n == MARK_INTERVAL)
+    {
+      INTERVAL i = entry.u.interval;
+      if (interval_marked_p (i))
+        return Qnil;
+      set_interval_marked (i);
+      mark_interval_tree (i->right);
+      mark_interval_tree (i->left);
+      return i->plist;
+    }
+  eassert (entry.n == MARK_OVERLAYS);
+  struct itree_node *node = entry.u.overlays;
+  mark_overlays (node->right);
+  mark_overlays (node->left);
+  return node->data;
+}
+
+/* Limit scalar and repeated runs too.  Never look past this step's end
+   to coalesce duplicates.  Leave the remaining range on the stack.  */
+static inline Lisp_Object
+mark_stack_pop (ptrdiff_t *left)
+{
+  eassume (*left > 0 && !mark_stack_empty_p ());
+  struct mark_entry *e = &mark_stk.stack[mark_stk.sp - 1];
+  if (e->n <= 0)
+    {
+      if (e->n < MARK_GLYPH_END)
+        return pop_glyph_run (e, left);
+      if (e->n == MARK_HASH_TAIL)
+        {
+          trim_hash_tail (e, left);
+          return Qnil;
+        }
+      --mark_stk.sp;
+      --*left;
+      return e->n == 0 ? e->u.value : pop_mark_tree (*e);
+    }
+  Lisp_Object *p = e->u.values;
+  Lisp_Object *last = p + (min (e->n, *left) - 1);
+  /* EQ can collapse distinct positioned symbols.  Only identical
+     representations can safely share a mark.  */
+  while (p < last && (FIXNUMP (*p) || NILP (*p) || BASE_EQ (*p, p[1])))
+    ++p;
+  ptrdiff_t consumed = p - e->u.values + 1;
+  *left -= consumed;
+  e->n -= consumed;
+  if (e->n == 0)
+    --mark_stk.sp;
+  else
+    e->u.values = p + 1;
+  return *p;
 }
 
 /* When GC_CHECK_MARKED_OBJECTS is set, perform some sanity checks on
@@ -6755,23 +6848,17 @@ check_allocated_and_live_vectorlike (void *po, Lisp_Object obj)
     }
 }
 
-/* Traverse and mark objects on the mark stack above BASE_SP.
-
-   Traversal is depth-first using the mark stack for most common
-   object types.  Recursion is used for other types, in the hope that
-   they are rare enough that C stack usage is kept low.  */
-static void
-process_mark_stack (ptrdiff_t base_sp)
+/* Consume at most LEFT work units.  Preserve all unfinished work on the
+   explicit stack, including the fast cons and symbol continuations.  */
+static ptrdiff_t
+mark_step (ptrdiff_t left)
 {
 #if GC_CDR_COUNT
   ptrdiff_t cdr_count = 0;
 #endif
-
-  eassume (mark_stk.sp >= base_sp && base_sp >= 0);
-
-  while (mark_stk.sp > base_sp)
+  while (left && !mark_stack_empty_p ())
     {
-      Lisp_Object obj = mark_stack_pop ();
+      Lisp_Object obj = mark_stack_pop (&left);
     mark_obj: ;
       void *po = XPNTR (obj);
 #if GC_REMEMBER_LAST_MARKED
@@ -6828,10 +6915,7 @@ process_mark_stack (ptrdiff_t base_sp)
 		  struct Lisp_Hash_Table *h = (struct Lisp_Hash_Table *)ptr;
 		  set_vector_marked (ptr);
 		  if (h->weakness == Weak_None)
-		    {
-		      struct gc_edges e = strong_hash_edges (h);
-		      mark_stack_push_values (e.slots, e.count);
-		    }
+		    queue_strong_table (h);
 		  else
 		    {
 		      /* For weak tables, don't mark the
@@ -6853,7 +6937,13 @@ process_mark_stack (ptrdiff_t base_sp)
 
 	      case PVEC_CHAR_TABLE:
 	      case PVEC_SUB_CHAR_TABLE:
-		mark_char_table (ptr, (enum pvec_type) pvectype);
+		{
+		  struct gc_edges e = vector_edges (ptr);
+		  int skip = pvectype == PVEC_SUB_CHAR_TABLE
+		    ? SUB_CHAR_TABLE_OFFSET : 0;
+		  set_vector_marked (ptr);
+		  mark_stack_push_values (e.slots + skip, e.count - skip);
+		}
 		break;
 
 	      case PVEC_BOOL_VECTOR:
@@ -6920,7 +7010,7 @@ process_mark_stack (ptrdiff_t base_sp)
 	    switch (ptr->u.s.redirect)
 	      {
 	      case SYMBOL_PLAINVAL:
-		if (!EQ (edges.value, Qunbound))
+		if (!BASE_EQ (edges.value, Qunbound))
 		  mark_stack_push_value (edges.value);
 		break;
 	      case SYMBOL_VARALIAS:
@@ -6960,7 +7050,15 @@ process_mark_stack (ptrdiff_t base_sp)
 	    if (GC_CHECK_MARKED_OBJECTS)
 	      po = ptr;
 	    if (ptr)
-	      goto nextsym;
+	      {
+		if (!left)
+		  mark_stack_push_value (make_lisp_symbol (ptr));
+		else
+		  {
+		    --left;
+		    goto nextsym;
+		  }
+	      }
 	  }
 	  break;
 
@@ -6978,7 +7076,7 @@ process_mark_stack (ptrdiff_t base_sp)
 		obj = edges.cdr;
 		if (NILP (obj))
 		  break;
-		goto mark_obj;
+		goto follow_cons;
 	      }
 	    /* Avoid growing the stack if the cdr is nil.
 	       In any case, make sure the car is expanded first.  */
@@ -6993,6 +7091,13 @@ process_mark_stack (ptrdiff_t base_sp)
 	      }
 	    /* Speedup hack for the common case (successive list elements).  */
 	    obj = edges.car;
+	  follow_cons:
+	    if (!left)
+	      {
+		mark_stack_push_value (obj);
+		break;
+	      }
+	    --left;
 	    goto mark_obj;
 	  }
 
@@ -7019,22 +7124,44 @@ process_mark_stack (ptrdiff_t base_sp)
 	  emacs_abort ();
 	}
     }
+  return left;
+}
+
+/* Keep root visits synchronous, particularly during weak closure.  A
+   nested visit from an object scanner only queues work.  No borrowed
+   pointer may outlive the outer root visit or cross a Lisp safepoint.  */
+static inline void
+drain_mark_stack (void)
+{
+  eassert (progress.budget > 0);
+  if (progress.draining)
+    return;
+  progress.draining = true;
+  while (!mark_stack_empty_p ())
+    {
+      progress.left = mark_step (progress.left);
+      if (!progress.left)
+        {
+          progress.full_steps++;
+          progress.resumes += !mark_stack_empty_p ();
+          progress.left = progress.budget;
+        }
+    }
+  progress.draining = false;
 }
 
 void
 mark_object (Lisp_Object obj)
 {
-  ptrdiff_t sp = mark_stk.sp;
   mark_stack_push_value (obj);
-  process_mark_stack (sp);
+  drain_mark_stack ();
 }
 
 void
 mark_objects (Lisp_Object *objs, ptrdiff_t n)
 {
-  ptrdiff_t sp = mark_stk.sp;
   mark_stack_push_values (objs, n);
-  process_mark_stack (sp);
+  drain_mark_stack ();
 }
 
 /* Mark the Lisp pointers in the terminal objects.
@@ -7675,6 +7802,7 @@ static void init_alloc_once_for_pdumper (void);
 void
 init_alloc_once (void)
 {
+  gc_mark_step_budget = 16384;
   gc_cons_threshold = GC_DEFAULT_THRESHOLD;
   /* Even though Qt's contents are not set up, its address is known.  */
   Vpurify_flag = Qt;
@@ -7720,6 +7848,12 @@ init_alloc (void)
 void
 syms_of_alloc (void)
 {
+  DEFVAR_INT ("gc-mark-step-budget", gc_mark_step_budget,
+              doc: /* Maximum work units per internal GC mark step.
+Each scanned slot, glyph, symbol-chain link or tree node costs one
+unit.  Values below one mean one.  The default is 16384.
+This is not a time limit.  Lisp stays paused until collection completes.
+Use `gc-mark-stats' to inspect the last collection.  */);
   DEFVAR_INT ("gc-cons-threshold", gc_cons_threshold,
 	      doc: /* Number of bytes of consing between garbage collections.
 Garbage collection can happen automatically once this many bytes have been
@@ -7848,6 +7982,7 @@ N should be nonnegative.  */);
   defsubr (&Smake_symbol);
   defsubr (&Smake_marker);
   defsubr (&Smake_finalizer);
+  defsubr (&Sgc_mark_stats);
   defsubr (&Sgc_barrier_watch);
   defsubr (&Sgc_barrier_stats);
   defsubr (&Sgarbage_collect);

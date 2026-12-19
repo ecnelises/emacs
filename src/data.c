@@ -98,21 +98,19 @@ set_blv_value (struct Lisp_Buffer_Local_Value *blv, Lisp_Object val)
 }
 
 static void
-set_blv_where (struct Lisp_Buffer_Local_Value *blv, Lisp_Object val)
+set_blv_where (struct Lisp_Symbol *owner,
+               struct Lisp_Buffer_Local_Value *blv, Lisp_Object val)
 {
   blv->where = val;
+  gc_note_write (owner);
 }
 
 static void
-set_blv_defcell (struct Lisp_Buffer_Local_Value *blv, Lisp_Object val)
-{
-  blv->defcell = val;
-}
-
-static void
-set_blv_valcell (struct Lisp_Buffer_Local_Value *blv, Lisp_Object val)
+set_blv_valcell (struct Lisp_Symbol *owner,
+                 struct Lisp_Buffer_Local_Value *blv, Lisp_Object val)
 {
   blv->valcell = val;
+  gc_note_write (owner);
 }
 
 static AVOID
@@ -1556,12 +1554,12 @@ swap_in_global_binding (struct Lisp_Symbol *symbol)
     set_blv_value (blv, do_symval_forwarding (blv->fwd));
 
   /* Select the global binding in the symbol.  */
-  set_blv_valcell (blv, blv->defcell);
+  set_blv_valcell (symbol, blv, blv->defcell);
   if (blv->fwd)
     store_symval_forwarding (blv->fwd, XCDR (blv->defcell), NULL);
 
   /* Indicate that the global binding is set up now.  */
-  set_blv_where (blv, Qnil);
+  set_blv_where (symbol, blv, Qnil);
   set_blv_found (blv, false);
 }
 
@@ -1594,13 +1592,13 @@ swap_in_symval_forwarding (struct Lisp_Symbol *symbol, struct Lisp_Buffer_Local_
 	Lisp_Object var;
 	XSETSYMBOL (var, symbol);
 	tem1 = assq_no_quit (var, BVAR (current_buffer, local_var_alist));
-	set_blv_where (blv, Fcurrent_buffer ());
+	set_blv_where (symbol, blv, Fcurrent_buffer ());
       }
       if (!(blv->found = !NILP (tem1)))
 	tem1 = blv->defcell;
 
       /* Load the new binding.  */
-      set_blv_valcell (blv, tem1);
+      set_blv_valcell (symbol, blv, tem1);
       if (blv->fwd)
 	store_symval_forwarding (blv->fwd, blv_value (blv), NULL);
     }
@@ -1752,7 +1750,7 @@ set_internal (Lisp_Object symbol, Lisp_Object newval, Lisp_Object where,
 	    Lisp_Object tem1
 	      = assq_no_quit (symbol,
 			      BVAR (XBUFFER (where), local_var_alist));
-	    set_blv_where (blv, where);
+	    set_blv_where (sym, blv, where);
 	    blv->found = true;
 
 	    if (NILP (tem1))
@@ -1786,7 +1784,7 @@ set_internal (Lisp_Object symbol, Lisp_Object newval, Lisp_Object where,
 	      }
 
 	    /* Record which binding is now loaded.  */
-	    set_blv_valcell (blv, tem1);
+	    set_blv_valcell (sym, blv, tem1);
 	  }
 
 	/* Store the new value in the cons cell.  */
@@ -2168,10 +2166,9 @@ make_blv (struct Lisp_Symbol *sym, bool forwarded,
     blv->fwd = valcontents.fwd;
   else
     blv->fwd = NULL;
-  set_blv_where (blv, Qnil);
+  blv->where = Qnil;
   blv->local_if_set = 0;
-  set_blv_defcell (blv, tem);
-  set_blv_valcell (blv, tem);
+  blv->defcell = blv->valcell = tem;
   set_blv_found (blv, false);
   __lsan_ignore_object (blv);
   return blv;

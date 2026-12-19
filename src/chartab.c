@@ -93,11 +93,13 @@ static void
 set_char_table_ascii (Lisp_Object table, Lisp_Object val)
 {
   XCHAR_TABLE (table)->ascii = val;
+  gc_note_write (XVECTOR (table));
 }
 static void
 set_char_table_parent (Lisp_Object table, Lisp_Object val)
 {
   XCHAR_TABLE (table)->parent = val;
+  gc_note_write (XVECTOR (table));
 }
 
 DEFUN ("make-char-table", Fmake_char_table, Smake_char_table, 1, 2, 0,
