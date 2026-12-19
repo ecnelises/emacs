@@ -7,6 +7,8 @@
   <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
 @property NSWindow *window;
 @property NSTextView *view;
+@property NSTextView *peer;
+@property NSSplitView *split;
 @property NSTextField *status;
 @property NSMenu *commands;
 @property int action;
@@ -69,6 +71,80 @@ command (NSMenu *menu, NSString *title, NSString *key, NSInteger tag)
   item.tag = tag;
 }
 
+static NSTextView *
+new_pane (void)
+{
+  NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:host.split.bounds];
+  scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  scroll.hasVerticalScroller = YES;
+  scroll.borderType = NSNoBorder;
+  NSTextView *v = [[NSTextView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
+  v.richText = NO;
+  v.allowsUndo = NO;
+  v.importsGraphics = NO;
+  v.automaticQuoteSubstitutionEnabled = NO;
+  v.automaticDashSubstitutionEnabled = NO;
+  v.automaticSpellingCorrectionEnabled = NO;
+  v.automaticTextReplacementEnabled = NO;
+  v.continuousSpellCheckingEnabled = NO;
+  v.font = [NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightRegular];
+  v.textContainerInset = NSMakeSize (14, 14);
+  v.verticallyResizable = YES;
+  v.horizontallyResizable = NO;
+  v.autoresizingMask = NSViewWidthSizable;
+  v.maxSize = NSMakeSize (CGFLOAT_MAX, CGFLOAT_MAX);
+  v.textContainer.containerSize = NSMakeSize (scroll.contentSize.width, CGFLOAT_MAX);
+  v.textContainer.widthTracksTextView = YES;
+  scroll.documentView = v;
+  [host.split addSubview:scroll];
+  return v;
+}
+
+void
+cf_gui_layout (int action)
+{
+  @autoreleasepool
+    {
+      if (action == 8 && !host.peer)
+        {
+          host.peer = new_pane ();
+          host.peer.editable = NO;
+          [host.split adjustSubviews];
+          [host.split setPosition:NSHeight (host.split.bounds) / 2 ofDividerAtIndex:0];
+        }
+      else if (action == 10 && host.peer)
+        {
+          [host.peer.enclosingScrollView removeFromSuperview];
+          host.peer = nil;
+          [host.split adjustSubviews];
+        }
+      else if ((action == 9 || action == 11) && host.peer)
+        {
+          NSTextView *old = host.view;
+          old.textStorage.delegate = nil;
+          old.editable = NO;
+          host.view = host.peer;
+          host.peer = old;
+          host.view.editable = YES;
+          host.view.textStorage.delegate = host;
+          [host.window makeFirstResponder:host.view];
+          [host acknowledge];
+        }
+    }
+}
+
+void
+cf_gui_peer (const void *bytes, size_t length, NSUInteger a, NSUInteger b)
+{
+  @autoreleasepool
+    {
+      NSTextView *v = host.peer;
+      v.string = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+      v.selectedRange = NSMakeRange (a, b - a);
+      [v scrollRangeToVisible:v.selectedRange];
+    }
+}
+
 int
 cf_gui_open (void)
 {
@@ -97,6 +173,10 @@ cf_gui_open (void)
       [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
       [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
       [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+      NSMenu *panes = submenu (@"Window");
+      command (panes, @"Split", @"2", 8);
+      command (panes, @"Other Pane", @"o", 9);
+      command (panes, @"Keep Only This Pane", @"1", 10);
       host.commands = submenu (@"Scheme");
       [NSApp finishLaunching];
 
@@ -110,30 +190,11 @@ cf_gui_open (void)
       window.delegate = host;
       window.contentMinSize = NSMakeSize (360, 180);
       [window center];
-      NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect (0, 28, 860, 572)];
-      scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-      scroll.hasVerticalScroller = YES;
-      scroll.borderType = NSNoBorder;
-      NSTextView *v = [[NSTextView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
-      host.view = v;
-      v.richText = NO;
-      v.allowsUndo = NO;
-      v.importsGraphics = NO;
-      v.automaticQuoteSubstitutionEnabled = NO;
-      v.automaticDashSubstitutionEnabled = NO;
-      v.automaticSpellingCorrectionEnabled = NO;
-      v.automaticTextReplacementEnabled = NO;
-      v.continuousSpellCheckingEnabled = NO;
-      v.font = [NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightRegular];
-      v.textContainerInset = NSMakeSize (14, 14);
-      v.verticallyResizable = YES;
-      v.horizontallyResizable = NO;
-      v.autoresizingMask = NSViewWidthSizable;
-      v.maxSize = NSMakeSize (CGFLOAT_MAX, CGFLOAT_MAX);
-      v.textContainer.containerSize = NSMakeSize (scroll.contentSize.width, CGFLOAT_MAX);
-      v.textContainer.widthTracksTextView = YES;
-      scroll.documentView = v;
-      [window.contentView addSubview:scroll];
+      host.split = [[NSSplitView alloc] initWithFrame:NSMakeRect (0, 28, 860, 572)];
+      host.split.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      host.split.vertical = NO;
+      [window.contentView addSubview:host.split];
+      NSTextView *v = host.view = new_pane ();
       host.status = [NSTextField labelWithString:@""];
       host.status.frame = NSMakeRect (14, 5, 830, 18);
       host.status.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
@@ -229,7 +290,8 @@ cf_gui_next (unsigned char *result)
     @autoreleasepool
       {
         NSTextView *v = host.view;
-        if (host.action && v.hasMarkedText)
+        BOOL clicked = host.peer && host.window.firstResponder == host.peer;
+        if ((host.action || clicked) && v.hasMarkedText)
           [v unmarkText];
         if (!v.hasMarkedText)
           {
@@ -250,6 +312,13 @@ cf_gui_next (unsigned char *result)
                 uint64_t fields[] = {a, b, sel.location, NSMaxRange (sel), host.payload.length};
                 memcpy (result, fields, sizeof fields);
                 return edit ? 6 : 7;
+              }
+            if (clicked)
+              {
+                NSRange r = host.peer.selectedRange;
+                uint64_t fields[] = {0, 0, r.location, NSMaxRange (r), 0};
+                memcpy (result, fields, sizeof fields);
+                return 11;
               }
             if (host.action)
               {

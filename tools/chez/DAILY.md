@@ -80,7 +80,7 @@ tools/chez/run gui notes.txt second.txt
 ```
 
 The **gui** entry starts Chez with two shared libraries. It uses one
-AppKit window, a scrolling plain-text view and a status line. There is
+AppKit window, one or two scrolling plain-text views and a status line. There is
 no Emacs executable, Lisp evaluator or dump in this process. The **cocoa**
 entry still launches the full Emacs application with Scheme initialization.
 The independent window does not load Workbench, user Elisp or major modes.
@@ -88,6 +88,7 @@ Use the command line to choose the files for a session.
 
 | Key | Action |
 | --- | --- |
+| ⌘2 / ⌘O / ⌘1 | Split above and below / focus the other pane / keep only this pane |
 | ⌘] | Cycle through open buffers |
 | ⌘S | Save the displayed buffer using the same guarded writer as the terminal |
 | ⌘Z / ⌘⇧Z | Undo / redo one workspace group |
@@ -149,12 +150,18 @@ still starts full Emacs with a Scheme user profile.
 | C-s, then RET | Select the next literal match, wrapping once. An empty query repeats. |
 | C-x h | Select the entire buffer |
 | M-w / C-w / C-k / C-y | Copy / cut / kill to end of line / yank from one shared internal clipboard |
+| C-x 2 / C-x o / C-x 1 | Split above and below / focus the other pane / keep only this pane |
 | C-x b | Cycle to the next buffer |
 | C-_ or C-x u / C-x r | Grouped undo / redo across the workspace |
 | C-c , h | Show the editing shortcuts |
 | C-c , r | Replace across all open buffers after typing yes |
 | C-x C-s | Save the current buffer |
 | C-x C-c | Exit. Type yes to discard outstanding changes in any buffer. |
+
+Both front ends split between two distinct buffers. Start with at least
+two paths. Cycling skips the other visible buffer when a third is available.
+With two buffers it changes focus. Closing a pane keeps the buffer open.
+Below five terminal rows only the focused pane is visible.
 
 For example, search with C-s, type a word and press RET. Cut with C-w,
 switch buffers with C-x b and insert with C-y. Save each changed buffer

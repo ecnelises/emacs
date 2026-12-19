@@ -87,6 +87,18 @@ with tempfile.TemporaryDirectory() as tmp:
         assert subprocess.check_output(["/usr/bin/xattr", "-p", "org.gnu.emacs.test", a]).strip() == b"preserve"
     assert b.read_bytes() == b"blue"
 
+    with editor(a, b) as tty:
+        tty.send(b"\x18" + b"2")
+        tty.expect(b"C-x o other pane")
+        tty.send(b"\x05!\x18o?" + save)
+        tty.expect(b"?blue")
+        tty.expect(b"Saved")
+        tty.resize(4, 40)
+        tty.expect(b"\x1b[3;1H")
+        tty.send(b"\x18o\x181" + save + quit_keys)
+    assert a.read_bytes() == b"blue!\r\nblue\r\nend"
+    assert b.read_bytes() == b"?blue"
+
     new = Path(tmp, "draft.txt")
     with editor(new) as tty:
         tty.send(b"\xe4")
