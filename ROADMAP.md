@@ -252,6 +252,11 @@ file hooks in place and remember point for matching file contents.
 [Restricted editing and Scheme forms](tools/chez/DAILY.md#editing-code-without-elisp)
 work across the standalone hosts. [Experiments](tools/chez/EDITING-NOTES.md)
 cover coordinate handling, failure recovery and range costs.
+[Project navigation](tools/chez/DAILY.md#navigate-a-project-from-scheme)
+covers file lookup, literal search, Scheme definitions, identifier occurrences
+and structural diagnostics. The macOS package includes Chez and both front
+ends. `check-chez-package` rebuilds from a subset without the Lisp tree and
+exercises the relocated editor.
 
 Keep the runtime available until all of these have a working replacement.
 
@@ -264,11 +269,10 @@ Keep the runtime available until all of these have a working replacement.
    to the independent host. Extend the current single-file save checks to
    cover metadata, concurrent writers and interrupted saves.
 3. Extend suffix-based code editing with incremental syntax state,
-   diagnostics and navigation. Port or replace required Workbench services.
+   semantic diagnostics and binding-aware navigation. Port remaining Workbench services.
    The profile skips package activation, Org, Consult, Eglot, EAT and
    other personal integrations.
-4. Package and launch the independent editors without checkout-relative
-   dependencies. Check save and reopen, process failures, memory for
+4. Check distribution on another Mac, process failures, memory for
    large buffers and input-to-display latency before changing defaults.
 
 ## 6 · P2 · Agent editing

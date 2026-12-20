@@ -62,12 +62,78 @@ path requires Chez, CMake and C++23. The build reads repository Unicode
 data. It does not bootstrap Emacs or load an Elisp evaluator or dump.
 
 ```sh
-cmake -S . -B out/chez-only -DEMACS_BUILD_EDITOR=OFF \
+cmake -S . -B out/chez-only -DEMACS_BUILD_EDITOR=OFF -DCMAKE_BUILD_TYPE=Release \
   -DEMACS_CHEZ_EXECUTABLE="$PWD/out/local/chezscheme/10.4.1/bin/chez"
 cmake --build out/chez-only --target chez_text
 ctest --test-dir out/chez-only -R '^core.chez-'
 tools/chez/run tty notes.txt second.txt
 ```
+
+### Run the relocatable macOS package
+
+With the repository's local Chez distribution configured as above, run
+
+```sh
+cmake --build out/chez-only --target package-chez-editor
+cmake --build out/chez-only --target check-chez-package
+tar -xzf out/chez-only/ChezEditor.tar.gz -C out/chez-only
+out/chez-only/ChezEditor/chez-edit tty notes.txt
+out/chez-only/ChezEditor/chez-edit gui notes.txt
+```
+
+Move the whole ChezEditor directory together. Use a fresh destination when
+extracting. The package includes Chez, two boot images, Scheme sources,
+the native modules and launchers. It targets the build machine's platform.
+Use `chez-edit` in place of `tools/chez/run` for tty, gui and native examples.
+The default profile in the package is `scheme/init.ss`. Put customizations
+in a separate copy selected with CHEZ_EDITOR_PROFILE. Neither init.el nor
+installed Emacs packages run here. The compatibility host and its
+`--scheme-init` remain separate.
+
+The package check builds a source subset with no Lisp tree, moves aside
+its source and build directories, then runs native and PTY tests under a
+fresh HOME with only system tools on PATH. The graphical workflow needs
+a window session and runs separately via the check-chez-gui target.
+
+### Navigate a project from Scheme
+
+| Action | Terminal | Cocoa Project menu |
+| --- | --- | --- |
+| Find file by part of its path | C-x p f | ⌘P |
+| Find literal text | C-x p g | ⌘G |
+| Check Scheme structure | C-x p d | ⌘; |
+| Go to definition | M-. or C-x p . | ⌘T |
+| Find identifier occurrences | M-? or C-x p r | ⌘U |
+| List definitions | C-x p i | ⌘I |
+| Return to previous location | M-, or C-x p , | ⌘Y |
+
+The first three bindings mirror Workbench. No project.el, xref, Flymake,
+ripgrep or language server is required. Place an empty `.chez-project` in
+a directory to scope recursive lookup. The nearest such marker or `.git`
+above the focused file wins. Without either marker only siblings are
+searched. Disk traversal skips hidden names, symlinks, nested repositories,
+build, out, target, vendor and node_modules. Content scans skip disk files
+over 2 MiB, NUL bytes and invalid UTF-8. In-scope open buffers take priority,
+including unsaved edits. The file picker folds case. Text search is literal
+and case sensitive. Project search selects matches for editing. The existing
+multi-buffer replace still operates only on open buffers.
+
+Use a selection or place point on an identifier. One match jumps directly.
+Choose among multiple results with the arrows and Return or cancel with
+C-g in the terminal. Jumping selects the match, so typing replaces it.
+Go Back retains 64 locations and restores the selection on an unchanged
+buffer. Widen before visiting a hidden location. Re-run a search if the
+disk version changed during selection. A session can hold 16 buffers.
+
+The scanner recognizes define, define-syntax, define-record-type and
+define-condition-type. References include the definition and can include
+unrelated bindings with the same spelling. Diagnostics report the first
+structural problem per Scheme file. Datum comments are unsupported.
+Scanning never runs the project's code. This is a lexical check without
+macro expansion, type analysis or compiler diagnostics. Results stop at
+200 hits or a soft 1.5 second budget checked between entries. A plus sign,
+time limit or skipped count means results may be incomplete. For large
+trees, place a closer marker inside the project.
 
 ### Independent Cocoa editor on macOS
 

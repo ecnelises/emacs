@@ -107,3 +107,46 @@ implementations within a column. A fresh edit invalidates the cache, so
 the warm-query ratio does not predict typing latency. The separate
 [PTY measurements](DAILY.md#full-screen-terminal) include input and
 redisplay through the final cursor sequence.
+
+## Project latency and relocation
+
+Run `EMACS_CHEZ_TTY_BENCH=1 python3 test/core/chez-tty.py --package out/chez-release/ChezEditor`
+after extracting a Release build. The PTY test alternates two commands over
+128 distinct Scheme files (918,144 UTF-8 bytes, 32,768 definitions). Wait for
+the result label and then the cursor-show sequence. Waiting only for a cursor
+update accidentally measures the minibuffer prompt. Repeating the exact same
+status can also suppress a redraw. These measurements include input handling,
+scanning and terminal output through the PTY, excluding physical screen refresh.
+
+Apple Silicon, local filesystem, Chez 10.4.1, times in milliseconds.
+The first sample refers to an empty editor cache. OS caches were not flushed.
+
+| Operation | First | Next 20 p50 | Next 20 p95 |
+| --- | ---: | ---: | ---: |
+| Structure check, Release before caching | 15.77 | 16.91 | 18.16 |
+| Structure check, Release with cache | 19.69 | 7.76 | 8.35 |
+| Literal miss, Release with cache | 9.18 | 8.01 | 8.33 |
+| Structure check, unset CMAKE_BUILD_TYPE with cache | 49.52 | 35.56 | 35.82 |
+
+The content digest adds first-pass work. Keep native optimization enabled.
+The two generations each cover at most 256 entries and 2,097,152 input
+scalars. This bounds indexed source volume, not heap bytes. Definitions
+and diagnostic locations can be shared across identical source contents.
+References are query-specific and rescanned. Every disk query reads current
+contents. An equal-size rewrite with restored mtime invalidates the old
+result. Recheck the chosen file's digest under the normal opening guard.
+The scan deadline cannot interrupt a slow filesystem call or a single
+large open buffer.
+
+For 100 insertions after ten warmups on the same Release package, p50/p95
+were 0.022/0.026 ms on a 16-character line, 0.022/0.030 ms on a million
+characters, 0.031/0.045 ms split and 0.024/0.033 ms narrowed.
+
+The independent build consumes the checked-in native width table.
+`core.vt-width-parity` compares with the historical Lisp data when present.
+For intentional changes, regenerate a candidate with
+`cmake -DINPUT=lisp/international/characters.el -DOUTPUT=out/widths.inc -P cmake/VTWidths.cmake`
+and review against src/core/vt-widths.inc. The isolated package test
+omits both the Lisp tree and the importer. Explicit boot paths and a
+package-local library directory allow a launch from an unrelated working
+directory with spaces and no Chez installation on PATH.
