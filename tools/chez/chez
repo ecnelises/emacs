@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+runtime=$(CDPATH= cd -P "$(dirname "$0")/runtime" && pwd)
+exec "$runtime/chez" --boot "$runtime/petite.boot" --boot "$runtime/chez.boot" "$@"

@@ -14,6 +14,17 @@ import termios
 import time
 
 
+if sys.argv[1] == "--package":
+    bundle = Path(sys.argv[2]).resolve()
+    command = [bundle / "chez-edit", "tty"]
+    scheme = bundle / "scheme"
+    chez = bundle / "chez"
+else:
+    command = sys.argv[1:]
+    scheme = Path(sys.argv[-2]).parent
+    chez = sys.argv[1]
+
+
 class Screen:
     def __init__(self, master):
         self.master = master
@@ -43,7 +54,7 @@ def editor(*paths, crash=False):
         tty = Screen(master)
         tty.resize(12, 90)
         original = termios.tcgetattr(slave)
-        with subprocess.Popen([*sys.argv[1:], *paths], stdin=slave, stdout=slave,
+        with subprocess.Popen([*command, *paths], stdin=slave, stdout=slave,
                               stderr=slave) as child:
             try:
                 tty.expect(b"C-x C-s save")
@@ -226,7 +237,7 @@ with tempfile.TemporaryDirectory() as tmp:
             time.sleep(.03)
 
     def refused(marker, *args):
-        r = subprocess.run([*sys.argv[1:], *args], capture_output=True, timeout=3)
+        r = subprocess.run([*command, *args], capture_output=True, timeout=3)
         assert r.returncode and marker in r.stderr, r.stderr
 
     scope = Path(tmp, "scope")
@@ -298,7 +309,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not missing.exists() and not drafts()
 
     profile = Path(tmp, "profile.ss")
-    source = Path(sys.argv[-2]).with_name("init.ss").read_text()
+    source = (scheme / "init.ss").read_text()
     profile.write_text(source)
     os.environ["CHEZ_EDITOR_PROFILE"] = str(profile)
     with editor(missing) as tty:
@@ -426,7 +437,7 @@ with tempfile.TemporaryDirectory() as tmp:
     lib = Path(tmp, "cf")
     lib.mkdir()
     module = lib / "hooks.sls"
-    original = (Path(sys.argv[-2]).parent / "cf" / module.name).read_bytes()
+    original = (scheme / "cf" / module.name).read_bytes()
     form = b"(registry-places? live)"
     assert original.count(form) == 1
     module.write_bytes(original)
@@ -442,7 +453,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check = Path(tmp, "check.ss")
     check.write_text("(import (chezscheme) (cf hooks))\n"
                      "(unless (eq? #t (remember-positions?)) (exit 1))\n")
-    subprocess.run([sys.argv[1], "--libdirs", tmp, "--script", check],
+    subprocess.run([chez, "--libdirs", tmp, "--script", check],
                    cwd=tmp, check=True, timeout=4)
 
     project = Path(tmp, "project")

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Bundle the local macOS Chez distribution and standalone editor."""
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+
+source = Path(__file__).resolve().parent
+chez, text, cocoa, output = map(Path, sys.argv[1:])
+runtime = chez.resolve().parent
+prefix = runtime.parents[2]  # lib/csvVERSION/MACHINE
+files = {
+    "chez": source / "chez",
+    "chez-edit": source / "chez-edit",
+    "DAILY.md": source / "DAILY.md",
+    "COPYING": source.parents[1] / "COPYING",
+    "lib/libchez_text.so": text,
+    "lib/libchez_cocoa.so": cocoa,
+    "runtime/LICENSE": prefix / "LICENSE",
+    "runtime/NOTICE": prefix / "NOTICE",
+}
+for name in ("chez", "petite.boot", "chez.boot"):
+    files["runtime/" + name] = runtime / name
+for name in ("init.ss", "native.ss", "gui.ss", "tty.ss"):
+    files["scheme/" + name] = source / name
+for module in sorted((source / "cf").glob("*.sls")):
+    files["scheme/cf/" + module.name] = module
+
+
+def metadata(info):
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    return info
+
+
+with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+    archive = Path(tmp) / output.name
+    with tarfile.open(archive, "w:gz", dereference=True) as bundle:
+        for name, path in files.items():
+            if not path.is_file():
+                raise SystemExit(f"Missing required package file {path}")
+            bundle.add(path, "ChezEditor/" + name, filter=metadata)
+    archive.replace(output)
+print(output)

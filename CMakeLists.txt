@@ -43,6 +43,20 @@ target_compile_definitions(hexl PRIVATE HEXL_STANDALONE)
 
 include(CTest)
 set(EMACS_CHEZ_EXECUTABLE "" CACHE FILEPATH "Optional path to Chez Scheme")
+if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
+  find_program(CHEZ_TEST_PYTHON python3)
+  if(TARGET chez_cocoa AND CHEZ_TEST_PYTHON)
+    add_custom_target(check-chez-package
+      COMMAND "${CHEZ_TEST_PYTHON}" "${PROJECT_SOURCE_DIR}/test/core/chez-package.py"
+        "${CMAKE_COMMAND}" "${EMACS_CHEZ_EXECUTABLE}"
+      USES_TERMINAL VERBATIM)
+    add_custom_target(package-chez-editor
+      COMMAND "${CHEZ_TEST_PYTHON}" "${PROJECT_SOURCE_DIR}/tools/chez/package.py"
+        "${EMACS_CHEZ_EXECUTABLE}" "$<TARGET_FILE:chez_text>" "$<TARGET_FILE:chez_cocoa>"
+        "${CMAKE_CURRENT_BINARY_DIR}/ChezEditor.tar.gz"
+      DEPENDS chez_text chez_cocoa VERBATIM)
+  endif()
+endif()
 if(BUILD_TESTING)
   if(EXISTS "${PROJECT_SOURCE_DIR}/lisp/international/characters.el")
     add_test(NAME core.vt-width-parity COMMAND "${CMAKE_COMMAND}"
@@ -67,7 +81,6 @@ if(BUILD_TESTING)
           "$<TARGET_FILE:chez_gui_probe>" "$<TARGET_FILE:chez_text>"
         DEPENDS chez_gui_probe chez_text chez_cocoa USES_TERMINAL VERBATIM)
     endif()
-    find_program(CHEZ_TEST_PYTHON python3)
     if(CHEZ_TEST_PYTHON)
       add_test(NAME core.chez-tty COMMAND "${CHEZ_TEST_PYTHON}"
         "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" "${EMACS_CHEZ_EXECUTABLE}"

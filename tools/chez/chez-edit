@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+base=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
+case ${1:-} in
+    tty|gui|native) mode=$1; shift ;;
+    *) echo 'usage: chez-edit tty|gui|native [FILE ...]' >&2; exit 2 ;;
+esac
+exec "$base/chez" --libdirs "$base/scheme" --script "$base/scheme/$mode.ss" \
+    "$base/lib/libchez_text.so" "$@"
