@@ -2,7 +2,7 @@
 ;; Structural edits use scalar offsets into the original document.
 (library (cf org-outline)
   (export org-scan row-body row-level row-literal? row-eol row-start
-          org-row-at org-end org-parents org-pos org-title org-index org-newline
+          org-row-at org-end org-parents org-pos org-title org-index org-newline org-task-state
           starts? find-string trim-left trim-right skip-space)
   (import (chezscheme))
 
@@ -54,6 +54,8 @@
              (literal? (and (or stop end) #t))
              (item (make-row a body (if lf (substring s b (+ lf 1)) "")
                              (if literal? 0 (depth body)) literal?)))
+        (when (and (equal? stop ":end:") (> (depth body) 0))
+          (error 'org "Heading inside an unclosed Org drawer"))
         (cond (lf (loop (+ lf 1) end (cons item rows)))
               (end (error 'org (string-append "Unclosed Org block. Expected " end)))
               (else (list->vector (reverse (cons item rows))))))))
@@ -85,6 +87,12 @@
   (define (org-title row)
     (let ((s (row-body row)))
       (trim-right (substring s (skip-space s (row-level row)) (string-length s)))))
+  (define (org-task-state title)
+    (let ((n (string-length title)))
+      (and (>= n 4) (or (= n 4) (space? (string-ref title 4)))
+           (cond ((starts? title "TODO") "TODO")
+                 ((starts? title "DONE") "DONE")
+                 (else #f)))))
   (define (org-index s)
     (let ((rows (org-scan s)))
       (let loop ((i 0) (out '()))

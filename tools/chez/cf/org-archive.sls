@@ -78,7 +78,7 @@
 
   (define (parent-name row)
     (let ((s (org-title row)))
-      (if (or (starts? s "TODO ") (starts? s "DONE ")) (trim-left (substring s 5 (string-length s))) s)))
+      (if (org-task-state s) (trim-left (substring s 4 (string-length s))) s)))
   (define (parent-path rows parents)
     (let loop ((names (reverse (cdr parents))) (path ""))
       (if (null? names) path
@@ -111,6 +111,22 @@
                 (if match (error 'archive "Ambiguous year or month in archive") (loop (+ i 1) i))
                 (loop (+ i 1) match))))))
 
+  ;; Compare complete level-three entries in the target month. A matching
+  ;; fragment inside a source block or another month is a different entry.
+  (define (archived? rows from end old piece eol)
+    (let loop ((i from))
+      (and (< i end)
+           (if (= 3 (row-level (vector-ref rows i)))
+               (let* ((next (org-end rows i)) (a (org-pos rows i)) (b (org-pos rows next))
+                      (unterminated? (and (= b (string-length old))
+                                          (not (char=? (string-ref old (- b 1)) #\newline)))))
+                 (or (and (= (+ (- b a) (if unterminated? (string-length eol) 0))
+                             (string-length piece))
+                          (string=? (string-append (substring old a b) (if unterminated? eol ""))
+                                    piece))
+                     (loop next)))
+               (loop (+ i 1))))))
+
   (define (org-archive-plan source point old now)
     (define rows (org-scan source))
     (define parents (org-parents rows (org-row-at rows point)))
@@ -122,9 +138,10 @@
              (eol (org-newline (if (find-string old "\n" 0) dest rows)))
              (y (locate dest 0 n 1 year)) (stop (if y (org-end dest y) n))
              (m (and y (locate dest (+ y 1) stop 2 month)))
-             (pos (org-pos dest (if m (org-end dest m) stop)))
+             (month-end (if m (org-end dest m) stop))
+             (pos (org-pos dest month-end))
              (piece (subtree rows first end at drawer? path parents eol)))
-        (when (and m (find-string old piece (org-pos dest m)))
+        (when (and m (archived? dest (+ m 1) month-end old piece eol))
           (error 'archive "Identical subtree already archived. Check the destination"))
         (values (org-pos rows first) (org-pos rows end) month
                 (string-append (substring old 0 pos)

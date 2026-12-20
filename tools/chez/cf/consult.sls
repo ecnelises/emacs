@@ -68,12 +68,12 @@
       (lambda (i)
         (when (eq? (ctx 'buffer-mode i) 'org)
           (let ((file (path-last (ctx 'buffer-path i))))
-            (for-each
-              (lambda (entry)
-                (let* ((label (cdr entry)) (first (find-string label " " 0)))
-                  (when (and first (starts? (trim-left (substring label first (string-length label))) "TODO "))
-                    (set! entries (cons (cons (string-append file "  " label) (cons i (car entry))) entries)))))
-              (org-index (ctx 'visible i))))))
+            (vector-for-each
+              (lambda (row)
+                (when (and (> (row-level row) 0) (equal? (org-task-state (org-title row)) "TODO"))
+                  (set! entries (cons (cons (string-append file "  " (row-body row))
+                                            (cons i (row-start row))) entries))))
+              (org-scan (ctx 'visible i))))))
       (iota (ctx 'count)))
     (jump ctx "Open TODOs" (reverse entries)))
 

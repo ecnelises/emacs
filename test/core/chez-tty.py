@@ -187,7 +187,7 @@ with tempfile.TemporaryDirectory() as tmp:
     calls = Path(tmp, "lookup.ss")
     agenda = Path(tmp, "lookup.org")
     calls.write_text("😀\n(define (square n) (* n n))\nalpha βeta old\nALPHA βeta\n")
-    agenda.write_text("* TODO 测试\n文档\n** DONE 编译\n* TODO 编译\n")
+    agenda.write_text("* TODO 测试\n文档\n** DONE 编译\n*\tTODO\t编译\n* TODO\n* TODOish\n")
     with editor(calls, agenda) as tty:
         tty.send(b"\x1bsl")
         tty.expect(b"Lines 1/4")
@@ -205,8 +205,10 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Lines 1/3")
         tty.send(b"\x07")
         tty.expect(b"Cancelled")
-        tty.send(b"\x182\x03a" + "编译".encode() + b"\r")
-        tty.expect(b"Open TODOs")
+        tty.send(b"\x182\x03a")
+        tty.expect(b"Open TODOs 1/3")
+        tty.send("编译".encode() + b"\r")
+        tty.expect(b"Open TODOs 1/1")
         tty.send(b"\x01!"+save)
         tty.expect(b"Saved")
         tty.send(b"\x1bgiDONE\r")
@@ -221,7 +223,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"4:1 ")
         tty.send(b"@" + save + quit_keys)
     assert calls.read_text() == "😀\n(define (square n) (* n n))\n?alpha βeta old\n@ALPHA βeta\n"
-    assert agenda.read_text() == "* TODO 测试\n文档\n** DONE 编译\n!* TODO 编译\n"
+    assert agenda.read_text() == "* TODO 测试\n文档\n** DONE 编译\n!*\tTODO\t编译\n* TODO\n* TODOish\n"
 
     # Search counts are scoped by document identity, revision and narrowing.
     counter = Path(tmp, "count 😀.txt")
@@ -1009,6 +1011,29 @@ with tempfile.TemporaryDirectory() as tmp:
     print("Single-session Scheme edit, reload, undo, save, run and shell passed")
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
+        lookup = Path(tmp, "filter.txt")
+        lookup.write_text("".join(f"文档 alpha x{i % 10} beta gamma old\n" for i in range(20000)))
+        with editor(lookup) as tty:
+            tty.expect(b"\x1b[?25h")
+            start = time.perf_counter_ns()
+            tty.send(b"\x1bsl")
+            tty.expect(b"Lines 1/20000")
+            tty.expect(b"\x1b[?25h")
+            initial = (time.perf_counter_ns() - start) / 1e6
+            times = []
+            for i in range(21):
+                start = time.perf_counter_ns()
+                tty.send("BETA x1 !bad 文档".encode())
+                tty.expect("Lines 1/2000 (first 200)  Filter: BETA x1 !bad 文档".encode())
+                tty.expect(b"\x1b[?25h")
+                times.append((time.perf_counter_ns() - start) / 1e6)
+                tty.send(b"\x15")
+                tty.expect(b"Lines 1/20000")
+                tty.expect(b"\x1b[?25h")
+            warm = sorted(times[1:])
+            print(f"Consult 20000 lines, first {initial:.2f} ms,"
+                  f" 4 terms n=20 p50 {warm[9]:.2f} ms, p95 {warm[18]:.2f} ms")
+            tty.send(b"\x07" + quit_keys)
         corpus = Path(tmp, "corpus")
         corpus.mkdir()
         sample = "(define (square x) (* x x))\n" * 256
