@@ -63,6 +63,25 @@
              (dispatch ((car args) (filter (lambda (h) (not (eq? h entry))) (handlers)) #f pick) 1))
             ((complete) (submit!) (run "insert-text" (project 'complete)) "Completed")
             ((language) (submit!) (project 'language (car args)))
+            ;; Publish results only after the session command returns.
+            ;; Capture a document identity, never an actionable live context.
+            ((process)
+             (submit!)
+             (let ((id (workspace 'id i)) (path (workspace 'path i))
+                   (stamp (view 'stamp i)) (scope (view 'scope i))
+                   (finish (list-ref args 7)))
+               (apply project 'submit-task
+                 (append (list-head args 7)
+                   (list
+                     (lambda (output)
+                       (let ((slot (focused)))
+                         (unless (and (eq? id (workspace 'id slot))
+                                      (equal? path (workspace 'path slot))
+                                      (= stamp (view 'stamp slot)) (= scope (view 'scope slot)))
+                           (error 'task "Stale result discarded. Buffer changed"))
+                         (dispatch (session-command name "" '#()
+                                     (lambda (fresh) (finish fresh output))) 1))))))))
+            ((task-cancel) (or (project 'cancel) "Cancelled"))
             ((visit-file-at)
              (submit!)
              (project 'visit (workspace 'open (car args) (cadr args)) (caddr args)))

@@ -72,5 +72,8 @@
     (editor-server! 'yaml "yaml-language-server" "--stdio")
     (editor-server! 'css "vscode-css-language-server" "--stdio")
     (editor-server! 'html "vscode-html-language-server" "--stdio")
+    ;; Starting a server always needs an explicit command. Files in other
+    ;; Racket languages can override this association in the profile.
+    (server 'racket '("racket" "-l" "racket-langserver"))
     (server 'python '("basedpyright-langserver" "--stdio") '("pyright-langserver" "--stdio") '("pylsp"))
     (server 'ruby '("ruby-lsp") '("solargraph" "stdio"))))

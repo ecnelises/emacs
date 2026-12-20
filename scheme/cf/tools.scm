@@ -121,8 +121,14 @@
     (unless argv (error 'format "No formatter configured for this mode"))
     (unless (zero? (ctx 'view 'scope)) (error 'format "Widen the buffer before formatting"))
     (when (> (ctx 'view 'size) 2097152) (error 'format "Buffer too large for formatter"))
-    (let* ((s (ctx 'view 'visible)) (next (format-text path argv s)))
-      (if (string=? s next) "Already formatted"
-          (let-values (((p m) (ctx 'selection)) ((edit) (format-edit s next)))
-            (ctx 'apply (vector edit) (format-point edit p) (format-point edit m))
-            (string-append "Formatted with " (car argv)))))))
+    (let ((s (ctx 'view 'visible)))
+      (ctx 'process "Format" (path-parent path)
+           (cons (car argv) (map (lambda (x) (expand-argument x path)) (cdr argv)))
+           s 4000 8388608 #f
+           (lambda (fresh next)
+             (when (and (positive? (string-length s)) (string=? next ""))
+               (error 'format "Incomplete formatter output"))
+             (if (string=? s next) "Already formatted"
+                 (let-values (((p m) (fresh 'selection)) ((edit) (format-edit s next)))
+                   (fresh 'apply (vector edit) (format-point edit p) (format-point edit m))
+                   (string-append "Formatted with " (car argv)))))))))

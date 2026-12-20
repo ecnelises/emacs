@@ -157,9 +157,10 @@ cf_job_cancel (const char *dir)
     builds.erase (it);
 }
 
-// Separate, bounded streams for a formatter and a resident language
-// server. Arguments are NUL-delimited, never interpreted by a shell.
+// Channel 0 is reserved for synchronous tools, 1..8 for resident language
+// servers and 9..31 for asynchronous work. Arguments are NUL-delimited.
 namespace {
+constexpr unsigned tool_count = 32;
 struct Tool : Job {
   int input = -1;
   void finish_input ()
@@ -168,13 +169,13 @@ struct Tool : Job {
     input = -1;
   }
   ~Tool () { finish_input (); }
-} tools[2];
+} tools[tool_count];
 }
 
 extern "C" void
 cf_tool_close (unsigned channel)
 {
-  if (channel < 2)
+  if (channel < tool_count)
     {
       tools[channel].finish_input ();
       tools[channel].cancel ();
@@ -185,7 +186,7 @@ extern "C" int
 cf_tool_start (unsigned channel, const char *dir, const char *args, size_t n) noexcept
 try
   {
-    if (channel >= 2 || !n || args[n - 1] || !args[0]) return 0;
+    if (channel >= tool_count || !n || args[n - 1] || !args[0]) return 0;
     std::vector<const char *> argv;
     for (size_t i = 0; i < n; i += std::strlen (args + i) + 1)
       argv.push_back (args + i);
@@ -216,7 +217,7 @@ catch (...) { return 0; }
 extern "C" int
 cf_tool_send (unsigned channel, const char *bytes, size_t offset, size_t n)
 {
-  if (channel >= 2 || tools[channel].input < 0) return -1;
+  if (channel >= tool_count || tools[channel].input < 0) return -1;
   if (!n)
     {
       tools[channel].finish_input ();
@@ -235,7 +236,7 @@ cf_tool_send (unsigned channel, const char *bytes, size_t offset, size_t n)
 extern "C" int
 cf_tool_read (unsigned channel, unsigned char *bytes, int n)
 {
-  return channel < 2 ? read_output (tools[channel], bytes, n) : -256;
+  return channel < tool_count ? read_output (tools[channel], bytes, n) : -256;
 }
 
 // Fixed read-only operations. Keep project paths out of the shell, use

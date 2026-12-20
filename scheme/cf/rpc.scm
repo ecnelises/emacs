@@ -6,7 +6,7 @@
   (export make-language-stream)
   (import (chezscheme) (cf tools) (cf json) (cf navigator) (cf recovery))
 
-  (define (make-language-stream receive!)
+  (define (make-language-stream channel receive!)
     (define outgoing '())
     (define backlog '())
     (define queued 0)
@@ -34,9 +34,12 @@
         (set! backlog '()))
       (when (pair? outgoing)
         (when (> (milliseconds) deadline) (error 'lsp "Language server input timed out"))
-        (let* ((b (car outgoing)) (before offset) (next (tool-send! 1 b offset)))
+        (let* ((b (car outgoing)) (before offset) (next (tool-send! channel b offset)))
           (set! queued (- queued (- next offset)))
           (set! offset next)
+          ;; Busy peers share the per-turn budget. Measure a stalled
+          ;; write, not the total time to synchronize a large project.
+          (when (> next before) (set! deadline (+ (milliseconds) 4500)))
           (when (= next (bytevector-length b))
             (set! outgoing (cdr outgoing))
             (set! offset 0)
@@ -83,10 +86,10 @@
               (begin
                 (header! (integer->char (bytevector-u8-ref input i)))
                 (loop (+ 1 i)))))))
-    (define (poll!)
-      (let loop ((budget 12))
+    (define (poll! allowance)
+      (let loop ((budget allowance))
         (let* ((sent? (and (positive? queued) (flush!)))
-               (got (tool-read! 1 input (bytevector-length input))))
+               (got (tool-read! channel input (bytevector-length input))))
           (when (negative? got) (error 'lsp "Language server exited. Reconnect with C-c l r"))
           (feed! got)
           (cond ((or body (positive? header-size))
@@ -98,5 +101,5 @@
     (lambda (op . args)
       (case op
         ((busy?) (or (positive? queued) read-deadline))
-        ((poll) (poll!))
+        ((poll) (poll! (car args)))
         ((send) (send! (car args)))))))

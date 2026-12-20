@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-;; Explicit local LSP connection. One selected project and argv share
-;; a stream. No server-supplied commands or settings are executed.
+;; Explicit local LSP connections. Each pair of project root and argv
+;; gets a separate stream. No server-supplied commands or settings are executed.
 (library (cf language)
   (export make-language-service visit-language-result uri-path)
   (import (chezscheme) (cf tools) (cf json) (cf hooks) (cf files)
@@ -61,19 +61,63 @@
   (define-record-type request
     (fields id op doc deliver (mutable answer)))
 
-  (define (make-language-service workspace view text)
+  ;; Lazily partition the workspace once per revision, rather than doing
+  ;; filesystem lookups in every server on every input event. Buffer slots
+  ;; can shift when an unrelated document closes, so snapshots use IDs.
+  (define (make-sources workspace view)
+    (define previous #f)
+    (define groups (make-hashtable equal-hash equal?))
+    (define fresh? #f)
+    (define (classify! i)
+      (unless (workspace 'untitled? i)
+        (let* ((mode (mode-name (workspace 'mode i))) (args (editor-tool 'server mode)))
+          (when args
+            (let ((path (guard (c (else #f)) (absolute-path (workspace 'path i)))))
+              (when path
+                (let*-values (((root recursive?) (project-root (path-parent path)))
+                              ((key) (cons root args))
+                              ((start n) (view 'bounds i))
+                              ((files) (hashtable-ref groups key '())))
+                  ;; Keep a server warm for temporarily narrowed documents
+                  ;; without sending it a partial view.
+                  (hashtable-set! groups key
+                    (if (and (zero? (view 'scope i)) (<= n 1048576)
+                             (not (file-symbolic-link? path)))
+                        (cons (list (workspace 'id i) path mode (view 'stamp i)) files)
+                        files)))))))))
+    (define (refresh!)
+      (let* ((slots (iota (workspace 'count)))
+             (current (map (lambda (i) (list (workspace 'id i) (workspace 'path i)
+                                              (view 'scope i) (view 'stamp i))) slots)))
+        (unless (equal? current previous)
+          (hashtable-clear! groups)
+          (for-each classify! (reverse slots))
+          (set! previous current))
+        (set! fresh? #t)))
+    (values
+      (lambda (force?)
+        (set! fresh? #f)
+        (when force? (set! previous #f) (hashtable-clear! groups)))
+      (lambda (key)
+        (unless fresh? (refresh!))
+        (hashtable-ref groups key #f))))
+
+  ;; One outstanding query per server. Streams, message IDs, version
+  ;; counters, diagnostics and timeouts never cross a connection.
+  (define (make-peer channel key sources workspace view text)
+    (define root (car key))
+    (define argv (cdr key))
     (define stream #f)
-    (define root #f)
-    (define argv #f)
     (define docs '())
     (define serial 0)
     (define pending #f)
     (define deadline 0)
     (define last-sync 0)
     (define snapshot #f)
+    (define empty-since #f)
     (define (next!) (set! serial (+ serial 1)) serial)
     (define (stop!)
-      (tool-stop! 1)
+      (tool-stop! channel)
       (set! stream #f) (set! docs '()) (set! pending #f) (set! snapshot #f))
     (define (notify method params)
       (stream 'send (json-object "method" method "params" params)))
@@ -99,16 +143,12 @@
         (when id (stream 'send (json-object "id" id "method" method "params" params)))))
     (define (cancel!)
       (when pending
-        (if (eq? 'initialize (request-op pending)) (stop!)
-            (begin
-              (when (request-id pending)
-                (notify "$/cancelRequest" (json-object "id" (request-id pending))))
-              (set! pending #f)))))
-    (define (connect! dir args)
-      (stop!)
-      (set! root dir) (set! argv args)
-      (tool-start! 1 root argv)
-      (set! stream (make-language-stream receive!))
+        (when (request-id pending)
+          (notify "$/cancelRequest" (json-object "id" (request-id pending))))
+        (set! pending #f)))
+    (define (connect!)
+      (tool-start! channel root argv)
+      (set! stream (make-language-stream channel receive!))
       (ask! 'initialize "initialize"
         (json-object "processId" 'null "rootUri" (uri root)
           "capabilities" (json-object
@@ -117,69 +157,49 @@
             "textDocument" (json-object "publishDiagnostics" (json-object "versionSupport" #t))))
         #f #f)
       "Starting language server…")
-    (define (eligible-path i)
-      (and (not (workspace 'untitled? i)) (zero? (view 'scope i))
-           (equal? argv (editor-tool 'server (mode-name (workspace 'mode i))))
-           (guard (c (else #f))
-             (let* ((path (absolute-path (workspace 'path i))))
-               (let-values (((dir recursive?) (project-root (path-parent path)))
-                            ((start n) (view 'bounds i)))
-                 (and (<= n 1048576) (equal? root dir) (not (file-symbolic-link? path)) path))))))
-    (define (versions)
-      (map (lambda (i) (list (workspace 'id i) (workspace 'path i)
-                             (view 'scope i) (view 'stamp i)))
-           (iota (workspace 'count))))
     (define (synchronize!)
-      (define current (versions))
+      (define current (sources key))
       (set! last-sync (milliseconds))
+      (set! empty-since (and (not current) (or empty-since last-sync)))
       (unless (equal? snapshot current)
-        ;; Close first, including paths that have been reopened under
-        ;; a different buffer identity. Keep versions globally monotone.
-        (let ((paths (map eligible-path (iota (workspace 'count)))))
+        ;; Close first, including paths reopened under a new identity.
+        (let ((files (or current '())))
           (set! docs
             (filter
               (lambda (doc)
-                (let ((slot (workspace 'lookup (document-id doc))))
-                  (or (and slot (equal? (list-ref paths slot) (document-path doc)))
+                (let ((file (assq (document-id doc) files)))
+                  (or (and file (equal? (cadr file) (document-path doc)))
                       (begin
                         (notify "textDocument/didClose"
                           (json-object "textDocument" (json-object "uri" (document-uri doc))))
                         #f))))
               docs))
           (for-each
-            (lambda (i path)
-              (when path
-                (let ((d (find-path path)) (stamp (view 'stamp i)))
-                  (cond
-                    ((not d)
-                     (let ((doc (make-document (workspace 'id i) path (uri path) stamp (next!) #f)))
-                       (set! docs (cons doc docs))
-                       (notify "textDocument/didOpen"
-                         (json-object "textDocument"
-                           (json-object "uri" (document-uri doc)
-                             "languageId" (symbol->string (mode-name (workspace 'mode i)))
-                             "version" (document-version doc) "text" (text i))))))
-                    ((not (eqv? stamp (document-stamp d)))
-                     (document-version-set! d (next!))
-                     (document-stamp-set! d stamp)
-                     (document-diagnostics-set! d #f)
-                     (notify "textDocument/didChange"
+            (lambda (file)
+              (let* ((id (car file)) (path (cadr file)) (mode (caddr file))
+                     (stamp (cadddr file)) (d (find-path path)))
+                (cond
+                  ((not d)
+                   (let ((doc (make-document id path (uri path) stamp (next!) #f)))
+                     (set! docs (cons doc docs))
+                     (notify "textDocument/didOpen"
                        (json-object "textDocument"
-                         (json-object "uri" (document-uri d) "version" (document-version d))
-                         "contentChanges" (vector (json-object "text" (text i))))))))))
-            (iota (workspace 'count)) paths))
+                         (json-object "uri" (document-uri doc)
+                           "languageId" (symbol->string mode)
+                           "version" (document-version doc)
+                           "text" (text (workspace 'lookup id)))))))
+                  ((not (eqv? stamp (document-stamp d)))
+                   (document-version-set! d (next!))
+                   (document-stamp-set! d stamp)
+                   (document-diagnostics-set! d #f)
+                   (notify "textDocument/didChange"
+                     (json-object "textDocument"
+                       (json-object "uri" (document-uri d) "version" (document-version d))
+                       "contentChanges" (vector (json-object "text" (text (workspace 'lookup id))))))))))
+            files))
         (set! snapshot current)))
-    (define (request! op dir path mode p new-name deliver)
-      (define args (editor-tool 'server mode))
-      (unless args (error 'lsp "No language server configured"))
-      (unless (zero? (view 'scope)) (error 'lsp "Widen before querying the server"))
-      (when (> (view 'size) 1048576) (error 'lsp "Buffer too large for language server"))
-      (when (file-symbolic-link? path) (error 'lsp "Open the original source file"))
+    (define (request! op path p new-name deliver)
       (cond
-        ((or (eq? op 'reconnect)
-             (not (and stream (equal? dir root) (equal? argv args))))
-         (unless (memq op '(start reconnect)) (error 'lsp "Use C-c l s to connect this project"))
-         (connect! dir args))
         ((and pending (eq? (request-op pending) 'initialize)) "Language server initializing…")
         (else
          (cancel!)
@@ -196,8 +216,8 @@
               (ask! op (string-append "textDocument/" (symbol->string op))
                     (if new-name (cons (cons "newName" new-name) params) params) d deliver)
               (format "Requesting ~a…" op)))))))
-    (define (poll!)
-      (stream 'poll)
+    (define (poll! budget)
+      (stream 'poll budget)
       (cond
         ((and pending (> (milliseconds) deadline))
          (if (eq? 'initialize (request-op pending)) (error 'lsp "Language server timed out")
@@ -213,7 +233,7 @@
                   (notify "initialized" '())
                   (synchronize!)
                   (format "~a ready  ~a documents" (car argv) (length docs))))))
-        ((and pending (not (equal? snapshot (versions))))
+        ((and pending (not (equal? snapshot (sources key))))
          (cancel!) "Stale language result discarded")
         (pending
          (let* ((r pending) (answer (request-answer r))
@@ -230,12 +250,92 @@
          #f)))
     (lambda (op . args)
       (case op
-        ((stop) (stop!) "Language server stopped")
+        ((connect) (connect!))
+        ((stop) (stop!))
         ((running?) (and stream (or pending (stream 'busy?))))
+        ((pending?) pending)
+        ((initializing?) (and pending (eq? 'initialize (request-op pending))))
+        ((expired?) (and empty-since (> (- (milliseconds) empty-since) 5000)))
         ((cancel) (cancel!))
         ((version)
          (let ((d (find-path (car args))))
            (and d (document-version d))))
-        ((poll)
-         (and stream (guard (c (else (stop!) (raise c))) (poll!))))
+        ((poll) (poll! (car args)))
+        (else (apply request! op args)))))
+
+  (define-record-type session (fields key channel peer))
+  (define (make-language-service workspace view text)
+    (define sessions '())
+    (define-values (invalidate! sources) (make-sources workspace view))
+    (define delivering (make-parameter #f))
+    (define (lookup key)
+      (find (lambda (s) (equal? key (session-key s))) sessions))
+    (define (remove! s)
+      ((session-peer s) 'stop)
+      (set! sessions (remq s sessions)))
+    (define (call! s op . args)
+      ;; A bad frame or stalled transport can only kill its own process.
+      (guard (c (else (remove! s) (raise c)))
+        (apply (session-peer s) op args)))
+    (define (start! key)
+      ;; Recheck the roots and server rules after a profile change, even
+      ;; when the buffers have the same IDs, paths and revision stamps.
+      (invalidate! #t)
+      (let ((channel (find (lambda (id)
+                             (not (exists (lambda (s) (= (session-channel s) id)) sessions)))
+                           '(1 2 3 4 5 6 7 8))))
+        (unless channel (error 'lsp "Eight servers running. Stop one with C-c l k"))
+        (let ((s (make-session key channel (make-peer channel key sources workspace view text))))
+          (set! sessions (cons s sessions))
+          (call! s 'connect))))
+    (define (request! op dir path mode p new-name deliver)
+      (define args (editor-tool 'server mode))
+      (define key (cons dir args))
+      (define s (lookup key))
+      (unless args (error 'lsp "No language server configured"))
+      (unless (zero? (view 'scope)) (error 'lsp "Widen before querying the server"))
+      (when (> (view 'size) 1048576) (error 'lsp "Buffer too large for language server"))
+      (when (file-symbolic-link? path) (error 'lsp "Open the original source file"))
+      (cond
+        ((or (not s) (eq? op 'reconnect))
+         (unless (memq op '(start reconnect)) (error 'lsp "Use C-c l s to connect this project"))
+         (when s (remove! s))
+         (start! key))
+        (else
+         (invalidate! #f)
+         (set! sessions (cons s (remq s sessions)))
+         (call! s op path p new-name deliver))))
+    (define (poll!)
+      ;; Share the existing per-turn transport budget. Stop after one UI
+      ;; callback so that no picker runs with a superseded workspace view.
+      (invalidate! #f)
+      (let ((budget (quotient 12 (length sessions))))
+        (let loop ((remaining sessions))
+          (and (pair? remaining)
+               (let* ((s (car remaining)) (result (call! s 'poll budget)))
+                 (when ((session-peer s) 'expired?) (remove! s))
+                 (cond
+                   ((procedure? result)
+                    ;; Rename and definition checks must query versions
+                    ;; from the same server that returned this result.
+                    (lambda () (parameterize ((delivering (session-peer s))) (result))))
+                   (result result)
+                   (else (loop (cdr remaining)))))))))
+    (lambda (op . args)
+      (case op
+        ((stop)
+         (if (null? args) (begin (for-each remove! sessions) (invalidate! #t))
+             (let ((s (lookup (cons (car args) (editor-tool 'server (cadr args))))))
+               (when s (remove! s))))
+         "Language server stopped")
+        ((running?) (exists (lambda (s) ((session-peer s) 'running?)) sessions))
+        ((cancel)
+         ;; C-g cancels the most recent outstanding request. Do not tear
+         ;; down other projects that happen to be initializing in parallel.
+         (let ((s (find (lambda (s) ((session-peer s) 'pending?)) sessions)))
+           (when s
+             (if ((session-peer s) 'initializing?) (remove! s)
+                 (call! s 'cancel)))))
+        ((version) (and (delivering) ((delivering) 'version (car args))))
+        ((poll) (and (pair? sessions) (poll!)))
         (else (apply request! op args))))))

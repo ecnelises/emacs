@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import shlex
 import shutil
 import struct
 import subprocess
@@ -19,6 +20,11 @@ import time
 def stub():
     """A deliberately slow server with no access to an interactive terminal."""
     rx, tx = sys.stdin.buffer, sys.stdout.buffer
+    racket = sys.argv[2:] == ["-l", "racket-langserver"]
+    language = "racket" if racket else "c"
+    if len(sys.argv) > 2:
+        assert racket or sys.argv[2:] == ["updated"]
+    key = f"{Path.cwd().name}/{language}"
 
     def send(obj, pause=False):
         body = json.dumps(dict(jsonrpc="2.0", **obj)).encode()
@@ -43,8 +49,20 @@ def stub():
         doc = args.get("textDocument", {})
         uri = doc.get("uri")
         if method == "initialize":
+            if Path("record").exists():
+                assert args["rootUri"].lower() == Path.cwd().as_uri().lower()
+                with Path(f"{language}.pids").open("a") as log:
+                    print(os.getpid(), file=log)
             send(dict(id=msg["id"], result={"capabilities": {}}))
         elif method in ("textDocument/didOpen", "textDocument/didChange"):
+            if Path("record").exists():
+                assert uri.lower().startswith(Path.cwd().as_uri().lower() + "/")
+                if method.endswith("didOpen"):
+                    assert language == doc["languageId"]
+                    assert uri.endswith(".rkt" if racket else ".c")
+                    if racket:
+                        send(dict(method="textDocument/publishDiagnostics",
+                                  params=dict(uri=uri, version=doc["version"], diagnostics=[])))
             versions[uri] = doc["version"]
             if method.endswith("didChange"):
                 for v, message in [(doc["version"] - 1, "STALE"), (doc["version"], "Live issue")]:
@@ -53,11 +71,20 @@ def stub():
                                   dict(message=message, range=dict(start=loc(0), end=loc(1)))])))
         elif method == "textDocument/didClose":
             del versions[uri]
+            if Path("record").exists():
+                Path(f"{language}.closed").touch()
+        elif method == "$/cancelRequest" and Path("record").exists():
+            Path(f"{language}.cancelled").touch()
         elif method == "textDocument/completion":
-            send(dict(id=msg["id"], result=[dict(label="squared")]), pause=True)
+            send(dict(id=msg["id"], result=[dict(label="squared")]), pause=not racket)
         elif method == "textDocument/hover":
-            tx.write(b"Content-Length: 9000000\r\n\r\n")
-            tx.flush()
+            if Path("record").exists() and not Path("broken").exists():
+                assert uri in versions
+                value = f"{key} {os.getpid()}"
+                send(dict(id=msg["id"], result=dict(contents=dict(kind="plaintext", value=value))))
+            else:
+                tx.write(b"Content-Length: 9000000\r\n\r\n")
+                tx.flush()
         elif method == "textDocument/rename":
             name = args["newName"]
             edit = dict(newText=name, range=dict(start=loc(0), end=loc(6)))
@@ -130,6 +157,21 @@ def editor(*files):
         os.close(master)
 
 
+def assert_reaped(pid, timeout=1):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"language server {pid} was not reaped")
+
+
+def newest(directory, lang="c"):
+    return int((directory / (lang + ".pids")).read_text().splitlines()[-1])
+
+
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     repo = root / "source 空"
@@ -185,6 +227,106 @@ with tempfile.TemporaryDirectory() as tmp:
         assert current.read_text() == other.read_text() == "closecheck"
         assert outside.read_text() == "square"
     print("Nonblocking LSP, stale replies, malformed frames, review and grouped undo passed")
+
+    # Two servers with identical argv but separate project roots and a
+    # separate Racket server in the first root. The fake Racket executable
+    # checks the exact command line used by the default profile.
+    first, second = root / "first", root / "second"
+    for project in (first, second):
+        project.mkdir()
+        (project / ".chez-project").touch()
+        (project / "record").touch()
+        (project / "main.c").write_text("square")
+    racket = root / "runtime dir" / "racket"
+    racket.parent.mkdir()
+    racket.write_text("#!/bin/sh\nexec python3 " + shlex.quote(str(Path(__file__).resolve()))
+                      + ' --stub "$@"\n')
+    racket.chmod(0o700)
+    program = first / "main.rkt"
+    program.write_text("#lang racket\nsquare")
+    original_path = env["PATH"]
+    env["PATH"] = str(racket.parent) + os.pathsep + original_path
+    cycle = b"\x18b"
+    connect = lsp + b"s"
+    hover = lsp + b"h"
+    ready = b"ready  1 documents"
+    with editor(first / "main.c", second / "main.c", program) as send:
+        send(connect, ready)
+        a = newest(first)
+        send(b"\x05" + lsp + b"/", b"Requesting completion")
+        send(cycle + connect, ready)
+        b = newest(second)
+        send(hover, f"second/c {b}".encode())
+        send(cycle + connect, ready)
+        r = newest(first, "racket")
+        send(lsp + b"n", b"No server diagnostics")
+        # The first project's partial frame completes while another
+        # language has focus. A late completion must never edit it.
+        (first / "resume").touch()
+        send(b"", b"Stale language result discarded")
+        send(save_all, b"Saved 0 buffers")
+        send(hover, f"first/racket {r}".encode())
+        send(b"\x0e\x05" + lsp + b"/", b"Completed")
+        send(b"\x1f" + cycle + hover, f"first/c {a}".encode())
+        send(lsp + b"n", b"Checking diagnostics")
+        send(b"\x07" + hover, f"first/c {a}".encode())
+        # A diagnostics wait is local, so there is no request ID to cancel.
+        assert not (first / "c.cancelled").exists()
+        (first / "resume").unlink()
+        send(lsp + b"/", b"Requesting completion")
+        send(b"\x07" + cycle + hover, f"second/c {b}".encode())
+        (first / "resume").touch()
+        send(cycle * 2 + hover, f"first/c {a}".encode())
+        assert (first / "c.cancelled").exists()
+        send(save_all, b"Saved 0 buffers")
+        send(cycle + lsp + b"r", ready)
+        assert_reaped(b)
+        b = newest(second)
+        send(cycle + hover, f"first/racket {r}".encode())
+        (first / "broken").touch()
+        send(cycle + hover, b"Invalid response size")
+        assert_reaped(a)
+        (first / "broken").unlink()
+        send(cycle + hover, f"second/c {b}".encode())
+        send(lsp + b"k", b"Language server stopped")
+        assert_reaped(b)
+        send(hover, b"Use C-c l s")
+        send(cycle + hover, f"first/racket {r}".encode())
+        send(cycle + connect, ready)
+        a = newest(first)
+        profile.write_text(profile.read_text().replace('"--stub"', '"--stub" "updated"'))
+        send(b"\x03,R", b"Reloaded Scheme profile")
+        assert_reaped(a)
+        assert_reaped(r)
+        send(hover, b"Use C-c l s")
+        send(connect, ready)
+        a = newest(first)
+        send(hover, f"first/c {a}".encode())
+    assert_reaped(a)
+    env["PATH"] = original_path
+    print("Project/argv isolation, Racket adapter, late completion, restart and reload passed")
+
+    # Opening a ninth project cannot evict an active connection. Closing
+    # its last source removes a session after an idle grace period.
+    projects = [root / f"p{i}" for i in range(9)]
+    for project in projects:
+        project.mkdir()
+        (project / "record").touch()
+        (project / "main.c").write_text("square")
+    with editor(*(p / "main.c" for p in projects)) as send:
+        for i in range(8):
+            send((cycle if i else b"") + connect, ready)
+        send(cycle + connect, b"Eight servers running")
+        pid = newest(projects[0])
+        send(cycle + hover, f"p0/c {pid}".encode())
+        send(b"\x18k", b"Buffer closed")
+        assert_reaped(pid, timeout=8)
+        assert (projects[0] / "c.closed").exists()
+        send(cycle * 7 + connect, ready)
+        send(hover, f"p8/c {newest(projects[8])}".encode())
+    for project in projects[1:]:
+        assert_reaped(newest(project))
+    print("Server limit, idle reclamation and exit cleanup passed")
 
     if shutil.which("clangd"):
         # Test indexing only inside this disposable project. The ordinary
