@@ -7,6 +7,7 @@
 ;; Restore point only when the saved file contents still match.
 (remember-positions! #t)
 (recent-files! 300)
+(kill-ring-limit! 60)
 (anzu-mode! #t)
 
 ;; Later suffix rules override earlier ones. Zero keeps literal tabs.

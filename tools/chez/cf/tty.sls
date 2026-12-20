@@ -67,6 +67,7 @@
     (let ((b (byte 50)))
       (cond ((eqv? b 119) 'copy)
             ((eqv? b 120) 'execute)
+            ((eqv? b 121) 'yank-pop)
             ((eqv? b 115) 'meta-search)
             ((eqv? b 103) 'meta-goto)
             ((memv b '(47 9)) 'complete)

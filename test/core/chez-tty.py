@@ -156,6 +156,48 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x07" + quit_keys)
     assert not (tree / "foo" / "junk133.txt").exists()
     print("Workbench file picker, directory, recent history and project search passed")
+    # Copy through both sets of keys, replace a previous yank once, then
+    # ensure moving away and back no longer arms the original span.
+    clips = Path(tmp, "clips.txt")
+    scratch = Path(tmp, "paste.txt")
+    clips.write_text("alpha\n蓝色😀\n")
+    scratch.write_text("!")
+    with editor(clips, scratch) as tty:
+        tty.send(b"\x13alpha\r\x03c")
+        tty.expect(b"Copied")
+        tty.send(b"\x07\x13" + "蓝色😀".encode() + b"\r\x03x")
+        tty.expect(b"Cut")
+        tty.send(b"\x1f\x18b\x03v\x1by")
+        tty.expect(b"Kill ring 1/2")
+        tty.send(b"ALPHA\r")
+        tty.expect(b"Yanked")
+        tty.send(save)
+        tty.expect(b"Saved")
+        assert scratch.read_text() == "alpha!"
+        tty.send(b"\x1f" + save)
+        tty.expect(b"Saved")
+        assert scratch.read_text() == "蓝色😀!"
+        tty.send(b"\x01\x19\x02\x06\x03y" + "蓝色".encode() + b"\r" + save)
+        tty.expect(b"Saved")
+        assert scratch.read_text() == "alpha蓝色😀蓝色😀!"
+        tty.send(b"\x1by\x07")
+        tty.expect(b"Cancelled")
+        tty.send(b"\x1bxkill-ring-clear\r\x1by")
+        tty.expect(b"Kill ring empty")
+        tty.send(quit_keys)
+    assert clips.read_text() == "alpha\n蓝色😀\n"
+    with editor(clips) as tty:
+        tty.send(b"\x1by")
+        tty.expect(b"Kill ring empty")
+        tty.send(b"\x10\x10\x01\x0b\x0b\x19" + save)
+        tty.expect(b"Saved")
+        tty.send(b"\x1b[200~pasted\x1b[201~\x1by")
+        tty.expect(b"Kill ring 1/2")
+        tty.send(b"alpha\r")
+        tty.expect(b"Yanked")
+        tty.send(b"\x1f\x1f" + save + quit_keys)
+    assert clips.read_text() == "alpha\n蓝色😀\n"
+    print("Workbench kill ring, replacement, undo, session isolation and line kills passed")
     # No developer repository, hooks or identity are involved in this test.
     if shutil.which("git"):
         repo = Path(tmp, "repo ' $(test) 中文")

@@ -22,6 +22,8 @@
 @property NSUInteger clickOffset;
 @property NSRange lastSelection;
 @property NSData *payload;
+@property NSData *copied;
+@property BOOL pasted;
 @end
 
 static CFEditingWindow *host;
@@ -32,6 +34,23 @@ static CFEditingWindow *host;
 @end
 
 @implementation CFCodeView
+- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type
+{
+  BOOL ok = [super writeSelectionToPasteboard:board type:type];
+  if (ok && !host.copied && self == host.view && self.selectedRange.length && !self.hasMarkedText)
+    host.copied = [[self.string substringWithRange:self.selectedRange]
+                    dataUsingEncoding:NSUTF8StringEncoding];
+  return ok;
+}
+- (BOOL)readSelectionFromPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type
+{
+  BOOL ok = [super readSelectionFromPasteboard:board type:type];
+  // Record only the text AppKit actually committed. Never poll or read
+  // the system pasteboard in the background.
+  if (ok && self == host.view && host.prefix != NSNotFound && !self.hasMarkedText)
+    host.pasted = YES;
+  return ok;
+}
 - (void)mouseDown:(NSEvent *)event
 {
   // Let AppKit track drags and composition. Only offer a plain click on
@@ -127,6 +146,7 @@ void cf_gui_coding (int enabled) { host.coding = enabled != 0; }
   self.prefix = self.suffix = NSNotFound;
   self.lastSelection = self.view.selectedRange;
   self.payload = nil;
+  self.pasted = NO;
 }
 @end
 
@@ -449,7 +469,15 @@ cf_gui_next (unsigned char *result)
                   }
                 uint64_t fields[] = {a, b, sel.location, NSMaxRange (sel), host.payload.length};
                 memcpy (result, fields, sizeof fields);
-                return edit ? 6 : 7;
+                return edit ? (host.pasted ? 44 : 6) : 7;
+              }
+            if (host.copied)
+              {
+                host.payload = host.copied;
+                host.copied = nil;
+                uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+                memcpy (result, fields, sizeof fields);
+                return 43;
               }
             if (clicked)
               {

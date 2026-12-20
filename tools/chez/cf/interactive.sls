@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf interactive)
   (export read-command make-invoker session-command session-action? binding)
-  (import (chezscheme) (cf hooks) (cf orderless) (cf anzu))
+  (import (chezscheme) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring))
 
   ;; Session actions can ask questions and prepare edits. Only 'apply
   ;; publishes a text change, through the ordinary command transaction.
@@ -17,6 +17,7 @@
 
   (define (make-invoker run workspace view selection focused prompt confirm choose pick project handlers)
     (define search (make-anzu-search run workspace view selection focused))
+    (define ring (make-kill-ring workspace view selection focused run pick))
     (define (dispatch entry count . click)
       (let* ((i (focused)) (spec (car entry)) (name (vector-ref spec 0))
              (mode (workspace 'mode i)) (live? #t) (applied? #f))
@@ -43,6 +44,8 @@
             ((dirty?) (workspace 'dirty? (car args)))
             ((recent) (workspace 'recent))
             ((clear-recent) (workspace 'clear-recent))
+            ((yank-pop) (submit!) (ring 'choose))
+            ((clear-kills) (ring 'clear))
             ((available?) (and (lookup (car args)) #t))
             ((call)
              (let ((h (lookup (car args))))
@@ -75,6 +78,7 @@
              (submit!)
              (apply view 'apply name args))
             (else (error 'session "Unknown request" op))))
+        (unless (equal? name "consult-yank-pop") (ring 'reset))
         (if (session-action? (cdr entry))
             (dynamic-wind
               (lambda () (unless live? (error 'session "Expired action")))
@@ -85,7 +89,7 @@
             (invoke-command run spec mode count prompt
               (lambda () (confirm (format "Apply to all ~a buffers?" (workspace 'count))))
               selection view search))))
-    (values dispatch search))
+    (values dispatch search ring))
 
   ;; A number followed by space is an explicit count for a count argument.
   ;; Only registered commands participate. No reader or evaluator here.

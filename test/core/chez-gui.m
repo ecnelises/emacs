@@ -106,6 +106,12 @@ cf_gui_test (const char *scratch)
                 if (![panel.title containsString:@"1 matches"]) exit (20);
                 key (panel, @"\r", 36, 0);
                 break;
+              case 12:
+                if (![panel.title hasPrefix:@"Kill ring"] || ![panel.title containsString:@"2 matches"])
+                  exit (21);
+                [editor insertText:@"answer" replacementRange:NSMakeRange (0, 0)];
+                break;
+              case 13: key (panel, @"\r", 36, 0); break;
               default: exit (14);
               }
             return;
@@ -520,7 +526,38 @@ cf_gui_test (const char *scratch)
             CHECK (filtering == 12 && [v.string hasPrefix:@"* DONE"]);
             key (w, @"y", 16, cmd); break;
           case 99:
-            CHECK ([v.string hasPrefix:@"(define (answer"]);
+            {
+              CHECK ([v.string hasPrefix:@"(define (answer"]);
+              // Exercise AppKit's actual text transfer without touching
+              // the user's general pasteboard.
+              NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+              [v setSelectedRange:[v.string rangeOfString:@"answer"]];
+              CHECK ([v writeSelectionToPasteboard:board types:v.writablePasteboardTypes]);
+              CHECK ([[board stringForType:NSPasteboardTypeString] isEqualToString:@"answer"]);
+              [board releaseGlobally];
+              break;
+            }
+          case 100:
+            {
+              NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+              [board clearContents];
+              [board setString:@"粘贴😀" forType:NSPasteboardTypeString];
+              [v setSelectedRange:NSMakeRange (v.string.length, 0)];
+              CHECK ([v readSelectionFromPasteboard:board]);
+              [board releaseGlobally];
+              break;
+            }
+          case 101:
+            CHECK ([v.string hasSuffix:@"粘贴😀"]);
+            key (w, @"V", 9, cmd | NSEventModifierFlagShift); break;
+          case 102:
+            CHECK (filtering == 14 && [v.string isEqualToString:@"(define (answer) 42)answer"]);
+            key (w, @"z", 6, cmd); break;
+          case 103:
+            CHECK ([v.string hasSuffix:@"粘贴😀"]);
+            key (w, @"z", 6, cmd); break;
+          case 104:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"(define (answer) 42)"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

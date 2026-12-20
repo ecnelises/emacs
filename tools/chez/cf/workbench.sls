@@ -51,6 +51,10 @@
                          '#() (lambda (ctx) (ctx 'open (ctx 'prompt "Open file: ")) "Opened file"))
         (session-command "workbench-scratch" "Start an untitled buffer."
                          '#() (lambda (ctx) (ctx 'new) "New buffer"))
+        (session-command "consult-yank-pop" "Filter recent copies and replace the last yank."
+                         '#("M-y" "C-c y" "s-V") (lambda (ctx) (ctx 'yank-pop)))
+        (session-command "kill-ring-clear" "Forget all text in the session kill ring."
+                         '#() (lambda (ctx) (ctx 'clear-kills)))
         (tool "workbench-project-find-file" "Filter project paths by file name or subsequence."
               '#("C-c f" "C-x p f") 'file)
         (tool "dired-jump" "Browse, filter and sort the current directory." '#("C-x C-j" "s-J") 'directory)
