@@ -5,6 +5,15 @@ buffer-local settings, minor modes, display ranges and async commands.
 See [Org](ORG.md) for task and outline editing, [Metal](METAL.md)
 for renderer selection and [Remote](REMOTE.md) for SSH workspaces.
 
+On macOS the default renderer is direct Metal. Inspect the current
+pane with `M-x renderer-status`. Toggle with `M-x metal-mode`. The
+mode line, cursor and proportional family use [Scheme display settings](EXTENSIONS.md#type-and-mode-line).
+The bundled profile uses IBM Plex Mono at 17 points, IBM Plex Sans
+for proportional text and PingFang SC for Han characters when installed.
+The editor reads `init.scm` and its imports. Migrate settings from Elisp
+faces into these Scheme settings and keep the existing `editor-display!`
+call. No external theme package is needed.
+
 ## Daily editor
 
 From the checkout, build the native editor with CMake 3.25+, Ninja,
@@ -432,10 +441,13 @@ a pending prefix, a completion hint or the current language request.
 
 Press `C-x C-f` or ⌘O. The Find file minibuffer opens at the bottom of
 the window in both front ends. The prompt shows the base directory of
-the current local file or Dired page. From scratch or a remote file it
-uses the working directory, falling back to home when started at `/`.
-Type a relative path, an absolute path or `~/`. Enter a full `ssh://`
-file address for remote editing. Completion covers local paths only.
+the current local file or Dired page. Local path input from scratch or
+a remote file uses the working directory, falling back to home when
+started at `/`. Type a relative path, an absolute path or `~/`.
+Enter a full `ssh://` file address for single-file remote editing.
+Use Tab on an `ssh+native://` address to request [remote completion](REMOTE.md#working-within-a-remote-tree).
+From a native remote file, Tab on empty input lists the remote parent.
+Typing alone never starts an SSH connection.
 
 - Type `.` at the start of a component to include dotfiles. Matches
   ignore case and rank prefixes before substrings and separate words.
@@ -452,7 +464,7 @@ file address for remote editing. Completion covers local paths only.
   slash does the same. `C-g` cancels the prompt.
 
 Try `out/daily/emacs -nw .` to start in Dired. From a document,
-`C-x d` prompts for a local directory and `C-x C-j` locates the current
+`C-x d` prompts for a directory and `C-x C-j` locates the current local
 file in Dired. See [Dired keys and file actions](WORKBENCH.md#files-and-git).
 
 ## Workbench packages in Scheme
@@ -967,9 +979,15 @@ Run the opt-in test from a logged-in macOS desktop.
 
 ```sh
 cmake --build --preset daily --target check-emacs-gui
+cmake --build --preset daily --target check-emacs-ui
+cmake --build --preset daily --target check-emacs-remote-ui
 ```
 
-This launches a temporary window and posts local AppKit key events.
+The second target samples the production renderer's pixels in a fixture
+covering Org, text selection, file completion, Dired, the project sidebar
+and Workbench. The third drives native remote editing with a local SSH
+stand-in and the real helper. The first target launches a temporary
+window and posts local AppKit key events.
 It exercises input after emoji, simulated marked text and commit, grouped
 undo and redo, duplication, selection replacement, save, live opening,
 splitting, the buffer picker, profile reload, find, multi-buffer replacement,

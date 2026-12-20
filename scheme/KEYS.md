@@ -38,6 +38,7 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 | --- | --- |
 | Inspect a key without executing it | C-h k followed by the key |
 | Inspect modes, command, variable or command keys | C-h m / f / v / w |
+| Inspect the Unicode scalar at point and its Cocoa font | C-x = or M-x describe-char |
 | Evaluate trusted Scheme in this editor | M-: or C-c z : |
 | Last top-level form, region, accessible buffer | C-x C-e / C-c z R / C-c z B |
 | Load an extension or reload the profile | C-c z L / C-c , R |
@@ -50,7 +51,7 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 | --- | --- | --- |
 | Open Workbench | C-c W or C-c ; w | ⌘⇧W or C-; w |
 | [Complete a filename or directory](DAILY.md#opening-files-and-directories) | C-x C-f | C-x C-f or ⌘O |
-| Choose a local directory | C-x d | C-x d |
+| Choose a local or native remote directory | C-x d | C-x d |
 | Locate the current file in Dired | C-x C-j | ⌘⇧J |
 | Find a document, page or recent file | C-c b | ⌘⇧B |
 
@@ -64,8 +65,11 @@ In a prompt `C-g` cancels just that prompt.
   terminal or `m` for Git. Use `a` for agenda, `c` for capture and `n`
   for configured notes. `/` searches actions, buffers, projects and history.
 - **Dired** accepts `n`/`p` for next/previous, `^` for parent and Tab
-  to expand a directory. `/` filters the listing. Press Return to
-  select a match and Return again to open it. `?` lists
+  to expand a local directory. `/` jumps to a match, `l` limits the listing
+  and `L` clears that filter. Use `s` to sort and `(` to see permissions.
+  Use `m`/`u` to mark/unmark files, `M` to mark all visible files, `t`
+  to invert marks, `U` to clear. `C` copies and `R` moves. File operations
+  change disk immediately and cannot be undone. `?` lists
   [directory actions](WORKBENCH.md#files-and-git).
 
 ## Personal Workbench bindings
@@ -97,6 +101,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c l b` | Open a local executable in a debugger terminal |
 | `C-c l f` | Format the current buffer in the background |
 | `C-x p c` / `C-x p t` | Compile / test a local or native remote project |
+| `M-g n` / `M-g p` or `C-x p n` / `C-x p p` | Next / previous build or test diagnostic |
 | `C-x p R` | Verify or reload a remote file, with confirmation for unsaved changes |
 | `C-g` | Cancel the newest background request when back in the editor |
 | `C-c a` / `C-c A` / `C-c C-a` | All open tasks / today / next seven days |
@@ -106,6 +111,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c C-t` / `C-c C-w` | Change task state / refile within this document |
 | `C-c C-l` / `C-c C-o` | Insert / follow an Org link |
 | `C-c C-s` / `C-c C-d` / `C-c C-q` | Schedule / deadline / tags |
+| `C-c C-x p` / `C-c C-x P` / `C-c C-x a` | Set a property / delete a property / change priority |
 | `C-c C-x n` / `C-c C-x c` | Insert a sibling / child TODO |
 | `C-c C-x u` / `C-c C-x d` | Move the subtree up / down |
 | `C-c C-x l` / `C-c C-x r` | Promote / demote |
@@ -113,5 +119,6 @@ In a prompt `C-g` cancels just that prompt.
 
 See [Org](ORG.md) and [source blocks](WORKBENCH.md#org-source-blocks)
 before running code. See [remote files](DAILY.md#editing-an-ssh-file)
-and [native workspaces](REMOTE.md) before saving over SSH. In Cocoa use
-`M-x metal-mode` and `M-x renderer-status` to try [Metal](METAL.md).
+and [native workspaces](REMOTE.md) before saving over SSH. Cocoa defaults
+to [Metal](METAL.md). Use `M-x renderer-status` to inspect the active
+pane or `M-x metal-mode` to toggle the renderer.

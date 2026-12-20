@@ -9,13 +9,14 @@ ships. For keys and migration see [Daily](scheme/DAILY.md),
 
 ### P0 · Display and Metal
 
-The shipped Cocoa executable now links the previous scene recorder,
-glyph atlas and Metal presenter. Use M-x metal-mode, then M-x
-renderer-status after a redraw. [Measurements and setup](scheme/METAL.md)
-cover GPU verification, scroll reuse, dirty tiles and fallback. TextKit
-still handles layout, input and a CPU reference image. Main editor panes
-can use Metal. AppKit is the default. No positive presented timestamps
-were available in the sleeping-display test.
+The default Cocoa renderer uses a Metal compute pipeline for outline
+glyphs and GPU compositing for the editor, line numbers, mode line,
+pages, sidebar, terminal and completion rows. TextKit handles input,
+shaping and layout. AppKit handles the native input field. Color and
+bitmap-only fonts can supply individual bitmap glyphs. The direct path
+needs no CPU reference frame. See [measurements and setup](scheme/METAL.md)
+for the fallback, the legacy verification path and pixel-level tests.
+Use M-x renderer-status after a redraw or M-x metal-mode to switch.
 
 [Scheme display ranges](scheme/EXTENSIONS.md#faces-and-overlays) track
 Unicode offsets through splices. Cocoa and Terminal share faces, Org
@@ -25,7 +26,8 @@ on scroll, and visual checks with a hardware input method.
 
 ### P0 · Daily editing
 
-[Org](scheme/ORG.md) covers folding, capture, tasks, time and repeaters,
+[Org](scheme/ORG.md) covers per-level faces, drawer and priority editing,
+folding, capture, tasks, time and repeaters,
 seven-day projections, tables, links, refile, outline navigation and
 monthly archives. Capture and the agenda should use the same canonical
 file. Structural edits and ordinary saves use separate transactions.
@@ -36,7 +38,8 @@ general export and the complete GNU Org package ecosystem remain open.
 
 [Native workspaces](scheme/REMOTE.md) use a persistent SSH helper with
 ER3 capability negotiation, paged reads, checked patches and explicit
-conflict recovery. They support directory navigation, project search,
+conflict recovery. They support cancellable directory completion,
+source-checked jumps between build diagnostics, project search,
 confirmed builds, tests and read-only Git, interactive shells and language
 servers. Ordinary ssh:// URLs retain the single-file Python transport.
 The default tests run real processes behind a local stand-in for SSH.

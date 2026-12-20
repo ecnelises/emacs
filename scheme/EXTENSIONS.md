@@ -140,6 +140,10 @@ Closing the document releases its local map.
 | display-line-numbers | #f, #t, 'absolute, 'relative or 'code |
 | display-line-numbers-width | Minimum digit width, 1 through 12 |
 | syntax-highlighting | #t or #f, subject to language and size limits |
+| mode-line-format | `'auto` or a list of field names and literal strings |
+| variable-pitch-font | Proportional font family for Cocoa, initially `"IBM Plex Sans"` |
+| cursor-type | `'bar`, `'box` or `'hbar` in the direct Metal editor |
+| cocoa-renderer | Window-wide default of `'auto`, `'metal`, `'appkit` or `'verify` |
 | A declared minor mode | #t or #f, also controlled with set-mode! |
 
 C-c ; n toggles display-line-numbers-mode for one buffer. C-c ; R
@@ -148,6 +152,43 @@ absolute. Each pane computes offsets from its own point. M-x
 reset-line-numbers restores inheritance. C-c ; s toggles syntax colors
 locally. Cocoa draws an NSRulerView and the terminal draws its own gutter.
 The Scheme display policy selects the style and width for both.
+
+### Type and mode line
+
+Use these forms after loading `(cf extensions)` in a profile. Try one
+with M-: to see the change before saving your profile. A profile reload
+replaces live settings, including buffer-local ones made interactively.
+
+```scheme
+(set-default! 'variable-pitch-font "IBM Plex Sans")
+(mode-default! 'org 'cursor-type 'box)
+(set-default! 'mode-line-format
+  '(modified buffer mode scope position percent selection tabs buffers))
+```
+
+The same list works in Cocoa and Terminal. Use `path` for the full path,
+`buffer` for its last component and `encoding` for UTF-8. Empty fields
+collapse. Position counts lines and Unicode scalars from one. The
+selection field counts selected scalars. Fixed strings are printed
+literally. Evaluation during redisplay is disabled. For example, try
+`(set-local! 'mode-line-format '(modified "Notes" buffer position))`.
+Use `(kill-local-variable! 'mode-line-format)` to restore inheritance.
+The `auto` default keeps the terminal's compact path display. Read-only
+pages show the page name and selected entry. A long command message
+temporarily occupies the Cocoa mode line.
+
+Keep `editor-display!` for the main font, point size and Han fallback.
+The new proportional family applies to page headings, hints, messages and
+the sidebar. File names, the prompt, input and matches use the fixed family.
+Install the requested fonts locally. Missing faces use the system family
+for that role. TextKit resolves CJK, symbols and emoji per run. The
+Metal cursor is steady and hides when focus leaves the editing pane.
+If a character shows a missing-glyph box, move point just before it and
+press `C-x =`. Both front ends report the Unicode scalar, general
+category and UTF-8 length. Cocoa also asks Core Text for the font names
+of the entire composed character. A LastResort font means the current
+font cascade lacks coverage. Terminal fonts belong to the terminal app.
+See [renderer controls and measurement](METAL.md).
 
 ## Read-only buffers and Workbench
 
