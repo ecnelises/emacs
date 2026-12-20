@@ -61,6 +61,8 @@ actions, live sidebar and Tab completion are unavailable on these URLs.
 | `C-x p k` | Cancel the remote job |
 | `C-c g` | Choose Git status, working-tree diff or index diff and confirm with `yes` |
 | `C-g` | Cancel the active request |
+| `C-x p R` | Fetch and verify the latest remote version, with undoable replacement |
+| `M-x remote-disconnect` | Close idle native file and job connections |
 | `C-x C-w` | Rescue unsaved contents to a new local file |
 
 Recursive operations skip hidden entries and links. Search reads on-disk
@@ -96,6 +98,27 @@ replayed. Verify the remote file before retrying. On a conflict or lost
 reply, keep the buffer open and use local Save As to preserve your work.
 These buffers are excluded from local drafts, recent-file history and
 Save All. There is no crash recovery for unsaved remote edits.
+
+### Recovering from a conflict or interrupted save
+
+Use `C-x p R` (`M-x remote-revert-buffer`) to fetch the current file
+without writing anything. The native transport opens a fresh connection.
+The same command works in a Python-backed `ssh://` buffer.
+
+- Matching bytes acknowledge a previously uncertain save and mark the
+  current revision clean. No undo entry is created.
+- If there are unsaved edits and the contents differ, type `yes` to
+  replace them or `C-g` to keep them. Use Save As first for a durable
+  local copy if needed. There is no automatic merge.
+- `C-x u` after a replacement restores the old text as a local edit.
+  A future save checks against the newly read remote version.
+- Switching buffers, typing or saving while fetching can invalidate the
+  reply. Cancelled or stale replies leave the buffer and its base intact.
+  Widen a narrowed buffer before re-reading.
+
+`M-x remote-disconnect` closes idle helper channels. It leaves editor
+buffers, language servers and terminal sessions alone. Cancel any
+in-flight helper request explicitly before disconnecting.
 
 ## Jobs and Git
 

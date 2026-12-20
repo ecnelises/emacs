@@ -78,5 +78,9 @@ exec /bin/sh -c "$9"
     with editor(source, "local", initial=uri[:-1].decode(), greeting=b"Opened SSH file", **env) as (send, _):
         send(b"!" + save, b"Saved SSH file")
         assert target.read_text() == "!中文\n"
+        target.write_text("changed on server\n")
+        send(b"\x18pR", b"Reverted remote buffer")
+        send(b"\x01#" + save, b"Saved SSH file")
+        assert target.read_text() == "#changed on server\n"
         send(b"\x18b", b"*scratch")
     print("SSH file editing, mode, stale save, cancellation, local rescue and conflict checks passed")

@@ -7,7 +7,7 @@ import subprocess
 import time
 import sys
 from tempfile import TemporaryDirectory
-from editor_pty import editor, undo, save, cancel
+from editor_pty import editor, undo, redo, save, cancel
 
 helper = Path(sys.argv[4]).resolve()
 op = b"\x18\x06"
@@ -45,6 +45,13 @@ esac
 if test -e delayed; then sleep 1; fi
 if test -e broken; then exit 255; fi
 if test -e mismatch; then echo CAPS 2; exit 0; fi
+if test -e bad-page; then
+    echo CAPS 3 page patch list files find
+    IFS= read -r header
+    echo ER1 8 1 0 1
+    echo xEND 0
+    exit 0
+fi
 exec "$HELPER" "$mode"
 """)
     ssh.chmod(0o700)
@@ -90,7 +97,8 @@ exec "$HELPER" "$mode"
     override = '(editor-remote-helper! "/opt/editor/bin/emacs-remote")'
     env.update(EXPECT="/opt/editor/bin/emacs-remote")
     with editor(source, "local", override, **env) as (send, _):
-        for toggle, reply in [("mismatch", b"Incompatible emacs-remote"), ("broken", b"SSH failed")]:
+        for toggle, reply in [("mismatch", b"Incompatible emacs-remote"), ("broken", b"SSH failed"),
+                              ("bad-page", b"Malformed remote response")]:
             (root / toggle).touch()
             send(op + url(other), reply)
             (root / toggle).unlink()
@@ -98,7 +106,8 @@ exec "$HELPER" "$mode"
         send(op + url(other), b"Remote GET running")
         send(cancel, b"Cancelled remote request")
         (root / "delayed").unlink()
-        send(op + url(other), b"Opened native SSH file")
+        send(b"\x18d" + url(nested), b"Remote directory")
+        send(b"leaf\r", b"Opened native SSH file")
         send(b"\x03,R", b"Reloaded Scheme profile")
         send(b"?" + save, b"Saved SSH file")
         assert other.read_text().startswith("?")
@@ -121,6 +130,40 @@ exec "$HELPER" "$mode"
         send(undo + save, b"Saved SSH file")
         assert invalid.read_bytes() == b""
     print("Native negotiation, cancellation, reconnect, size and type guards passed")
+
+    # A lost write acknowledgement, a genuine conflict, and typing
+    # during a reload need three different outcomes.
+    review = tree / "conflict.txt"
+    review.write_text("before\n")
+    revert = b"\x18pR"
+    with editor(source, "local", override, initial=url(review)[:-1].decode(),
+                greeting=b"Opened native SSH file", **env) as (send, _):
+        send(b"\x1bxremote-disconnect\r", b"Disconnected native file and job channels")
+        review.write_text("outside\n")
+        send(b"L" + save, b"Remote file changed")
+        send(revert, b"Replace unsaved edits")
+        send(cancel, b"ancelled")
+        send(save, b"Remote file changed")
+        send(revert, b"Replace unsaved edits")
+        send(b"yes\r", b"Reverted remote buffer")
+        send(undo, b"Lbefore")
+        send(redo, b"outside")
+        send(b"\x01N" + save, b"Saved SSH file")
+        assert review.read_text() == "Noutside\n"
+        review.write_text("latest\n")
+        (root / "delayed").touch()
+        send(revert, b"Remote GET running")
+        send(b"A", b"Stale remote read discarded")
+        send(save, b"Remote file changed")
+        send(revert, b"Remote GET running")
+        send(cancel, b"Cancelled remote request")
+        (root / "delayed").unlink()
+        # Simulate a peer that already published this exact snapshot.
+        review.write_text("NAoutside\n")
+        send(revert, b"Remote contents verified")
+        send(b"B" + save, b"Saved SSH file")
+        assert review.read_text() == "NABoutside\n"
+    print("Remote conflict review, undo, cancellation and verification passed")
 
     # Local isolated repository. No configured hooks, remotes or network.
     work = tree / "repo"

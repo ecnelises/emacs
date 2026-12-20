@@ -2,7 +2,7 @@
 (library (cf recovery)
   (export open-workspace content-id milliseconds)
   (import (chezscheme) (cf runtime) (cf files) (cf hooks) (cf recentf)
-          (only (cf tools) milliseconds save-formatter format-edit))
+          (only (cf tools) milliseconds save-formatter format-edit format-point))
   (define file-key (foreign-procedure "cf_file_key" (string u8*) int))
   (define lock (foreign-procedure "cf_draft_lock" (string string) int))
   (define unlock (foreign-procedure "cf_draft_unlock" (int) void))
@@ -355,6 +355,33 @@
                         (i (append! d view)))
                    (document-saved-set! d (view 'stamp i))
                    i))))
+          ((remote-revert)
+           ;; Capture the document object, not merely its path or slot.
+           ;; Save As preserves its public id, and a closed file can be
+           ;; reopened at the same slot while a reply is in flight.
+           (let* ((i (car args)) (d (doc i)) (path (document-path d))
+                  (stamp (view 'stamp i)) (saved (document-saved d)))
+             (unless (ssh-path? path) (error 'ssh "Select an SSH file"))
+             (unless (zero? (view 'scope i)) (error 'ssh "Widen before reverting"))
+             (lambda (slot fresh prompt)
+               (unless (and (eq? d (doc slot)) (= stamp (view 'stamp slot))
+                            (= saved (document-saved d)) (zero? (view 'scope slot)))
+                 (error 'ssh "Stale remote read discarded. Buffer changed"))
+               (let* ((local (text slot)) (same? (equal? local fresh)))
+                 (unless same?
+                   (when (and (dirty? slot)
+                              (not (equal? "yes" (prompt
+                                "Replace unsaved edits with remote text? Type yes"))))
+                     (error 'ssh "Cancelled"))
+                   (let ((edit (format-edit local fresh)))
+                     (view 'apply "remote-revert-buffer" (vector edit)
+                           (format-point edit (view 'point slot)) #f)))
+                 ;; Only acknowledge after a successful transaction. Even
+                 ;; if the text already matches, an interrupted write may
+                 ;; have left an older base and a dirty stamp.
+                 (document-original-set! d fresh)
+                 (document-saved-set! d (view 'stamp slot))
+                 (if same? "Remote contents verified" "Reverted remote buffer. C-x u to undo")))))
           ((remote-snapshot)
            (let* ((i (car args)) (d (doc i)) (s (text i))
                   (stamp (view 'stamp i)) (path (document-path d)))

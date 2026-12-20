@@ -65,6 +65,10 @@
                          (lambda (ctx) (ctx 'page 'directory)))
         (session-command "dired-jump" "Visit the directory at this file." '#("C-x C-j" "s-J")
                          (lambda (ctx) (ctx 'page 'jump)))
+        (tool "remote-revert-buffer" "Re-read an SSH file as an undoable edit."
+              '#("C-x p R") 'remote-revert)
+        (tool "remote-disconnect" "Close idle native file and job channels."
+              '#() 'remote-disconnect)
         (session-command "workbench-git-status" "Inspect changes and choose a Git action."
                          '#("C-c g" "s-M") (lambda (ctx) (ctx 'project 'git ctx))))
       (if (null? options) '()
