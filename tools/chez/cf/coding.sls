@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf coding)
   (export coding-commands)
-  (import (chezscheme) (cf daily) (cf editor) (cf peer) (cf hooks))
+  (import (chezscheme) (cf daily) (cf editor) (cf peer) (cf hooks) (cf source))
 
   (define (insert! v a b s)
     (editor-request v 'submit (vector (vector a b s)))
@@ -83,36 +83,10 @@
   ;; Lex delimiters without invoking the Scheme reader. An explicit
   ;; structural command scans the accessible prefix, RET only one line.
   (define (scan v from n visit)
-    (define page "") (define start 0)
-    (define (at i)
-      (if (>= i n) #f
-          (begin
-            (unless (and (<= start i) (< i (+ start (string-length page))))
-              (set! start i)
-              (set! page (editor-query v 'read i (min n (+ i 8192)))))
-            (string-ref page (- i start)))))
-    (let loop ((i from) (quote-end #f) (depth 0))
-      (let ((c (at i)) (j (+ i 1)))
-        (cond
-          ((not c) #t)
-          ((positive? depth)
-           (cond ((and (eqv? c #\#) (eqv? (at j) #\|)) (loop (+ j 1) #f (+ depth 1)))
-                 ((and (eqv? c #\|) (eqv? (at j) #\#)) (loop (+ j 1) #f (- depth 1)))
-                 (else (loop j #f depth))))
-          (quote-end
-           (cond ((eqv? c quote-end) (loop j #f 0))
-                 ((and (eqv? c #\\) (not (eqv? quote-end #\newline)))
-                  (loop (+ j 1) quote-end 0))
-                 (else (loop j quote-end 0))))
-          ((eqv? c #\;) (loop j #\newline 0))
-          ((memv c '(#\" #\|)) (loop j c 0))
-          ((and (eqv? c #\#) (eqv? (at j) #\|)) (loop (+ j 1) #f 1))
-          ((and (eqv? c #\#) (eqv? (at j) #\\)) (loop (+ j 2) #f 0))
-          ((and (eqv? c #\#) (eqv? (at j) #\;))
-           #f)
-          (else
-           (when (memv c '(#\( #\[ #\) #\])) (visit i c))
-           (loop j #f 0))))))
+    (let ((issue
+           (scan-source (lambda (a b) (editor-query v 'read a b)) from n
+             (lambda (kind a b) (when (char? kind) (visit a kind))))))
+      (not issue)))
 
   (define (opening? c) (memv c '(#\( #\[)))
 
@@ -142,7 +116,7 @@
                                  (not (and expand? (= a lo) (= b hi))))
                         (found a b)))
                     (set! stack (cdr stack))))))
-          (error 'form "Datum comments require the Scheme reader"))
+          (error 'form "Incomplete or unsupported Scheme syntax"))
         (error 'form "No enclosing complete Scheme form"))))
 
   (define (select-form v p m)

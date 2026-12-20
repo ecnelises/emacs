@@ -51,6 +51,8 @@ include(CTest)
 set(EMACS_CHEZ_EXECUTABLE "" CACHE FILEPATH "Optional path to Chez Scheme")
 if(BUILD_TESTING)
   if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
+    add_test(NAME core.chez-source COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
+      "${PROJECT_SOURCE_DIR}/test/core/chez-source.ss" "${PROJECT_SOURCE_DIR}/tools/chez")
     add_test(NAME core.chez-native COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-native.ss" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/tools/chez/init.ss")
