@@ -22,6 +22,9 @@
     (let ((n (string-length prefix)))
       (and (<= n (string-length s)) (equal? prefix (substring s 0 n)))))
 
+  (define builtins
+    (delay (map symbol->string (environment-symbols (environment '(chezscheme))))))
+
   (define (walk root recursive? visit skip! check!)
     (define (walk-dir d)
       (let ((files (guard (c (else (skip!) '())) (directory-list d))))
@@ -121,8 +124,18 @@
               (set! history (cdr history))
               "Previous location")
             (begin (set! history (cdr history)) (back!)))))
+    (define (completion-prefix)
+      (unless (eq? (mode-name (workspace 'mode (focused))) 'scheme)
+        (error 'complete "Select a Scheme buffer"))
+      (let-values (((p m) (selection)))
+        (let* ((s (view 'read (max 0 (- p 129)) p)) (id (source-name-at s (string-length s))))
+          (unless (and id (<= (string-length id) 128) (or (not m) (= p m))
+                       (or (= p (view 'size)) (not (source-name-at (view 'read p (+ p 1)) 0))))
+            (error 'complete "Place point at the end of a Scheme identifier"))
+          id)))
     (define (query op)
       (case op
+        ((complete) (completion-prefix))
         ((file) (prompt "Part of file path"))
         ((search) (prompt "Project literal"))
         ((definition references)
@@ -140,6 +153,12 @@
       (define-values (root recursive?) (project-root (path-parent here)))
       (define prefix (if (equal? root "/") "/" (string-append root "/")))
       (define open (make-hashtable string-hash string=?))
+      (define candidates (and (eq? op 'complete) (make-hashtable string-hash string=?)))
+      (define (offer! name add!)
+        (when (and (> (string-length name) (string-length needle)) (prefix? needle name)
+                   (not (hashtable-contains? candidates name)))
+          (hashtable-set! candidates name #t)
+          (add! name)))
       (define deadline (+ (milliseconds) 1500))
       (define found '()) (define skipped 0) (define count 0) (define incomplete? #f)
       (define (skip!) (set! skipped (+ skipped 1)))
@@ -174,6 +193,7 @@
                               (index-source s revision (and (eq? op 'references) needle))))
                   (when (and issue (not (eq? op 'diagnostics))) (skip!))
                   (case op
+                    ((complete) (for-each (lambda (d) (offer! (cdr d) add!)) defs))
                     ((diagnostics)
                      (when issue (hit (car issue) (car issue) (cdr issue))))
                     ((references)
@@ -210,11 +230,19 @@
                   (inspect p i add!))))
             (filter (lambda (i) (not (workspace 'untitled? i))) (iota (workspace 'count))))
           (walk root recursive?
-                (lambda (p) (unless (hashtable-contains? open p) (inspect p #f add!))) skip! check!)))
-      (let* ((results (list->vector (reverse found)))
+                (lambda (p) (unless (hashtable-contains? open p) (inspect p #f add!))) skip! check!)
+          (when candidates (for-each (lambda (name) (offer! name add!)) (force builtins)))))
+      (let* ((results (list->vector (if candidates (list-sort string<? found) (reverse found))))
              (summary (format "~a  ~a~a~a" op count (or incomplete? "")
                               (if (> skipped 0) (format "  ~a skipped or incomplete" skipped) ""))))
-        (if (zero? count) summary
+        (cond
+          (candidates
+           (when (zero? count) (error 'complete "No matching Scheme identifier"))
+           (let* ((i (if (and (= count 1) (not incomplete?)) 0 (choose summary results 0)))
+                  (name (vector-ref results i)))
+             (substring name (string-length needle) (string-length name))))
+          ((zero? count) summary)
+          (else
             (let* ((index (if (and (= 1 count) (not incomplete?)) 0
                               (choose summary (vector-map (lambda (h) (vector-ref h 5)) results) 0)))
                    (h (vector-ref results index))
@@ -223,7 +251,7 @@
                    (a (vector-ref h 2)) (b (vector-ref h 3)))
               (if a (jump! i b (and (< a b) a)) (navigate 'select i))
               (remember-position! old)
-              (if (eq? op 'diagnostics) (vector-ref h 5) summary)))))
+              (if (eq? op 'diagnostics) (vector-ref h 5) summary))))))
     (lambda (op)
       (case op
         ((compile test script output next-error stop running? poll) (build op))

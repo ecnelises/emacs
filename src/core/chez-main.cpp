@@ -99,18 +99,10 @@ try
           { std::cerr << "Recovery requires an interactive editor\n"; return 2; }
         if (profile)
           setenv ("CHEZ_EDITOR_PROFILE", *profile ? profile : (root / "init.ss").c_str (), 1);
-        else if (!std::getenv ("CHEZ_EDITOR_PROFILE"))
-          {
-            const char *xdg = std::getenv ("XDG_CONFIG_HOME");
-            const char *home = std::getenv ("HOME");
-            if ((xdg && *xdg == '/') || home)
-              {
-                auto init = (xdg && *xdg == '/' ? fs::path (xdg) : fs::path (home) / ".config")
-                            / "emacs" / "init.ss";
-                if (fs::exists (init))
-                  setenv ("CHEZ_EDITOR_PROFILE", init.c_str (), 1);
-              }
-          }
+        // Finder can start an untitled workspace in the filesystem root.
+        if (bundle && mode == "gui" && i == argc && fs::current_path () == "/")
+          if (const char *home = std::getenv ("HOME"); home && fs::is_directory (home))
+            fs::current_path (home);
         setenv ("EMACS_CHEZ", exe.c_str (), 1);
         script = root / (mode + ".ss");
         args.push_back ("@embedded");

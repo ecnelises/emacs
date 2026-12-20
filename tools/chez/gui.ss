@@ -26,7 +26,7 @@
 (define ask (foreign-procedure "cf_gui_ask" (string int) int))
 (define copy-payload (foreign-procedure "cf_gui_payload" (u8* size_t) int))
 
-(define handlers (load-editor-profile root))
+(define-values (handlers startup-warning) (startup-editor-profile root))
 (define-values (initial attach) (open-workspace (cddr (command-line))))
 (define edit
   (command "gui-edit" "Commit text input." '#() '#("count" "count" #("string" ""))
@@ -214,6 +214,7 @@
       ((18) (view 'widen) "Widened")
       ((19) (run "newline-indent") "")
       ((20) (run "indent-tab") "")
+      ((41) (run "insert-text" (project 'complete)) "Completed")
       ((4) (undo) "Undo")
       ((5) (redo) "Redo")
       ((-1) (error 'gui "Invalid UTF-16 input"))
@@ -223,7 +224,7 @@
       (else (invoke (car (list-ref handlers (- action 100))) 1))))
   (install-menu)
   (show)
-  (report "⌘O Open    ⌘] Next buffer    ⌘S Save    ⌘F Find")
+  (report (or startup-warning "⌘O Open    ⌘] Next buffer    ⌘S Save    ⌘F Find"))
   (let loop ()
     (let ((action (next-event fields)))
       (when

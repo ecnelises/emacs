@@ -346,6 +346,21 @@ cf_gui_test (const char *scratch)
             key (w, @"s", 1, cmd); break;
           case 72:
             CHECK (prompts == 11 && !w.documentEdited && [w.title hasSuffix:@".new.ss"]);
+            v.selectedRange = NSMakeRange (v.string.length, 0);
+            [v insertText:@" string-lengt" replacementRange:v.selectedRange];
+            step = 79;
+            break;
+          case 79:
+            key (w, @"\\", 42, cmd); break;
+          case 80:
+            CHECK ([v.string hasSuffix:@" string-length"] && w.documentEdited);
+            key (w, @"z", 6, cmd); break;
+          case 81:
+            CHECK ([v.string hasSuffix:@" string-lengt"]);
+            key (w, @"z", 6, cmd); break;
+          case 82:
+            CHECK ([v.string isEqualToString:@"test\ntest\ntest"] && !w.documentEdited);
+            step = 73;
             [NSApp.delegate application:NSApp openFiles:@[path]];
             break;
           case 73:

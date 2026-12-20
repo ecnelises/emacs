@@ -7,7 +7,7 @@
 (load-shared-object (and (not embedded?) (cadr (command-line))))
 (import (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf daily) (cf peer) (cf editor))
 
-(define handlers (load-editor-profile root))
+(define-values (handlers startup-warning) (startup-editor-profile root))
 (define-values (initial attach) (open-workspace (cddr (command-line))))
 (define erase
   (command "tty-erase" "Erase a scalar range." '#() '#("count" "count")
@@ -64,7 +64,7 @@
         (printf "\x1b;[~a;1H\x1b;[2K" (+ 1 i))
         (display line)
         (vector-set! rows i line))))
-  (define message "C-x C-s save   C-x C-f open   C-x b next   M-x commands   C-x C-c quit")
+  (define message (or startup-warning "C-x C-s save   C-x C-f open   C-x b next   M-x commands   C-x C-c quit"))
   (define pending "")
   (define clipboard #f)
   (define last-search "")
@@ -335,6 +335,7 @@
             (let-values (((spec count) (read-command handlers ask choose)))
               (invoke spec count)))
            ((definition back references) (set! message (project key)))
+           ((complete) (run "insert-text" (project 'complete)))
            ((3) (case (suffix)
                   ((#\,) (profile-key))
                   ((#\t #\T) (terminal!))

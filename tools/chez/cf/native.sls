@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
-  (export call-with-editor call-with-editor-view load-profile load-editor-profile)
+  (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile)
   (import (chezscheme) (cf peer) (cf editor) (cf hooks) (cf coding))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
@@ -61,10 +61,30 @@
 
   ;; Evaluate trusted profile top-level definitions in a fresh environment.
   ;; A failed load must not redefine globals used by the live handlers.
-  (define (load-editor-profile root . activate)
-    (apply install-file-hooks! (lambda () (read-editor-profile root)) activate))
+  (define (personal-profile)
+    (and (pair? (cdr (command-line))) (equal? (cadr (command-line)) "@embedded")
+         (let* ((xdg (getenv "XDG_CONFIG_HOME")) (home (getenv "HOME"))
+                (dir (if (and xdg (path-absolute? xdg)) xdg
+                         (and home (path-absolute? home) (path-build home ".config"))))
+                (file (and dir (path-build (path-build dir "emacs") "init.ss"))))
+           (and file (file-exists? file) file))))
 
-  (define (read-editor-profile root)
+  (define (load-editor-profile root . activate)
+    (let ((path (or (getenv "CHEZ_EDITOR_PROFILE") (personal-profile) (path-build root "init.ss"))))
+      (apply install-file-hooks! (lambda () (read-editor-profile path)) activate)))
+
+  ;; Only interactive auto-discovery can fall back. Explicit profiles, batch
+  ;; and hot reload must report failures to the caller.
+  (define (startup-editor-profile root)
+    (if (or (getenv "CHEZ_EDITOR_PROFILE") (not (personal-profile)))
+        (values (load-editor-profile root) #f)
+        (guard (c (else
+                   (values (install-file-hooks! (lambda () (read-editor-profile (path-build root "init.ss"))))
+                           (string-append "init.ss failed. Using defaults. "
+                                          (if (message-condition? c) (condition-message c) "")))))
+          (values (load-editor-profile root) #f))))
+
+  (define (read-editor-profile path)
     (define (arg? a)
       (or (member a '("review" "comment" "count"))
           (and (vector? a) (= 2 (vector-length a))
@@ -79,7 +99,6 @@
                   (string? (vector-ref spec 1))
                   (vector? (vector-ref spec 2)) (for-all string? (vector->list (vector-ref spec 2)))
                   (vector? (vector-ref spec 3)) (for-all arg? (vector->list (vector-ref spec 3)))))))
-    (define path (or (getenv "CHEZ_EDITOR_PROFILE") (string-append root "/init.ss")))
     (let ((entries
            (parameterize ((interaction-environment (copy-environment (environment '(chezscheme)) #t))
                           (library-directories (library-directories))

@@ -227,6 +227,7 @@ cf_gui_open (void)
       command (project, @"Check Scheme Sources", @";", 23);
       command (project, @"Go to Definition", @"t", 24);
       command (project, @"Find References", @"u", 25);
+      command (project, @"Complete Scheme Identifier", @"\\", 41);
       command (project, @"List Definitions", @"i", 26);
       command (project, @"Go Back", @"y", 27);
       [project addItem:NSMenuItem.separatorItem];

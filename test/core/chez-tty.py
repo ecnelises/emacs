@@ -55,7 +55,7 @@ class Screen:
 
 
 @contextlib.contextmanager
-def editor(*paths, crash=False):
+def editor(*paths, crash=False, greeting=b"C-x C-s save"):
     master, slave = pty.openpty()
     try:
         tty = Screen(master)
@@ -64,7 +64,7 @@ def editor(*paths, crash=False):
         with subprocess.Popen([*command, *paths], stdin=slave, stdout=slave,
                               stderr=slave) as child:
             try:
-                tty.expect(b"C-x C-s save")
+                tty.expect(greeting)
                 yield tty
                 if crash:
                     child.kill()
@@ -308,6 +308,20 @@ with tempfile.TemporaryDirectory() as tmp:
         os.environ["XDG_CONFIG_HOME"] = str(config.parent)
         init = config / "init.ss"
         body = (scheme / "init.ss").read_text()
+        table.write_text("")
+        init.write_text(body + '\n(error \'profile "broken config")\n')
+        for flags in ([], ["--scheme-init=" + str(init)]):
+            result = subprocess.run([chez, "--batch", *flags], input=b"(quit)\n", capture_output=True)
+            assert result.returncode and b"broken config" in result.stderr, result
+        with editor(table, greeting=b"init.ss failed. Using defaults.") as tty:
+            tty.send(b"a")
+            tty.expect(b"Chez *")
+            init.write_text(body.replace("(text (vector-ref args 1))",
+                                         "(text (string-upcase (vector-ref args 1)))"))
+            tty.send(prefix + b"R")
+            tty.expect(b"Reloaded Scheme profile")
+            tty.send(b"b" + save + quit_keys)
+        assert table.read_text() == "aB"
         table.write_text("")
         init.write_text(body.replace("(text (vector-ref args 1))",
                                      "(text (string-upcase (vector-ref args 1)))"))
@@ -665,6 +679,27 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Source changed after launch")
         tty.send(quit_keys)
     assert main.read_text() == "hellomain"
+
+    # Complete from the project and the Chez environment without evaluating
+    # a library, then choose and cancel ambiguous names.
+    completions = root / "src" / "completion.ss"
+    names = root / "names.sls"
+    names.write_text('(error "do not evaluate")\n(define (my-独特 x) x)\n'
+                     '(define (my-独特 y) y)\n(define my-other 1)\n')
+    completions.write_text("(my-独")
+    with editor(completions) as tty:
+        tty.send(b"\x05\x1b/")
+        tty.expect("(my-独特".encode())
+        tty.send(b"\x1f")
+        tty.expect(b"Chez -")
+        tty.send(b"\x18r string-lengt\x1b\t")
+        tty.expect(b"string-length")
+        tty.send(b" my-\x1b/")
+        tty.expect(b"complete  2")
+        tty.send(b"\x07\x1b/")
+        tty.expect(b"complete  2")
+        tty.send(b"\r" + save + quit_keys)
+    assert completions.read_text() == "(my-独特 string-length my-other"
 
     # The editor must invoke the same interpreter even from a path containing
     # quotes and spaces. Exercise an actual Chez reader error, fix and rerun.
