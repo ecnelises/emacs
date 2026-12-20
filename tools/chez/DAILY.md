@@ -135,6 +135,51 @@ macro expansion, type analysis or compiler diagnostics. Results stop at
 time limit or skipped count means results may be incomplete. For large
 trees, place a closer marker inside the project.
 
+### Compile, test and run without compile.el
+
+| Action | Terminal | Cocoa Project menu |
+| --- | --- | --- |
+| Compile | C-x p c | ⌘9 |
+| Test | C-x p t | ⌘8 |
+| Run saved Scheme script | C-x p e | ⌘5 |
+| Show output | C-x p o | ⌘7 |
+| Next error | C-x p n or C-x followed by backtick | ⌘6 |
+| Stop job | C-x p k | ⌘. |
+
+Compile and Test retain the Workbench keys and suggest commands for Make,
+Cargo, npm, Bundler, Go, Python and Mix. Press Return to use the displayed
+default or type a replacement shell command. The last command for each
+action and project becomes the default for the rest of the session.
+The nearest project root is the working directory. Otherwise the editor
+uses the current file's directory. Commands run under /bin/sh with standard
+input closed to interaction. They see saved files only. Save before building.
+Review commands and run only trusted projects. A Makefile or test runner
+can execute arbitrary code.
+
+For a standalone .ss file, save and use Run Saved Scheme Script. Type
+`yes` to start a separate Chez process. The launcher sets EMACS_CHEZ to
+the packaged interpreter. This runs the whole file on disk, including its
+side effects. Changed or unsaved scripts must be reconciled first.
+Use Next Error, edit, save and run again. Go Back restores the previous
+position. Check Scheme Sources remains available for non-executing scans.
+
+One job can run at a time. The editor merges standard output and error.
+Open Output for a snapshot, select a line to jump and reopen to refresh.
+The newest 256 KiB, up to 1,000 lines and 1,024 characters per line, are
+retained. A partial first line after wrap is dropped. A modal picker can
+delay pipe draining. Stop or normal editor exit kills the active process
+group. Detached children can outlive it. This runner does not emulate an
+interactive terminal.
+
+Locations use plain `path:line:column:`, `path:line:` or Chez's
+`at line N, char M of PATH` in exception messages. Use uncolored output
+and root-relative paths. Positions are one-based Unicode scalar offsets.
+Some compilers use byte or display columns and Chez can point just past
+the offending character. The editor rejects outside-root locations,
+dirty targets and files modified after launch. The timestamp check cannot
+detect a writer that restores the old modification time. The same 2 MiB
+UTF-8 source limit as project search applies.
+
 ### Independent Cocoa editor on macOS
 
 Use the same editor-off build directory as above. Add the AppKit module

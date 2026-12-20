@@ -254,7 +254,10 @@ work across the standalone hosts. [Experiments](tools/chez/EDITING-NOTES.md)
 cover coordinate handling, failure recovery and range costs.
 [Project navigation](tools/chez/DAILY.md#navigate-a-project-from-scheme)
 covers file lookup, literal search, Scheme definitions, identifier occurrences
-and structural diagnostics. The macOS package includes Chez and both front
+and structural diagnostics. [Background builds](tools/chez/DAILY.md#compile-test-and-run-without-compileel)
+support project compile and test, running saved Scheme scripts, output
+selection, cancellation and jumping from Chez and compiler errors.
+The macOS package includes Chez and both front
 ends. `check-chez-package` rebuilds from a subset without the Lisp tree and
 exercises the relocated editor.
 

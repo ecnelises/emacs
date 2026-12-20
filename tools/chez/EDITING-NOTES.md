@@ -150,3 +150,37 @@ and review against src/core/vt-widths.inc. The isolated package test
 omits both the Lisp tree and the importer. Explicit boot paths and a
 package-local library directory allow a launch from an unrelated working
 directory with spaces and no Chez installation on PATH.
+
+## Background jobs and compiler navigation
+
+The POSIX module spawns a new process group with /dev/null on stdin.
+The editor reads a nonblocking pipe and checks the exit status separately.
+An empty pipe can mean the child is still running, and a child can close
+stdout and stderr before it exits. Drain output up to eight reads per
+event-loop turn. The terminal uses a 15 ms wait while a job is active
+and restores its 200 ms idle wait otherwise. AppKit polls between events.
+The Scheme layer owns prompts, command history, bounded output and jumps.
+Run commands from the root in a child process so the editor's cwd remains
+stable. Pass paths with spaces, quotes and dollar signs through the tests.
+
+Capture bytes before decoding. A UTF-8 character can span pipe reads.
+Keep the tail so the final failure survives noisy builds. After a wrap,
+skip the leading fragment before parsing locations. Render a snapshot
+on demand. AppKit's popup convenience method drops repeated titles, so
+append menu items directly to keep each row aligned with its location.
+
+The packaged PTY regression runs Chez on malformed input and Clang on
+an undeclared identifier, navigates to both errors, repairs them and
+reruns successfully. Chez can report the position just after a bad
+closing delimiter. In the reader fixture, move back one scalar before
+replacing it. Check both the child status and the saved file contents.
+A status label can occur again in the output picker, so wait for a fresh
+running status before checking the next exit code.
+
+A Release run with EMACS_CHEZ_TTY_BENCH=1 measured 100 single-character
+insertions on a million-character line after ten warmups. PTY input to
+cursor output was 0.022 ms median and 0.043 ms p95 without a child, and
+0.025 ms median and 0.032 ms p95 with a sleeping child. This measures
+polling overhead only. It excludes screen presentation and CPU contention
+from a busy compiler. A separate 300,000-byte burst checked truncation
+and retention of the last message.
