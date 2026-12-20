@@ -1,5 +1,11 @@
 # Emacs 31 fork roadmap
 
+> **Historical engineering notes.** The Elisp application described below
+> was retired after `ebf0fa2e4ea`. See [README](README) for active builds,
+> [Scheme editing](scheme/DAILY.md) for extension APIs and
+> [Workbench](scheme/WORKBENCH.md) for personal package migration.
+
+
 The default `emacs` binary on this branch embeds Chez. Start with the
 [daily guide](tools/chez/DAILY.md) and the [runtime migration](#scheme-profiles-and-elisp-retirement).
 The shared text and display work below also covers the optional Lisp

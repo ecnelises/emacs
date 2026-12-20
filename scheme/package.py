@@ -12,6 +12,7 @@ prefix = runtime.parents[2]  # lib/csvVERSION/MACHINE
 files = {
     "chez": source / "chez",
     "chez-edit": source / "chez-edit",
+    "WORKBENCH.md": source / "WORKBENCH.md",
     "DAILY.md": source / "DAILY.md",
     "EDITING-NOTES.md": source / "EDITING-NOTES.md",
     "COPYING": source.parent / "COPYING",

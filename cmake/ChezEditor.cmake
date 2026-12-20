@@ -41,7 +41,8 @@ foreach(boot petite.boot chez.boot)
 endforeach()
 file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/scheme"
   "${PROJECT_SOURCE_DIR}/scheme/cf/*.sls")
-foreach(source IN ITEMS native.ss tty.ss gui.ss init.ss DAILY.md EDITING-NOTES.md ${libraries})
+set(chez_resources native.ss tty.ss gui.ss init.ss DAILY.md WORKBENCH.md EDITING-NOTES.md)
+foreach(source IN LISTS chez_resources libraries)
   configure_file("scheme/${source}" "${chez_share}/${source}" COPYONLY)
 endforeach()
 # Build one relocatable library with the compiler that matches the
@@ -75,7 +76,16 @@ foreach(notice LICENSE NOTICE)
   endif()
 endforeach()
 install(TARGETS emacs RUNTIME DESTINATION bin)
-install(DIRECTORY "${chez_share}" DESTINATION share)
+# Install the current manifest only. A reused build tree can contain
+# libraries from a previous checkout or an older optional profile.
+foreach(source IN LISTS chez_resources ITEMS COPYING petite.boot chez.boot)
+  install(FILES "${chez_share}/${source}" DESTINATION share/chez-emacs)
+endforeach()
+foreach(source IN LISTS libraries)
+  install(FILES "${chez_share}/${source}" DESTINATION share/chez-emacs/cf)
+endforeach()
+install(FILES "${chez_share}/Chez-LICENSE" "${chez_share}/Chez-NOTICE" "${chez_cache}"
+        DESTINATION share/chez-emacs OPTIONAL)
 
 if(BUILD_TESTING)
   find_program(CHEZ_TEST_PYTHON python3)

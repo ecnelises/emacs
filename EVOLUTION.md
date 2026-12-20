@@ -1,5 +1,11 @@
 # Emacs 31 fork development
 
+> **Historical engineering notes.** The Elisp application described below
+> was retired after `ebf0fa2e4ea`. See [README](README) for active builds,
+> [Scheme editing](scheme/DAILY.md) for extension APIs and
+> [Workbench](scheme/WORKBENCH.md) for personal package migration.
+
+
 The [README](README) gives the shortest path to a running editor.
 This guide covers the build stages, [extension changes](#extension-migration)
 and [remaining work](#remaining-stages) on `qcf/evolution-31`.

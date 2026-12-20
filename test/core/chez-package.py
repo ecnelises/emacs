@@ -18,7 +18,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.ss", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
-                 "scheme/DAILY.md", "scheme/EDITING-NOTES.md", "scheme/init.ss", "scheme/native.ss",
+                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/EDITING-NOTES.md", "scheme/init.ss", "scheme/native.ss",
                  "scheme/gui.ss", "scheme/tty.ss"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
@@ -48,6 +48,10 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     build.rename(home / "unavailable-build")
     if embedded:
         binary = bundle / "Contents/MacOS/emacs"
+        expected = {p.name for p in (root / "scheme/cf").glob("*.sls")}
+        for location in (bundle / "Contents/Resources", home / "moved prefix/share/chez-emacs"):
+            assert (location / "WORKBENCH.md").is_file()
+            assert {p.name for p in (location / "cf").glob("*.sls")} == expected
         assert (bundle / "Contents/Resources/editor.fasl").is_file()
         assert (home / "moved prefix/share/chez-emacs/editor.fasl").is_file()
         host = [binary, "--batch"]

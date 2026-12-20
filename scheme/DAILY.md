@@ -65,7 +65,12 @@ The GUI test requires a logged-in desktop.
 
 The editor reads `$XDG_CONFIG_HOME/emacs/init.ss`, falling back to the
 configuration directory `$HOME/.config` when XDG is unset or relative.
-Use a copy of [init.ss](init.ss) for a first profile. Preserve an existing
+Use a copy of [init.ss](init.ss) for a first profile.
+The checkout contains `scheme/cf/*.sls` libraries. `scheme/tty.ss`,
+`scheme/gui.ss` and `scheme/native.ss` start the PTY, AppKit and batch
+front ends. Installed builds keep these together under `share/chez-emacs`
+or `Chez Emacs.app/Contents/Resources`. Edit your profile outside the
+build tree so a rebuild cannot replace it. Preserve an existing
 personal file. With no file it uses the bundled profile. Only load trusted
 Scheme. An explicit `--scheme-init=FILE` takes precedence over
 `CHEZ_EDITOR_PROFILE` and automatic discovery. `-Q` selects the bundled
@@ -83,8 +88,12 @@ host bindings vectors. It uses the keys on each command and its own
 frontend shortcuts. Workbench line editing, comment prefixes, go to
 line, saved places, project lookup and project shell have direct
 equivalents. Selected [Workbench packages](#workbench-packages-in-scheme)
-also run in Scheme. Keep the [compatibility editor](#optional-elisp-compatibility-host)
-for full Org and Consult, Eglot, Magit, themes and other Elisp packages.
+also run in Scheme. See [Workbench](WORKBENCH.md) for configuration,
+file actions, services and limits. This branch has no Lisp loader or VM.
+For the former implementation and its build instructions, use revision
+`ebf0fa2e4ea` in a separate worktree. The `elisp-terminal` and
+`elisp-cocoa` presets and `tools/chez/run` were retired. Use
+`scheme/run terminal` or `scheme/run cocoa`.
 
 ### One editing session
 
@@ -129,9 +138,10 @@ or `/bin/sh`. The two front ends use a PTY and the native VT grid.
 Hide the session to resume editing and reopen it with the same shortcut.
 Each project keeps its own shell and working directory until `exit`
 or editor shutdown. Hidden PTYs continue to drain. A shell can keep a
-process running while a second project uses a different shell. There
-is no scrollback browser, mouse protocol or full EAT
-integration. Use the separate [build commands](#compile-test-and-run-without-compileel)
+process running while a second project uses a different shell. Shift-PageUp and
+Shift-PageDown browse bounded history. The Cocoa terminal also accepts
+the scroll wheel. Typing returns to the live viewport. Alternate-screen
+programs receive the shifted page keys directly. Use the separate [build commands](#compile-test-and-run-without-compileel)
 for retained logs and jumping to errors.
 
 ## Workspaces and window history
@@ -144,7 +154,7 @@ Use the Workbench `C-c w` prefix or the Cocoa Window menu. Press
 | Split below with the next buffer on the first split | C-x 2 | ⌘2 |
 | Mirror the active pane below | C-c w s | Split Below |
 | Mirror the active pane on the right | C-c w v or C-x 3 | ⌘3 |
-| Focus next pane in tree order | C-c w w or C-x o | ⌘0 or click |
+| Focus next pane in tree order | C-c w w or C-x o | ⌘⇧E or click |
 | Close a pane and leave the buffer open | C-c w d or C-x 0 | Close Pane |
 | Keep only this pane | C-c w o or C-x 1 | ⌘1 |
 | Balance child sizes at each split | C-c w b | Balance Panes |
@@ -198,7 +208,7 @@ the current buffer with `C-c l i`.
 
 | Action | Terminal | Cocoa Code menu |
 | --- | --- | --- |
-| Format unsaved text as one undo group | C-c l f | ⌘= |
+| Format unsaved text as one undo group | C-c l f | ⌘⇧Backslash |
 | Show parser, definition count and first syntax issue | C-c l i | Syntax Information |
 | Connect or synchronize open project sources | C-c l s | Connect Language Server |
 | Restart / disconnect | C-c l r / C-c l k | Reconnect / Stop Server |
@@ -305,6 +315,27 @@ numbers and `C-c ; s` for syntax. Terminals sending CSI-u or modifyOtherKeys
 for Control-semicolon can use `C-;` as the prefix. Cocoa exposes View
 menu actions and ⌘⇧L. Interactive preferences reset on profile reload.
 
+| Action | Terminal or Cocoa prefix | Cocoa shortcut |
+| --- | --- | --- |
+| New project tab sharing the current document | C-x t 2 | ⌘T |
+| Next or previous tab | C-x t o / C-x t O | ⌘} / ⌘{ |
+| Close tab and keep documents open | C-x t 0 | ⌘W in a single pane |
+| Increase, decrease, restore profile font size | View menu on Cocoa | ⌘= or ⌘+, ⌘−, ⌘0 |
+| Dim lines outside the active line | C-c ; f | C-; f |
+| Toggle the file sidebar | C-c ; b | C-; b |
+| Filter sidebar entries or refresh | C-c ; j / C-c ; r | C-; j / C-; r |
+| Workbench or contextual actions | C-c ; w / C-c ; e | C-; w / C-; e |
+
+Up to 32 tabs remember independent split layouts and window histories.
+Only one AppKit window is created. Selecting a tab never reopens a closed
+file. The sidebar shows non-hidden local entries, omits links and special
+files and keeps a snapshot until navigation or refresh. Cocoa shows up to
+256 clickable entries. The terminal reserves space at widths above 60
+columns and shows the rows that fit. The filtered list searches the
+whole snapshot. Use C-x C-j for hidden files and sorting.
+Cocoa also recognizes registered C-c, C-x and C-; prefixes. C-g cancels
+a pending prefix, a completion hint or the current language request.
+
 ## Workbench packages in Scheme
 
 Try `out/daily/emacs -Q -nw tasks.org notes.ss` or replace `-nw` with
@@ -356,8 +387,8 @@ name, newest, largest or extension sorting, details, hidden files and
 refresh. Directories come first and dotfiles are visible initially.
 Details show byte sizes and local modification times. Symlinks and special
 files are skipped. The browser reads metadata without opening file contents.
-It covers browsing and selection. Use the optional Dired host for marking,
-bulk operations and Wdired.
+Use [file actions](WORKBENCH.md#files-and-git) for guarded individual
+changes. There is no bulk directory editor.
 
 These workflows use Scheme and the editor's local file primitives.
 No `fzf`, `rg`, `ls`, Dired extensions or Transient installation is needed.
@@ -383,8 +414,9 @@ against the diff. Changed or divergent content blocks the jump. Deleted
 files, removed lines, headers, binary files and sources over 2 MiB are
 preview-only in diffs. Submodule changes are skipped. Each query has a
 two-second, 2 MiB and 50,000-row limit. Queries run independently of a
-build and request no optional Git locks. This view has no staging, commit
-or network actions. Keep Magit or use the terminal for those operations.
+build and request no optional Git locks. Use [Git actions](WORKBENCH.md#files-and-git)
+to stage or unstage paths and commit the reviewed index. There are no
+network commands. Local Git hooks still run.
 
 ### Reusing copied text
 
@@ -463,33 +495,40 @@ Inspect the destination before retrying.
 
 ### Upgrading an existing init.ss
 
-Keep your own declarations. Add `(cf org)`, `(cf consult)` and `(cf workbench)` to the import
-that includes `(cf hooks)`. Place these preferences before `profile-serve`.
+The bundled profile sets `(define workbench-enabled? #t)`. Set this to
+`#f` in your personal copy and reload with `C-c , R` or ⌘⇧R to remove
+the five optional command groups together. File editing, undo and the
+Scheme command loop stay available. Set `(automatic-completion! #f)`
+separately to keep Tab dedicated to indentation.
+
+Keep your own declarations. Import `(cf org)`, `(cf consult)`, `(cf workbench)`,
+`(cf actions)` and `(cf services)` alongside `(cf hooks)`. Follow [init.ss](init.ss)
+for the complete profile. Enable the preferences you want before registration.
 
 ```scheme
 (recent-files! 300)
 (kill-ring-limit! 60)
 (anzu-mode! #t)
+(automatic-completion! #t)
 ```
 
-Replace the `(daily-commands prefix)` expression at the end of an older
-[profile](init.ss) with the following expression, keeping any extra commands.
+Use `(profile-serve commands)`. The older three-argument form accepts
+the old preferences and binding vectors but only registers commands.
+Replace the `(daily-commands prefix)` expression at the end of the older
+profile with the following, keeping any extra commands such as `insert-text`.
 
 ```scheme
 (append (daily-commands prefix)
-        (if (standalone-profile?)
-            (append (org-commands) (consult-commands) (workbench-commands))
-            '()))
+        (org-commands) (consult-commands) (workbench-commands)
+        (action-commands) (service-commands))
 ```
 
-To migrate an existing profile that already has Org and Consult, add
-only the Workbench import, command list and history limit. The optional
+The optional
 `(workbench-commands "~/notes/work.org")` adds Open Notes and C-c n.
 The path is used only on explicit request. No notes path is assumed.
 An absent file remains unsaved until you save it. Removing the Workbench
 command list hides the extra commands. The core project shortcuts and
-basic editing continue to work. Existing Elisp packages can stay in the
-separate compatibility configuration. The daily editor ignores them.
+basic editing continue to work.
 
 Use `(org-commands "log.org")` to choose another archive. Relative paths
 resolve beside the source. Absolute paths and `~/` also work. Create the
@@ -528,7 +567,7 @@ commands. Basic text input and system shortcuts are handled by each host.
 
 The original procedure form remains available.
 Import `(cf interactive)` and add `(list append-marker)` alongside
-`(org-commands)` inside the standalone branch. Define the command before
+`(org-commands)` inside the registration list. Define the command before
 `profile-serve`.
 
 ```scheme
@@ -546,71 +585,8 @@ mark as two values. Read text with `(ctx 'view 'read start end)` and ask
 for input with `(ctx 'prompt "Label ")`. Use one `apply` with ordered edits,
 the final point and a mark or `#f`. Offsets count Unicode scalars from the
 accessible start. This enters the same validation, hook and undo path as
-a text command. Keep ordinary `command` handlers for batch calls and the
-Elisp bridge. Both exclude interactive session actions.
-
-## Optional Elisp compatibility host
-
-The compatibility presets build `emacs-elisp`. From a fresh checkout
-choose `cmake --preset elisp-terminal` followed by
-`cmake --build --preset elisp-terminal`, or substitute `elisp-cocoa`.
-For normal Elisp startup run `out/elisp-terminal/editor/src/emacs` or
-`out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs` directly.
-Keep the development application in the build tree. The following
-launchers select Scheme initialization inside that host.
-
-From this checkout run one of the following commands. Substitute your own
-file. The launcher uses the local Chez 10.4.1 build, or Chez on PATH.
-Set `EMACS_CHEZ` to override the executable.
-
-```sh
-scheme/run elisp-terminal notes.txt
-scheme/run elisp-cocoa notes.txt
-```
-
-These launch the Elisp terminal and Cocoa builds with
-`--scheme-init=/absolute/path/to/scheme/init.ss`. Specify another
-trusted file directly with that option to use your own profile. The
-script has full user permissions. For a profile outside this directory
-set its Scheme library directory to the absolute path of `scheme`.
-
-This replaces site startup, early-init.el, init.el and automatic user
-package setup for that invocation. Only the shortcuts and preferences
-declared in [init.ss](init.ss) migrate. Workbench themes, completion,
-EAT, project functions and other user packages remain available in
-a normal startup without the option. No configuration files are changed.
-Emacs still boots a Lisp dump, runs the existing command loop, and uses
-host functions for prompts, modes, undo, review, file I/O and display.
-
-Use **C-c , h** for live help. Substitute **C-c ,** for **C-c e** in
-the shortcut table below. This leaves the Workbench EAT prefix free.
-**C-c , i** prompts for text and replaces the selection or inserts at
-point. **C-c , p** and **C-c , n** move selected lines up and down.
-**C-c , R** reloads the profile. **M-x chez-edit-unload** removes its
-commands and bindings, restores owned preferences and stops the worker.
-Restart normally to restore personal Lisp initialization.
-
-### Declare a new command
-
-Add an entry to the commands passed to `profile-serve` in `init.ss`.
-For example, this gives the existing insertion handler a second name
-and prompt. Reload to install it, remove the entry and reload to retire it.
-
-```scheme
-(command "insert-note" "Insert a note at point."
-         '#("C-c , j") '#(#("string" "Note: ")) insert-text)
-```
-
-The editor derives `M-x chez-edit-insert-note`, help and the keymap.
-Profile protocol 3 carries settings, named host bindings and declarations.
-The host validates duplicate names, key conflicts, parameter types and
-allowed settings before switching workers. The existing v1/v2 worker
-interfaces remain available. General argument types include `"count"`,
-`"comment"`, a pair vector of `"string"`, `"selection"` or `"number"`
-and a prompt, and a final `"review"` for a multi-buffer transaction.
-The latter requests the participants and takes a prefix for direct
-application. Host actions and settings have explicit allowlists in
-`lisp/cf-emacs-chez-edit.el`.
+a text command. Keep ordinary `command` handlers for batch calls. Interactive
+session actions need the Terminal or Cocoa front end.
 
 ## Using the Scheme runtime
 
@@ -621,7 +597,7 @@ path requires Chez, CMake and C++23. The build reads repository Unicode
 data. It does not bootstrap Emacs or load an Elisp evaluator or dump.
 
 ```sh
-cmake -S . -B out/chez-only -DEMACS_BUILD_EDITOR=OFF -DEMACS_BUILD_CHEZ=OFF -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B out/chez-only -DEMACS_BUILD_CHEZ=OFF -DCMAKE_BUILD_TYPE=Release \
   -DEMACS_CHEZ_EXECUTABLE="$PWD/out/local/chezscheme/10.4.1/bin/chez"
 cmake --build out/chez-only --target chez_text
 ctest --test-dir out/chez-only -R '^core.chez-'
@@ -646,8 +622,7 @@ the native modules and launchers. It targets the build machine's platform.
 Use `chez-edit` in place of `scheme/run` for tty, gui and native examples.
 The default profile in the package is `scheme/init.ss`. Put customizations
 in a separate copy selected with CHEZ_EDITOR_PROFILE. Neither init.el nor
-installed Emacs packages run here. The compatibility host and its
-`--scheme-init` remain separate.
+installed Emacs packages run here.
 
 The package check builds a source subset with no Lisp tree, moves aside
 its source and build directories, then runs native and PTY tests under a
@@ -663,7 +638,7 @@ a window session and runs separately via the check-chez-gui target.
 | Find file by part of its path | C-x p f or C-c f | ⌘P |
 | Find literal text | C-x p g | ⌘G |
 | Check source structure | C-x p d or C-c l d | ⌘; |
-| Go to definition | M-. or C-x p . | ⌘T |
+| Go to definition | M-. or C-x p . | ⌘, |
 | Find identifier occurrences | M-? or C-x p r | ⌘U |
 | List definitions | C-x p i | ⌘I |
 | Return to previous location | M-, or C-x p , | ⌘Y |
@@ -758,7 +733,7 @@ Open additional files from the File menu or with ⌘O.
 | Key | Action |
 | --- | --- |
 | ⌘O | Open a path or visit a new file |
-| ⌘2 / ⌘0 / ⌘1 | Split above and below / focus the other pane / keep only this pane |
+| ⌘2 / ⌘⇧E / ⌘1 | Split above and below / focus the other pane / keep only this pane |
 | ⌘B | Choose an open buffer from a list with unsaved markers |
 | ⌘] | Cycle through open buffers |
 | ⌘S | Save the displayed buffer using the same guarded writer as the terminal |
@@ -770,7 +745,7 @@ Open additional files from the File menu or with ⌘O.
 | ⌘⇧R | Reload the Scheme profile and rebuild the Scheme menu |
 | ⌘R | Enter literal search and replacement text, then confirm applying to every buffer |
 | ⌘A / ⌘X / ⌘C / ⌘V | Select all, cut, copy or paste through AppKit |
-| ⌘W / ⌘Q | Close the focused buffer / quit the session |
+| ⌘W / ⌘Q | Close pane, tab or buffer in that order / quit the session |
 
 The **Scheme** menu is populated from the declarations in `init.ss`.
 It also exposes moving lines, changing case, selecting a line, trimming
@@ -849,7 +824,7 @@ are resolved while the final filename is kept literal. Adding buffers
 preserves undo and redo. Subsequent workspace replacements include the
 new buffers. A pending draft still requires
 an explicit restart with --recover. Cocoa users migrating from the first
-split implementation should use ⌘0 for the other pane. ⌘O now opens files.
+split implementation should use ⌘⇧E for the other pane. ⌘O now opens files.
 
 See [workspaces](#workspaces-and-window-history) for pane commands.
 Closing a buffer releases its lock and asks before discarding unsaved
@@ -1128,138 +1103,5 @@ The workspace keeps 64 grouped undo frames. Stale views and operations
 after session teardown are rejected. Run on one writer thread and use
 `call-with-editor` to scope all native handles. The independent adapter
 implements range reads, line queries, point, edits, copies, original
-source slices and submission. Window, file and process grants remain
-specific to the Emacs host.
-
-## Add Scheme to an existing Lisp session
-
-Run this fork and use `M-x load-file` on the checkout's `scheme/daily.el`.
-It loads trusted local code, starts one shared worker, and enables shortcuts
-in text and programming modes. The mode line shows **Chez**. This
-compatibility profile shadows Workbench EAT on C-c e in those buffers.
-A trusted worker has the same OS permissions as the editor. Pick a checkout you own.
-
-For persistent use load it **after** Workbench sets up its macOS keys.
-
-```elisp
-(load-file (expand-file-name
-            "~/Developer/oss/editor/emacs/scheme/daily.el"))
-```
-
-The loader tries the checkout's local Chez 10.4.1 before PATH. Set
-`cf-emacs-chez-program` to an absolute executable path before loading if
-needed. Older fork builds missing the service libraries can use the
-checkout's Lisp sources through this loader. Native snapshot and process
-primitives are still required.
-
-Use `M-x chez-edit-mode` for one buffer or `M-x global-chez-edit-mode`
-to toggle across buffers. Disabling restores the underlying bindings.
-`M-x chez-edit-stop` releases the worker. Explicit commands can start it
-again. To remove the setup, delete the load form and restart.
-
-## Elisp host keyboard workflow
-
-| Both front ends | Cocoa | What happens |
-| --- | --- | --- |
-| C-c e d | ⌘D | Duplicate the active selection or logical line and follow the copy. A numeric prefix chooses 1–100 copies. |
-| C-c e / | ⌘/ | Toggle the line prefix on nonblank lines touched by the selection or on this line. |
-| C-c e g | ⌘L | Read a one-based logical line number or use a numeric prefix. |
-| C-c e l | | Select this line including its terminator. |
-| C-c e u / C-c e c | | Uppercase / lowercase the selection or this line. |
-| C-c e s | | Select the next literal match, wrapping once. |
-| C-c e t | | Trim trailing whitespace throughout the accessible buffer. |
-| C-c e r | | Review a case-sensitive literal replacement. C-u applies immediately. |
-| C-c e z | | Reverse the last unchanged workspace group from a changed buffer. |
-| C-c e R | | Start a fresh worker and check its command names before switching. |
-
-Try two text buffers containing `alpha`. In the first press **C-c e t**
-then **C-c e d**. Press **C-c e r**, enter `alpha`, enter `beta`, choose
-the second buffer, then press RET at the empty buffer prompt. The current
-buffer always participates. Choose up to 15 more distinct text stores.
-An active selection supplies the default search string. Search covers all
-accessible text in each buffer, respecting narrowing. Matches do not overlap.
-An empty replacement deletes matches.
-
-The summary shows total matches and net edit spans per buffer. Adjacent
-matches can merge. Use RET on a changed row to inspect, **a** in the
-summary to apply all, or **q** to discard. Modified source versions
-invalidate the review. No file is saved. Try **C-c e z** before any
-further edits. Ordinary undo remains per buffer, and editing a member
-invalidates the shared inverse. Save normally with C-x C-s or ⌘S.
-
-## Elisp host migration and limits
-
-Workbench's `duplicate-line`, `comment-line` and `workbench-goto-line`
-keep their original definitions. ⌘L jumps within narrowing without
-Consult's live preview. Keep Consult on that key if desired. For example,
-after loading the mode use the following forms.
-
-```elisp
-(keymap-unset chez-edit-mode-map "s-l" t)
-(add-hook 'emacs-lisp-mode-hook
-          (lambda () (setq-local chez-edit-line-prefix ";;")))
-```
-
-The default prefix comes from `comment-start` for line-comment modes.
-Block comments, syntax-aware commenting, IME composition, ordinary typing,
-clipboard, project navigation and saving stay with Emacs. Case conversion
-accepts up to 8192 characters per selection or line. The transport caps
-frames at 65536 bytes. Replacement scans 8192 characters at a time and
-keeps matching ranges in memory. Large or dense edits may take time.
-Commands wait for completion so subsequent keys see the committed text.
-C-g during the wait cancels the worker. The next command starts fresh.
-`cf-emacs-chez-timeout` defaults to 15 seconds. Failed commands are never
-replayed. A failed reload retains the previous worker. Reload validates
-declarations. Run tests after changing handler semantics.
-
-Existing one-argument `peer-serve` handlers and the separate
-`scheme/load.el` command installer still work. Daily commands use
-two-argument handlers in `cf/daily.sls`. Views carry zero-based character
-offsets from the accessible start. Argument zero is the active mark or
-`#f`. Remaining arguments come from the Lisp interactive wrapper. Submit
-each private branch once. Return `#(point mark 0)` using final offsets
-and `#()` for an inactive mark, an empty vector for normal marker behavior,
-or `#(matches)` for replacement. Add a declaration in Scheme for a new shortcut.
-C-c e R reloads Scheme and resets its state.
-
-## Elisp host verification on Apple Silicon
-
-The Elisp terminal and Cocoa builds each passed CTest groups
-`core.buffer`, `core.snapshot`, `core.vt`, `core.chez-native`, `core.chez-tty`,
-`editor.scheme-init`,
-`editor.bytecode`, `editor.snapshot`, `editor.snapshot-edits`,
-`editor.snapshot-io`, `editor.peer`, `editor.peer-pipe`, `editor.workspace`,
-`editor.services` and `editor.chez`. Set `EMACS_TEST_CHEZ` to the executable
-when running the legacy integration suite without a configured Chez.
-Configure `EMACS_CHEZ_EXECUTABLE` to register the Chez tests.
-The daily ERT workflow
-uses real minibuffer input via keyboard macros, applies a two-buffer
-review, and reverses it.
-
-For keyboard smoke tests start an isolated build with `-Q --no-splash`
-and absolute paths. On the terminal load `scheme/daily.el` and
-`test/core/chez-keys.el`, then type C-c e d, C-c e /, C-c e g 1 RET within
-ten seconds. On Cocoa also load `libcocoa_input_probe.so` first. It queues
-local AppKit key events automatically. The test checks text and point
-after each command and exits zero on success. Verified with PTY input
-and with Workbench's macOS key mode enabled in Cocoa on v1. For
-the Scheme startup test omit daily.el, use `--scheme-init` with init.ss,
-and substitute C-c , for C-c e. Both builds passed with temporary
-early-init.el and init.el files that would exit immediately if loaded.
-These tests do not measure physical latency or subjective responsiveness.
-
-Run the following from the checkout, substituting elisp-terminal or elisp-cocoa.
-
-```sh
-scheme/run elisp-terminal --batch \
-  -l test/core/chez-daily-bench.el -f chez-daily-bench
-```
-
-Local batch measurements in milliseconds, p50 / p95. Timings include
-dispatch and commit, excluding buffer setup, prompts and redisplay.
-
-| Workload | Samples | Terminal | Release Cocoa |
-| --- | ---: | ---: | ---: |
-| Reload | 10 | 53.773 / 56.954 | 52.786 / 56.603 |
-| Duplicate a short Unicode line | 200 | 0.142 / 0.194 | 0.144 / 0.182 |
-| Replace one match after 100,000 characters | 30 | 1.235 / 5.159 | 1.243 / 5.632 |
+source slices and submission. Use interactive session actions for window,
+file and process operations. The old external peer protocol is gone.

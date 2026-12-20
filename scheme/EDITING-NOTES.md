@@ -10,6 +10,40 @@ EMACS_CHEZ_TTY_BENCH=1 python3 test/core/chez-tty.py --embedded \
   "$PWD/out/daily/emacs" "$PWD/out/daily/share/chez-emacs"
 ```
 
+### After retiring the Elisp host, December 20, 2026
+
+The same Release PTY driver with the bundled Workbench profile and
+automatic suggestions enabled produced the following milliseconds.
+It measures input through the cursor-show escape on a 90 × 12 PTY,
+after 10 warmups. These continuous keystrokes exclude the idle delay
+for suggestions, physical input, terminal rasterization and Cocoa.
+
+| Workload, 100 samples | p50 | p95 |
+| --- | ---: | ---: |
+| 24 open buffers | 0.028 | 0.034 |
+| 35,328 Scheme characters with syntax and gutter | 2.592 | 3.718 |
+| Same source in three panes | 2.572 | 3.595 |
+| 16 plain characters | 0.032 | 0.044 |
+| Million-character plain line | 0.036 | 0.044 |
+| Same line, mirrored | 0.043 | 0.050 |
+| Same line, narrowed | 0.033 | 0.040 |
+| Same line, sleeping build | 0.033 | 0.043 |
+
+| Query, 20 repeats | First | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| 4,096 project files | 13.02 | 1.14 | 1.19 |
+| 20,000 lines | 8.14 | 3.81 | 4.21 |
+| Diagnostics, 128 files | 20.33 | 7.78 | 7.90 |
+| Literal search, 128 files | 8.98 | 7.45 | 7.63 |
+
+Syntax analysis still dominates the smaller styled buffer. The large
+plain-text case bypasses that work. The service, action and language
+PTY tests use isolated projects. The AppKit probe also exercises font
+reset, tab restoration, completion, undo and sidebar clicks. In the
+completion test, collapse the selection before inserting at the end.
+Inserting into a different explicit range can leave the old selection
+active and correctly send Tab to indentation.
+
 ### Workspace and source display, December 2026
 
 A Release run with the bundled profile, local grammars available to
@@ -370,9 +404,9 @@ were 0.022/0.026 ms on a 16-character line, 0.022/0.030 ms on a million
 characters, 0.031/0.045 ms split and 0.024/0.033 ms narrowed.
 
 The independent build consumes the checked-in native width table.
-`core.vt-width-parity` compares with the historical Lisp data when present.
+`core.vt-width-parity` checks every range against the tracked plain-text Unicode data.
 For intentional changes, regenerate a candidate with
-`cmake -DINPUT=lisp/international/characters.el -DOUTPUT=out/widths.inc -P cmake/VTWidths.cmake`
+`cmake -DINPUT=admin/unidata/terminal-widths.txt -DOUTPUT=out/widths.inc -P cmake/VTWidths.cmake`
 and review against src/core/vt-widths.inc. The isolated package test
 omits both the Lisp tree and the importer. Explicit boot paths and a
 package-local library directory allow a launch from an unrelated working

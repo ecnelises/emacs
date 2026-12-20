@@ -1,5 +1,11 @@
 # Buffer storage migration
 
+> **Historical engineering notes.** The Elisp application described below
+> was retired after `ebf0fa2e4ea`. See [README](README) for active builds,
+> [Scheme editing](scheme/DAILY.md) for extension APIs and
+> [Workbench](scheme/WORKBENCH.md) for personal package migration.
+
+
 The editor no longer stores a Gap Buffer. Indexed text and binary edits
 publish Rope versions. Bootstrap and unindexed writers use a [contiguous
 raw allocation](#byte-positions-in-raw-storage). Earlier measurements

@@ -11,7 +11,8 @@ reload the profile and `-Q` at startup to load the bundled profile.
 
 Replace the inner `append` that registers the five packages in `init.ss`
 with the following expression. Create `~/notes` first. To disable a
-package, omit its call from the list. Reloading a malformed template
+package, omit its call from the list. Set `workbench-enabled?` to `#f`
+to skip all five groups. Reloading a malformed template
 leaves the last working commands in place.
 
 ```scheme
@@ -139,10 +140,12 @@ never extracted or opened.
 ## Files and Git
 
 `C-c ; e` lists context actions. `copy-file` copies saved bytes,
-`rename-file` moves a closed file, and `make-directory` creates one
+`rename-file` moves a closed, owned, single-link file on the same
+filesystem, and `make-directory` creates one
 directory. Review the path before confirming. Existing destinations are
 refused. `C-c g` shows local Git status and diffs. Stage and unstage
-operate on files. `git-commit` includes the entire reviewed index.
+operate on files. The editor checks for changes to the selected path and
+rejects file/directory conflicts where Git could include other paths. `git-commit` includes the entire reviewed index.
 Use trusted repositories because Git hooks, filters and signing policy
 still apply. Editor undo does not reverse filesystem or Git operations.
 
