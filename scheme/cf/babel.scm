@@ -1,0 +1,121 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+(library (cf babel)
+  (export babel-commands)
+  (import (chezscheme) (cf org-outline) (cf evaluate) (cf interactive) (cf files)
+          (only (cf tools) format-point))
+
+  (define (program language)
+    (cond ((member language '("scheme" "chez" "chezscheme")) (worker-command))
+          ((member language '("python" "python3")) '("python3" "-"))
+          ((member language '("sh" "shell")) '("/bin/sh" "-s"))
+          ((equal? language "bash") '("bash" "--noprofile" "--norc" "-s"))
+          ((equal? language "ruby") '("ruby" "-"))
+          (else (error 'babel "Unsupported block language"))))
+
+  ;; Only the literal text between the two delimiters is sent to stdin.
+  ;; Never translate document headers to argv, paths or interpreter flags.
+  (define (block ctx action)
+    (unless (eq? (ctx 'mode) 'org) (error 'babel "Select an Org buffer"))
+    (unless (zero? (ctx 'view 'scope)) (error 'babel "Widen before using source blocks"))
+    (when (> (ctx 'view 'size) 2097152) (error 'babel "Org document too large"))
+    (let*-values (((p m) (ctx 'selection))
+                  ((s) (ctx 'view 'visible)) ((rows) (org-scan s))
+                  ((here) (org-row-at rows p)))
+      (define (line i) (string-downcase (trim-right (trim-left (row-body (vector-ref rows i))))))
+      (define first
+        (let loop ((i here))
+          (cond ((negative? i) (error 'babel "Place point in a source block"))
+                ((row-source? (vector-ref rows i)) i)
+                (else (loop (- i 1))))))
+      (define last
+        (let loop ((i (+ first 1)))
+          (cond ((>= i (vector-length rows)) (error 'babel "Unclosed source block"))
+                ((string=? (line i) "#+end_src") i)
+                (else (loop (+ i 1))))))
+      (define language (trim-left (substring (line first) 11 (string-length (line first)))))
+      (unless (<= first here last) (error 'babel "Place point in a source block"))
+      (when (or (string=? language "") (exists char-whitespace? (string->list language)))
+        (error 'babel "Specify a language without header arguments"))
+      (let ((source (substring s (org-pos rows (+ first 1)) (org-pos rows last))))
+        (unless (<= 1 (string-length source) 262144) (error 'babel "Empty or oversized block"))
+        (action rows last language source))))
+
+  ;; Recognize only our adjacent, colon-prefixed result format. Refuse
+  ;; another dialect instead of guessing where unrelated prose ends.
+  (define (range rows last)
+    (define i (+ last 1))
+    (define n (vector-length rows))
+    (define (raw j) (row-body (vector-ref rows j)))
+    (define (result? j)
+      (and (< j n) (or (starts? (raw j) ": ") (string=? (raw j) ":"))))
+    (if (and (< i n) (starts? (string-downcase (raw i)) "#+results"))
+        (begin
+          (unless (and (string-ci=? (raw i) "#+RESULTS:") (result? (+ i 1)))
+            (error 'babel "Unrecognized existing result format"))
+          (let loop ((j (+ i 1)))
+            (if (result? j) (loop (+ j 1))
+                (values (org-pos rows i) (org-pos rows j)))))
+        (values (org-pos rows i) (org-pos rows i))))
+  (define (publish ctx a b result)
+    (let-values (((p m) (ctx 'selection)) ((edit) (vector a b result)))
+      (ctx 'apply (vector edit) (format-point edit p) (format-point edit m))))
+  (define (render output newline)
+    (with-output-to-string
+      (lambda ()
+        (display "#+RESULTS:") (display newline)
+        (let loop ((i 0))
+          (let* ((lf (find-string output "\n" i)) (end (or lf (string-length output)))
+                 (end (if (and (> end i) (char=? (string-ref output (- end 1)) #\return))
+                          (- end 1) end)))
+            (display ":")
+            (when (> end i) (display " ") (display (substring output i end)))
+            (display newline)
+            (when (and lf (< (+ lf 1) (string-length output))) (loop (+ lf 1))))))))
+  ;; POSIX interpreters treat a carriage return as part of a token.
+  ;; Normalize the input copy only. Extraction preserves the source bytes.
+  (define (unix-source s)
+    (with-output-to-string
+      (lambda ()
+        (let loop ((i 0))
+          (when (< i (string-length s))
+            (unless (and (char=? (string-ref s i) #\return) (< (+ i 1) (string-length s))
+                         (char=? (string-ref s (+ i 1)) #\newline))
+              (write-char (string-ref s i)))
+            (loop (+ i 1)))))))
+  (define (execute ctx)
+    (block ctx
+      (lambda (rows last language source)
+        (let-values (((a b) (range rows last))
+                     ((argv) (program language))
+                     ((dir) (path-parent (absolute-path (ctx 'path))))
+                     ((newline) (org-newline rows)))
+          (unless (ctx 'confirm (format "Execute ~a locally with your account?" language))
+            (error 'babel "Cancelled"))
+          (ctx 'process "Org block" dir argv (unix-source source) 10000 262144 "Block failed. Results unchanged"
+            (lambda (fresh output)
+              (let ((leading (if (equal? (row-eol (vector-ref rows last)) "") newline "")))
+                (publish fresh a b (string-append leading (render output newline)))
+                "Updated Org results")))))))
+  (define (remove-results ctx)
+    (block ctx
+      (lambda (rows last language source)
+        (let-values (((a b) (range rows last)))
+          (when (= a b) (error 'babel "No adjacent results"))
+          (publish ctx a b "")
+          "Removed Org results"))))
+  (define (tangle ctx)
+    (block ctx
+      (lambda (rows last language source)
+        (let ((path (ctx 'prompt "Extract block to new file: ")))
+          (ctx 'with-output path
+            (lambda (old write!)
+              (when old (error 'babel "Destination exists"))
+              (write! source)))
+          "Extracted source block"))))
+  (define (babel-commands)
+    (list (session-command "org-babel-execute-src-block" "Run this trusted source block and replace results."
+                           '#("C-c C-v e") execute)
+          (session-command "org-babel-remove-result" "Remove adjacent source block results."
+                           '#("C-c C-v k") remove-results)
+          (session-command "org-babel-tangle-block" "Extract this block to a new file."
+                           '#("C-c C-v t") tangle))))

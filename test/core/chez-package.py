@@ -18,7 +18,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
-                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EDITING-NOTES.md", "scheme/init.scm", "scheme/native.scm",
+                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EDITING-NOTES.md", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm",
                  "scheme/gui.scm", "scheme/tty.scm"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
@@ -50,7 +50,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         binary = bundle / "Contents/MacOS/emacs"
         expected = {p.name for p in (root / "scheme/cf").glob("*.scm")}
         for location in (bundle / "Contents/Resources", home / "moved prefix/share/chez-emacs"):
-            for name in ("WORKBENCH.md", "KEYS.md", "native.scm", "tty.scm", "gui.scm", "init.scm"):
+            for name in ("WORKBENCH.md", "KEYS.md", "evaluate.scm", "native.scm", "tty.scm", "gui.scm", "init.scm"):
                 assert (location / name).is_file()
             assert not any(p.suffix in (".sls", ".ss") for p in location.rglob("*"))
             assert {p.name for p in (location / "cf").glob("*.scm")} == expected

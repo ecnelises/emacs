@@ -71,7 +71,7 @@ struct Terminal {
     return ioctl (master, TIOCSWINSZ, &size) == 0;
   }
 
-  bool start (const char *dir, int w, int h)
+  bool start (const char *dir, int w, int h, const char *program, const char *script)
   {
 #if defined POSIX_SPAWN_SETSID
     master = posix_openpt (O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -89,9 +89,12 @@ struct Terminal {
     const char *shell = std::getenv ("SHELL");
     if (!shell || *shell != '/' || access (shell, X_OK))
       shell = "/bin/sh";
+    // No evaluation in the shell. Program, directory and script are
+    // positional parameters, even if the project name contains spaces.
     const char *args[] = {
-      "sh", "-c", "unset CDPATH LINES COLUMNS; export TERM=xterm; cd \"$1\" && exec \"$2\" -i",
-      "chez-terminal", dir, shell, nullptr};
+      "sh", "-c", "unset CDPATH LINES COLUMNS; export TERM=xterm; cd \"$1\" && shift && exec \"$@\"",
+      "chez-terminal", dir, program ? program : shell, program ? "--script" : "-i",
+      script, program ? "repl" : nullptr, nullptr};
 #ifdef __APPLE__
     char **env = *_NSGetEnviron ();
     constexpr short flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT;
@@ -213,10 +216,11 @@ style (std::string &s, unsigned attr)
 
 extern "C" {
 int
-cf_term_start (const char *dir, int w, int h) noexcept
+cf_term_start (const char *dir, int w, int h, const char *program, const char *script) noexcept
 try
   {
-    if (auto it = shells.find (dir); it != shells.end ())
+    std::string key = std::string (program ? "repl:" : "shell:") + dir;
+    if (auto it = shells.find (key); it != shells.end ())
       {
         if (!it->second->resize (w, h))
           return 0;
@@ -224,9 +228,9 @@ try
         return 1;
       }
     auto t = std::make_unique<Terminal> ();
-    if (!t->start (dir, w, h))
+    if (!t->start (dir, w, h, program, script))
       return 0;
-    shell = shells.emplace (dir, std::move (t)).first->second.get ();
+    shell = shells.emplace (key, std::move (t)).first->second.get ();
     return 1;
   }
 catch (...) { return 0; }

@@ -298,11 +298,11 @@
   (define project
     (make-project workspace view text selection (lambda () slot) navigate
                   (lambda (title) (ask (string-append title ": "))) choose pick))
-  (define (terminal!)
+  (define (terminal! repl?)
     (define shell-key (make-tty-shell-reader))
     (define (width) (max 2 (- (modulo dimensions 65536) 1)))
     (define (height) (max 1 (- (quotient dimensions 65536) 1)))
-    (terminal-open! (project 'root) (width) (height))
+    (terminal-open! (project 'root) (width) (height) repl?)
     (dynamic-wind
       void
       (lambda ()
@@ -346,13 +346,13 @@
     (let ((result (dispatch entry count)))
       (case result
         ((balance) (set! message "Panes balanced"))
-        ((terminal) (terminal!))
+        ((terminal repl) (terminal! (eq? result 'repl)))
         ((undo) (undo))
         ((reload)
          (let ((next (load-editor-profile root (lambda () (workspace 'activate)))))
            (view 'commands (cons erase next))
            (set! handlers next)
-           (project 'language 'stop)
+           (project 'reset-language)
            (ring 'reload)
            (set! message "Reloaded Scheme profile")))
         (else (set! message result)))))
@@ -432,7 +432,9 @@
            ((25) (ring 'yank))
            ((yank-pop) (bound "M-y"))
            ((0) (view 'seek p p) (set! message "Mark set"))
-           ((7 cancel) (project 'cancel-language) (view 'seek p #f))
+           ((7 cancel)
+            (let ((result (project 'cancel)))
+              (if result (set! message result) (view 'seek p #f))))
            ((1 home) (view 'seek a m))
            ((5 end) (view 'seek end m))
            ((2 left shift-left) (view 'seek (left) m))

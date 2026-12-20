@@ -2,8 +2,8 @@
 ;; A reload publishes complete entries. The menu and both key readers
 ;; consume the same (name, title, keys, arguments, group) descriptors.
 (library (cf registry)
-  (export define-command command-group register-editor-commands read-binding binding-picker)
-  (import (chezscheme) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display))
+  (export define-command command-group register-editor-commands read-binding binding-picker resolve-key)
+  (import (chezscheme) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel))
 
   (define-syntax define-command
     (lambda (stx)
@@ -131,8 +131,17 @@
     (when (null? rows) (error 'keys "No bindings for prefix"))
     (pick (or prefix "Bindings") (orderless-filter rows)))
 
-  ;; The prefix is already consumed. Printable suffixes can come from one
-  ;; grouped PTY read. Only the requested characters are taken from it.
+  ;; Both front ends implement the same trie traversal. A string denotes
+  ;; a pending prefix. A complete binding returns the registered entry.
+  (define (resolve-key entries prefix token pick)
+    (let ((key (if prefix (string-append prefix " " token) token)))
+      (cond ((find (lambda (entry) (member key (vector->list (vector-ref (car entry) 2)))) entries))
+            ((and prefix (equal? token "?")) (binding-picker entries prefix pick))
+            ((exists (lambda (entry)
+                       (exists (lambda (k) (prefix? key k)) (vector->list (vector-ref (car entry) 2))))
+                     entries) key)
+            (else (error 'keys (string-append "Unbound key " key))))))
+
   (define (read-binding entries prefix next pick . first)
     (let loop ((prefix prefix) (pending first))
       (let* ((ch (if (null? pending) (next) (car pending)))
@@ -141,13 +150,8 @@
                           ((and (integer? ch) (<= 1 ch 26))
                            (string-append "C-" (string (integer->char (+ 96 ch)))))
                           (else (error 'keys "Invalid key"))))
-             (key (string-append prefix " " token)))
-        (cond ((find (lambda (entry) (member key (vector->list (vector-ref (car entry) 2)))) entries))
-              ((eqv? ch #\?) (binding-picker entries prefix pick))
-              ((exists (lambda (entry)
-                         (exists (lambda (k) (prefix? key k)) (vector->list (vector-ref (car entry) 2))))
-                       entries) (loop key '()))
-              (else (error 'keys (string-append "Unbound key " key)))))))
+             (result (resolve-key entries prefix token pick)))
+        (if (string? result) (loop result '()) result))))
 
   (define (register-editor-commands entries)
     (define seen (make-hashtable string-hash string=?))
@@ -174,7 +178,10 @@
                   (filter (lambda (k) (not (member k (vector->list (vector-ref spec 2))))) more))))
         (cons spec (cdr h))))
     (define handlers
-      (append (map add-keys entries) (map project-entry projects) (map window-entry windows)
+      (append (scheme-commands) (semantic-commands)
+              (if (exists (lambda (h) (equal? (vector-ref (car h) 0) "org-ctrl-c-ctrl-c")) entries)
+                  (babel-commands) '())
+              (map add-keys entries) (map project-entry projects) (map window-entry windows)
               (map language-entry language-commands) (map display-entry display-commands)
         (list syntax-info workbench-format-buffer (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
                  (lambda (ctx) 'reload))
