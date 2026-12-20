@@ -279,6 +279,7 @@
          (let ((next (load-editor-profile root (lambda () (workspace 'activate)))))
            (view 'commands (cons erase next))
            (set! handlers next)
+           (project 'language 'stop)
            (ring 'reload)
            (set! message "Reloaded Scheme profile")))
         (else (set! message result)))))

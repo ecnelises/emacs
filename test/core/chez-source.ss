@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (import (chezscheme))
 (library-directories (cons (cadr (command-line)) (library-directories)))
-(import (cf syntax) (cf source) (cf org-archive) (cf org-outline) (cf orderless))
+(import (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline) (cf orderless))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
 (let ((s "😀 '(define hello 1) (quote (hello)) ; (define (fake) hello)\n(define-syntax hello (syntax-rules ()))\n(define (世界 x) (hello #\\) x))\n#| #| (define hidden 0) |# |#\n\"(hello)\""))
   (let-values (((defs refs issue) (scheme-index s "hello")))
@@ -14,6 +14,9 @@
     (let-values (((defs refs issue) (scheme-index s #f)))
       (check (and issue (= (car issue) where)) s issue)))
   '("(\n]" "😀(let" "a \"b" "#|x" "|name" "#;" "#\\") '(2 1 2 0 0 0 0))
+(let ((obj (json-object "line" 4 "text" "汉😀\t\n\\\"" "items" '#(#t #f null #()))))
+  (check (equal? (json-read (json-write obj)) obj))
+  (check (equal? (json-read "\"\\uD83D\\uDE00\"") "😀")))
 (let ((s "# def wrong\nclass 苹果:\n    def run(self): return run() # run\n"))
   (let-values (((defs refs issue) (language-index 'python s "run")))
     (check (and (not issue) (equal? (map cdr defs) '("苹果" "run")) (= (length refs) 2))

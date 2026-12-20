@@ -225,6 +225,7 @@
        (let ((next (load-editor-profile root (lambda () (workspace 'activate)))))
          (view 'commands (cons edit next))
          (set! handlers next)
+         (project 'language 'stop)
          (ring 'reload)
          (install-menu)
          (report "Reloaded Scheme profile")))

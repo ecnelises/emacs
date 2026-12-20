@@ -207,6 +207,59 @@ with tempfile.TemporaryDirectory() as tmp:
         del os.environ["CHEZ_EDITOR_GRAMMARS"]
         print("Incremental Tree-sitter Python parse, diagnostic and undo passed")
 
+    # No shell interpolation even with hostile-looking names. The process
+    # receives unsaved edits, and a failed formatter cannot publish stdout.
+    code = roots[0] / "O'Hara $(echo hi).c"
+    code.write_text("int ok(){return 1;}")
+    if shutil.which("clang-format"):
+        with editor(code) as tty:
+            tty.send(b"\x05\x03lf")
+            tty.expect(b"Formatted with clang-format")
+            assert code.read_text() == "int ok(){return 1;}"
+            tty.send(b"\x1f" + save)
+            tty.expect(b"Saved")
+            assert code.read_text() == "int ok(){return 1;}"
+            tty.send(b"\x18r" + save + quit_keys)
+        assert "int ok() { return 1; }" in code.read_text()
+        print("clang-format, undo and redo passed")
+    config = Path(tmp, "format.ss")
+    config.write_text((scheme / "init.ss").read_text() + """
+(editor-formatter! 'c "/bin/sh" "-c" "cat; echo BAD; exit 9")
+""")
+    os.environ["CHEZ_EDITOR_PROFILE"] = str(config)
+    original = code.read_text()
+    with editor(code) as tty:
+        tty.send(b"\x01A\x03lf")
+        tty.expect(b"exited 9")
+        tty.send(save + quit_keys)
+    assert code.read_text() == "A" + original
+    del os.environ["CHEZ_EDITOR_PROFILE"]
+
+    if shutil.which("clangd"):
+        unit = roots[0] / "hello 中文.c"
+        unit.write_text("int square(int v) { return v*v; }\nint main() { /*😀*/ return square(1); }\n")
+        with editor(unit) as tty:
+            tty.send(b"\x03ls")
+            tty.expect(b"clangd ready")
+            tty.send(b"\x03ln")
+            tty.expect(b"No server diagnostics")
+            tty.send(b"\x0e\x01\x13square\r\x02\x03l.")
+            tty.expect(b"Server definition")
+            tty.send(b"\x03lh")
+            tty.expect(b"square")
+            tty.send(b"\x1b,\x07\x01BAD\x03ln")
+            tty.expect(b"Unknown type name")
+            tty.send(b"\x1f\x03lr")
+            tty.expect(b"clangd ready")
+            tty.send(b"\x03ln")
+            tty.expect(b"No server diagnostics")
+            tty.send(b"\x07\x01\x13square\r\x07\x7f\x03l/")
+            tty.expect(b"Completed")
+            tty.send(b"\x1f\x1f\x03lk")
+            tty.expect(b"Language server stopped")
+            tty.send(quit_keys)
+        print("clangd UTF-16 navigation, live diagnostics, undo and reconnect passed")
+
     # Workbench vertical integration. Include duplicate names, a target
     # beyond the display limit and a directory unrelated to the launch cwd.
     tree = Path(tmp, "project 中文")

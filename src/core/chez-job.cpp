@@ -2,6 +2,9 @@
 // Independent output streams for a build and short Git queries.
 #include <cerrno>
 #include <csignal>
+#include <cstring>
+#include <vector>
+#include <sys/socket.h>
 #include <fcntl.h>
 #include <map>
 #include <string>
@@ -41,7 +44,8 @@ struct Job {
 std::map<std::string, Job, std::less<>> builds;
 
 int
-launch (Job &job, const char *program, const char *const *args, bool merge_errors)
+launch (Job &job, const char *program, const char *const *args, bool merge_errors,
+        int input = -1, const char *directory = nullptr)
 {
   if (job.pid > 0)
     return 0;
@@ -62,9 +66,16 @@ launch (Job &job, const char *program, const char *const *args, bool merge_error
   pid_t pid;
   bool ok = init && attr && fds[0] > STDERR_FILENO
     && fcntl (fds[0], F_SETFL, O_NONBLOCK) == 0
+    && fcntl (fds[0], F_SETFD, FD_CLOEXEC) == 0
+#if defined __APPLE__ && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 260000
+    && (!directory || !posix_spawn_file_actions_addchdir (&actions, directory))
+#elif defined __APPLE__ || (defined __GLIBC__ && defined _GNU_SOURCE)
+    && (!directory || !posix_spawn_file_actions_addchdir_np (&actions, directory))
+#endif
     && posix_spawnattr_setflags (&attrs, flags) == 0
     && posix_spawnattr_setpgroup (&attrs, 0) == 0
-    && posix_spawn_file_actions_addopen (&actions, 0, "/dev/null", O_RDONLY, 0) == 0
+    && (input >= 0 ? posix_spawn_file_actions_adddup2 (&actions, input, 0)
+                   : posix_spawn_file_actions_addopen (&actions, 0, "/dev/null", O_RDONLY, 0)) == 0
     && posix_spawn_file_actions_adddup2 (&actions, fds[1], 1) == 0
     && (merge_errors ? posix_spawn_file_actions_adddup2 (&actions, fds[1], 2)
                      : posix_spawn_file_actions_addopen (&actions, 2, "/dev/null", O_WRONLY, 0)) == 0
@@ -144,6 +155,87 @@ cf_job_cancel (const char *dir)
 {
   if (auto it = builds.find (dir); it != builds.end ())
     builds.erase (it);
+}
+
+// Separate, bounded streams for a formatter and a resident language
+// server. Arguments are NUL-delimited, never interpreted by a shell.
+namespace {
+struct Tool : Job {
+  int input = -1;
+  void finish_input ()
+  {
+    if (input >= 0) close (input);
+    input = -1;
+  }
+  ~Tool () { finish_input (); }
+} tools[2];
+}
+
+extern "C" void
+cf_tool_close (unsigned channel)
+{
+  if (channel < 2)
+    {
+      tools[channel].finish_input ();
+      tools[channel].cancel ();
+    }
+}
+
+extern "C" int
+cf_tool_start (unsigned channel, const char *dir, const char *args, size_t n) noexcept
+try
+  {
+    if (channel >= 2 || !n || args[n - 1] || !args[0]) return 0;
+    std::vector<const char *> argv;
+    for (size_t i = 0; i < n; i += std::strlen (args + i) + 1)
+      argv.push_back (args + i);
+    argv.push_back (nullptr);
+    cf_tool_close (channel);
+    Tool &tool = tools[channel];
+    int fd[2];
+    if (socketpair (AF_UNIX, SOCK_STREAM, 0, fd)) return 0;
+#ifdef SO_NOSIGPIPE
+    int enabled = 1;
+    setsockopt (fd[0], SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof enabled);
+#endif
+    bool ok = fd[0] > 2 && !fcntl (fd[0], F_SETFD, FD_CLOEXEC)
+      && !fcntl (fd[1], F_SETFD, FD_CLOEXEC)
+      && !fcntl (fd[0], F_SETFL, O_NONBLOCK)
+      && launch (tool, argv.front (), argv.data (), false, fd[1], dir);
+    close (fd[1]);
+    if (!ok)
+      {
+        close (fd[0]);
+        return 0;
+      }
+    tool.input = fd[0];
+    return 1;
+  }
+catch (...) { return 0; }
+
+extern "C" int
+cf_tool_send (unsigned channel, const char *bytes, size_t offset, size_t n)
+{
+  if (channel >= 2 || tools[channel].input < 0) return -1;
+  if (!n)
+    {
+      tools[channel].finish_input ();
+      return 0;
+    }
+#ifdef MSG_NOSIGNAL
+  constexpr int flags = MSG_NOSIGNAL;
+#else
+  constexpr int flags = 0;
+#endif
+  auto count = send (tools[channel].input, bytes + offset, n, flags);
+  if (count < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
+  return count;
+}
+
+extern "C" int
+cf_tool_read (unsigned channel, unsigned char *bytes, int n)
+{
+  return channel < 2 ? read_output (tools[channel], bytes, n) : -256;
 }
 
 // Fixed read-only operations. Keep project paths out of the shell, use

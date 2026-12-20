@@ -4,15 +4,16 @@
           standalone-profile? notify-file notify-command remember-positions?
           recent-files! recent-file-limit anzu-mode! anzu-mode?
           kill-ring-limit! kill-ring-limit
+          editor-formatter! editor-server! editor-tool
           editor-mode! mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme))
 
   ;; Publish a complete profile only after loading and validation succeed.
   (define-record-type registry
     (fields (mutable hooks) (mutable places?) (mutable modes) (mutable recents)
-            (mutable anzu?) (mutable kills)))
+            (mutable anzu?) (mutable kills) (mutable tools)))
   (define staged (make-parameter #f))
-  (define (empty-registry) (make-registry '() #f '() 0 #f 1))
+  (define (empty-registry) (make-registry '() #f '() 0 #f 1 '()))
   (define live (empty-registry))
   (define (standalone-profile?) (and (staged) #t))
   (define (install-file-hooks! load! . activate)
@@ -49,6 +50,20 @@
                            (and (>= i 0) (string-ci=? s (substring path i n)))))
                        (registry-modes live))))
       (if rule (cdr rule) plain)))
+
+  (define (tool! kind mode argv)
+    (unless (and (symbol? mode) (pair? argv)
+                 (for-all (lambda (s) (and (string? s) (not (memv #\nul (string->list s))))) argv)
+                 (positive? (string-length (car argv))))
+      (error 'tool "Expected mode, program and optional string arguments"))
+    (when (staged)
+      (registry-tools-set! (staged)
+        (cons (cons (cons kind mode) (map string->immutable-string argv)) (registry-tools (staged))))))
+  (define (editor-formatter! mode . argv) (tool! 'format mode argv))
+  (define (editor-server! mode . argv) (tool! 'server mode argv))
+  (define (editor-tool kind mode)
+    (let ((entry (assoc (cons kind mode) (registry-tools live))))
+      (and entry (cdr entry))))
 
   (define (register! event callback arity)
     (unless (and (procedure? callback)

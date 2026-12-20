@@ -27,6 +27,27 @@
 (editor-mode! 'shell '(".sh" ".zsh" ".bash") "#" 2)
 (editor-mode! 'ruby '(".rb") "#" 2)
 
+(editor-mode! 'css '(".css") "/*" 2)
+(editor-mode! 'html '(".html" ".htm") #f 2)
+(editor-mode! 'markdown '(".md" ".markdown") #f 2)
+
+;; Nothing runs on visit. C-c l f formats stdin. C-c l s starts a server.
+(editor-formatter! 'python "ruff" "format" "--stdin-filename" "%f" "-")
+(editor-formatter! 'go "gofmt")
+(editor-formatter! 'shell "shfmt" "-filename" "%f")
+(editor-formatter! 'rust "rustfmt" "--emit" "stdout")
+(editor-formatter! 'swift "swift-format" "format")
+(for-each (lambda (mode)
+            (editor-formatter! mode "clang-format" "--assume-filename=%f")
+            (editor-server! mode "clangd" "--background-index=false" "--clang-tidy=false"
+                            "--enable-config=false" "--log=error"))
+          '(c cpp))
+(for-each (lambda (mode) (editor-formatter! mode "prettier" "--stdin-filepath" "%f"))
+          '(javascript typescript json yaml css html markdown))
+(editor-server! 'go "gopls")
+(editor-server! 'python "pylsp")
+(editor-server! 'rust "rust-analyzer")
+
 (define prefix "C-c ,")
 (define settings
   '#(#("use-dialog-box" 0) #("use-short-answers" 1)

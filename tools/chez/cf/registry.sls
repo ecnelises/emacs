@@ -3,7 +3,7 @@
 ;; consume the same (name, title, keys, arguments, group) descriptors.
 (library (cf registry)
   (export define-command command-group register-editor-commands read-binding binding-picker)
-  (import (chezscheme) (cf interactive) (cf orderless) (cf syntax))
+  (import (chezscheme) (cf interactive) (cf orderless) (cf syntax) (cf tools))
 
   (define-syntax define-command
     (lambda (stx)
@@ -20,6 +20,10 @@
   (define (command-group spec)
     (if (> (vector-length spec) 4) (vector-ref spec 4) "Scheme"))
 
+  (define-command workbench-format-buffer
+    (title "Format Buffer") (keys "C-c l f" "s-=") (group "Code")
+    (run (ctx) (format-buffer! ctx)))
+
   (define-command syntax-info
     (title "Syntax Information") (keys "C-c l i") (group "Code")
     (run (ctx)
@@ -28,6 +32,18 @@
              (issue (syntax-issue data)))
         (format "~a ~a   ~a definitions   ~a" (syntax-backend data) (ctx 'mode)
                 (length (syntax-definitions data)) (if issue (cdr issue) "No syntax issues")))))
+
+  (define language-commands
+    '(("language-server-start" "Connect Language Server" start "C-c l s")
+      ("language-server-reconnect" "Reconnect Server" reconnect "C-c l r")
+      ("language-server-stop" "Stop Server" stop "C-c l k")
+      ("language-server-hover" "Type at Point" hover "C-c l h" "s-U")
+      ("language-server-complete" "Server Completion" completion "C-c l /")
+      ("language-server-definition" "Server Definition" definition "C-c l .")
+      ("language-server-diagnostics" "Server Diagnostics" diagnostics "C-c l n")))
+
+  (define (language-entry row)
+    (command-entry "Code" (lambda (ctx op) (ctx 'language op)) row))
 
   (define windows
     '(("split-window" "Split and Show Next Buffer" split "C-x 2" "s-2")
@@ -138,7 +154,8 @@
         (cons spec (cdr h))))
     (define handlers
       (append (map add-keys entries) (map project-entry projects) (map window-entry windows)
-        (list syntax-info (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
+              (map language-entry language-commands)
+        (list syntax-info workbench-format-buffer (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
                  (lambda (ctx) 'reload))
               (session-command "group-undo" "Undo last command" '#("C-c , z")
                  (lambda (ctx) 'undo))
