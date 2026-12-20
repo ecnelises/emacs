@@ -498,6 +498,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert target.read_text() == "; 😀\n(define (cube n) (+ n n))\n"
     assert broken.read_text() == "(test )\n"
 
+    # Re-index equal-length edits even if the writer preserves the mtime.
+    with editor(caller) as tty:
+        tty.send(proj + b"d")
+        tty.expect(b"diagnostics  0")
+        stamp = broken.stat()
+        broken.write_text("(test ]\n")
+        os.utime(broken, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        tty.send(proj + b"d")
+        tty.expect(b"Unexpected closing delimiter")
+        tty.send(quit_keys)
+    broken.write_text("(test )\n")
+
     # A result selected from an older disk scan must never replace a
     # different range after the file changes while the picker is open.
     with editor(caller) as tty:
@@ -510,6 +522,28 @@ with tempfile.TemporaryDirectory() as tmp:
     assert target.read_text() == "external change"
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
+        corpus = Path(tmp, "corpus")
+        corpus.mkdir()
+        sample = "(define (square x) (* x x))\n" * 256
+        for i in range(128):
+            (corpus / f"{i}.ss").write_text(f";{i:03d}\n" + sample)
+        with editor(corpus / "0.ss") as tty:
+            tty.expect(b"\x1b[?25h")
+            timings = {b"diagnostics  0": [], b"search  0": []}
+            for _ in range(21):
+                for keys, marker in ((proj + b"d", b"diagnostics  0"),
+                                     (proj + b"gabsent\r", b"search  0")):
+                    start = time.perf_counter_ns()
+                    tty.send(keys)
+                    tty.expect(marker)
+                    tty.expect(b"\x1b[?25h")
+                    timings[marker].append((time.perf_counter_ns() - start) / 1e6)
+            for marker, samples in timings.items():
+                warm = sorted(samples[1:])
+                print(f"Project {marker!r}, 128 files, {128 * (5 + len(sample))} bytes,"
+                      f" first {samples[0]:.2f} ms, n=20 p50 {warm[9]:.2f} ms,"
+                      f" p95 {warm[18]:.2f} ms")
+            tty.send(quit_keys)
         for length, layout in ((16, "single"), (1000000, "single"),
                                (1000000, "split"), (1000000, "narrow")):
             a.write_bytes(b"x" * length)

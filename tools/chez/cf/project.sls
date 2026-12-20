@@ -22,11 +22,12 @@
     (let ((n (string-length prefix)))
       (and (<= n (string-length s)) (equal? prefix (substring s 0 n)))))
 
-  (define (walk root recursive? visit skip!)
+  (define (walk root recursive? visit skip! check!)
     (define (walk-dir d)
       (let ((files (guard (c (else (skip!) '())) (directory-list d))))
         (for-each
           (lambda (name)
+            (check!)
             (let ((p (path-build d name)))
               (unless (or (prefix? "." name) (file-symbolic-link? p))
                 (cond ((file-regular? p) (visit p))
@@ -39,6 +40,33 @@
 
   (define (make-project workspace view text selection focused navigate prompt choose)
     (define history '())
+    ;; Index by actual source content, including unsaved edits. Re-read disk
+    ;; files even when their size and timestamp appear unchanged.
+    (define indices (make-hashtable string-hash string=?))
+    (define weight 0)
+    (define (remember! key size entry)
+      ;; Keep two generations. Promotion on a hit keeps hot entries around
+      ;; without retaining source strings or file handles.
+      (when (<= size 2097152)
+        (when (or (>= (hashtable-size indices) 256) (> (+ weight size) 2097152))
+          (set! previous indices)
+          (set! indices (make-hashtable string-hash string=?))
+          (set! weight 0))
+        (hashtable-set! indices key entry)
+        (set! weight (+ weight size))))
+    (define previous (make-hashtable string-hash string=?))
+    (define (index-source s revision needle)
+      (if needle (scheme-index s needle)
+          (let* ((key (force revision)) (entry (hashtable-ref indices key #f)))
+            (cond (entry (values (car entry) '() (cdr entry)))
+                  ((hashtable-ref previous key #f)
+                   => (lambda (old)
+                        (remember! key (string-length s) old)
+                        (values (car old) '() (cdr old))))
+                  (else
+                   (let-values (((defs refs issue) (scheme-index s #f)))
+                     (remember! key (string-length s) (cons defs issue))
+                     (values defs refs issue)))))))
     (define (position)
       (let*-values (((i) (focused)) ((p m) (selection)) ((start len) (view 'bounds i)))
         (vector (workspace 'path i) (+ start p) (and m (+ start m)) (view 'stamp i))))
@@ -74,6 +102,7 @@
       (define-values (root recursive?) (project-root (path-parent here)))
       (define prefix (if (equal? root "/") "/" (string-append root "/")))
       (define open (make-hashtable string-hash string=?))
+      (define deadline (+ (milliseconds) 1500))
       (define found '()) (define skipped 0) (define count 0) (define incomplete? #f)
       (define (skip!) (set! skipped (+ skipped 1)))
       (define (matches? name)
@@ -86,7 +115,7 @@
       (define (inspect path i add!)
         (define name (substring path (string-length prefix) (string-length path)))
         (define (inspect-text s)
-          (define revision (delay (and (not i) (content-id s))))
+          (define revision (delay (content-id s)))
           (define row 1) (define offset 0) (define start 0)
           (define (hit a b detail)
             (do () ((>= offset a))
@@ -99,12 +128,12 @@
                                      (memv (string-ref s end) '(#\return #\newline)))
                                  (substring s (max start (- a 20)) end)
                                  (loop (+ end 1)))))))
-              (add! (vector path i a b (force revision)
+              (add! (vector path i a b (and (not i) (force revision))
                             (format "~a:~a:~a  ~a" name row (+ 1 (- a start)) note)))))
           (when s
             (if scan (scan s 0 (string-length s) (lambda (a b) (hit a b #f)))
                 (let-values (((defs refs issue)
-                              (scheme-index s (and (eq? op 'references) needle))))
+                              (index-source s revision (and (eq? op 'references) needle))))
                   (when (and issue (not (eq? op 'diagnostics))) (skip!))
                   (case op
                     ((diagnostics)
@@ -127,12 +156,15 @@
         (error 'project "Enter a nonempty query"))
       (call/cc
         (lambda (stop)
+          (define (check!)
+            (when (>= (milliseconds) deadline) (set! incomplete? " time limit") (stop #f)))
           (define (add! hit)
-            (when (= count 200) (set! incomplete? #t) (stop #f))
+            (when (= count 200) (set! incomplete? "+") (stop #f))
             (set! count (+ 1 count))
             (set! found (cons hit found)))
           (for-each
             (lambda (i)
+              (check!)
               (let ((p (absolute (workspace 'path i))))
                 (hashtable-set! open p i)
                 (when (and (prefix? prefix p)
@@ -140,12 +172,12 @@
                   (inspect p i add!))))
             (iota (workspace 'count)))
           (walk root recursive?
-                (lambda (p) (unless (hashtable-contains? open p) (inspect p #f add!))) skip!)))
+                (lambda (p) (unless (hashtable-contains? open p) (inspect p #f add!))) skip! check!)))
       (let* ((results (list->vector (reverse found)))
-             (summary (format "~a  ~a~a~a" op count (if incomplete? "+" "")
+             (summary (format "~a  ~a~a~a" op count (or incomplete? "")
                               (if (> skipped 0) (format "  ~a skipped or incomplete" skipped) ""))))
         (if (zero? count) summary
-            (let* ((index (if (= 1 count) 0
+            (let* ((index (if (and (= 1 count) (not incomplete?)) 0
                               (choose summary (vector-map (lambda (h) (vector-ref h 5)) results) 0)))
                    (h (vector-ref results index))
                    (old (position))

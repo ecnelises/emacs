@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf recovery)
-  (export open-workspace content-id)
+  (export open-workspace content-id milliseconds)
   (import (chezscheme) (cf files) (cf hooks))
   (define file-key (foreign-procedure "cf_file_key" (string u8*) int))
   (define lock (foreign-procedure "cf_draft_lock" (string string) int))
