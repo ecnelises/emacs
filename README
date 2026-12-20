@@ -34,6 +34,10 @@ The personal startup file is $XDG_CONFIG_HOME/emacs/init.ss or
 ~/.config/emacs/init.ss.  Start from tools/chez/init.ss and use
 -Q for built-in defaults.  Existing init.el files are left alone.
 Use M-x (ESC x) or Command-Shift-P to list Scheme commands.
+Try ESC s l to filter lines, C-c b to switch buffers or open recent
+files, and C-c C-c to toggle a task in a .org file.  The bundled
+profile stores up to 300 recent paths in plaintext.  Run M-x recentf-clear
+to erase this list and set (recent-files! 0) in init.ss to disable it.
 Read the draft storage and recovery notes in tools/chez/DAILY.md
 before opening sensitive data.
 

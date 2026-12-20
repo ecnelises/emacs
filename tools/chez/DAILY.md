@@ -74,8 +74,9 @@ and `file-hook!`. The embedded editor ignores the legacy settings and
 host bindings vectors. It uses the keys on each command and its own
 frontend shortcuts. Workbench line editing, comment prefixes, go to
 line, saved places, project lookup and project shell have direct
-equivalents. Org, Consult, Eglot, Magit, themes and arbitrary Elisp
-packages still need the [compatibility editor](#optional-elisp-compatibility-host).
+equivalents. Selected [Workbench packages](#workbench-packages-in-scheme)
+also run in Scheme. Keep the [compatibility editor](#optional-elisp-compatibility-host)
+for full Org and Consult, Eglot, Magit, themes and other Elisp packages.
 
 ### One editing session
 
@@ -122,6 +123,143 @@ The existing shell keeps its directory across buffer switches. Type
 available. There is no scrollback browser, mouse protocol or full EAT
 integration. Use the separate [build commands](#compile-test-and-run-without-compileel)
 for retained logs and jumping to errors.
+
+## Workbench packages in Scheme
+
+Try `out/daily/emacs -Q -nw tasks.org notes.ss` or replace `-nw` with
+`--gui`. The bundled profile enables the following commands. Only files
+you open participate in task and line searches. The editor does not read
+an Org directory, the Elisp recent file list or a capture template.
+
+| Scheme command | Terminal | Cocoa |
+| --- | --- | --- |
+| `consult-line` in the current buffer | M-s l | ⌘⇧F |
+| `consult-line-multi` across open buffers | M-s L | ⌘⇧G |
+| `consult-imenu` for Scheme definitions and Org headings | M-g i | ⌘⇧I |
+| `consult-buffer` for open buffers and recent files | C-c b | ⌘⇧B |
+| `consult-recent-file` for closed files | C-x C-r | ⌘⇧O |
+| `consult-org-agenda` for open TODOs | C-c a | ⌘⇧Y |
+| `org-ctrl-c-ctrl-c` on a list checkbox or heading | C-c C-c | ⌘Return |
+| `org-todo` on the enclosing heading | C-c C-t | ⌘⇧T |
+| `org-mark-subtree` including descendants | C-c , m | Scheme menu |
+| `org-capture` to append a TODO in this file | C-c o | ⌘⇧N |
+| `org-archive-subtree-by-month` | C-c $ or C-c C-x C-s | ⌘⇧A |
+
+### Finding a line or a task
+
+Type ESC then s then l for M-s l. Try `beta 文档 !old` to require both
+words in any order and exclude lines containing `old`. Matching ignores
+case and treats terms literally. M-x uses the same rules on command names
+after Return. Consult filters as you type. Use ↑ or ↓ to move, Return to
+jump and C-g in the terminal or Escape on Cocoa to cancel. C-p, C-n and
+C-u move up, move down and clear the terminal filter. Point stays put
+until you choose. M-, or ⌘Y returns to the previous location.
+
+The picker counts all matches and shows the first 200. It searches full
+labels even when the display clips a long line. Line searches respect
+narrowing, skip empty lines and jump to the beginning of the chosen line.
+Narrow first if the total exceeds 4,194,304 characters or 100,000 nonempty
+lines. Workbench aliases include `M-g g` for go to line, `M-g e` for
+Scheme structural diagnostics, `M-s r` for project literal search and
+`C-c d` for duplicate. Project search uses the built-in scanner.
+
+C-s, ⌘F and `find-next` show `Match k/total` for literal matches in the
+accessible text. Counts refresh after edits, undo, buffer switches and
+narrowing. The counter stops at 10,000 matches and displays `10000+`
+when more exist. It skips buffers with over 4,194,304 accessible characters.
+Search still works past both limits.
+
+### Editing and archiving Org tasks
+
+Use a `.org` or `.org_archive` buffer and widen before structural edits.
+Try the following text with point on a list item.
+
+```org
+* TODO Release [0/2]
+- [ ] Run the tests
+- [ ] Review the changes
+```
+
+Toggle a box with the keyboard or click its marker in the focused Cocoa
+view. The first fraction or percentage in the heading updates with that
+edit. Counts include list items up to the next heading. Parent headings
+and parent checkboxes do not roll up child counts. List markers include
+`-`, `+`, indented `*`, `2)` and `a.`. The scanner skips source blocks,
+dynamic blocks, property drawers and logbooks. Headings cycle between
+TODO and DONE. Capture appends a top-level TODO and leaves it unsaved.
+
+Archive asks for confirmation and writes a copy to `archive.org` beside
+the source. It groups entries under `* 2026` and `** 2026 March`, for
+example, adjusts descendant depths and records the parent path in `PATH`.
+The month comes from CLOSED, then DEADLINE, then another timestamped
+property on that entry, then the current month. SCHEDULED is ignored.
+Close the destination first. An outstanding draft, ambiguous destination,
+identical entry in the month or an external edit during confirmation
+blocks the operation.
+
+**Save the source after archiving.** The editor validates the proposed
+deletion and command hooks, writes the archive, then removes the subtree
+in memory. Undo restores the source and leaves the archive copy on disk.
+An interruption or a failing after-save hook may also leave both copies.
+Inspect the destination before retrying.
+
+### Upgrading an existing init.ss
+
+Keep your own declarations. Add `(cf org)` and `(cf consult)` to the import
+that includes `(cf hooks)`. Place these preferences before `profile-serve`.
+
+```scheme
+(recent-files! 300)
+(anzu-mode! #t)
+```
+
+Replace the `(daily-commands prefix)` expression at the end of an older
+[profile](init.ss) with the following expression, keeping any extra commands.
+
+```scheme
+(append (daily-commands prefix)
+        (if (standalone-profile?)
+            (append (org-commands) (consult-commands))
+            '()))
+```
+
+Use `(org-commands "log.org")` to choose another archive. Relative paths
+resolve beside the source. Absolute paths and `~/` also work. Create the
+parent directory first. Replace either package call with `'()` to disable
+it. Set `(anzu-mode! #f)` to hide search counts. Reload with C-c , R or ⌘⇧R.
+
+**Recent file privacy.** Visits and saves record up to 300 absolute paths
+in plaintext in `~/.chez-editor/recent/paths` or the corresponding
+`CHEZ_EDITOR_STATE` directory. New files enter the list on save. Untitled
+buffers, symlinks and names containing line breaks are skipped. Run
+`M-x recentf-clear` and confirm to clear this editor's list. Use
+`(recent-files! 0)` to disable recording and lookup without erasing existing
+entries. Clear before disabling. `CHEZ_EDITOR_STATE=off` disables all state
+storage, including drafts and positions.
+
+### Writing an interactive package
+
+Import `(cf interactive)` and add `(list append-marker)` alongside
+`(org-commands)` inside the standalone branch. Define the command before
+`profile-serve`.
+
+```scheme
+(define append-marker
+  (session-command "append-marker" "Append a marker to the accessible text."
+    '#("C-c , j")
+    (lambda (ctx)
+      (let ((n (ctx 'view 'size)))
+        (ctx 'apply (vector (vector n n "X")) (+ n 1) #f)
+        "Appended"))))
+```
+
+The context lasts for one invocation. `(ctx 'selection)` returns point and
+mark as two values. Read text with `(ctx 'view 'read start end)` and ask
+for input with `(ctx 'prompt "Label ")`. Use one `apply` with ordered edits,
+the final point and a mark or `#f`. Offsets count Unicode scalars from the
+accessible start. This enters the same validation, hook and undo path as
+a text command. Keep ordinary `command` handlers for batch calls and the
+Elisp bridge. Both exclude interactive session actions.
 
 ## Optional Elisp compatibility host
 
@@ -372,6 +510,9 @@ undo and redo, duplication, selection replacement, save, live opening,
 splitting, the buffer picker, profile reload, find, multi-buffer replacement,
 focus after prompts, external file conflict, cancelling and confirming
 a single-buffer close, completion, untitled Save As and a live shell.
+It also filters lines, cancels and revisits locations, edits Org tasks
+and checks checkbox clicks and undo. The mouse probe verifies the glyph
+and hit view, then sends a synthetic event directly to that text view.
 Events can target the test process's visible
 window even when the app has no system keyboard focus. The test injects marked text directly
 through NSTextInputClient. It does not operate a system IME candidate
@@ -537,8 +678,10 @@ gui-edit, tty-erase and the built-in coding command names in
 [cf/coding.sls](cf/coding.sls) are reserved. Edit the command declarations passed
 to profile-serve. The hosts consume those commands and their key vectors.
 Full Emacs preferences and the separate bindings vector are ignored.
-The terminal uses single-character suffixes under C-c comma. R, h and z
-are built in. Cocoa maps simple s- keys and lists commands in its menu.
+The terminal accepts custom single-character suffixes under C-c comma.
+R, h and z are built in. The [Workbench packages](#workbench-packages-in-scheme)
+also have dedicated key sequences. Cocoa maps simple s- keys and s-RET
+and lists commands in its menu.
 
 Save the profile and use C-c , R or ⌘⇧R. The editor evaluates top-level
 definitions in a fresh environment and checks command names, signatures
@@ -630,7 +773,8 @@ Existing records remain on disk.
 
 Both tty and gui write plaintext UTF-8 drafts under ~/.chez-editor by
 default. Set CHEZ_EDITOR_STATE to an absolute private directory with
-an existing parent, or to off to disable drafts, position storage and session locking.
+an existing parent, or to off to disable drafts, position storage, recent
+files and session locking.
 Use off before opening sensitive files if local plaintext copies are
 unacceptable. Each path gets a private directory and an advisory lock.
 Another standalone session using the same state root and path will refuse
@@ -655,7 +799,7 @@ seconds of continuous input. Only changed revisions are serialized.
 Writes are synchronous and per file. Large drafts can pause input.
 An interruption can lose recent edits or leave a partial set of drafts
 and temporary siblings. Modal dialogs and ongoing IME composition can
-delay checkpoints. History, selection and layout are not persisted.
+delay checkpoints. Undo history, selection and layout are not persisted.
 The PTY test kills subprocesses and checks recovery, including an empty
 replacement, a new file, competing opens and external changes.
 

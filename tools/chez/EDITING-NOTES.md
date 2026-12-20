@@ -31,6 +31,45 @@ repeat. The OS file cache stayed warm. Eleven separate launches of
 median from process start through exit. This includes loading Scheme
 code. It excludes terminal rendering, AppKit layout and display latency.
 
+### Workbench package measurements
+
+With the bundled Org, Consult, recent file and search count settings,
+the command above also generates 20,000 UTF-8 lines. Opening `M-s l`
+includes building and folding the candidate list. Each subsequent sample
+sends `BETA x1 !bad 文档` in one PTY write and waits for the complete
+filter, the 2,000-match count and the cursor-show sequence. C-u clears
+the filter outside the timed interval. The driver discards one warmup
+and measures 20 queries per run. All numbers below are milliseconds.
+
+| Release run | First open | Filter p50 | Filter p95 | Million-character append p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| During the regression run | 7.61 | 4.07 | 5.30 | 0.023 / 0.029 |
+| After the regression run | 6.39 | 3.82 | 4.81 | 0.025 / 0.028 |
+
+These are local end-to-end PTY samples. They measure a complete query
+delivered together. Typing characters separately can trigger a new scan
+per key. The same machine showed substantial scheduling noise in an
+earlier run, including a 2.435 ms p95 for short-buffer insertions.
+Recheck under the expected workload before drawing latency conclusions.
+
+* Fold labels once for each picker. Return the full match count and at
+  most 200 clipped labels with separate jump targets. Matching a long
+  line or selecting the second of two identical rows then stays reliable.
+* Keep the Cocoa search field alive across modal returns. Let AppKit
+  handle marked text and return to Scheme after committed changes.
+  This avoids reentering the Scheme command loop from a delegate.
+* Verify the layout manager's glyph rectangle before converting a
+  checkbox click from UTF-16 to a scalar position. Check the exact Org
+  marker in Scheme. The Cocoa probe covers a second bracketed string on
+  the same line after an emoji. An inactive window can consume its first
+  click, so the probe checks the hit view and calls its mouse handler
+  directly. Physical mouse routing and IME candidate windows remain
+  manual checks.
+* Prepare both sides of an archive operation before writing. A command
+  hook can still reject the edit. Check the destination contents after
+  confirmation, publish the archive first and leave the source deletion
+  undoable. The two files have independent save and recovery lifetimes.
+
 ### Integration observations
 
 The end-to-end PTY fixture starts with an incomplete caller and a second

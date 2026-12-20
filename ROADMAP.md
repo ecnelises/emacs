@@ -244,8 +244,10 @@ Keep the optional Lisp host for packages and services outside that workflow.
 2. Extend the per-document save and draft protocols to recover interrupted
    multi-file writes. Measure concurrent writers and large-file memory use.
 3. Extend lexical Scheme tools with binding-aware navigation and incremental
-   syntax. Org, Consult, Eglot, Magit, themes and arbitrary Elisp packages
-   still require the optional editor.
+   syntax. [Workbench packages in Scheme](tools/chez/DAILY.md#workbench-packages-in-scheme)
+   cover Org tasks and monthly archives, Consult navigation, Orderless
+   filtering, recent files and search counts. Full Org agendas and Babel,
+   Consult previews, Eglot, Magit and Elisp themes still use the optional editor.
 4. Compare the project terminal against full terminal workflows, including
    scrollback, mouse input and application-specific escape sequences.
 
