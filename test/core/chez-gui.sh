@@ -3,6 +3,7 @@
 set -eu
 dir=$(mktemp -d)
 unset CHEZ_EDITOR_PROFILE
+export EMACS_CHEZ="$1"
 export CHEZ_EDITOR_STATE="$dir/state"
 trap 'rm -f "$dir"/state/*/*.draft "$dir"/state/*/point; rmdir "$dir"/state/* "$dir/state"; rm -f "$dir/one.ss" "$dir/two" "$dir/lib.sls" "$dir/bad.ss"; rmdir "$dir"' EXIT
 printf '😀中' >"$dir/one.ss"

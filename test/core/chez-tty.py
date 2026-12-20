@@ -521,6 +521,8 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(quit_keys)
     assert target.read_text() == "external change"
 
+    if sys.argv[1] != "--package":
+        os.environ["EMACS_CHEZ"] = str(chez)
     root = Path(tmp, "job 'space $foo")
     (root / "src").mkdir(parents=True)
     (root / ".chez-project").touch()
@@ -551,9 +553,13 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"A job is running")
         tty.send(proj + b"k")
         tty.expect(b"Job stopped")
-        tty.send(proj + b"chead -c 300000 /dev/zero\r")
+        tty.send(proj + b"chead -c 300000 /dev/zero; echo; echo tail-message\r")
         tty.expect(b"compile exited 0 (truncated)")
+        tty.send(proj + b"o")
+        tty.expect(b"tail-message")
+        tty.send(b"\x07")
         tty.send(proj + b"cecho lib.ss:2:2: problem\r")
+        tty.expect(b"compile running on disk")
         tty.expect(b"compile exited 0")
         assert lib.read_text() == "first\n中!ab\n"
         lib.write_text("changed")
@@ -561,6 +567,57 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Source changed after launch")
         tty.send(quit_keys)
     assert main.read_text() == "hellomain"
+
+    # The editor must invoke the same interpreter even from a path containing
+    # quotes and spaces. Exercise an actual Chez reader error, fix and rerun.
+    script = root / "src" / "it's my script.ss"
+    script.write_text('(display "good")\n(newline]\n')
+    with editor(script) as tty:
+        tty.send(proj + b"e")
+        tty.expect(b"Type yes")
+        original = script.read_bytes()
+        script.write_text('(display "external")')
+        tty.send(b"yes\r")
+        tty.expect(b"Save or reconcile")
+        script.write_bytes(original)
+        tty.send(proj + b"eyes\r")
+        tty.expect(b"script exited ")
+        tty.send(proj + b"n")
+        tty.expect(b"at line 2, char ")
+        tty.send(b"\x02\x04)" + proj + b"e")
+        tty.expect(b"Save or reconcile")
+        tty.send(save + proj + b"eyes\r")
+        tty.expect(b"script exited 0")
+        tty.send(proj + b"o")
+        tty.expect(b"good")
+        tty.send(b"\x07" + quit_keys)
+    assert script.read_text() == '(display "good")\n(newline)\n'
+
+    with editor(main) as tty:
+        tty.send(proj + b"c" + b" " * 120 + b"echo active-output; sleep 30")
+        tty.expect(b"active-output; sleep 30")
+        tty.send(b"\r")
+        tty.expect(b"compile running on disk")
+        time.sleep(.1)
+        tty.send(proj + b"o")
+        tty.expect(b"active-output")
+        tty.send(b"\x07" + quit_keys)
+
+    if sys.platform == "darwin" and Path("/usr/bin/cc").exists():
+        p = Path(tmp, "one.c")
+        p.write_text("int main() {\n  return bad;\n}\n")
+        with editor(p) as tty:
+            tty.send(b"\x18pccc -fsyntax-only one.c\r")
+            tty.expect(b"compile exited 1")
+            tty.send(b"\x18pn")
+            tty.expect(b"one.c:2:10:")
+            tty.send(b"\x04\x04\x040" + save)
+            tty.expect(b"Saved")
+            tty.send(b"\x18pc\r")
+            tty.expect(b"compile exited 0")
+            tty.send(quit_keys)
+        assert p.read_text() == "int main() {\n  return 0;\n}\n"
+        print('Clang error, fix, rebuild passed')
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
         corpus = Path(tmp, "corpus")
@@ -586,10 +643,15 @@ with tempfile.TemporaryDirectory() as tmp:
                       f" p95 {warm[18]:.2f} ms")
             tty.send(quit_keys)
         for length, layout in ((16, "single"), (1000000, "single"),
-                               (1000000, "split"), (1000000, "narrow")):
+                               (1000000, "split"), (1000000, "narrow"),
+                               (1000000, "job")):
             a.write_bytes(b"x" * length)
             with editor(a) as tty:
                 tty.expect(b"\x1b[?25h")
+                if layout == "job":
+                    tty.send(proj + b"csleep 30\r")
+                    tty.expect(b"compile running on disk")
+                    tty.expect(b"\x1b[?25h")
                 if layout == "narrow":
                     tty.send(b"\x05\x00" + b"\x02" * 32 + b"\x18nn")
                     tty.expect(b"C-x n w to widen")

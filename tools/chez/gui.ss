@@ -153,12 +153,12 @@
          (install-menu)
          (report "Reloaded Scheme profile")))
       ((6 7) (receive action) (report ""))
-      ((3 8 9 10 11 14 16 21 22 23 24 25 26 27 28 29 30 31 32)
+      ((3 8 9 10 11 14 16 21 22 23 24 25 26 27 28 29 30 31 32 33)
        (let ((side (panes 'bottom?)) (previous (version #f)) (message ""))
          (case action
-           ((21 22 23 24 25 26 27 28 29 30 31 32)
+           ((21 22 23 24 25 26 27 28 29 30 31 32 33)
             (set! message
-              (project (vector-ref '#(file search diagnostics definition references index back compile test stop output next-error)
+              (project (vector-ref '#(file search diagnostics definition references index back compile test stop output next-error script)
                                    (- action 21)))))
            ((14) (panes 'open (prompt "Open file or create at path")))
            ((16) (choose-buffer))

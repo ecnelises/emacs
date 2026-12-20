@@ -49,17 +49,17 @@ cf_gui_test (const char *scratch)
           }
         // Open, find, replace from, replace to, approve, cancel close, discard buffer.
         int n = (int)prompts++ - 1;
-        if (n < 3 || n == 6)
+        if (n < 3 || n == 6 || n == 7)
           {
             NSTextView *editor = (NSTextView *)panel.firstResponder;
             if (![editor isKindOfClass:NSTextView.class] || !editor.isFieldEditor)
               exit (4);
-            NSString *input = n == 6 ? @"sleep 0.3; echo lib.sls:1:10: error >&2; exit 1"
+            NSString *input = n == 7 ? @"yes" : n == 6 ? @"sleep 0.3; echo lib.sls:1:10: error >&2; exit 1"
               : n < 0 ? path : (n == 2 ? @"λ" : @"x");
             [editor insertText:input replacementRange:NSMakeRange (0, 0)];
             [panel makeFirstResponder:nil];
           }
-        if (n > 6)
+        if (n > 7)
           exit (5);
         [NSApp stopModalWithCode:(n == 3 || n == 5)
           ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn];
@@ -314,6 +314,23 @@ cf_gui_test (const char *scratch)
             key (w, @"y", 16, cmd); break;
           case 64:
             CHECK ([v.string hasPrefix:@"😀"]);
+            key (w, @";", 41, cmd); break;
+          case 65:
+            CHECK ([v.string isEqualToString:@"(oops ]"]);
+            key (w, @"5", 23, cmd); break;
+          case 66:
+            CHECK (prompts == 9);
+            key (w, @"y", 16, cmd); break;
+          case 67:
+            CHECK ([v.string hasPrefix:@"😀"]);
+            key (w, @"6", 22, cmd); break;
+          case 68:
+            if (![v.string isEqualToString:@"(oops ]"])
+              {
+                step = 67;
+                break;
+              }
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (7, 0)));
             key (w, @"q", 12, cmd); break;
           }
       }];

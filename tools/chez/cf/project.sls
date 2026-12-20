@@ -104,7 +104,14 @@
         (lambda ()
           (let-values (((dir recursive?) (project-root (path-parent (absolute (workspace 'path (focused)))))))
             dir))
-        prompt choose visit-output))
+        prompt choose visit-output
+        (lambda ()
+          (let* ((i (focused)) (path (absolute (workspace 'path i))))
+            (unless (eq? (mode-name (workspace 'mode i)) 'scheme)
+              (error 'script "Select a Scheme script"))
+            (when (or (workspace 'dirty? i) (not (equal? (text i) (load-text path))))
+              (error 'script "Save or reconcile changes before running"))
+            path))))
     (define (back!)
       (when (null? history) (error 'project "No previous location"))
       (let* ((prev (car history)) (i (workspace 'open (vector-ref prev 0)))
@@ -217,6 +224,6 @@
               (if (eq? op 'diagnostics) (vector-ref h 5) summary)))))
     (lambda (op)
       (case op
-        ((compile test output next-error stop running? poll) (build op))
+        ((compile test script output next-error stop running? poll) (build op))
         ((back) (back!))
         (else (search op))))))

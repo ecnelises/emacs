@@ -204,6 +204,7 @@ cf_gui_open (void)
       command (project, @"List Definitions", @"i", 26);
       command (project, @"Go Back", @"y", 27);
       [project addItem:NSMenuItem.separatorItem];
+      command (project, @"Run Saved Scheme Script…", @"5", 33);
       command (project, @"Compile…", @"9", 28);
       command (project, @"Test…", @"8", 29);
       command (project, @"Stop Job", @".", 30);
@@ -417,7 +418,9 @@ cf_gui_buffer_item (const char *label, int index)
       if (!index)
         host.buffers = [[NSPopUpButton alloc] initWithFrame:NSMakeRect (0, 0, 420, 28)
                                                  pullsDown:NO];
-      [host.buffers addItemWithTitle:[NSString stringWithUTF8String:label]];
+      // NSPopUpButton drops duplicate titles. Preserve every output row.
+      [host.buffers.menu addItemWithTitle:[NSString stringWithUTF8String:label]
+                                   action:nil keyEquivalent:@""];
     }
 }
 

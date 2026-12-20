@@ -6,5 +6,6 @@ case ${1:-} in
     tty|gui|native) mode=$1; shift ;;
     *) echo 'usage: chez-edit tty|gui|native [FILE ...]' >&2; exit 2 ;;
 esac
+export EMACS_CHEZ="$base/chez"
 exec "$base/chez" --libdirs "$base/scheme" --script "$base/scheme/$mode.ss" \
     "$base/lib/libchez_text.so" "$@"

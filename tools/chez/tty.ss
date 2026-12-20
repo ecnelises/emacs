@@ -40,6 +40,13 @@
         (let-values (((w glyph) (cell (string-ref s i) x)))
           (loop (+ i 1) (+ x w))))))
 
+;; Keep the insertion point visible even with long command defaults.
+(define (prompt-tail s width)
+  (let loop ((i (max 0 (- (string-length s) width))))
+    (let* ((tail (substring s i (string-length s))) (x (columns tail)))
+      (if (<= x width) tail
+          (loop (+ i (max 1 (quotient (- x width) 4))))))))
+
 (define (map-in-order fn args)
   (if (null? args) '()
       (let ((value (fn (car args))))
@@ -80,6 +87,7 @@
     (resize!)
     (let* ((last (- (vector-length rows) 1))
            (width (max 1 (- (modulo dimensions 65536) 1)))
+           (prompt (and prompt (prompt-tail prompt width)))
            (split (and (panes 'peer) (>= last 4) (quotient last 2)))
            (bottom (panes 'bottom?)))
       (display "\x1b;[?25l")
@@ -208,11 +216,11 @@
     (set! message
       (project
         (case (suffix)
-          ((#\c) 'compile) ((#\t) 'test) ((#\k) 'stop)
+          ((#\c) 'compile) ((#\t) 'test) ((#\k) 'stop) ((#\e) 'script)
           ((#\o) 'output) ((#\n) 'next-error)
           ((#\f) 'file) ((#\g) 'search) ((#\d) 'diagnostics)
           ((#\.) 'definition) ((#\,) 'back) ((#\r) 'references) ((#\i) 'index)
-          (else (error 'project "c compile t test k stop o log n error f file g search d check i index . def , back r refs"))))))
+          (else (error 'project "c compile t test e script k stop o log n error f file g search d check i index . def , back r refs"))))))
   (define (profile-key)
     (let* ((key (suffix))
            (label (and (char? key) (string-append "C-c , " (string key))))
