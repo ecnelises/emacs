@@ -496,9 +496,15 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Chez - 2/2")
         tty.send(close_key)
         tty.expect(b"keep open")
+        tty.send(b"\x01B\x18b\x01A\x18s")
+        tty.expect(b"Save All stopped. 1/2 saved.")
+        assert place.read_text() == "AQZYoutside" and b.read_text() == "abc"
         profile.write_text(source)
         tty.send(prefix + b"R")
         tty.expect(b"Reloaded Scheme profile")
+        tty.send(b"\x18s")
+        tty.expect(b"Saved 1 buffer")
+        assert b.read_text() == "Babc"
         tty.send(close_key + quit_keys)
     assert not drafts()
     code = Path(tmp, "edit.ss")
@@ -787,6 +793,47 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(quit_keys)
     assert doc.read_text() == "leftAB"
     assert (terminal_root / "session").read_text().strip().isdigit()
+
+    # Keep one process alive across the whole edit/run cycle. A profile
+    # reload must preserve the cross-buffer undo group as well as focus.
+    work = Path(tmp, "daily session")
+    work.mkdir()
+    (work / ".chez-project").touch()
+    entry, ops = work / "entry.ss", work / "ops.ss"
+    entry.write_text('(load "ops.ss")\n(printf "answer=~a" (calc-sq')
+    ops.write_text('(define (calc-square x) (* x x))\n')
+    with editor(entry) as tty:
+        tty.send(b"\x0e\x05\x1b/")
+        tty.expect(b"calc-square")
+        tty.send(b" 7))\x13calc-square\r\x1b.")
+        tty.expect(b"definition  1")
+        tty.send(b"\x1b,")
+        tty.expect(b"Previous location")
+        tty.send(b"\x1bxreplace\r\rsquared\ryes\r")
+        tty.expect(b"2 matches")
+        tty.send(prefix + b"R")
+        tty.expect(b"Reloaded Scheme profile")
+        tty.send(b"\x18u\x18s")
+        tty.expect(b"Saved 1 buffer")
+        assert entry.read_text().endswith("(calc-square 7))")
+        assert ops.read_text() == "(define (calc-square x) (* x x))\n"
+        tty.send(b"\x18r\x18s")
+        tty.expect(b"Saved 2 buffers")
+        tty.send(proj + b"eyes\r")
+        tty.expect(b"script exited 0")
+        tty.send(proj + b"o")
+        tty.expect(b"answer=49")
+        tty.send(b"\x07" + proj + b"s")
+        tty.expect(b"Terminal   C-] editor")
+        tty.send(b"grep -q squared ops.ss && printf 'both-%s\\n' saved\r")
+        tty.expect(b"both-saved")
+        tty.send(b"\x1d")
+        tty.expect(b"Terminal hidden")
+        tty.send(quit_keys)
+    assert entry.read_bytes() == b'(load "ops.ss")\n(printf "answer=~a" (squared 7))'
+    assert ops.read_bytes() == b"(define (squared x) (* x x))\n"
+    assert not drafts()
+    print("Single-session Scheme edit, reload, undo, save, run and shell passed")
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
         corpus = Path(tmp, "corpus")

@@ -284,8 +284,16 @@
                      (error 'save "File changed on disk. No files saved"))
                    (notify-file 'before-save (document-path d) (text i))))
                changed)
-             (for-each (lambda (i) (save! i #t)) changed)
-             (format "Saved ~a buffers" (length changed))))
+             ;; A notification can fail after its file was committed. Count
+             ;; published revisions, including that file, when reporting it.
+             (guard (c (else
+                        (error 'save
+                          (format "Save All stopped. ~a/~a saved. ~a"
+                                  (length (remp dirty? changed)) (length changed)
+                                  (if (message-condition? c) (condition-message c) "Write failed")))))
+               (for-each (lambda (i) (save! i #t)) changed))
+             (if (= 1 (length changed)) "Saved 1 buffer"
+                 (format "Saved ~a buffers" (length changed)))))
           ((discard)
            (for-each before-close indices)
            (for-each finish! indices))
