@@ -3,7 +3,7 @@
 ;; consume the same (name, title, keys, arguments, group) descriptors.
 (library (cf registry)
   (export define-command command-group register-editor-commands read-binding binding-picker resolve-key)
-  (import (chezscheme) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel))
+  (import (chezscheme) (only (cf extensions) extension-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel))
 
   (define-syntax define-command
     (lambda (stx)
@@ -46,10 +46,42 @@
   (define (language-entry row)
     (command-entry "Code" (lambda (ctx op) (ctx 'language op)) row))
 
+  ;; File and history operations are named commands too. The two hosts
+  ;; interpret the final save/undo requests outside a text transaction.
+  (define (editor-actions entries)
+    (append
+      (list
+        (session-command "find-file" "Open or create a file, or browse a directory." '#("C-x C-f")
+          (lambda (ctx) (ctx 'page 'find)))
+        (session-command "mark-whole-buffer" "Select accessible text." '#("C-x h")
+          (lambda (ctx) (ctx 'apply '#() (ctx 'view 'size) 0) "Marked"))
+        (session-command "new-buffer" "New untitled buffer." '#("C-x N")
+          (lambda (ctx) (ctx 'new) "New buffer")))
+      (map (lambda (row)
+             (session-command (car row) (cadr row) (vector (caddr row))
+               (lambda (ctx) (cadddr row))))
+           '(("save-buffer" "Save this buffer." "C-x C-s" save)
+             ("write-file" "Save this buffer under a new name." "C-x C-w" save-as)
+             ("save-some-buffers" "Save all modified file buffers." "C-x s" save-all)
+             ("kill-buffer" "Close this document." "C-x k" kill-buffer)
+             ("quit-editor" "Quit after checking for unsaved changes." "C-x C-c" quit-editor)
+             ("undo" "Undo the last edit." "C-x u" undo)
+             ("undo-redo" "Redo the last undone edit." "C-x r" redo)
+             ("narrow-to-region" "Restrict the buffer to the selection." "C-x n n" narrow)
+             ("widen" "Make all buffer text accessible." "C-x n w" widen)
+             ("list-buffers" "Choose an open document." "C-x C-b" buffers)))
+      (if (exists (lambda (entry) (member "C-x b" (vector->list (vector-ref (car entry) 2)))) entries)
+          '()
+          (list (session-command "next-buffer" "Cycle through open documents." '#("C-x b")
+                  (lambda (ctx) 'next-buffer))))))
+
   (define display-commands
     '(("workbench-switch-theme" "Select Theme" theme "C-c ; t" "C-; t")
       ("workbench-toggle-theme" "Toggle Light or Dark" toggle "C-c ; T" "C-; T" "s-L")
-      ("toggle-line-numbers" "Toggle Line Numbers" numbers "C-c ; n" "C-; n" "s-:")
+      ("toggle-line-numbers" "Toggle Line Numbers" numbers)
+      ("display-relative-line-numbers-mode" "Relative or Absolute Line Numbers" relative "C-c ; R" "C-; R")
+      ("reset-line-numbers" "Inherit Line Number Settings" inherit)
+      ("display-line-numbers-mode" "Line Numbers in This Buffer" numbers "C-c ; n" "C-; n" "s-:")
       ("toggle-syntax" "Toggle Syntax Colors" syntax "C-c ; s" "C-; s")
       ("text-scale-increase" "Larger Type" larger "s-=" "s-+")
       ("text-scale-reset" "Reset Type Size" reset "s-0")
@@ -172,13 +204,13 @@
       (let* ((spec (vector-copy (car h)))
              (more (case (string->symbol (vector-ref spec 0))
                      ((duplicate) '("C-c d")) ((goto-line) '("M-g g"))
-                     ((find-next) '("s-f")) ((replace) '("s-r")) (else '()))))
+                     ((find-next) '("s-f" "C-s")) ((replace) '("s-r")) (else '()))))
         (vector-set! spec 2 (list->vector
           (append (vector->list (vector-ref spec 2))
                   (filter (lambda (k) (not (member k (vector->list (vector-ref spec 2))))) more))))
         (cons spec (cdr h))))
     (define handlers
-      (append (scheme-commands) (semantic-commands)
+      (append (editor-actions entries) (extension-commands) (scheme-commands) (semantic-commands)
               (if (exists (lambda (h) (equal? (vector-ref (car h) 0) "org-ctrl-c-ctrl-c")) entries)
                   (babel-commands) '())
               (map add-keys entries) (map project-entry projects) (map window-entry windows)

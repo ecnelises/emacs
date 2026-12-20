@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf interactive)
-  (export read-command make-invoker session-command session-action? binding)
-  (import (chezscheme) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring))
+  (export read-command make-invoker session-command session-action? session-action-proc binding command-error)
+  (import (chezscheme) (cf runtime) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring))
 
   ;; Session actions can ask questions and prepare edits. Only 'apply
   ;; publishes a text change, through the ordinary command transaction.
@@ -10,6 +10,13 @@
     (unless (and (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 1))
       (error 'session-command "Expected one session argument" name))
     (cons (vector name doc keys '#()) (make-session-action proc)))
+
+  (define (command-error c)
+    (guard (e (else "Command failed"))
+      (parameterize ((print-level 4) (print-length 12) (print-graph #t))
+        (cond ((format-condition? c) (with-output-to-string (lambda () (display-condition c))))
+              ((message-condition? c) (condition-message c))
+              (else "Command failed")))))
 
   (define (binding handlers key)
     (or (find (lambda (h) (member key (vector->list (vector-ref (car h) 2)))) handlers)
@@ -42,9 +49,18 @@
             ((buffer-mode) (mode-name (workspace 'mode (car args))))
             ((buffer-path) (workspace 'path (car args)))
             ((dirty?) (workspace 'dirty? (car args)))
+            ((read-file) (pages 'read-file (car args)))
+            ((page-value) #f)
             ((page-list) (pages 'list))
             ((page-available?) (pages 'available? (car args)))
-            ((page) (submit!) (apply pages args))
+            ((commands)
+             (map (lambda (h)
+                    (let ((spec (car h)))
+                      (vector (string->immutable-string (vector-ref spec 0))
+                              (string->immutable-string (vector-ref spec 1))
+                              (vector-map string->immutable-string (vector-ref spec 2)))))
+                  (handlers)))
+            ((page) (submit!) (apply pages 'request args))
             ((recent) (pages 'recent))
             ((clear-recent) (workspace 'clear-recent))
             ((yank-pop) (submit!) (ring 'choose))
@@ -134,7 +150,8 @@
               (lambda () (unless live? (error 'session "Expired action")))
               (lambda ()
                 (parameterize ((current-edit-mode mode))
-                  ((session-action-proc (cdr entry)) context)))
+                  (with-buffer (workspace 'id i) (mode-name mode)
+                    (lambda () ((session-action-proc (cdr entry)) context)))))
               (lambda () (set! live? #f)))
             (invoke-command run spec mode count prompt
               (lambda () (confirm (format "Apply to all ~a buffers?" (workspace 'count))))

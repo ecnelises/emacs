@@ -2,7 +2,7 @@
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile)
-  (import (chezscheme) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
+  (import (chezscheme) (cf runtime) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
           (only (cf tools) format-point))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
@@ -76,7 +76,12 @@
 
   (define (load-editor-profile root . activate)
     (let ((path (or (getenv "CHEZ_EDITOR_PROFILE") (personal-profile) (path-build root "init.scm"))))
-      (apply install-file-hooks! (lambda () (read-editor-profile path)) activate)))
+      (install-profile! path activate)))
+
+  (define (install-profile! path activate)
+    (fresh-runtime
+      (lambda ()
+        (apply install-file-hooks! (lambda () (read-editor-profile path)) activate))))
 
   ;; Only interactive auto-discovery can fall back. Explicit profiles, batch
   ;; and hot reload must report failures to the caller.
@@ -85,10 +90,10 @@
       (if (not path)
         (values (load-editor-profile root) #f)
         (guard (c (else
-                   (values (install-file-hooks! (lambda () (read-editor-profile (path-build root "init.scm"))))
+                   (values (install-profile! (path-build root "init.scm") '())
                            (string-append (path-last path) " failed. Using defaults. "
                                           (if (message-condition? c) (condition-message c) "")))))
-          (values (install-file-hooks! (lambda () (read-editor-profile path))) #f)))))
+          (values (install-profile! path '()) #f)))))
 
   (define (read-editor-profile path)
     (define (arg? a)
@@ -112,6 +117,7 @@
                           (library-directories (library-directories))
                           (library-extensions (library-extensions))
                           (command-line (list path)))
+             (runtime-set! 'environment (interaction-environment))
              (load-profile path))))
       (unless (and (list? entries) (for-all valid? entries))
         (error 'profile "Malformed Scheme command"))
@@ -130,7 +136,10 @@
                                (equal? (vector-ref (vector-ref args 0) 0) "string"))
                     (error 'profile "Expected one string argument" name))))
               (loop (cdr rest) (cons name seen)))))
-      (register-editor-commands (append entries (coding-commands "C-c ,")))))
+      (let ((handlers (register-editor-commands (append entries (coding-commands "C-c ,")))))
+        (runtime-set! 'base handlers)
+        (validate-bindings!)
+        handlers)))
 
   ;; A frame pairs native branches with the active selection anchor.
   (define (drop frame) (vector-for-each release (car frame)))
@@ -223,7 +232,7 @@
       (error 'native "expected one or more buffers"))
     (let ((current #f) (past '()) (future '()) (live #t) (busy #f)
           (focus 0) (count (vector-length texts))
-          (file-at #f) (layout '()))
+          (file-at #f) (id-at #f) (layout '()))
       (define (writable frame i)
         (let ((d (vector-ref (car frame) i)))
           (if (zero? (shared d)) d
@@ -433,7 +442,8 @@
             ((widen) (widen! d (cdr current) focus))
             ((append) (append-buffer! (car args) (if (null? (cdr args)) 0 (cadr args))))
             ((close) (close-buffer! (car args)))
-            ((file-at) (set! file-at (car args)))
+            ((file-at) (set! file-at (car args))
+                       (set! id-at (and (pair? (cdr args)) (cadr args))))
             ((commands) (set! handlers (car args)))
             ((stamp) (stamp (vector-ref (car current) (car args))))
             ((size) (size d))
@@ -490,14 +500,17 @@
         (ready)
         (let ((entry (find (lambda (x) (equal? name (vector-ref (car x) 0))) handlers)))
           (unless (and entry (procedure? (cdr entry))) (error 'native "unknown text command" name))
-          (if file-at
-              (let ((path (file-at focus)))
-                (parameterize ((current-edit-mode (mode-for-file path)))
-                  (invoke entry params path)))
-              (invoke entry params #f))))
+          (invoke entry params (and file-at (file-at focus)))))
       (define (invoke entry params path . precommit)
         (invoke-slots entry params path (if (null? precommit) void (car precommit)) #f #f))
       (define (invoke-slots entry params path precommit targets format-plans)
+        (define (commit!) (edit-slots entry params path precommit targets format-plans))
+        (if (not path) (commit!)
+            (let ((mode (mode-for-file path))
+                  (id (and id-at (id-at (if format-plans (caar format-plans) focus)))))
+              (parameterize ((current-edit-mode mode))
+                (with-buffer id (mode-name mode) (lambda () (with-runtime commit!)))))))
+      (define (edit-slots entry params path precommit targets format-plans)
         (let* ((args (vector-ref (car entry) 3))
                (primary (if format-plans (caar format-plans) focus))
                (multi (and args (member "review" (vector->list args))))
@@ -555,6 +568,7 @@
                   (when path
                     (notify-command 'after-command (vector-ref (car entry) 0) path
                                     (point (vector-ref draft primary))))
+                  (validate-bindings!)
                   ;; The archive writer must succeed before deleting the
                   ;; original. All fallible edit validation has finished.
                   (precommit)

@@ -17,6 +17,7 @@
         (view 'commands (cons edit next))
         (project 'reset-language)
         (ring 'reload)
+        (pages 'reset)
         (install! next)
         "Reloaded Scheme profile"))
     (lambda (op . args)

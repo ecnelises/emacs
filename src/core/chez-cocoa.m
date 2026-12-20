@@ -15,6 +15,7 @@
 @property NSTextField *status;
 @property NSArray<NSColor *> *syntaxColors;
 @property NSMenu *commands;
+@property NSSet<NSString *> *keyRoots;
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
 @property int action;
@@ -31,61 +32,112 @@ static CFEditingWindow *host;
 #import "chez-minibuffer.h"
 #import "chez-page.h"
 
+// Match the rope's LF rank. TextKit also breaks at bare CR and Unicode
+// paragraph separators, but those fragments still belong to the same row.
+static NSUInteger
+logical_line_end (NSString *s, NSUInteger pos)
+{
+  NSRange lf = [s rangeOfString:@"\n" options:NSLiteralSearch range:NSMakeRange (pos, s.length - pos)];
+  return lf.location == NSNotFound ? s.length : NSMaxRange (lf);
+}
+
 // Draw only visible logical lines. Wrapped fragments never receive
 // additional numbers. Keep a nearby line start as the scroll anchor.
 @interface CFLineRuler : NSRulerView
 @property NSUInteger anchor, row, diagnostic;
+@property NSUInteger numberStyle, currentLine, digits;
+@property NSFont *labelFont, *currentFont;
 @property NSColor *numberColor;
 @end
 
 @implementation CFLineRuler
 - (BOOL)isFlipped { return YES; }
+- (void)measure
+{
+  CGFloat advance = [@"0" sizeWithAttributes:@{NSFontAttributeName:self.currentFont}].width;
+  CGFloat width = ceil (self.digits * advance) + 14;
+  if (self.ruleThickness != width)
+    self.ruleThickness = width;
+}
+- (NSUInteger)numberForLine:(NSUInteger)line
+{
+  if (self.numberStyle != 2 || line == self.currentLine)
+    return line;
+  return line > self.currentLine ? line - self.currentLine : self.currentLine - line;
+}
+- (void)drawLine:(NSUInteger)line fragment:(NSRect)r problem:(BOOL)problem
+{
+  NSTextView *v = (NSTextView *)self.clientView;
+  NSPoint p = [self convertPoint:NSMakePoint (0, NSMinY (r) + v.textContainerOrigin.y) fromView:v];
+  BOOL current = line == self.currentLine;
+  NSString *text = [NSString stringWithFormat:@"%lu", (unsigned long)[self numberForLine:line]];
+  NSColor *color = problem ? host.syntaxColors[6] : current ? v.insertionPointColor : self.numberColor;
+  NSDictionary *attrs = @{NSFontAttributeName: current ? self.currentFont : self.labelFont,
+                          NSForegroundColorAttributeName:color};
+  NSSize size = [text sizeWithAttributes:attrs];
+  [text drawAtPoint:NSMakePoint (self.ruleThickness - size.width - 7,
+                                 p.y + (NSHeight (r) - size.height) / 2)
+     withAttributes:attrs];
+}
 - (void)drawHashMarksAndLabelsInRect:(NSRect)rect
 {
+  if (!self.numberStyle) return;
   NSTextView *v = (NSTextView *) self.clientView;
+  [v.backgroundColor setFill];
+  NSRectFill (rect);
   NSString *s = v.string;
   NSLayoutManager *layout = v.layoutManager;
   NSRect visible = NSOffsetRect (v.visibleRect, -v.textContainerOrigin.x, -v.textContainerOrigin.y);
   NSRange glyphs = [layout glyphRangeForBoundingRect:visible inTextContainer:v.textContainer];
-  if (!glyphs.length)
-    return;
-  NSUInteger start = [layout characterIndexForGlyphAtIndex:glyphs.location];
-  if (start < self.anchor)
+  // Empty buffers and the blank line following a final newline have
+  // no glyph of their own. TextKit gives them an extra line fragment.
+  BOOL extra = (!s.length || [s characterAtIndex:s.length - 1] == '\n')
+    && layout.extraLineFragmentTextContainer == v.textContainer
+    && NSIntersectsRect (visible, layout.extraLineFragmentRect);
+  if (!glyphs.length && !extra) return;
+  NSUInteger start = glyphs.length ? [layout characterIndexForGlyphAtIndex:glyphs.location] : s.length;
+  if (self.anchor > s.length || start < self.anchor / 2)
     self.anchor = self.row = 0;
   NSUInteger pos = self.anchor, line = self.row;
+  while (pos > start)
+    {
+      NSRange lf = [s rangeOfString:@"\n" options:NSLiteralSearch | NSBackwardsSearch
+                              range:NSMakeRange (0, pos - 1)];
+      pos = lf.location == NSNotFound ? 0 : NSMaxRange (lf);
+      --line;
+    }
   while (pos < start)
     {
-      NSUInteger end;
-      [s getLineStart:NULL end:&end contentsEnd:NULL forRange:NSMakeRange (pos, 0)];
-      if (end > start || end == pos) break;
+      NSUInteger end = logical_line_end (s, pos);
+      if (end > start) break;
       pos = end;
       ++line;
     }
   self.anchor = pos;
   self.row = line;
-  NSFont *font = [NSFont monospacedDigitSystemFontOfSize:MAX (10, v.font.pointSize - 3)
-                                                   weight:NSFontWeightRegular];
   while (pos < s.length)
     {
       NSUInteger glyph = [layout glyphIndexForCharacterAtIndex:pos];
       if (glyph >= NSMaxRange (glyphs)) break;
       NSRect r = [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
-      NSPoint p = [self convertPoint:NSMakePoint (0, NSMinY (r) + v.textContainerOrigin.y) fromView:v];
-      NSUInteger end;
-      [s getLineStart:NULL end:&end contentsEnd:NULL forRange:NSMakeRange (pos, 0)];
-      BOOL problem = pos <= self.diagnostic && self.diagnostic < end;
-      NSString *text = [NSString stringWithFormat:@"%lu", (unsigned long) ++line];
-      NSDictionary *attrs = @{NSFontAttributeName: font, NSForegroundColorAttributeName:
-                                problem ? host.syntaxColors[6] : self.numberColor};
-      NSSize size = [text sizeWithAttributes:attrs];
-      [text drawAtPoint:NSMakePoint (self.ruleThickness - size.width - 7,
-                                     p.y + (NSHeight (r) - size.height) / 2)
-         withAttributes:attrs];
-      if (end == pos) break;
+      NSUInteger end = logical_line_end (s, pos);
+      [self drawLine:++line fragment:r problem:pos <= self.diagnostic && self.diagnostic < end];
       pos = end;
     }
+  if (extra && pos == s.length)
+    [self drawLine:line + 1 fragment:layout.extraLineFragmentRect problem:NO];
 }
 @end
+
+static void
+invalidate_lines (NSTextView *view, NSUInteger start)
+{
+  CFLineRuler *ruler = (CFLineRuler *)view.enclosingScrollView.verticalRulerView;
+  if (![ruler isKindOfClass:CFLineRuler.class]) return;
+  if (start <= ruler.anchor)
+    ruler.anchor = ruler.row = 0;
+  ruler.needsDisplay = YES;
+}
 
 static NSColor *
 rgb (unsigned value)
@@ -207,6 +259,7 @@ void cf_gui_coding (int enabled) { host.coding = enabled != 0; }
 {
   if (self.syncing || !(mask & NSTextStorageEditedCharacters))
     return;
+  invalidate_lines (self.view, range.location);
   // The shortest untouched prefix and suffix bound all splices in
   // an event, including repeated replacements during composition.
   self.prefix = MIN (self.prefix, range.location);
@@ -581,24 +634,56 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
         ? @[v.textColor, rgb (p[10]), rgb (p[7]), rgb (p[4]), rgb (p[8]), rgb (p[9]), rgb (p[6])]
         : @[v.textColor, NSColor.systemBlueColor, NSColor.systemGreenColor, NSColor.secondaryLabelColor,
             NSColor.systemOrangeColor, NSColor.systemBlueColor, NSColor.systemRedColor];
-      if (numbers && ![scroll.verticalRulerView isKindOfClass:CFLineRuler.class])
+      CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
+      if (![ruler isKindOfClass:CFLineRuler.class])
         {
-          CFLineRuler *ruler = [[CFLineRuler alloc] initWithScrollView:scroll
-                                                          orientation:NSVerticalRuler];
+          ruler = [[CFLineRuler alloc] initWithScrollView:scroll orientation:NSVerticalRuler];
           ruler.clientView = v;
           ruler.diagnostic = NSNotFound;
+          ruler.digits = 3;
+          ruler.currentLine = 1;
           scroll.verticalRulerView = ruler;
+          scroll.hasHorizontalRuler = NO;
+          scroll.hasVerticalRuler = YES;
         }
-      scroll.hasHorizontalRuler = NO;
-      scroll.hasVerticalRuler = numbers;
+      CGFloat points = MAX (10, size - 3);
+      ruler.labelFont = [NSFont monospacedDigitSystemFontOfSize:points weight:NSFontWeightRegular];
+      ruler.currentFont = [NSFont monospacedDigitSystemFontOfSize:points weight:NSFontWeightSemibold];
+      ruler.numberColor = theme ? rgb (p[5]) : NSColor.secondaryLabelColor;
+      ruler.numberStyle = numbers ? (ruler.numberStyle ?: 1) : 0;
+      [ruler measure];
       scroll.rulersVisible = numbers;
-      if (numbers)
+      ruler.needsDisplay = YES;
+    }
+}
+
+// Scheme supplies logical, one-based coordinates for this pane. Moving
+// point only repaints the ruler, without touching fonts or syntax spans.
+void
+cf_gui_line_numbers (int pane, int style, int digits, int currentLine, int lineCount)
+{
+  @autoreleasepool
+    {
+      NSScrollView *scroll = host.panes[@(pane)];
+      CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
+      if (![ruler isKindOfClass:CFLineRuler.class]) return;
+      NSUInteger width = 1;
+      for (int n = lineCount; n >= 10; n /= 10) ++width;
+      width = MAX (width, (NSUInteger)MAX (1, MIN (12, digits)));
+      NSUInteger line = MAX (1, currentLine);
+      NSUInteger kind = style == 2 ? 2 : style == 1 ? 1 : 0;
+      if (ruler.numberStyle == kind && ruler.currentLine == line && ruler.digits == width)
+        return;
+      ruler.numberStyle = kind;
+      ruler.currentLine = line;
+      if (ruler.digits != width)
         {
-          CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
-          ruler.numberColor = theme ? rgb (p[5]) : NSColor.secondaryLabelColor;
-          ruler.ruleThickness = MAX (45, 3.6 * size);
-          ruler.needsDisplay = YES;
+          ruler.digits = width;
+          [ruler measure];
         }
+      if (scroll.rulersVisible != (kind != 0))
+        scroll.rulersVisible = kind != 0;
+      ruler.needsDisplay = YES;
     }
 }
 
@@ -644,11 +729,10 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
                                            NSUnderlineColorAttributeName: palette[6]}
                        forCharacterRange:range];
         }
-      if (scroll.rulersVisible)
+      CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
+      if ([ruler isKindOfClass:CFLineRuler.class])
         {
-          CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
           ruler.diagnostic = diagnostic < 0 ? NSNotFound : (NSUInteger) diagnostic;
-          ruler.anchor = ruler.row = 0;
           ruler.needsDisplay = YES;
         }
     }
@@ -683,6 +767,8 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
           else if (end != start || s.length)
             [v.textStorage replaceCharactersInRange:NSMakeRange (start, end - start)
                                                 withString:s];
+          if (full || end != start || s.length)
+            invalidate_lines (v, start);
           v.selectedRange = NSMakeRange (a, b - a);
           if (!peer || full)
             [v scrollRangeToVisible:v.selectedRange];
@@ -697,8 +783,47 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
     }
 }
 
-// 6 = committed replacement, 7 = selection only. Publish these before
-// requests so Save and buffer switching see all committed input.
+// Only the active Scheme keymap can opt a Control or Option chord out
+// of AppKit editing. A buffer switch replaces this set, including removal.
+void
+cf_gui_keymap (const char *tokens)
+{
+  @autoreleasepool
+    {
+      host.keyRoots = tokens && *tokens ? [NSSet setWithArray:
+        [[NSString stringWithUTF8String:tokens] componentsSeparatedByCharactersInSet:
+          NSCharacterSet.whitespaceAndNewlineCharacterSet]] : nil;
+    }
+}
+
+static NSString *
+modified_key (NSEvent *event, BOOL ctrl, BOOL option, BOOL shift)
+{
+  NSString *name = event.charactersIgnoringModifiers;
+  switch (event.keyCode)
+    {
+    case 36: case 76: name = @"RET"; break;
+    case 48: name = @"TAB"; break;
+    case 49: name = @"SPC"; break;
+    case 51: name = @"DEL"; break;
+    case 123: case 124: case 125: case 126:
+      name = @[@"left", @"right", @"down", @"up"][event.keyCode - 123];
+      if (shift) name = [@"S-" stringByAppendingString:name];
+      break;
+    default: name = shift ? name.uppercaseString : name.lowercaseString;
+    }
+  return [(ctrl ? (option ? @"C-M-" : @"C-") : @"M-") stringByAppendingString:name];
+}
+
+static int
+publish_key (NSString *token, unsigned char *result, int action)
+{
+  host.payload = [token dataUsingEncoding:NSUTF8StringEncoding];
+  uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+  memcpy (result, fields, sizeof fields);
+  return action;
+}
+
 void
 cf_gui_key_state (int prefix, int suggestion)
 {
@@ -706,6 +831,8 @@ cf_gui_key_state (int prefix, int suggestion)
   host.suggestion = suggestion;
 }
 
+// 6 = committed replacement, 7 = selection only. Publish these before
+// requests so Save and buffer switching see all committed input.
 int
 cf_gui_next (unsigned char *result)
 {
@@ -822,14 +949,15 @@ cf_gui_next (unsigned char *result)
             if (!host.pendingKey && !command)
               {
                 if (option && !ctrl && [key isEqualToString:@"x"]) return 37;
+                if ((ctrl || option) && host.window.firstResponder == v && host.keyRoots.count)
+                  {
+                    NSString *token = modified_key (event, ctrl, option, shift);
+                    if ([host.keyRoots containsObject:token])
+                      return publish_key (token, result, 45);
+                  }
                 if (ctrl && !option && [key isEqualToString:@"s"]) return 56;
                 if (option && !ctrl && ([key isEqualToString:@"s"] || [key isEqualToString:@"g"]))
-                  {
-                    host.payload = [[@"M-" stringByAppendingString:key] dataUsingEncoding:NSUTF8StringEncoding];
-                    uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
-                    memcpy (result, fields, sizeof fields);
-                    return 45;
-                  }
+                  return publish_key ([@"M-" stringByAppendingString:key], result, 45);
               }
             if (cf_page_focused () && !command && !host.pendingKey
                 && !(ctrl && ([@[@";", @"x", @"c", @"h"] containsObject:key])))
@@ -855,34 +983,20 @@ cf_gui_next (unsigned char *result)
                       token = shift ? event.charactersIgnoringModifiers.uppercaseString
                                     : event.charactersIgnoringModifiers;
                   }
-                host.payload = [token dataUsingEncoding:NSUTF8StringEncoding];
-                uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
-                memcpy (result, fields, sizeof fields);
-                return 55;
+                return publish_key (token, result, 55);
               }
             if (ctrl && !command && !host.pendingKey
                 && ([key isEqualToString:@"/"] || [key isEqualToString:@"_"]))
               return option ? 5 : 4;
             if (option && !ctrl && !command && !host.pendingKey
                 && event.keyCode >= 123 && event.keyCode <= 126)
-              {
-                NSString *direction = @[@"left", @"right", @"down", @"up"][event.keyCode - 123];
-                host.payload = [[(shift ? @"M-S-" : @"M-") stringByAppendingString:direction]
-                                 dataUsingEncoding:NSUTF8StringEncoding];
-                uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
-                memcpy (result, fields, sizeof fields);
-                return 45;
-              }
+              return publish_key (modified_key (event, ctrl, option, shift), result, 45);
             if (host.pendingKey || (ctrl && !command && !option
                                     && [@[@";", @"x", @"c", @".", @"h"] containsObject:key]))
               {
-                NSString *token = ctrl ? [@"C-" stringByAppendingString:key]
-                  : (event.modifierFlags & NSEventModifierFlagShift) ? event.charactersIgnoringModifiers.uppercaseString
-                  : event.charactersIgnoringModifiers;
-                host.payload = [token dataUsingEncoding:NSUTF8StringEncoding];
-                uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
-                memcpy (result, fields, sizeof fields);
-                return 45;
+                NSString *token = ctrl || option ? modified_key (event, ctrl, option, shift)
+                  : shift ? event.charactersIgnoringModifiers.uppercaseString : event.charactersIgnoringModifiers;
+                return publish_key (token, result, 45);
               }
           }
         // The target window can receive a key event before AppKit's

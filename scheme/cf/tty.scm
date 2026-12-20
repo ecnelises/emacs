@@ -121,6 +121,8 @@
             ((eqv? b 46) 'definition)
             ((eqv? b 44) 'back)
             ((eqv? b 63) 'references)
+            ((and (integer? b) (<= 33 b 126) (not (memv b '(91 79))))
+             (string->symbol (string-append "M-" (string (integer->char b)))))
             ((not (memv b '(91 79))) 'cancel)
             (else
              (let loop ((s ""))

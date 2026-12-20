@@ -3,6 +3,7 @@
 // indices belong to one Scheme snapshot, separate from editable panes.
 @interface CFPageView : NSTextView
 @property NSMutableArray<NSValue *> *links;
+@property NSMutableData *rowStarts;
 @property NSMutableAttributedString *content;
 @property NSFont *normal, *bold, *small;
 @property NSColor *ink, *muted, *accent;
@@ -85,6 +86,7 @@ cf_gui_page_open (const char *title, const char *subtitle)
       page.backgroundColor = scroll.backgroundColor;
       page.linkTextAttributes = @{NSCursorAttributeName:NSCursor.pointingHandCursor};
       page.links = [NSMutableArray array];
+      page.rowStarts = [NSMutableData data];
       page.content = [NSMutableAttributedString new];
       page.ink = host.view.textColor ?: NSColor.textColor;
       page.muted = [page.ink colorWithAlphaComponent:0.72];
@@ -117,6 +119,7 @@ cf_gui_page_row (int kind, int index, const char *label, const char *detail)
         [page append:kind == 1 ? @"   " : @"\n" font:page.normal color:page.ink];
       page.inlineLinks = kind == 1;
       NSUInteger start = page.content.length;
+      [page.rowStarts appendBytes:&start length:sizeof start];
       NSString *name = [NSString stringWithUTF8String:label];
       if (kind == 0 || kind == 4)
         {
@@ -154,6 +157,18 @@ cf_gui_page_select (int selected)
       if (page.highlight.length)
         [layout removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:page.highlight];
       page.highlight = NSMakeRange (0, 0);
+      // -1 clears selection. -2-row scrolls to an ordinary text or
+      // heading row, keeping it separate from the clickable link indices.
+      if (selected < -1)
+        {
+          NSUInteger row = -(NSInteger) selected - 2;
+          if (row < page.rowStarts.length / sizeof (NSUInteger))
+            {
+              const NSUInteger *starts = page.rowStarts.bytes;
+              [page scrollRangeToVisible:NSMakeRange (starts[row], 0)];
+            }
+          return;
+        }
       if (selected < 0 || (NSUInteger)selected >= page.links.count) return;
       NSRange range = page.links[selected].rangeValue;
       page.highlight = range;

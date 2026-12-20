@@ -2,6 +2,13 @@
 // Only loaded by the opt-in standalone AppKit integration test.
 #import <Cocoa/Cocoa.h>
 
+// The probe is a separate bundle. Query the actual view installed by
+// the editor, including the same label calculation used when drawing.
+@interface NSRulerView (CFLineRulerProbe)
+@property (readonly) NSUInteger numberStyle, currentLine;
+- (NSUInteger)numberForLine:(NSUInteger)line;
+@end
+
 static void
 key (NSWindow *w, NSString *s, int code, NSEventModifierFlags flags)
 {
@@ -79,7 +86,7 @@ cf_gui_test (const char *scratch)
                 break;
               }
         NSTextView *v = (NSTextView *)w.firstResponder;
-        if (++attempts > 236)
+        if (++attempts > 280)
           {
             NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
             exit (3);
@@ -193,6 +200,49 @@ cf_gui_test (const char *scratch)
               case 17:
                 CHECK ([title hasPrefix:@"Find file"] && !v.string.length);
                 key (w, @"\r", 36, 0);
+                break;
+              case 18:
+                CHECK ([title hasPrefix:@"M-x"]);
+                [v insertText:@"display-line-numbers-mode" replacementRange:v.selectedRange];
+                break;
+              case 19:
+                CHECK ([[(NSButton *)child (bar, @"ChezCandidate") title]
+                        hasPrefix:@"display-line-numbers-mode "]);
+                key (w, @"\r", 36, 0);
+                break;
+              case 20:
+                CHECK ([title hasPrefix:@"Eval Scheme"]);
+                [v insertText:@"(begin (define-interactive (glyph ctx) \"Glyph\" (insert! \"Q\")) "
+                               "(local-set-key! \"C-c j\" 'glyph))"
+             replacementRange:NSMakeRange (0, v.string.length)];
+                key (w, @"\r", 36, 0);
+                break;
+              case 21:
+                CHECK ([title hasPrefix:@"Eval Scheme"]);
+                [v insertText:@"(local-set-key! \"C-a\" 'glyph)" replacementRange:NSMakeRange (0, v.string.length)];
+                key (w, @"\r", 36, 0);
+                break;
+              case 22:
+                CHECK ([title hasPrefix:@"Describe key"] && !v.string.length);
+                key (w, @"x", 7, NSEventModifierFlagControl);
+                break;
+              case 23:
+                key (w, @"f", 3, NSEventModifierFlagControl);
+                break;
+              case 24:
+                CHECK ([title hasPrefix:@"Describe key"] && !v.string.length);
+                key (w, @"c", 8, NSEventModifierFlagControl);
+                key (w, @";", 41, 0);
+                key (w, @"R", 15, NSEventModifierFlagShift);
+                break;
+              case 25:
+                CHECK ([title hasPrefix:@"Describe key"] && !v.string.length);
+                key (w, @":", 41, NSEventModifierFlagOption | NSEventModifierFlagShift);
+                break;
+              case 26:
+                CHECK ([title hasPrefix:@"Describe key"] && !v.string.length);
+                key (w, @"x", 7, NSEventModifierFlagControl);
+                key (w, @"g", 5, NSEventModifierFlagControl);
                 break;
               default: exit (14);
               }
@@ -788,6 +838,132 @@ cf_gui_test (const char *scratch)
           case 149:
             CHECK (!w.documentEdited && v.editable && [v.string hasPrefix:@"* DONE 计划"]);
             CHECK (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
+            CHECK (!v.enclosingScrollView.rulersVisible);
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @";", 41, 0);
+            key (w, @"n", 45, 0); break;
+          case 150:
+            {
+              NSRulerView *ruler = v.enclosingScrollView.verticalRulerView;
+              CHECK (v.enclosingScrollView.rulersVisible && ruler.numberStyle == 1);
+              CHECK (ruler.currentLine == 2 && [ruler numberForLine:3] == 3);
+              CHECK (!w.documentEdited && NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
+              key (w, @"c", 8, NSEventModifierFlagControl);
+              key (w, @";", 41, 0);
+              key (w, @"R", 15, NSEventModifierFlagShift); break;
+            }
+          case 151:
+            {
+              NSRulerView *ruler = v.enclosingScrollView.verticalRulerView;
+              CHECK (ruler.numberStyle == 2 && [ruler numberForLine:2] == 2 && [ruler numberForLine:3] == 1);
+              v.selectedRange = NSMakeRange (v.string.length, 0);
+              break;
+            }
+          case 152:
+            {
+              NSRulerView *ruler = v.enclosingScrollView.verticalRulerView;
+              CHECK (ruler.currentLine == 3 && [ruler numberForLine:1] == 2 && [ruler numberForLine:3] == 3);
+              [NSApp.delegate application:NSApp openFiles:@[path]];
+              break;
+            }
+          case 153:
+            CHECK ([v.string isEqualToString:@"external"] && !v.enclosingScrollView.rulersVisible);
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @";", 41, 0);
+            key (w, @"n", 45, 0); break;
+          case 154:
+            CHECK (v.enclosingScrollView.rulersVisible && v.enclosingScrollView.verticalRulerView.numberStyle == 1);
+            key (w, @"x", 7, NSEventModifierFlagOption); break;
+          case 155:
+            CHECK (filtering == 20 && !w.documentEdited && !v.enclosingScrollView.rulersVisible);
+            [NSApp.delegate application:NSApp openFiles:@[[path stringByAppendingString:@".org"]]];
+            break;
+          case 156:
+            CHECK ([v.string hasPrefix:@"* DONE 计划"] && v.enclosingScrollView.rulersVisible);
+            CHECK (v.enclosingScrollView.verticalRulerView.numberStyle == 2);
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @";", 41, 0);
+            key (w, @"n", 45, 0); break;
+          case 157:
+            CHECK (!w.documentEdited && !v.enclosingScrollView.rulersVisible);
+            v.selectedRange = NSMakeRange (0, 0);
+            break;
+          case 158:
+            // Define and bind a new command in the running editor. It
+            // should participate in normal dispatch, undo and help.
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @"z", 6, 0);
+            key (w, @":", 41, NSEventModifierFlagShift); break;
+          case 159:
+            CHECK (filtering == 21 && !w.documentEdited && [v.string hasPrefix:@"* DONE 计划"]);
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @"j", 38, 0); break;
+          case 160:
+            CHECK (w.documentEdited && [v.string hasPrefix:@"Q* DONE 计划"]);
+            key (w, @"x", 7, NSEventModifierFlagControl);
+            key (w, @"u", 32, 0); break;
+          case 161:
+            CHECK (!w.documentEdited && [v.string hasPrefix:@"* DONE 计划"]);
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (0, 0)));
+            key (w, @"h", 4, NSEventModifierFlagControl);
+            key (w, @"m", 46, 0); break;
+          case 162:
+            CHECK (!v.editable && [v.identifier isEqualToString:@"ChezPage"]);
+            CHECK ([v.string hasPrefix:@"*Help*\n"]);
+            CHECK ([v.string containsString:@"C-c j"] && [v.string containsString:@"glyph"]
+                   && [v.string containsString:@"display-line-numbers"]);
+            key (w, @"q", 12, 0); break;
+          case 163:
+            CHECK (v.editable && !w.documentEdited && [v.string hasPrefix:@"* DONE 计划"]);
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (0, 0)));
+            key (w, @":", 41, NSEventModifierFlagOption | NSEventModifierFlagShift); break;
+          case 164:
+            CHECK (filtering == 22 && !w.documentEdited);
+            key (w, @"a", 0, NSEventModifierFlagControl); break;
+          case 165:
+            CHECK (w.documentEdited && [v.string hasPrefix:@"Q* DONE 计划"]);
+            key (w, @"x", 7, NSEventModifierFlagControl);
+            key (w, @"u", 32, 0); break;
+          case 166:
+            CHECK (!w.documentEdited && [v.string hasPrefix:@"* DONE 计划"]);
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (0, 0)));
+            [NSApp.delegate application:NSApp openFiles:@[path]];
+            break;
+          case 167:
+            CHECK ([v.string isEqualToString:@"external"]);
+            v.selectedRange = NSMakeRange (v.string.length, 0);
+            break;
+          case 168:
+            // Leaving the Org buffer must give C-a back to AppKit.
+            key (w, @"a", 0, NSEventModifierFlagControl); break;
+          case 169:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"external"]);
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (0, 0)));
+            key (w, @"h", 4, NSEventModifierFlagControl);
+            key (w, @"k", 40, 0); break;
+          case 170:
+            CHECK (filtering == 24 && !v.editable && [v.string hasPrefix:@"*Help*\n"]);
+            CHECK ([v.string containsString:@"find-file"] && [v.string containsString:@"C-x C-f"]);
+            key (w, @"q", 12, 0); break;
+          case 171:
+            CHECK (v.editable && !w.documentEdited && [v.string isEqualToString:@"external"]);
+            key (w, @"h", 4, NSEventModifierFlagControl);
+            key (w, @"k", 40, 0); break;
+          case 172:
+            CHECK (filtering == 25 && !v.editable && [v.string containsString:@"display-relative-line-numbers-mode"]);
+            key (w, @"q", 12, 0); break;
+          case 173:
+            key (w, @"h", 4, NSEventModifierFlagControl);
+            key (w, @"k", 40, 0); break;
+          case 174:
+            CHECK (filtering == 26 && !v.editable && [v.string containsString:@"eval-expression"]);
+            key (w, @"q", 12, 0); break;
+          case 175:
+            key (w, @"h", 4, NSEventModifierFlagControl);
+            key (w, @"k", 40, 0); break;
+          case 176:
+            CHECK (filtering == 27 && v.editable && !w.documentEdited);
+            CHECK ([v.string isEqualToString:@"external"] && NSEqualRanges (v.selectedRange, NSMakeRange (0, 0)));
             key (w, @"q", 12, cmd); break;
           }
       }];

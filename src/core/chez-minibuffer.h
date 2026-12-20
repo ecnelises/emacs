@@ -3,6 +3,8 @@
 // history. Scheme owns completion, candidate selection and path semantics.
 #import <Cocoa/Cocoa.h>
 
+static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
+
 @interface CFMiniBuffer : NSView <NSTextFieldDelegate>
 @property NSResponder *previous;
 @property NSTextField *prompt, *field, *count;
@@ -10,7 +12,8 @@
 @property NSUInteger used;
 @property NSInteger selected;
 @property CGFloat lineHeight;
-@property int action;
+@property int action, capture;
+@property NSString *token;
 @property BOOL path;
 - (void)updateLayout;
 @end
@@ -175,12 +178,23 @@
         }
       else if (!editor.hasMarkedText)
         {
-          if (self.path && event.keyCode == 51
+          if (event.keyCode == 53) self.action = -1;
+          // Describe Key accepts ordinary text filtering until a chord
+          // starts a sequence. Its suffix keys never edit the query.
+          else if (editor && key.length && !(flags & NSEventModifierFlagCommand)
+                   && (self.capture == 2 || (self.capture == 1 && flags && !editor.string.length)))
+            {
+              BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+              self.token = flags ? modified_key (event, (flags & NSEventModifierFlagControl) != 0,
+                                                 (flags & NSEventModifierFlagOption) != 0, shift)
+                : shift ? event.charactersIgnoringModifiers.uppercaseString : event.charactersIgnoringModifiers;
+              self.action = 9;
+            }
+          else if (self.path && event.keyCode == 51
               && NSEqualRanges (editor.selectedRange, NSMakeRange (editor.string.length, 0))
               && (flags == NSEventModifierFlagOption
                   || (!flags && (!editor.string.length || [editor.string hasSuffix:@"/"]))))
             self.action = 8;
-          else if (event.keyCode == 53) self.action = -1;
           else if (ctrl && [key isEqualToString:@"n"]) self.action = 3;
           else if (ctrl && [key isEqualToString:@"p"]) self.action = 4;
           else if ((ctrl && [key isEqualToString:@"l"])
@@ -241,6 +255,7 @@ cf_gui_mini_read (int total, int selected)
   @autoreleasepool
     {
       mini.action = 0;
+      mini.token = nil;
       mini.selected = selected;
       mini.count.stringValue = total > 0 ? [NSString stringWithFormat:@"%d", total] : @"";
       [mini updateLayout];
@@ -260,7 +275,9 @@ cf_gui_mini_read (int total, int selected)
             [NSApp updateWindows];
             editor = (NSTextView *)mini.field.currentEditor;
           }
-      host.payload = [(editor.string ?: mini.field.stringValue) dataUsingEncoding:NSUTF8StringEncoding];
+      host.payload = [(mini.token ?: editor.string ?: mini.field.stringValue)
+                       dataUsingEncoding:NSUTF8StringEncoding];
+      mini.capture = 0;
       mini.used = 0;
       if (!host.payload || host.action || host.files.count || mini.action < 0
           || (!editor && !mini.action))
@@ -270,6 +287,7 @@ cf_gui_mini_read (int total, int selected)
 }
 
 void cf_gui_mini_path (void) { mini.path = YES; }
+void cf_gui_mini_keys (int capture) { mini.capture = capture; }
 int cf_gui_mini_action (void) { return mini.action; }
 
 void
