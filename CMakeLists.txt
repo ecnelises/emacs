@@ -14,13 +14,7 @@ add_custom_command(OUTPUT "${tty_emoji}"
           "${emoji_data}/emoji-zwj-sequences.txt" "${emoji_data}/emoji-variation-sequences.txt"
   VERBATIM)
 
-set(vt_widths "${CMAKE_CURRENT_BINARY_DIR}/vtwidths.inc")
-add_custom_command(OUTPUT "${vt_widths}"
-  COMMAND "${CMAKE_COMMAND}" "-DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/lisp/international/characters.el"
-          "-DOUTPUT=${vt_widths}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VTWidths.cmake"
-  DEPENDS cmake/VTWidths.cmake lisp/international/characters.el VERBATIM)
-
-add_library(emacs_core STATIC "${vt_widths}" "${tty_emoji}" src/core/ttyemoji.cpp
+add_library(emacs_core STATIC src/core/vt-widths.inc "${tty_emoji}" src/core/ttyemoji.cpp
                               src/core/jank.cpp src/core/blake3.cpp src/core/newline.cpp src/core/utf16.cpp
                               src/core/snapshot.cpp src/core/buffer.cpp src/core/scene.cpp
                               src/core/damage.cpp src/core/raster.cpp src/core/markers.cpp
@@ -50,6 +44,12 @@ target_compile_definitions(hexl PRIVATE HEXL_STANDALONE)
 include(CTest)
 set(EMACS_CHEZ_EXECUTABLE "" CACHE FILEPATH "Optional path to Chez Scheme")
 if(BUILD_TESTING)
+  if(EXISTS "${PROJECT_SOURCE_DIR}/lisp/international/characters.el")
+    add_test(NAME core.vt-width-parity COMMAND "${CMAKE_COMMAND}"
+      "-DINPUT=${PROJECT_SOURCE_DIR}/lisp/international/characters.el"
+      "-DCHECK=${PROJECT_SOURCE_DIR}/src/core/vt-widths.inc"
+      -P "${PROJECT_SOURCE_DIR}/cmake/VTWidths.cmake")
+  endif()
   if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
     add_test(NAME core.chez-source COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-source.ss" "${PROJECT_SOURCE_DIR}/tools/chez")

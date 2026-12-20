@@ -13,7 +13,7 @@ struct Range
 {
   unsigned first, last;
 };
-#include "vtwidths.inc"
+#include "vt-widths.inc"
 static_assert (std::size (widths0) > 250
 	       && std::size (widths2) > 100);
 // Lisp ranges may overlap or repeat.  Merge them once at compile
