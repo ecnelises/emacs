@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Framed stdin/stdout.  ER1 and ER2 operate on one file.  The opt-in
 // ER3 workspace supports sequential document and navigation requests.
-// No path arguments, command execution or listening sockets.
+// Explicit builds and read-only Git queries use a separate --job process.
 #include "blake3.h"
 #include "buffer.hpp"
 #include <optional>
@@ -12,6 +12,9 @@
 #include <array>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
+#include <csignal>
+#include <sys/wait.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -606,9 +609,10 @@ main (int argc, char **argv)
 {
   char line[64], path[16385];
   Requests requests;
-  if (argc == 2 && std::strcmp (argv[1], "--workspace") == 0)
+  bool jobs = argc == 2 && std::strcmp (argv[1], "--job") == 0;
+  if (jobs || (argc == 2 && std::strcmp (argv[1], "--workspace") == 0))
     {
-      try { return workspace (requests); }
+      try { return workspace (requests, jobs); }
       catch (const std::exception &) { return io_error; }
     }
   off_t length;

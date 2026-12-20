@@ -50,7 +50,7 @@
                    (fixnum? limit) (<= 1 limit 16777216))
         (error 'process "Invalid asynchronous request"))
       (let* ((id (find (lambda (n) (not (exists (lambda (j) (= n (task-channel j))) jobs)))
-                       (map (lambda (n) (+ n 9)) (iota 22))))
+                       (map (lambda (n) (+ n 9)) (iota 21))))
              (bytes (string->utf8 input)))
         (unless id (error 'task "Too many active requests"))
         (when (> (bytevector-length bytes) 16777216) (error 'task "Tool input too large"))

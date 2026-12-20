@@ -1,5 +1,130 @@
 # Native remote development
 
-Use C-x C-f with ssh+native://user@host/absolute/path for the native
-workspace transport. Ordinary ssh:// URLs keep the single-file Python
-transport and do not require the native helper.
+Use `C-x C-f` and enter `ssh+native://dev@host/work/project/main.cpp`.
+To browse first, enter `ssh+native://dev@host/work/project/` with a
+trailing slash, or use `C-x d`. Filter names, press Return on a directory
+to enter it, or choose `../` to move up. Return on a file opens an ordinary
+editable buffer with undo, language mode and `C-x C-s`.
+
+Existing `ssh://` URLs keep the [single-file Python transport](DAILY.md#editing-an-ssh-file).
+The standalone editor runs both clients in Chez. An old Elisp remote
+configuration or helper built before ER3 needs migration.
+
+## Install the helper on the host
+
+Build from the same revision on the remote Unix machine, with CMake,
+Ninja and a C++23 compiler. This target does not require Chez.
+
+```sh
+cmake --preset core
+cmake --build --preset core --target emacs-remote
+install -d "$HOME/.local/bin"
+install -m 755 out/core/emacs-remote "$HOME/.local/bin/emacs-remote"
+```
+
+The editor launches `emacs-remote` through noninteractive OpenSSH.
+Configure authentication, host verification, port and other options
+under an OpenSSH alias first. The command must work on the remote
+noninteractive PATH. Shell startup must leave stdout clean. If necessary
+put a literal absolute remote path in the trusted Scheme profile, then
+reload with `C-c , R`.
+
+```scheme
+(import (cf hooks))
+(editor-remote-helper! "/opt/editor/bin/emacs-remote")
+```
+
+This is a single helper setting across hosts. The editor never uploads
+or installs binaries automatically. For the normal file and job protocols
+the only remote shell command is the helper and its fixed mode flag.
+Paths, file data, queries and explicitly typed build commands travel on
+stdin. The helper has the permissions of the SSH login. Use trusted
+hosts and repositories.
+
+## Working within a remote tree
+
+Opening a file directly sets its parent as the project root. Opening a
+file through the directory picker uses the directory you selected it in.
+Project file search preserves that root when jumping to a nested source.
+To work from a higher root, use `C-x C-j`, go up via `../` and open a
+file there. A picker displays results on demand. Local Dired's bulk
+actions, live sidebar and Tab completion are unavailable on these URLs.
+
+| Keys | Native buffer action |
+| --- | --- |
+| `C-x C-j` | Browse this buffer's remote directory |
+| `C-x p f` | Filter files recursively below the remote project root |
+| `C-x p g` / `C-x p G` | Literal search below the project root or current file's directory |
+| `M-,` | Return to a previous location |
+| `C-x p c` / `C-x p t` | Enter a remote compile or test command and confirm with `yes` |
+| `C-x p o` | Inspect output of the most recent completed job in this root |
+| `C-x p k` | Cancel the remote job |
+| `C-c g` | Choose Git status, working-tree diff or index diff and confirm with `yes` |
+| `C-g` | Cancel the active request |
+| `C-x C-w` | Rescue unsaved contents to a new local file |
+
+Recursive operations skip hidden entries and links. Search reads on-disk
+UTF-8 files up to 2 MiB per file and 64 MiB total. It checks the file
+digest and literal text before selecting a match, including in open
+buffers. Each scan visits at most 20,000 entries and 24 subdirectory
+levels and returns at most 2,000 rows. A partial result is labelled.
+Directory and file names must be UTF-8 without control characters.
+
+## Saves, reconnects and limits
+
+A persistent `--workspace` channel serves **one file request at a time**.
+It checks ER3 capabilities and streams consecutive groups of eight
+32 KiB pages using the existing ER1 UTF-8 boundary rules. The editor
+validates their order, offsets and total byte count before publishing a
+complete document up to 16 MiB. There is no unbounded lazy file view.
+The old ER1/ER2 single-file modes remain independently usable.
+
+Each save sends a single difference between the saved base and the
+current snapshot, using Unicode scalar offsets. The helper checks the
+entire original document, applies the change in the C++ text core and
+verifies the proposed digest before staging the range replacement. It
+uses the shared file-version check, advisory lock, metadata checks and
+same-directory rename. It refuses final symlinks, hard-linked files,
+unowned files and unsafe directory permissions. Noncooperating external
+writers can still race the final check. Commits made before further
+typing only mark the acknowledged revision saved.
+
+File operations have a 30-second limit. Switching hosts, reloading the
+profile, cancelling or losing transport closes the channel. The next
+request can reconnect. Interrupted writes are never automatically
+replayed. Verify the remote file before retrying. On a conflict or lost
+reply, keep the buffer open and use local Save As to preserve your work.
+These buffers are excluded from local drafts, recent-file history and
+Save All. There is no crash recovery for unsaved remote edits.
+
+## Jobs and Git
+
+A separate `--job` channel allows editing and saving during a build. Only
+an explicit command and confirmation start a remote build or test. They
+use `/bin/sh -c` in the selected directory with no terminal input, on
+the saved files. Git actions use fixed read-only invocations, with
+external diff, text conversion and submodule recursion disabled for
+diffs. A repository may still configure filters, so confirm only for
+trusted projects. There are no remote staging or commit commands.
+
+The helper limits each job to 110 seconds and the client to 120 seconds.
+The viewer retains the tail of completed output, up to 256 KiB and 1,000
+lines, for eight recent roots. Use the viewer for diagnostics. Remote
+next-error navigation is unavailable. Cancellation closes the SSH pipe.
+The helper terminates the job's process group on pipe closure or timeout.
+A network outage may delay detection and detached children can outlive
+their parent. Check the remote state before starting a replacement job.
+
+## Local regression checks
+
+Build the daily preset and run the following tests.
+
+```sh
+ctest --preset daily -R '^(core\.(remote-editor|remote-code|ssh)|tools\.remote(-live)?)$'
+```
+
+The tests use isolated temporary files, real helper processes, an
+OpenSSH stand-in and PTY input. They exercise UTF-8 page boundaries,
+shared connections, guarded patches, reconnects, name handling,
+directory and literal search, Git, job confirmation and interruption.
+They do not measure latency over a real network or install on a server.

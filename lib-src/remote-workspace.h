@@ -300,10 +300,12 @@ directory_request (const char *path, bool recursive, std::string_view query)
     ? ok : io_error;
 }
 
+#include "remote-job.h"
+
 Status
-workspace (Requests &requests)
+workspace (Requests &requests, bool jobs)
 {
-  if (std::puts ("CAPS 3 page patch list files find") < 0 || std::fflush (stdout))
+  if (std::puts (jobs ? "CAPS 3 jobs git" : "CAPS 3 page patch list files find") < 0 || std::fflush (stdout))
     return io_error;
   for (;;)
     {
@@ -324,7 +326,7 @@ workspace (Requests &requests)
       size_t length, count;
       if (!field (input, length, ' ') || !length || length >= sizeof path
           || !field (input, count, '\n') || !input.empty ()
-          || count > document_limit + 256
+          || count > (jobs ? 8192 : document_limit + 256)
           || requests.read_frame (path, length, Requests::filename) != ok
           || path[0] != '/' || !text_data (path))
         return protocol;
@@ -333,7 +335,9 @@ workspace (Requests &requests)
         return protocol;
       body.resize (count);
       Status result;
-      if (op == "PATCH" || (op == "GET" && !count))
+      if (jobs)
+        result = run_job (path, op, body);
+      else if (op == "PATCH" || (op == "GET" && !count))
         result = document_request (path, body, op == "PATCH");
       else if (((op == "LIST" || op == "FILES") && !count)
                || (op == "FIND" && count && count <= max_query && text_data (body)))

@@ -158,7 +158,7 @@ cf_job_cancel (const char *dir)
 }
 
 // Channel 0 is reserved for synchronous tools, 1..8 for resident language
-// servers, 9..30 for async tasks and 31 for a native remote connection.
+// servers, 9..29 for async tasks, 30 for remote jobs and 31 for remote files.
 namespace {
 constexpr unsigned tool_count = 32;
 struct Tool : Job {

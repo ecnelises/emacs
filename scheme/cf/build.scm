@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf build)
-  (export make-build)
+  (export make-build (rename (lines build-output-lines)))
   (import (chezscheme) (only (cf hooks) project-commands))
 
   (define launch (foreign-procedure "cf_job_start" (string string) int))

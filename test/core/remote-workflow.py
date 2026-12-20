@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the real ER3 helper with a private local stand-in for ssh."""
-import os
 from pathlib import Path
+import shutil
 import stat
+import subprocess
+import time
 import sys
 from tempfile import TemporaryDirectory
 from editor_pty import editor, undo, save, cancel
@@ -35,12 +37,15 @@ test "$6" = -oConnectTimeout=8
 test "$7" = --
 test "$8" = me@fixture
 test "$#" = 9
-test "$9" = "$EXPECT --workspace"
-echo ssh >> log
+case "$9" in
+  "$EXPECT --workspace") mode=--workspace; echo ssh >> log;;
+  "$EXPECT --job") mode=--job; echo job >> log;;
+  *) exit 3;;
+esac
 if test -e delayed; then sleep 1; fi
 if test -e broken; then exit 255; fi
 if test -e mismatch; then echo CAPS 2; exit 0; fi
-exec "$HELPER" --workspace
+exec "$HELPER" "$mode"
 """)
     ssh.chmod(0o700)
     env = dict(PATH=f"{root}:/usr/bin:/bin", CHEZ_EDITOR_STATE=str(state),
@@ -76,3 +81,114 @@ exec "$HELPER" --workspace
         send(b"\x18\x17rescue.txt\r", b"Saved")
         assert (root / "rescue.txt").read_text() == "C" + initial
     print("Native GET/PATCH, preserved bytes, directory and search passed")
+
+    # No files from the remote host are persisted in local layout or draft state.
+    assert not any(b"ssh+native://" in p.read_bytes() for p in state.rglob("*") if p.is_file())
+    assert not list(tree.rglob(".emacs-range-*"))
+    # Exercise truncated negotiation, failed startup, C-g and reconnect
+    # without having to switch buffer or restart the editor.
+    override = '(editor-remote-helper! "/opt/editor/bin/emacs-remote")'
+    env.update(EXPECT="/opt/editor/bin/emacs-remote")
+    with editor(source, "local", override, **env) as (send, _):
+        for toggle, reply in [("mismatch", b"Incompatible emacs-remote"), ("broken", b"SSH failed")]:
+            (root / toggle).touch()
+            send(op + url(other), reply)
+            (root / toggle).unlink()
+        (root / "delayed").touch()
+        send(op + url(other), b"Remote GET running")
+        send(cancel, b"Cancelled remote request")
+        (root / "delayed").unlink()
+        send(op + url(other), b"Opened native SSH file")
+        send(b"\x03,R", b"Reloaded Scheme profile")
+        send(b"?" + save, b"Saved SSH file")
+        assert other.read_text().startswith("?")
+        send(undo + save, b"Saved SSH file")
+        linked = tree / "link"
+        linked.symlink_to(other)
+        send(op + url(linked), b"Remote file unavailable")
+        invalid = tree / "invalid"
+        invalid.write_bytes(b"\xff")
+        send(op + url(invalid), b"Remote file must be UTF-8")
+        invalid.write_bytes(b"\0")
+        send(op + url(invalid), b"Remote file must be UTF-8")
+        with invalid.open("wb") as handle:
+            handle.truncate(16777217)
+        send(op + url(invalid), b"Remote file exceeds 16 MiB")
+        invalid.write_bytes(b"")
+        send(op + url(invalid), b"Opened native SSH file")
+        send(b"!" + save, b"Saved SSH file")
+        assert invalid.read_bytes() == b"!"
+        send(undo + save, b"Saved SSH file")
+        assert invalid.read_bytes() == b""
+    print("Native negotiation, cancellation, reconnect, size and type guards passed")
+
+    # Local isolated repository. No configured hooks, remotes or network.
+    work = tree / "repo"
+    work.mkdir(mode=0o700)
+    sample = work / "sample.cpp"
+    sample.write_text("int one;\n")
+    git_env = dict(HOME=str(root), GIT_CONFIG_NOSYSTEM="1", PATH="/usr/bin:/bin")
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=work, env=git_env)
+
+    git("init", "-q")
+    git("add", "--", "sample.cpp")
+    sample.write_text("int two;\n")
+    before = git("status", "--porcelain")
+    with editor(source, "local", override, initial=url(sample)[:-1].decode(),
+                greeting=b"Opened native SSH file", **env) as (send, _):
+        send(b"\x18pc", b"Remote compile command")
+        send(b"touch refused\r", b"Type yes")
+        send(b"no\r", b"Cancelled")
+        assert not (work / "refused").exists()
+        send(b"\x18pc", b"Remote compile command")
+        send(b"test -f sample.cpp && printf 'built bytes'\r", b"Type yes")
+        send(b"yes\r", b"Remote BUILD exited 0")
+        send(b"\x18po", b"built bytes")
+        send(b"\r", b"built bytes")
+        if shutil.which("c++", path=env["PATH"]):
+            send(b"\x18pc", b"Remote compile command")
+            send(b"c++ -std=c++17 -fsyntax-only sample.cpp\r", b"Type yes")
+            send(b"yes\r", b"Remote BUILD exited 0", seconds=12)
+        send(b"\x18pt", b"Remote test command")
+        send(b"exit 7\r", b"Type yes")
+        send(b"yes\r", b"Remote TEST exited 7")
+        for key, marker in [(b"", b"AM sample.cpp"), (b"\x0e", b"+int two;"),
+                            (b"\x0e\x0e", b"+int one;")]:
+            send(b"\x03g", b"Remote Git")
+            send(key + b"\r", b"Type yes")
+            send(b"yes\r", marker)
+            send(cancel, b"Cancelled")
+        assert git("status", "--porcelain") == before
+        send(b"\x18pt", b"Remote test command")
+        send(b"sleep 1\r", b"Type yes")
+        send(b"yes\r", b"Remote TEST running")
+        send(b"\x18pk", b"Cancelled remote job")
+        send(b"x" + save, b"Saved SSH file")
+        assert sample.read_text() == "xint two;\n"
+    print("Confirmed remote build/test, cancellation and read-only Git passed")
+
+    # Simulate loss of the SSH channel under a silent command. The job
+    # helper must kill the child process group even with no stdout pending.
+    command = b"touch started; sleep 1; touch escaped"
+    wd = str(work).encode()
+    request = f"ER3 TEST {len(wd)} {len(command)}\n".encode() + wd + command
+    with subprocess.Popen([helper, "--job"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as proc:
+        assert proc.stdout.readline() == b"CAPS 3 jobs git\n"
+        proc.stdin.write(request)
+        proc.stdin.flush()
+        for _ in range(200):
+            if (work / "started").exists():
+                break
+            time.sleep(0.01)
+        assert (work / "started").exists()
+        proc.stdin.close()
+        assert proc.stdout.readline() == b"END 6\n"
+        assert proc.wait(timeout=2) == 0
+    result = subprocess.run([helper, "--workspace"], input=request,
+                            capture_output=True, timeout=2)
+    assert result.returncode == 1
+    time.sleep(1.05)
+    assert not (work / "escaped").exists()
+    print("Remote job cancellation on pipe loss and file/job separation passed")

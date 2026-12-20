@@ -1,10 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf remote)
-  (export make-remote remote-patch remote-results)
+  (export make-remote make-remote-jobs remote-patch remote-results)
   (import (chezscheme) (cf ssh) (cf files) (only (cf hooks) editor-tool)
-          (cf tools) (only (cf recovery) content-id) (only (cf source) find-string))
+          (cf tools) (only (cf build) build-output-lines) (only (cf recovery) content-id) (only (cf source) find-string))
 
-  (define channel 31) ; tools 9..30 belong to (cf tasks)
   (define limit (* 16 1024 1024))
   (define (count s) (bytevector-length (string->utf8 s)))
   (define (bad) (error 'remote "Malformed remote response. Verify remote contents before retrying"))
@@ -78,7 +77,7 @@
 
   ;; Frames may cross arbitrary pipe and UTF-8 boundaries. Advance using
   ;; bytes and validate the contiguous page sequence before publishing.
-  (define (pump op bytes fresh? finish)
+  (define (pump channel job? op bytes fresh? finish)
     (define chunk (make-bytevector 32768))
     (define header (make-bytevector 128))
     (define used 0)
@@ -87,14 +86,14 @@
     (define size #f)
     (define received 0)
     (define at 0)
-    (define deadline (+ (milliseconds) 30000))
+    (define deadline (+ (milliseconds) (if job? 120000 30000)))
     (define completed #f)
     (define-values (out collect) (open-bytevector-output-port))
     (define (line! line)
       (let* ((fields (split line " ")) (type (car fields)) (lengths (cdr fields)))
         (cond
           (fresh?
-           (unless (equal? line "CAPS 3 page patch list files find")
+           (unless (equal? line (if job? "CAPS 3 jobs git" "CAPS 3 page patch list files find"))
              (error 'remote "Incompatible emacs-remote. Install the ER3 workspace helper"))
            (set! fresh? #f))
           ((< at (bytevector-length bytes)) (bad))
@@ -103,8 +102,9 @@
              (unless (or (positive? code) (and size (= size received))) (bad))
              (set! completed
                (lambda ()
-                 (unless (zero? code) (failure code))
-                 (finish (tool-text (collect)))))))
+                 (unless (zero? code)
+                   (if job? (error 'remote "Remote job failed or timed out") (failure code)))
+                 (finish (if job? (collect) (tool-text (collect))))))))
           ((eq? op 'GET)
            (unless (and (equal? type "ER1") (= 4 (length lengths))) (bad))
            (let* ((values (map decimal lengths)) (total (cadr values))
@@ -154,8 +154,9 @@
           (let ((n (tool-read! channel chunk (bytevector-length chunk))))
             (when (negative? n)
               (error 'remote
-                (if fresh? "SSH failed. Check host and emacs-remote --workspace"
-                    "Remote disconnected. Verify contents before retrying")))
+                (cond (job? "Remote job disconnected. Check host and emacs-remote --job")
+                      (fresh? "SSH failed. Check host and emacs-remote --workspace")
+                      (else "Remote disconnected. Verify contents before retrying"))))
             (consume! n)
             (cond (completed completed)
                   ((and (> budget 1) (or (> n 0) (> at old))) (loop (- budget 1)))
@@ -164,7 +165,8 @@
   ;; A session is shared between files on one host. A host switch, profile
   ;; reload, cancellation or protocol failure tears down its private pipe.
   ;; Never automatically replay an operation after a partial exchange.
-  (define (make-remote)
+  (define (make-remote) (make-transport 31 #f))
+  (define (make-transport channel job?)
     (define connection #f)
     (define pending #f)
     (define reply #f)
@@ -179,7 +181,7 @@
       (when pending (error 'remote "Remote request pending. C-g to cancel"))
       (let*-values (((host path) (ssh-endpoint uri))
                     ((helper) (or (editor-tool 'remote 'helper) '("emacs-remote")))
-                    ((argv) (ssh-command host (string-append (car helper) " --workspace")))
+                    ((argv) (ssh-command host (string-append (car helper) (if job? " --job" " --workspace"))))
                     ((bytes) (string->utf8 (string-append
                                  (format "ER3 ~a ~a ~a\n" op (count path) (count payload))
                                  path payload))))
@@ -187,7 +189,7 @@
                    (or (not (equal? argv connection))
                        (not (zero? (tool-read! channel (make-bytevector 1) 1)))))
           (drop!))
-        (let ((advance (pump op bytes (not connection) finish)))
+        (let ((advance (pump channel job? op bytes (not connection) finish)))
           (unless connection
             (tool-start! channel (current-directory) argv)
             (set! connection argv))
@@ -214,5 +216,60 @@
          (and pending
               (let ((write? saving?))
                 (drop!) (reset!)
-                (if write? "Cancelled remote save. Verify contents before retrying"
-                    "Cancelled remote request"))))))))
+                (cond (write? "Cancelled remote save. Verify contents before retrying")
+                      (job? "Cancelled remote job. Check remote state")
+                      (else "Cancelled remote request"))))))))
+
+  ;; Job output is data only. Keep the same ANSI stripping, line caps and
+  ;; truncation policy as the local build viewer, including binary output.
+  (define (job-result bytes)
+    (define n (bytevector-length bytes))
+    (let loop ((i 0))
+      (cond
+        ((or (= i n) (> i 5)) (bad))
+        ((= 10 (bytevector-u8-ref bytes i))
+         (let* ((header (make-bytevector i)) (tail (make-bytevector (- n i 1))))
+           (bytevector-copy! bytes 0 header 0 i)
+           (bytevector-copy! bytes (+ i 1) tail 0 (- n i 1))
+           (let ((fields (split (tool-text header) " ")))
+             (unless (and (= 2 (length fields)) (member (cadr fields) '("0" "1"))) (bad))
+             (let ((truncated? (equal? (cadr fields) "1")))
+               (values (decimal (car fields)) truncated? (build-output-lines tail truncated?))))))
+        (else (loop (+ i 1))))))
+
+  (define (make-remote-jobs prompt choose)
+    (define jobs (make-transport 30 #t))
+    (define history '())
+    (define (show root)
+      (let ((entry (assoc root history)))
+        (unless entry (error 'remote "No completed remote job output here"))
+        (let ((log (caddr entry)) (title (cadr entry)))
+          (if (zero? (vector-length log)) title
+              (vector-ref log (choose title log 0))))))
+    (define (start op root current?)
+      (when (jobs 'running?) (error 'remote "Remote job pending. C-x p k to stop"))
+      (let* ((git? (eq? op 'git))
+             (kind (if git? (vector-ref '#(STATUS DIFF INDEX)
+                              (choose "Remote Git" '#("Status" "Working tree diff" "Index diff") 0))
+                       (if (eq? op 'compile) 'BUILD 'TEST)))
+             (input (if git? "" (prompt (format "~a  Remote ~a command" root op)))))
+        (unless (or git? (and (<= 1 (count input) 8192) (not (find-string input "\x0;" 0))))
+          (error 'remote "Enter a shell command up to 8192 bytes"))
+        (unless (equal? "yes" (prompt (format "Trust ~a and run ~a on disk? Type yes" root kind)))
+          (error 'remote "Cancelled"))
+        (jobs 'start kind root input
+          (lambda (bytes)
+            (let-values (((code truncated? lines) (job-result bytes)))
+              (let ((status (format "Remote ~a exited ~a~a" kind code
+                                    (if truncated? " (truncated)" ""))))
+                (set! history (cons (list root status lines)
+                                    (remp (lambda (row) (equal? root (car row))) history)))
+                (when (> (length history) 8) (set-cdr! (list-tail history 7) '()))
+                (if (and git? (current?)) (show root)
+                    (string-append status "  C-x p o output"))))))))
+    (lambda (op . args)
+      (case op
+        ((compile test git) (apply start op args))
+        ((output) (show (car args)))
+        ((halt) (or (jobs 'cancel) "No remote job running"))
+        (else (apply jobs op args))))))
