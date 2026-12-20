@@ -23,8 +23,14 @@
        (let ((on? (not (vector-ref options 2))))
          (set-display-option! 2 on?)
          (if on? "Syntax colors on" "Syntax colors off")))
-      ((larger smaller)
-       (let ((size (min 42 (max 9 (+ (vector-ref options 4) (if (eq? op 'larger) 1 -1))))))
+      ((focus)
+       (set-display-option! 7 (not (focus-mode?)))
+       (if (focus-mode?) "Focus on" "Focus off"))
+      ((larger smaller reset)
+       (let ((size (case op
+                     ((reset) (vector-ref options 6))
+                     ((larger) (min 42 (+ 1 (vector-ref options 4))))
+                     (else (max 9 (- (vector-ref options 4) 1))))))
          (set-display-option! 4 size)
          (format "Font size ~a" size)))))
 

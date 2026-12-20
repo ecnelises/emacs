@@ -21,7 +21,7 @@
     (if (> (vector-length spec) 4) (vector-ref spec 4) "Scheme"))
 
   (define-command workbench-format-buffer
-    (title "Format Buffer") (keys "C-c l f" "s-=") (group "Code")
+    (title "Format Buffer") (keys "C-c l f" "s-|") (group "Code")
     (run (ctx) (format-buffer! ctx)))
 
   (define-command syntax-info
@@ -51,7 +51,9 @@
       ("workbench-toggle-theme" "Toggle Light or Dark" toggle "C-c ; T" "C-; T" "s-L")
       ("toggle-line-numbers" "Toggle Line Numbers" numbers "C-c ; n" "C-; n" "s-:")
       ("toggle-syntax" "Toggle Syntax Colors" syntax "C-c ; s" "C-; s")
-      ("text-scale-increase" "Larger Type" larger "s-+")
+      ("text-scale-increase" "Larger Type" larger "s-=" "s-+")
+      ("text-scale-reset" "Reset Type Size" reset "s-0")
+      ("focus-mode" "Focus on Current Line" focus "C-; f" "C-c ; f")
       ("text-scale-decrease" "Smaller Type" smaller "s--")))
 
   (define (display-entry row)
@@ -61,7 +63,7 @@
     '(("split-window" "Split and Show Next Buffer" split "C-x 2" "s-2")
       ("split-window-below" "Split Below" below "C-c w s")
       ("split-window-right" "Split Right" right "C-x 3" "C-c w v" "s-3")
-      ("other-window" "Other Pane" other "C-x o" "C-c w w" "s-0")
+      ("other-window" "Other Pane" other "C-x o" "C-c w w" "s-E")
       ("delete-window" "Close Pane" delete "C-x 0" "C-c w d")
       ("delete-other-windows" "Keep Only This Pane" only "C-x 1" "C-c w o" "s-1")
       ("balance-windows" "Balance Panes" balance "C-c w b")
@@ -69,6 +71,10 @@
       ("winner-redo" "Redo Layout" redo "C-c w r")
       ("save-window-layout" "Save Project Layout" save-layout "C-c w S")
       ("restore-window-layout" "Restore Project Layout" load-layout "C-c w R")
+      ("workbench-tab-new-for-project" "New Project Tab" new-tab "C-x t 2" "s-t")
+      ("tab-next" "Next Tab" next-tab "C-x t o" "s-}")
+      ("tab-previous" "Previous Tab" previous-tab "C-x t O" "s-{")
+      ("tab-close" "Close Tab" close-tab "C-x t 0")
       ("switch-project" "Switch Open Project" switch-project "C-x t p" "C-c w p")))
 
   (define (window-entry row)
@@ -79,7 +85,7 @@
       ("workbench-project-search" "Search Project" search "C-x p g" "M-s r" "s-g")
       ("workbench-directory-search" "Search Directory" directory-search "C-x p G" "s-D")
       ("workbench-project-diagnostics" "Check Sources" diagnostics "C-x p d" "C-c l d" "M-g e" "s-;")
-      ("find-definition" "Go to Definition" definition "M-." "C-x p ." "s-t")
+      ("find-definition" "Go to Definition" definition "M-." "C-x p ." "s-,")
       ("find-references" "Find References" references "M-?" "C-x p r" "s-u")
       ("complete-symbol" "Complete Identifier" complete "M-/" "s-\\")
       ("list-definitions" "List Definitions" index "C-x p i" "s-i")

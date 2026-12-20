@@ -217,7 +217,7 @@ cf_gui_test (const char *scratch)
             key (w, @"2", 19, cmd); break;
           case 12:
             CHECK (first.enclosingScrollView.superview.subviews.count == 2);
-            key (w, @"0", 29, cmd);
+            key (w, @"E", 14, cmd | NSEventModifierFlagShift);
             break;
           case 13:
             CHECK ([v.string isEqualToString:@"other"]);
@@ -287,7 +287,7 @@ cf_gui_test (const char *scratch)
             v.selectedRange = NSMakeRange (0, 0);
             break;
           case 28: key (w, @"a", 0, 0); break;
-          case 29: key (w, @"0", 29, cmd); break;
+          case 29: key (w, @"E", 14, cmd | NSEventModifierFlagShift); break;
           case 30:
             second = v;
             CHECK (v != first && v.editable && [v.string isEqualToString:first.string]);
@@ -295,7 +295,7 @@ cf_gui_test (const char *scratch)
             key (w, @"b", 11, 0); break;
           case 31:
             CHECK ([first.string hasPrefix:@"a😀b你"] && first.selectedRange.location == 1);
-            key (w, @"0", 29, cmd); break;
+            key (w, @"E", 14, cmd | NSEventModifierFlagShift); break;
           case 32:
             CHECK (v == first && v.selectedRange.location == 1);
             key (w, @"z", 6, cmd); break;
@@ -358,7 +358,7 @@ cf_gui_test (const char *scratch)
             break;
           case 54:
             v.selectedRange = NSMakeRange (3, 0);
-            key (w, @"t", 17, cmd); break;
+            key (w, @",", 43, cmd); break;
           case 55:
             CHECK ([v.string isEqualToString:@"(define (answer) 42)"]);
             CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (9, 6)));
@@ -566,11 +566,11 @@ cf_gui_test (const char *scratch)
           case 106:
             CHECK (![(NSSplitView *)v.enclosingScrollView.superview isVertical]
                    && v.enclosingScrollView.superview.subviews.count == 2);
-            key (w, @"0", 29, cmd); break;
+            key (w, @"E", 14, cmd | NSEventModifierFlagShift); break;
           case 107:
             CHECK (v != first && [v.string isEqual:first.string]);
             second = v;
-            key (w, @"0", 29, cmd); break;
+            key (w, @"E", 14, cmd | NSEventModifierFlagShift); break;
           case 108:
             CHECK (v != first && v != second && [v.string isEqual:first.string]);
             [v insertText:@"字" replacementRange:NSMakeRange (0, 0)]; break;
@@ -601,6 +601,41 @@ cf_gui_test (const char *scratch)
             CHECK (!v.hasMarkedText && w.documentEdited && [v.string hasPrefix:@"中👩‍💻("]);
             key (w, @"z", 6, cmd); break;
           case 116:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"(define (answer) 42)"]);
+            key (w, @"=", 24, cmd); break;
+          case 117:
+            CHECK (v.font.pointSize == 18);
+            key (w, @"+", 24, cmd | NSEventModifierFlagShift); break;
+          case 118:
+            CHECK (v.font.pointSize == 19);
+            key (w, @"-", 27, cmd); break;
+          case 119:
+            CHECK (v.font.pointSize == 18);
+            key (w, @"0", 29, cmd); break;
+          case 120:
+            CHECK (v.font.pointSize == 17);
+            key (w, @"t", 17, cmd); break;
+          case 121:
+            CHECK (v.enclosingScrollView.superview.subviews.count == 1 && !w.documentEdited);
+            key (w, @"w", 13, cmd); break;
+          case 122:
+            CHECK (v.enclosingScrollView.superview.subviews.count == 2 && !w.documentEdited);
+            key (w, @";", 41, NSEventModifierFlagControl);
+            key (w, @"f", 3, 0); break;
+          case 123:
+            CHECK (!w.documentEdited);
+            v.selectedRange = NSMakeRange (v.string.length, 0);
+            [v insertText:@"\nans" replacementRange:NSMakeRange (NSNotFound, 0)]; break;
+          case 124:
+            CHECK ([v.string hasSuffix:@"\nans"]);
+            key (w, @"\t", 48, 0); break;
+          case 125:
+            CHECK ([v.string hasSuffix:@"\nanswer"]);
+            key (w, @"z", 6, cmd); break;
+          case 126:
+            CHECK ([v.string hasSuffix:@"\nans"]);
+            key (w, @"z", 6, cmd); break;
+          case 127:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"(define (answer) 42)"]);
             key (w, @"q", 12, cmd); break;
           }

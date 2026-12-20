@@ -5,6 +5,7 @@
 
 @interface CFGridView : NSView
 @property struct emacs_vt *grid;
+@property CGFloat wheelRemainder;
 - (NSString *)inputForKey:(NSEvent *)event;
 @end
 
@@ -18,6 +19,20 @@ static const CGFloat gridX = 9, gridY = 19, inset = 8;
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString *)accessibilityRole { return NSAccessibilityTextAreaRole; }
 - (NSString *)accessibilityLabel { return @"Project terminal"; }
+
+- (void)scrollWheel:(NSEvent *)event
+{
+  if (!_grid || emacs_vt_state (_grid).alternate) return;
+  if (event.phase == NSEventPhaseBegan) _wheelRemainder = 0;
+  _wheelRemainder += event.scrollingDeltaY / (event.hasPreciseScrollingDeltas ? gridY : 1);
+  int lines = (int) _wheelRemainder;
+  if (lines)
+    {
+      _wheelRemainder -= lines;
+      emacs_vt_scroll_view (_grid, lines);
+      self.needsDisplay = YES;
+    }
+}
 
 static NSString *
 cell_string (const struct emacs_vt_cell *c)
@@ -33,7 +48,7 @@ cell_string (const struct emacs_vt_cell *c)
   NSMutableString *text = [NSMutableString string];
   for (int y = 0; y < s.rows; ++y)
     {
-      const struct emacs_vt_cell *row = emacs_vt_row (_grid, y, false);
+      const struct emacs_vt_cell *row = emacs_vt_row (_grid, y - s.offset, false);
       for (int x = 0; x < s.cols; ++x)
         if (row[x].width)
           [text appendString:row[x].count ? cell_string (row + x) : @" "];
@@ -66,7 +81,7 @@ ansi_color (unsigned color, NSColor *fallback)
   struct emacs_vt_info s = emacs_vt_state (_grid);
   for (int y = 0; y < s.rows; ++y)
     {
-      const struct emacs_vt_cell *row = emacs_vt_row (_grid, y, false);
+      const struct emacs_vt_cell *row = emacs_vt_row (_grid, y - s.offset, false);
       for (int x = 0; x < s.cols; ++x)
         {
           const struct emacs_vt_cell *c = row + x;

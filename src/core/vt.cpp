@@ -120,7 +120,7 @@ struct emacs_vt
   int w, h;
   Grid primary, alternate;
   std::vector<Row> history;
-  int head = 0, used = 0;
+  int head = 0, used = 0, offset = 0;
   bool alt = false, application = false, paste = false,
        visible = true, autowrap = true;
   enum
@@ -181,6 +181,9 @@ struct emacs_vt
 		std::swap (g.at (0), history[head]);
 		head = (head + 1) % history.size ();
 		used = std::min (used + 1, int (history.size ()));
+		// Pin the first visible line until the ring evicts it.
+		if (offset)
+		  offset = std::min (used, offset + 1);
 	      }
 	    g.origin = g.slot (n > 0 ? 1 : h - 1);
 	    g.at (n > 0 ? h - 1 : 0).clear ();
@@ -455,6 +458,8 @@ struct emacs_vt
 	break;
       case 'J':
       case 'K':
+	if (final == 'J' && args[0] == 3 && !alt)
+	  head = used = offset = 0;
 	if (args[0] > 2)
 	  return;
 	erase (c.y, args[0] == 0 ? c.x : 0,
@@ -593,7 +598,7 @@ struct emacs_vt
 	    mouse = 0;
 	    alt = paste = application = sgr_mouse = false;
 	    visible = autowrap = true;
-	    head = used = 0;
+	    head = used = offset = 0;
 	    break;
 	  }
 	return;
@@ -706,7 +711,7 @@ emacs_vt_resize (emacs_vt *v, int w, int h)
 	  i %= capacity;
 	  return i < h ? p.lines[i] : hist[i - h];
 	};
-      int line = 0, col = 0;
+      int line = 0, col = 0, anchor = 0;
       auto advance = [&] (bool soft)
 	{
 	  output (line).wrap = soft ? col : 0;
@@ -731,6 +736,8 @@ emacs_vt_resize (emacs_vt *v, int w, int h)
 	{
 	  const Row &src = v->row (y, true);
 	  int end = src.wrap ? src.wrap : src.extent ();
+	  if (y == -v->offset)
+	    anchor = line;
 	  if (y == old.cursor.y)
 	    end
 	      = std::max (end, old.cursor.x + int (old.cursor.wrap));
@@ -746,6 +753,8 @@ emacs_vt_resize (emacs_vt *v, int w, int h)
 		    break;
 		  advance (true);
 		}
+	      if (!x && y == -v->offset)
+		anchor = line;
 	      auto place = [&] (Cursor &dst, const Cursor &from)
 		{
 		  if (from.y == y && from.x >= x
@@ -796,6 +805,8 @@ emacs_vt_resize (emacs_vt *v, int w, int h)
       v->history = std::move (hist);
       v->head = kept % v->history.size ();
       v->used = kept;
+      if (v->offset)
+	v->offset = std::clamp (top - anchor, 0, kept);
       v->w = w;
       v->h = h;
       return true;
@@ -815,6 +826,7 @@ emacs_vt_info
 emacs_vt_state (const emacs_vt *v)
 {
   auto &c = (v->alt ? v->alternate : v->primary).cursor;
+  int offset = v->alt ? 0 : v->offset;
   return { v->w,
 	   v->h,
 	   c.x,
@@ -823,10 +835,21 @@ emacs_vt_state (const emacs_vt *v)
 	   v->alt,
 	   v->application,
 	   v->paste,
-	   v->visible,
-	   (v->alt ? v->alternate : v->primary).shift,
+	   v->visible && !offset,
+	   offset ? 0 : (v->alt ? v->alternate : v->primary).shift,
 	   v->mouse,
-	   v->sgr_mouse };
+	   v->sgr_mouse,
+	   offset };
+}
+int
+emacs_vt_scroll_view (emacs_vt *v, int lines)
+{
+  if (v->alt)
+    return -1;
+  // Clip the delta before adding so even INT_MIN/INT_MAX are valid.
+  v->offset = lines ? v->offset + std::clamp (lines, -v->offset,
+					      v->used - v->offset) : 0;
+  return v->offset;
 }
 const emacs_vt_cell *
 emacs_vt_row (const emacs_vt *v, int y, bool dirty)

@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf terminal)
   (export terminal-open! terminal-live? terminal-resize! terminal-close! terminal-close-all!
-          terminal-grid terminal-input! terminal-poll terminal-draw!)
+          terminal-grid terminal-input! terminal-poll terminal-draw! terminal-scroll!)
   (import (chezscheme))
   (define start (foreign-procedure "cf_term_start" (string int int) int))
   (define resize (foreign-procedure "cf_term_size" (int int) int))
@@ -9,6 +9,9 @@
   (define send (foreign-procedure "cf_term_send" (u8* size_t) int))
   (define pump (foreign-procedure "cf_term_pump" () int))
   (define draw (foreign-procedure "cf_term_draw" (int) int))
+  ;; Positive pages move back. Zero follows new output. The alternate
+  ;; screen returns -1, so its own application can handle the keystroke.
+  (define terminal-scroll! (foreign-procedure "cf_term_scroll" (int) int))
   (define terminal-grid (foreign-procedure "cf_term_grid" () void*))
   (define live (foreign-procedure "cf_term_live" () int))
   (define terminal-close-all! (foreign-procedure "cf_term_close_all" () void))

@@ -10,6 +10,7 @@
 (recent-files! 300)
 (kill-ring-limit! 60)
 (anzu-mode! #t)
+(automatic-completion! #t)
 (editor-display! 'light 'code #t "IBM Plex Mono" 17 "PingFang SC")
 
 ;; Later suffix rules override earlier ones. Zero keeps literal tabs.

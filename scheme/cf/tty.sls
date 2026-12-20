@@ -29,13 +29,24 @@
 
   ;; Leave bytes after C-] in the editor's shared input queue. The
   ;; shell needs raw escape sequences instead of editor key names.
+  ;; Intercept Shift-PageUp/Down only. Replay unmatched escape sequences
+  ;; byte-for-byte, including fragmented cursor keys and UTF-8 input.
+  (define (shell-escape)
+    (let loop ((rev '(27)) (patterns '((91) (53 54) (59) (50) (126))))
+      (if (null? patterns)
+          (if (= (list-ref rev 3) 53) 'scroll-up 'scroll-down)
+          (let ((b (byte 30)))
+            (cond ((symbol? b) (u8-list->bytevector (reverse rev)))
+                  ((memv b (car patterns)) (loop (cons b rev) (cdr patterns)))
+                  (else (set! index (- index 1)) (u8-list->bytevector (reverse rev))))))))
   (define (tty-shell-key)
     (let ((b (byte 12)))
       (cond ((symbol? b) b)
             ((= b 29) 'hide)
+            ((= b 27) (shell-escape))
             (else
              (let ((from (- index 1)))
-               (do () ((or (= index limit) (= 29 (bytevector-u8-ref data index))))
+               (do () ((or (= index limit) (memv (bytevector-u8-ref data index) '(27 29))))
                  (set! index (+ index 1)))
                (let ((out (make-bytevector (- index from))))
                  (bytevector-copy! data from out 0 (- index from))
@@ -83,6 +94,7 @@
                         (let ((key (string-append s (string (integer->char b)))))
                           (cond ((equal? key "200~") (paste))
                                 ((member key '("59;5u" "27;5;59~")) 'appearance)
+                                ((equal? key "Z") 'backtab)
                                 ((equal? key "3~") 'delete)
                                 ((equal? key "A") 'up) ((equal? key "B") 'down)
                                 ((equal? key "C") 'right) ((equal? key "D") 'left)

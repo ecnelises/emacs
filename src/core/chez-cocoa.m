@@ -19,7 +19,7 @@
 @property NSPopUpButton *buffers;
 @property CFCommandPicker *picker;
 @property int action;
-@property BOOL syncing, coding;
+@property BOOL syncing, coding, pendingKey, suggestion;
 @property NSUInteger prefix, suffix, baseLength;
 @property NSUInteger clickOffset;
 @property NSRange lastSelection;
@@ -500,6 +500,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
           font = [NSFont fontWithDescriptor:face size:size] ?: font;
         }
       v.font = font;
+      host.status.font = [NSFont systemFontOfSize:MAX (11, size - 5)];
       v.backgroundColor = theme ? rgb (dark ? 0x1E1F20 : 0xF7F7F7) : NSColor.textBackgroundColor;
       v.textColor = theme ? rgb (dark ? 0xCACBCC : 0x46484A) : NSColor.textColor;
       v.insertionPointColor = theme ? rgb (dark ? 0x6899C2 : 0x3874AC) : NSColor.textColor;
@@ -522,7 +523,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
 }
 
 void
-cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdiff_t diagnostic)
+cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdiff_t diagnostic, ptrdiff_t focus)
 {
   @autoreleasepool
     {
@@ -547,6 +548,17 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
           if (row[1] > n || row[0] >= row[1] || row[2] >= palette.count) continue;
           [layout addTemporaryAttribute:NSForegroundColorAttributeName value:palette[row[2]]
                       forCharacterRange:NSMakeRange (row[0], row[1] - row[0])];
+        }
+      if (focus >= 0 && (NSUInteger) focus <= n)
+        {
+          NSRange line = [v.string lineRangeForRange:NSMakeRange (focus, 0)];
+          NSColor *muted = [v.textColor colorWithAlphaComponent:0.42];
+          if (line.location)
+            [layout addTemporaryAttribute:NSForegroundColorAttributeName value:muted
+                        forCharacterRange:NSMakeRange (0, line.location)];
+          if (NSMaxRange (line) < n)
+            [layout addTemporaryAttribute:NSForegroundColorAttributeName value:muted
+                        forCharacterRange:NSMakeRange (NSMaxRange (line), n - NSMaxRange (line))];
         }
       if (diagnostic >= 0 && (NSUInteger) diagnostic < n)
         {
@@ -610,6 +622,13 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
 
 // 6 = committed replacement, 7 = selection only. Publish these before
 // requests so Save and buffer switching see all committed input.
+void
+cf_gui_key_state (int prefix, int suggestion)
+{
+  host.pendingKey = prefix;
+  host.suggestion = suggestion;
+}
+
 int
 cf_gui_next (unsigned char *result)
 {
@@ -691,6 +710,11 @@ cf_gui_next (unsigned char *result)
             if ((cmd && ([key isEqualToString:@"4"] || [key isEqualToString:@"w"]))
                 || [event.characters isEqualToString:@"\035"])
               return 39;
+            if (!cmd && (event.modifierFlags & NSEventModifierFlagShift))
+              {
+                if (event.keyCode == 116) return 48;
+                if (event.keyCode == 121) return 49;
+              }
             if (!cmd || [key isEqualToString:@"v"])
               {
                 NSString *input = [host.terminal inputForKey:event];
@@ -704,6 +728,28 @@ cf_gui_next (unsigned char *result)
             && host.window.firstResponder == v && !v.hasMarkedText
             && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
                                        | NSEventModifierFlagOption)) == NSEventModifierFlagCommand;
+        // Capture only explicit prefixes and active suggestions. AppKit
+        // still owns composition, ordinary Tab, and unmodified editing.
+        if (key && event.window == host.window && host.window.firstResponder == v
+            && !v.hasMarkedText && !host.terminal)
+          {
+            BOOL ctrl = (event.modifierFlags & NSEventModifierFlagControl) != 0;
+            if (editorCommand && [key isEqualToString:@"+"]) return 46;
+            if (host.suggestion && event.keyCode == 48 && !ctrl
+                && !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption)))
+              return event.modifierFlags & NSEventModifierFlagShift ? 51 : 50;
+            if (event.keyCode == 53 || (ctrl && [key isEqualToString:@"g"])) return 47;
+            if (host.pendingKey || (ctrl && ([@[@";", @"x", @"c"] containsObject:key])))
+              {
+                NSString *token = ctrl ? [@"C-" stringByAppendingString:key]
+                  : (event.modifierFlags & NSEventModifierFlagShift) ? event.charactersIgnoringModifiers.uppercaseString
+                  : event.charactersIgnoringModifiers;
+                host.payload = [token dataUsingEncoding:NSUTF8StringEncoding];
+                uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+                memcpy (result, fields, sizeof fields);
+                return 45;
+              }
+          }
         // The target window can receive a key event before AppKit's
         // global responder chain has caught up with its first responder.
         if (editorCommand && [key isEqualToString:@"a"]

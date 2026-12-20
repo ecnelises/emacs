@@ -3,7 +3,7 @@
 ;; a stream. No server-supplied commands or settings are executed.
 (library (cf language)
   (export make-language-service visit-language-result uri-path)
-  (import (chezscheme) (cf tools) (cf source) (cf json) (cf hooks) (cf files)
+  (import (chezscheme) (cf tools) (cf json) (cf hooks) (cf files)
           (cf navigator) (cf recovery) (cf orderless) (cf rpc))
 
   (define (uri path)
@@ -16,15 +16,18 @@
               (if (or (<= 65 v 90) (<= 97 v 122) (<= 48 v 57) (memv c '(#\- #\. #\_ #\~ #\/)))
                   (write-char c) (printf "%~2,'0x" v))))))))
   (define (uri-path s)
-    (unless (prefix? "file:///" s) (error 'lsp "Expected a local definition"))
+    (unless (and (string? s) (prefix? "file:///" s)) (error 'lsp "Expected a local file URI"))
     (let ((b (string->utf8 s)))
       (let-values (((out finish) (open-bytevector-output-port)))
         (let loop ((i 7))
           (cond ((= i (bytevector-length b)) (tool-text (finish)))
                 ((= 37 (bytevector-u8-ref b i))
-                 (put-u8 out (string->number
-                               (string (integer->char (bytevector-u8-ref b (+ i 1)))
-                                       (integer->char (bytevector-u8-ref b (+ i 2)))) 16))
+                 (let ((v (and (< (+ i 2) (bytevector-length b))
+                               (string->number
+                                 (string (integer->char (bytevector-u8-ref b (+ i 1)))
+                                         (integer->char (bytevector-u8-ref b (+ i 2)))) 16))))
+                   (unless (and (fixnum? v) (<= 1 v 255)) (error 'lsp "Invalid file URI escape"))
+                   (put-u8 out v))
                  (loop (+ i 3)))
                 (else (put-u8 out (bytevector-u8-ref b i)) (loop (+ i 1))))))))
 
@@ -194,17 +197,17 @@
                     (if new-name (cons (cons "newName" new-name) params) params) d deliver)
               (format "Requesting ~a…" op)))))))
     (define (poll!)
-      (when (and pending (> (milliseconds) deadline))
-        (if (eq? 'initialize (request-op pending)) (error 'lsp "Language server timed out")
-            (begin (cancel!) (error 'lsp "Language request timed out"))))
       (stream 'poll)
       (cond
+        ((and pending (> (milliseconds) deadline))
+         (if (eq? 'initialize (request-op pending)) (error 'lsp "Language server timed out")
+             (begin (cancel!) "Language request timed out")))
         ((and pending (eq? 'initialize (request-op pending)))
          (let ((answer (request-answer pending)))
            (and answer
                 (let* ((caps (field (field answer "result") "capabilities"))
                        (encoding (field caps "positionEncoding")))
-                  (unless (and caps (or (not encoding) (equal? encoding "utf-16")))
+                  (unless (and (list? caps) (or (not encoding) (equal? encoding "utf-16")))
                     (error 'lsp "Language server failed to initialize in UTF-16"))
                   (set! pending #f)
                   (notify "initialized" '())

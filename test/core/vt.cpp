@@ -2,6 +2,7 @@
 #include "vt.h"
 #undef NDEBUG
 #include <cassert>
+#include <climits>
 #include <clocale>
 #include <memory>
 #include <random>
@@ -115,6 +116,47 @@ main ()
     feed (v, "\r\n");
   assert (emacs_vt_state (v.get ()).history == 512);
   {
+    auto t = screen (7, 3);
+    auto *vt = t.get ();
+    feed (t, "ONE\r\nTWO\r\nTHREE\r\nFOUR\r\nFIVE");
+    assert (emacs_vt_scroll_view (vt, 1) == 1);
+    auto state = emacs_vt_state (vt);
+    assert (state.history == 2 && !state.visible && !state.scroll);
+    assert (line (t, -state.offset).starts_with (U"TWO"));
+    // Output continues behind a stationary viewport.
+    feed (t, "\r\nSIX\r\nSEVEN");
+    state = emacs_vt_state (vt);
+    assert (state.offset == 3 && state.history == 4);
+    assert (line (t, -state.offset).starts_with (U"TWO"));
+    feed (t, "\033[?1049hALT\r\nA\r\nB\r\nC\033[3J");
+    state = emacs_vt_state (vt);
+    assert (state.alternate && state.visible && !state.offset && !state.history);
+    assert (emacs_vt_scroll_view (vt, 1) == -1 && !emacs_vt_row (vt, -1, false));
+    feed (t, "\033[?1049l");
+    assert (emacs_vt_state (vt).offset == 3);
+    assert (emacs_vt_resize (vt, 4, 2));
+    state = emacs_vt_state (vt);
+    assert (line (t, -state.offset).starts_with (U"TWO"));
+    assert (emacs_vt_scroll_view (vt, INT_MAX) == state.history);
+    assert (emacs_vt_scroll_view (vt, INT_MIN) == 0 && emacs_vt_state (vt).visible);
+    assert (emacs_vt_scroll_view (vt, 2) == 2);
+    assert (emacs_vt_scroll_view (vt, -1) == 1);
+    assert (emacs_vt_scroll_view (vt, 0) == 0);
+    assert (emacs_vt_scroll_view (vt, 1) == 1);
+    feed (t, "\033[3J");
+    state = emacs_vt_state (vt);
+    assert (!state.offset && !state.history && state.visible);
+    assert (!emacs_vt_row (vt, -1, false));
+    feed (t, "\r\nA\r\nB");
+    assert (emacs_vt_scroll_view (vt, 1) == 1);
+    for (int i = 0; i < 600; ++i)
+      feed (t, "\r\nC");
+    assert (emacs_vt_state (vt).offset == 512);
+    assert (line (t, -512).starts_with (U"C"));
+    feed (t, "\033c");
+    assert (!emacs_vt_state (vt).offset);
+  }
+  {
     auto t = screen (512, 4);
     feed (t, std::string (1800, 'a') + "BC");
     assert (emacs_vt_resize (t.get (), 2, 2));
@@ -143,7 +185,15 @@ main ()
 	assert (emacs_vt_resize (v.get (), 2 + rng () % 30,
 				 1 + rng () % 10));
       feed (v, ops[rng () % std::size (ops)]);
-      for (int y = 0; y < emacs_vt_state (v.get ()).rows; ++y)
-	line (v, y);
+      if (i % 11 == 0)
+	emacs_vt_scroll_view (v.get (), int (rng () % 31) - 15);
+      auto s = emacs_vt_state (v.get ());
+      assert (0 <= s.offset && s.offset <= s.history);
+      for (int y = 0; y < s.rows; ++y)
+	{
+	  line (v, y);
+	  if (s.offset)
+	    line (v, y - s.offset);
+	}
     }
 }

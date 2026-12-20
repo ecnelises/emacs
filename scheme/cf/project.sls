@@ -1,11 +1,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf project)
   (export make-project)
-  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf rename) (cf json) (cf recovery) (cf files) (cf daily)
+  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf rename) (cf json) (cf recovery) (cf files) (cf daily)
           (cf navigator) (cf git) (cf orderless))
 
   (define builtins
-    (delay (map symbol->string (environment-symbols (environment '(chezscheme))))))
+    (delay (list-sort string<? (map symbol->string (environment-symbols (environment '(chezscheme)))))))
 
   (define (make-project workspace view text selection focused navigate prompt choose pick)
     (define history '())
@@ -241,6 +241,7 @@
               (jump! i b (and (< a b) a))
               (remember-position! old)
               (if (eq? op 'diagnostics) (vector-ref h 5) summary))))))
+    (define suggestions (make-suggestions workspace view focused position builtins))
     (define server (make-language-service workspace view text))
     (define (server-jump path row column)
       (define here (focused))
@@ -331,6 +332,8 @@
     (lambda (op . args)
       (case op
         ((language) (language (car args)))
+        ((suggest dismiss-suggestion accept-suggestion cycle-suggestion)
+         (apply suggestions op args))
         ((stop-all) (server 'stop) (build 'stop-all))
         ((window)
          (case (car args)

@@ -200,13 +200,32 @@ the current buffer with `C-c l i`.
 | --- | --- | --- |
 | Format unsaved text as one undo group | C-c l f | ⌘= |
 | Show parser, definition count and first syntax issue | C-c l i | Syntax Information |
-| Connect or synchronize this file | C-c l s | Connect Language Server |
+| Connect or synchronize open project sources | C-c l s | Connect Language Server |
 | Restart / disconnect | C-c l r / C-c l k | Reconnect / Stop Server |
 | Show type information | C-c l h | ⌘⇧U |
 | Complete a plain identifier | C-c l / | Server Completion |
 | Follow a project-local definition | C-c l . | Server Definition |
 | Visit a server diagnostic | C-c l n | Server Diagnostics |
+| Review a symbol rename | C-c l R | Review Server Rename |
 | Check project structure without a server | C-c l d | Project → Check Sources |
+
+### Completion while typing
+
+In a code buffer, type at least two characters at the end of an
+identifier and pause. When a suggestion appears, press **Tab** to
+accept it or **Shift-Tab** to cycle. Continue typing to refine the
+prefix. Acceptance takes one undo. The bundled profile enables this
+feature. Put `(automatic-completion! #f)` before `profile-serve` in your
+personal `init.ss` and reload with `C-c , R` to switch it off.
+
+Idle completion offers up to 24 matches from nearby text, small open
+buffers of the same mode in the same directory and Chez built-ins in
+Scheme mode. It reads up to 8,192 characters before point, 4,096 after
+point and checks up to four neighboring buffers of at most 4,096
+characters each. It skips narrowed buffers and active selections. Use
+`M-/` for a project search or `C-c l /` for an explicit server request.
+
+### Tool configuration
 
 Copy the `editor-mode!`, `editor-formatter!` and `editor-server!`
 calls from [init.ss](init.ss) to an older profile. A minimal C rule is
@@ -226,16 +245,47 @@ an absolute program path if the tool is absent from that PATH. Missing programs,
 leave edits untouched. Widen first. Formatting accepts up to 2,097,152
 characters and 8 MiB output. Saving remains a separate command.
 
-One stdio server is active at a time for one document. Connecting to
-another file replaces it. Commands synchronize unsaved text on demand
-with UTF-16 positions. Diagnostics require server push support.
-Hover shows the first returned text. Definition uses the first local
-location. Completion inserts a matching identifier suffix. Workspace
-edits, snippets, server commands and background indexing are outside
-this client. A request can block input for up to about 4.5 seconds.
-A transport error disconnects it. Profile reload also stops the server.
-Use `C-c l s` to reconnect. The integration test exercises clangd.
-Other configured servers depend on the protocols supported by the tool.
+### Live language server
+
+Open a trusted source file and press `C-c l s`. One stdio connection
+serves all eligible open sources under the same project root with
+identical server arguments. This includes C and C++ with the bundled
+profile. The nearest `.chez-project` or `.git` sets the root, falling
+back to the file's directory. Untitled buffers, symlinks, narrowed
+buffers and sources over 1,048,576 characters are excluded. Connecting
+to another project or server replaces the connection.
+
+Switch buffers with `C-x b` or ⌘]. Unsaved changes synchronize on idle
+and before requests. The editor handles UTF-16 positions and keeps
+diagnostics per document. `C-c l n` needs a server that publishes
+diagnostics. Hover shows the first returned text. Definition uses the
+first local location. Completion inserts a matching identifier suffix
+without running snippets or server commands.
+
+Continue editing while waiting. A new query supersedes the previous one.
+Moving point or changing the text invalidates the outstanding result.
+Requests time out after about 4.5 seconds. Transport failures and profile
+reloads disconnect the server. Use `C-c l r` to restart it.
+
+### Review a rename
+
+Place point on the identifier, press `C-c l R` and enter its new name.
+Check the proposed locations and file count. The default choice is
+Cancel. Select **Apply** and press Return to publish all edits in one
+undo group. Closed targets open as buffers. Review unsaved changes with
+`C-x b` or ⌘], undo with `C-x u` or ⌘Z, or save all with `C-x s` or ⌘⌥S.
+
+Coverage depends on the server's index. The default clangd rule disables
+background indexing and may return just one file. For a trusted C or
+C++ project with `compile_commands.json`, change the matching
+`editor-server!` rules to `"--background-index=true"`, reload the profile
+and reconnect. Allow time for indexing before reviewing the rename.
+
+Only exact replacements of the selected identifier in local project
+sources using the same server are accepted. A stale document version,
+unexpected replacement, overlapping range or file operation rejects the
+whole plan. The review limit is 128 files, 4,096 edits and 8,388,608
+source characters. The editor never accepts unsolicited workspace edits.
 
 ## Display and input
 

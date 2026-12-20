@@ -23,6 +23,8 @@ struct emacs_vt_info
   /* Signed whole-screen shift since ack.  Apply before dirty rows.  */
   int scroll, mouse;
   bool sgr_mouse;
+  /* Rows behind the live screen. Draw display row Y from Y - offset. */
+  int offset;
 };
 struct emacs_vt;
 int emacs_vt_scalar_width (unsigned);
@@ -32,6 +34,9 @@ bool emacs_vt_resize (struct emacs_vt *, int, int);
 void emacs_vt_feed (struct emacs_vt *, const unsigned char *, size_t);
 size_t emacs_vt_take_replies (struct emacs_vt *, const char **);
 struct emacs_vt_info emacs_vt_state (const struct emacs_vt *);
+/* Positive moves into history, negative towards live, zero follows live.
+   Return the resulting offset or -1 for an isolated alternate screen. */
+int emacs_vt_scroll_view (struct emacs_vt *, int);
 /* Borrow until next mutation.  Negative indexes select history.  */
 const struct emacs_vt_cell *emacs_vt_row (const struct emacs_vt *, int, bool);
 int emacs_vt_wrap (const struct emacs_vt *, int);

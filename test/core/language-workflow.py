@@ -172,6 +172,12 @@ with tempfile.TemporaryDirectory() as tmp:
         send(save_all, b"Saved 0 buffers")
         send(b"\x18b\x18k", b"Buffer closed")
         send(b"\x18b" + lsp + b"Rclosecheck\r", b"Apply 2 edits in 2 files")
+        other.write_text("square + external")
+        send(b"\x0e\r", b"changed on disk")
+        send(save_all, b"Saved 0 buffers")
+        assert other.read_text() == "square + external"
+        other.write_text("square")
+        send(lsp + b"Rclosecheck\r", b"Apply 2 edits in 2 files")
         send(b"\x0e\r", b"Renamed")
         assert other.read_text() == "square"
         send(b"\x1f" + save_all, b"Saved 0 buffers")
@@ -210,3 +216,29 @@ with tempfile.TemporaryDirectory() as tmp:
             send(b"\x18r" + save_all, b"Saved 2 buffers")
             assert "squared(3)" in main.read_text() and "squared(int)" in header.read_text()
         print("clangd multi-document diagnostics and UTF-16 cross-file rename passed")
+
+    # Local idle completion requires neither an LSP process nor a disk
+    # search. Cycle from a local name to an unsaved sibling definition.
+    source, sibling = repo / "work.ss", repo / "definitions.ss"
+    source.write_text("(define alpha-中文 1) (define alpha-next 2)\n")
+    sibling.write_text("")
+    profile.write_text(default + "\n(automatic-completion! #t)\n")
+    with editor(source, sibling) as send:
+        send(b"\x18b(define alpha-sibling 3)\x18balph", "alpha-中文  1/3".encode())
+        send(b"\x1b[Z", b"alpha-next  2/3")
+        send(b"\x1b[Z", b"alpha-sibling  3/3")
+        send(b"\t" + save_all, b"Saved 2 buffers")
+        assert source.read_text().startswith("alpha-sibling(")
+        send(b"\x1f" + save_all, b"Saved 1 buffer")
+        assert source.read_text().startswith("alph(")
+        send(b"a", "alpha-中文  1/3".encode())
+        send(b"\x07" + save_all, b"Saved 1 buffer")
+        assert source.read_text().startswith("alpha(")
+    source.write_text("(define alpha-next 2)\n")
+    profile.write_text(default + "\n(automatic-completion! #f)\n")
+    with editor(source) as send:
+        send(b"alph", b"alph")
+        time.sleep(0.4)
+        rows = send(b"\t" + save_all, b"Saved 1 buffer")
+        assert b"alpha-next  Tab" not in rows and "alpha-next(" not in source.read_text()
+    print("Bounded idle completion, cycling, live siblings, undo and opt-out passed")

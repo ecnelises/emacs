@@ -1362,6 +1362,20 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"PTY-working")
         tty.send(b"stty size\r")
         tty.expect(b"11 89")
+        # Eleven visible rows with one row of overlap per page. Ensure
+        # paging redraws without waiting for the child to emit more bytes.
+        tty.send(b"i=0; while [ $i -lt 26 ]; do i=$((i+1)); echo scroll-$i; done\r")
+        tty.expect(b"scroll-26")
+        tty.send(b"\x1b[5;2~")
+        prior = tty.expect(b"History 10/")
+        assert b"scroll-12" in prior and b"scroll-26" not in prior
+        tty.send(b"\x1b[6;2~")
+        tty.expect(b"scroll-26")
+        tty.expect(b"Terminal   C-] editor")
+        tty.send(b"\x1b[5;2~")
+        tty.expect(b"History 10/")
+        tty.send(b"printf 'resume-%s\\n' live\r")
+        tty.expect(b"resume-live")
         tty.send(b"\x1d")
         tty.expect(b"Terminal hidden")
         tty.send(b"B" + save + b"\x03Wterminal\r")

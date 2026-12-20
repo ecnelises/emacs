@@ -23,6 +23,17 @@ struct Terminal {
   pid_t pid = -1;
   std::unique_ptr<emacs_vt, decltype (&emacs_vt_free)> grid {nullptr, emacs_vt_free};
   std::string pending;
+  int painted_offset = 0;
+  bool redraw = false;
+
+  int scroll_view (int lines)
+  {
+    auto before = emacs_vt_state (grid.get ()).offset;
+    int next = emacs_vt_scroll_view (grid.get (), lines);
+    if (next >= 0 && next != before)
+      redraw = true;
+    return next;
+  }
 
   ~Terminal ()
   {
@@ -154,6 +165,11 @@ struct Terminal {
         pid = -1;
         return -1;
       }
+    if (redraw)
+      {
+        redraw = false;
+        return 1;
+      }
     return changed;
   }
 };
@@ -229,8 +245,23 @@ void cf_term_close ()
       }
 }
 emacs_vt *cf_term_grid () { return shell ? shell->grid.get () : nullptr; }
+int cf_term_scroll (int pages)
+{
+  if (!shell)
+    return -1;
+  auto state = emacs_vt_state (shell->grid.get ());
+  // One overlapping row keeps the page boundary easy to follow.
+  return shell->scroll_view (std::clamp (pages, -512, 512) * std::max (1, state.rows - 1));
+}
 int cf_term_send (const char *p, size_t n) noexcept
-try { return shell && shell->enqueue (p, n); }
+try
+  {
+    if (!shell || !shell->enqueue (p, n))
+      return 0;
+    if (n)
+      shell->scroll_view (0);
+    return 1;
+  }
 catch (...) { return 0; }
 int cf_term_pump () noexcept
 try
@@ -252,10 +283,13 @@ try
     if (!vt)
       return 0;
     const auto state = emacs_vt_state (vt);
+    // Dirty rows describe the live grid only. History is a different
+    // viewport, including the transition back to the current screen.
+    full = full || state.offset || shell->painted_offset != state.offset;
     std::string s = "\033[?25l\033[0m";
     s += state.paste ? "\033[?2004h" : "\033[?2004l";
     for (int y = 0; y < state.rows; ++y)
-      if (auto row = emacs_vt_row (vt, y, !full && !state.scroll))
+      if (auto row = emacs_vt_row (vt, y - state.offset, !full && !state.scroll))
         {
           s += "\033[" + std::to_string (y + 1) + ";1H\033[2K";
           unsigned attr = 0;
@@ -275,7 +309,10 @@ try
         }
     if (full)
       {
-        std::string hint = " Terminal   C-] editor   exit closes shell";
+        std::string hint = state.offset
+          ? " History " + std::to_string (state.offset) + "/" + std::to_string (state.history)
+            + "   Shift+PgDn newer   type to resume"
+          : " Terminal   C-] editor   exit closes shell   Shift+PgUp history";
         s += "\033[" + std::to_string (state.rows + 1) + ";1H\033[2K\033[7m"
              + hint.substr (0, state.cols) + "\033[0m";
       }
@@ -290,6 +327,7 @@ try
         if (n <= 0) return 0;
         at += n;
       }
+    shell->painted_offset = state.offset;
     emacs_vt_ack (vt);
     return 1;
   }
