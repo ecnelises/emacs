@@ -23,6 +23,10 @@
 (define clear-menu (foreign-procedure "cf_gui_clear_commands" () void))
 (define menu (foreign-procedure "cf_gui_command" (string string int) void))
 (define buffer-item (foreign-procedure "cf_gui_buffer_item" (string int) void))
+(define picker-open (foreign-procedure "cf_gui_picker_open" (string) void))
+(define picker-item (foreign-procedure "cf_gui_picker_item" (string) void))
+(define picker-read (foreign-procedure "cf_gui_picker_read" (int) int))
+(define picker-close (foreign-procedure "cf_gui_picker_close" () void))
 (define ask (foreign-procedure "cf_gui_ask" (string int) int))
 (define copy-payload (foreign-procedure "cf_gui_payload" (u8* size_t) int))
 
@@ -124,6 +128,18 @@
     (panes 'select
       (choose "Switch buffer"
               (list->vector (map (lambda (i) (panes 'label i)) (iota (workspace 'count)))) slot)))
+  (define (pick title search)
+    (dynamic-wind
+      (lambda () (picker-open title))
+      (lambda ()
+        (let loop ((query ""))
+          (let-values (((labels targets total) (search query)))
+            (vector-for-each picker-item labels)
+            (let ((i (picker-read total)))
+              (cond ((= i -1) (error 'pick "Cancelled"))
+                    ((< i -1) (loop (payload (- -2 i))))
+                    (else (vector-ref targets i)))))))
+      picker-close))
   (define project
     (make-project workspace view text selection (lambda () slot) panes prompt choose))
   (define console-size #f)
@@ -201,14 +217,20 @@
          (refresh-peer)
          (report message)))
       (else
-       (let-values (((message start end replacement)
-                     (view 'with-splice (lambda () (perform action)))))
-         (update #f 0 start end replacement)
-         (refresh-peer start end replacement)
+       (let*-values (((previous bottom?) (values slot (panes 'bottom?)))
+                     ((message start end replacement)
+                      (view 'with-splice (lambda () (perform action)))))
+         (if (and (= previous slot) (eq? bottom? (panes 'bottom?)))
+             (begin (update #f 0 start end replacement) (refresh-peer start end replacement))
+             (begin
+               (unless (eq? bottom? (panes 'bottom?)) (layout 9))
+               (set! peer-version #f)
+               (show)
+               (refresh-peer)))
          (report message)))))
   (define invoke
     (make-invoker run workspace view selection (lambda () slot) prompt
-                  (lambda (title) (zero? (ask title 1))) choose))
+                  (lambda (title) (zero? (ask title 1))) choose pick project))
   (define (perform action)
     (case action
       ((17) (view 'narrow) "Narrowed to selection")

@@ -252,8 +252,15 @@
               (if a (jump! i b (and (< a b) a)) (navigate 'select i))
               (remember-position! old)
               (if (eq? op 'diagnostics) (vector-ref h 5) summary))))))
-    (lambda (op)
+    (lambda (op . args)
       (case op
+        ((visit)
+         (let ((old (position)) (i (car args)) (at (cadr args)))
+           (if at
+               (let-values (((start n) (view 'bounds i)))
+                 (jump! i (+ start at) #f))
+               (navigate 'select i))
+           (remember-position! old)))
         ((compile test script output next-error stop running? poll) (build op))
         ((root) (root-of))
         ((back) (back!))

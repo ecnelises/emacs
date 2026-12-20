@@ -33,10 +33,40 @@ cf_gui_test (const char *scratch)
     {
       NSString *path = [NSString stringWithUTF8String:scratch];
       __block unsigned prompts = 0;
+      __block unsigned filtering = 0;
+      __block unsigned polling = 0;
       NSTimer *modal = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
         NSWindow *panel = NSApp.modalWindow;
         if (!panel)
           return;
+        if ([panel.identifier isEqualToString:@"ChezPicker"])
+          {
+            if (++polling > 45) exit (10);
+            NSTextView *editor = (NSTextView *)panel.firstResponder;
+            if (![editor isKindOfClass:NSTextView.class] || !editor.isFieldEditor)
+              exit (11);
+            switch (filtering++)
+              {
+              case 0:
+                [editor insertText:@"😀 中文" replacementRange:NSMakeRange (0, 0)];
+                break;
+              case 1:
+                if (![panel.title containsString:@"1 matches"]) exit (12);
+                key (panel, @"\r", 36, 0);
+                break;
+              case 2:
+                [editor insertText:@"TEST two.new.ss" replacementRange:NSMakeRange (0, 0)];
+                break;
+              case 3:
+                if (![panel.title containsString:@"3 matches"]) exit (13);
+                key (panel, @"\uf701", 125, NSEventModifierFlagFunction);
+                key (panel, @"\r", 36, 0);
+                break;
+              case 4: key (panel, @"\033", 53, 0); break;
+              default: exit (14);
+              }
+            return;
+          }
         NSPopUpButton *picker = buffer_picker (panel.contentView);
         if (picker)
           {
@@ -418,6 +448,18 @@ cf_gui_test (const char *scratch)
             key (w, @"s", 1, cmd); break;
           case 89:
             CHECK (!w.documentEdited);
+            key (w, @"F", 3, cmd | NSEventModifierFlagShift); break;
+          case 90:
+            CHECK (filtering == 2 && v.selectedRange.location == [v.string rangeOfString:@"- [X]"].location);
+            key (w, @"G", 5, cmd | NSEventModifierFlagShift); break;
+          case 91:
+            CHECK (filtering == 4 && [v.string hasPrefix:@"test\n"] && v.selectedRange.location == 5);
+            key (w, @"y", 16, cmd); break;
+          case 92:
+            CHECK ([v.string hasPrefix:@"* DONE"] && v.selectedRange.location == [v.string rangeOfString:@"- [X]"].location);
+            key (w, @"I", 34, cmd | NSEventModifierFlagShift); break;
+          case 93:
+            CHECK (filtering == 5 && !w.documentEdited && v.selectedRange.location == [v.string rangeOfString:@"- [X]"].location);
             key (w, @"q", 12, cmd); break;
           }
       }];

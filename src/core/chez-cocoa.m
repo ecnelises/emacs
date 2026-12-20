@@ -2,6 +2,7 @@
 // Main-thread adapter. No Scheme callback or borrowed bytevector
 // survives an FFI call. Scheme pulls edits after AppKit dispatch.
 #import "chez-grid.h"
+#import "chez-picker.h"
 
 @interface CFEditingWindow : NSObject
   <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
@@ -14,6 +15,7 @@
 @property NSMenu *commands;
 @property NSMutableArray<NSString *> *files;
 @property NSPopUpButton *buffers;
+@property CFCommandPicker *picker;
 @property int action;
 @property BOOL syncing, coding;
 @property NSUInteger prefix, suffix, baseLength;
@@ -488,6 +490,52 @@ cf_gui_next (unsigned char *result)
 }
 
 void cf_gui_ack (void) { @autoreleasepool { [host acknowledge]; } }
+void
+cf_gui_picker_open (const char *title)
+{
+  @autoreleasepool
+    {
+      host.picker = [[CFCommandPicker alloc] initWithTitle:[NSString stringWithUTF8String:title]];
+    }
+}
+
+void
+cf_gui_picker_item (const char *label)
+{
+  @autoreleasepool { [host.picker.rows addObject:[NSString stringWithUTF8String:label]]; }
+}
+
+// Nonnegative results are row indices. -1 cancels. Other negative results
+// encode the length of a replacement query in the usual UTF-8 payload.
+int
+cf_gui_picker_read (int total)
+{
+  @autoreleasepool
+    {
+      CFCommandPicker *picker = host.picker;
+      NSInteger answer = [picker readSelection:total];
+      if (answer == 1)
+        return (int)picker.table.selectedRow;
+      if (answer != 2)
+        return -1;
+      host.payload = [picker.field.stringValue dataUsingEncoding:NSUTF8StringEncoding];
+      [picker.rows removeAllObjects];
+      return -2 - (int)host.payload.length;
+    }
+}
+
+void
+cf_gui_picker_close (void)
+{
+  @autoreleasepool
+    {
+      [host.picker.panel orderOut:nil];
+      host.picker = nil;
+      [host.window makeKeyAndOrderFront:nil];
+      [host.window makeFirstResponder:host.view];
+    }
+}
+
 int
 cf_gui_payload (unsigned char *out, size_t len)
 {
