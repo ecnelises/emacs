@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A single file on stdin/stdout, read-only by default.  No path arguments,
-// shell parsing, directory traversal commands or listening sockets.
+// Framed stdin/stdout.  ER1 and ER2 operate on one file.  The opt-in
+// ER3 workspace supports sequential document and navigation requests.
+// No path arguments, command execution or listening sockets.
 #include "blake3.h"
 #include "buffer.hpp"
 #include <optional>
@@ -14,7 +15,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
+#include <string>
 #include <memory>
 #include <new>
 #include <poll.h>
@@ -60,7 +63,7 @@ class Requests
   size_t pos = 0, used = 0;
 
 public:
-  enum Format { header, filename, payload };
+  enum Format { header, filename, payload, command };
   Status read_frame (char *dest, size_t limit, Format format,
                      const RemoteWatch *watch = nullptr)
   {
@@ -87,7 +90,8 @@ public:
             if (!n)
               {
                 dest[0] = 0;
-                return i || !watch || format != header ? protocol : ok;
+                return !i && (format == command || (watch && format == header))
+                  ? ok : protocol;
               }
             pos = 0;
             used = n;
@@ -95,14 +99,14 @@ public:
         dest[i] = buffer[pos++];
         if (format != payload && dest[i] == 0)
           return protocol;
-        if (format == header && dest[i] == '\n')
+        if ((format == header || format == command) && dest[i] == '\n')
           {
             dest[i + 1] = 0;
             return ok;
           }
       }
     dest[limit] = 0;
-    return format == header ? protocol : ok;
+    return format == header || format == command ? protocol : ok;
   }
 };
 
@@ -356,6 +360,42 @@ struct ReusePlan
   }
 };
 
+// Both the single-file range protocol and the workspace stream use
+// identical UTF-8 rounding.  At most three bytes precede the range.
+size_t
+scalar_start (const unsigned char *data, off_t base, off_t size, off_t pos)
+{
+  size_t i = pos - base;
+  if (pos != size)
+    while (i && (data[i] & 0xc0) == 0x80)
+      --i;
+  return i;
+}
+
+Status
+read_window (int fd, unsigned char *data, const RemoteWatch &watch,
+             off_t base, off_t size, off_t start, off_t end,
+             size_t &first, size_t &last)
+{
+  const size_t need = end - base + (end < size);
+  for (size_t done = 0; done < need; )
+    {
+      ssize_t n = pread (fd, data + done, need - done, base + done);
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n <= 0)
+        return n ? io_error : changed;
+      done += n;
+    }
+  if (!watch.matches ())
+    return changed;
+  first = scalar_start (data, base, size, start);
+  last = scalar_start (data, base, size, end);
+  if (end - base - (off_t) last > 3 || last < first || (size && first == last))
+    return invalid_utf8;
+  return ok;
+}
+
 Status
 serve (int fd, const char *path, Requests &requests, bool editable)
 {
@@ -487,29 +527,13 @@ serve (int fd, const char *path, Requests &requests, bool editable)
       const off_t start = page * page_size;
       const off_t end = start + std::min (size - start, width * page_size);
       const off_t base = std::max<off_t> (0, start - 3);
-      const size_t need = end - base + (end < size);
-      for (size_t done = 0; done < need; )
-        {
-          ssize_t n = pread (fd, data.get () + done, need - done, base + done);
-          if (n < 0 && errno == EINTR)
-            continue;
-          if (n <= 0)
-            return n ? io_error : changed;
-          done += n;
-        }
-      if (!watch.matches ())
-        return changed;
-
+      size_t first, last;
+      status = read_window (fd, data.get (), watch, base, size, start, end, first, last);
+      if (status != ok)
+        return status;
       auto boundary = [&] (off_t pos) {
-        size_t i = pos - base;
-        if (pos != size)
-          while (i && (data[i] & 0xc0) == 0x80)
-            --i;
-        return i;
+        return scalar_start (data.get (), base, size, pos);
       };
-      size_t first = boundary (start), last = boundary (end);
-      if (end - base - (off_t) last > 3 || last < first || (size && first == last))
-        return invalid_utf8;
       size_t count = last - first;
       branch->reset (data.get () + first, count, base + first);
       if (delta && count)
@@ -573,6 +597,8 @@ serve (int fd, const char *path, Requests &requests, bool editable)
         return io_error;
     }
 }
+
+#include "remote-workspace.h"
 }
 
 int
@@ -580,6 +606,11 @@ main (int argc, char **argv)
 {
   char line[64], path[16385];
   Requests requests;
+  if (argc == 2 && std::strcmp (argv[1], "--workspace") == 0)
+    {
+      try { return workspace (requests); }
+      catch (const std::exception &) { return io_error; }
+    }
   off_t length;
   bool editable = argc == 2 && std::strcmp (argv[1], "--edit") == 0;
   if (argc != 2 || (!editable && std::strcmp (argv[1], "--stdio") != 0)

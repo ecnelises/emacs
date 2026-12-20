@@ -7,7 +7,7 @@
           kill-ring-limit! kill-ring-limit
           editor-display! automatic-completion! automatic-completion? focus-mode? display-options set-display-option!
           focus-unit! focus-unit install-theme! theme-writer
-          editor-formatter! editor-server! editor-tool editor-file-mode!
+          editor-formatter! editor-server! editor-remote-helper! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
           editor-mode! mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme))
@@ -122,6 +122,15 @@
     (tool! 'clipboard 'tty (list copy paste)))
 
   (define (editor-formatter! mode . argv) (tool! 'format mode argv))
+  ;; OpenSSH passes its command through a remote shell. Accept only
+  ;; a literal absolute path here, never options or a command line.
+  (define (editor-remote-helper! path)
+    (unless (and (string? path) (path-absolute? path)
+                 (for-all (lambda (c) (or (char<=? #\a c #\z) (char<=? #\A c #\Z)
+                                          (char<=? #\0 c #\9) (memv c '(#\/ #\. #\- #\_ #\+))))
+                          (string->list path)))
+      (error 'editor-remote-helper! "Expected a literal absolute path to emacs-remote"))
+    (tool! 'remote 'helper (list path)))
   (define (editor-server! mode . argv) (tool! 'server mode argv))
   ;; Save-time execution must always be scoped to explicitly trusted roots.
   ;; An empty list disables the rule for a mode on this profile.

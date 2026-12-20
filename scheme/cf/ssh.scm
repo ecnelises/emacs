@@ -1,19 +1,20 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf ssh)
-  (export ssh-request)
+  (export ssh-request ssh-endpoint ssh-command ssh-quote)
   (import (chezscheme) (cf files) (only (cf source) find-string))
 
-  (define (endpoint uri)
-    (define slash (and (ssh-path? uri) (find-string uri "/" 6)))
+  (define (ssh-endpoint uri)
+    (define start (if (native-ssh-path? uri) 13 6))
+    (define slash (and (ssh-path? uri) (find-string uri "/" start)))
     (define (valid? c)
       (or (char<=? #\a c #\z) (char<=? #\A c #\Z) (char<=? #\0 c #\9)
           (memv c '(#\- #\_ #\.))))
     (define (part? s)
       (and (<= 1 (string-length s) 255)
            (not (char=? (string-ref s 0) #\-)) (for-all valid? (string->list s))))
-    (unless (and slash (> slash 6) (< (+ slash 1) (string-length uri)))
+    (unless (and slash (> slash start) (or (native-ssh-path? uri) (< (+ slash 1) (string-length uri))))
       (error 'ssh "Use ssh://[user@]host/absolute/path"))
-    (let* ((host (substring uri 6 slash)) (at (find-string host "@" 0))
+    (let* ((host (substring uri start slash)) (at (find-string host "@" 0))
            (path (substring uri slash (string-length uri))))
       (unless (and (if at (and (part? (substring host 0 at))
                                 (part? (substring host (+ at 1) (string-length host))))
@@ -23,20 +24,30 @@
                    (not (exists (lambda (c) (char<? c #\space)) (string->list path))))
         (error 'ssh "Invalid SSH target. Use a host alias for ports and options"))
       (values host path)))
+  (define (ssh-quote s)
+    (when (find-string s "\x0;" 0) (error 'ssh "Invalid shell argument"))
+    (with-output-to-string
+      (lambda ()
+        (display "'")
+        (string-for-each (lambda (c) (if (char=? c #\') (display "'\\''") (write-char c))) s)
+        (display "'"))))
+  (define (ssh-command host program)
+    (list "ssh" "-T" "-oBatchMode=yes" "-oStrictHostKeyChecking=yes"
+          "-oClearAllForwardings=yes" "-oForwardAgent=no" "-oConnectTimeout=8"
+          "--" host program))
   (define (count s) (bytevector-length (string->utf8 s)))
   ;; The only remote command is the bundled helper. Neither the path nor
   ;; the two documents go through a shell or appear in the argument list.
   (define (ssh-request tasks uri previous next reply)
-    (let*-values (((host path) (endpoint uri))
+    (when (native-ssh-path? uri) (error 'ssh "Use the native transport for this URL"))
+    (let*-values (((host path) (ssh-endpoint uri))
                   ((worker) (load-source (path-build (path-parent (car (command-line))) "ssh-file.py")))
                   ((old) (or previous "")) ((new) (or next "")))
       (unless (and worker (not (find-string worker "'" 0)))
         (error 'ssh "Missing or invalid SSH helper"))
       (when (> (max (count old) (count new)) 4194304) (error 'ssh "Remote file exceeds 4 MiB"))
       (tasks 'start (if next "SSH save" "SSH open") (current-directory)
-        (list "ssh" "-T" "-oBatchMode=yes" "-oStrictHostKeyChecking=yes"
-              "-oClearAllForwardings=yes" "-oForwardAgent=no" "-oConnectTimeout=8"
-              "--" host (string-append "python3 -I -c '" worker "'"))
+        (ssh-command host (string-append "python3 -I -c '" worker "'"))
         (string-append (format "~a ~a ~a ~a\n" (if next "put" "get") (count path) (count old) (count new))
                        path old new)
         20000 4194368 "SSH failed. Check host, login and remote Python 3"
