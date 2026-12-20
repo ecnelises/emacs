@@ -8,6 +8,39 @@ checkbox. Structural edits work on the whole buffer. Widen first with
 See [Workbench](WORKBENCH.md#notes-tasks-and-navigation) for profile
 settings, capture templates and archive behavior.
 
+## Outline visibility
+
+Press `TAB` on a heading to fold it, show its direct children and then
+expand it. `S-TAB` cycles the document through a top-level overview, all
+headings and all text. `M-x org-show-all` reveals everything directly.
+Inside a table, `TAB` and `S-TAB` move forward and backward by field.
+
+## Links
+
+Use `C-c C-l` (`org-insert-link`) to enter a target and an optional
+description. Leave the description empty to use the single-line selection
+or omit the label. Insertion and replacement undo as one change. Use
+`C-c C-o` (`org-open-at-point`) inside or just after a link to follow it.
+
+| Example | Destination |
+| --- | --- |
+| `[[*Inbox][Tasks]]` | A heading called Inbox, ignoring TODO state and trailing tags. |
+| `[[#home]]` or `[[id:1234]]` | A heading with that CUSTOM_ID or ID in the current document. |
+| `[[file:../notes.org::*Project]]` | A heading in a file relative to the current document. |
+| `[[file:~/notes.org::12]]` | Line 12, counting from 1. Omit `::12` to open the file normally. |
+| `[[https://example.org/][Example]]` | An HTTP or HTTPS page, after explicit confirmation. |
+
+Files must already exist. A heading or line lookup uses the live buffer
+when open and checks the file revision when visiting from disk. Duplicate
+heading names open a picker. Only internal jumps are available from SSH
+buffers. Links in literal blocks are inactive. Nested brackets, multiline
+links, executable link types and cross-file ID databases are unsupported.
+
+The default URL opener is `/usr/bin/open` on macOS and `/usr/bin/xdg-open`
+elsewhere. To override it, set `CHEZ_EDITOR_ORG_BROWSER` to an absolute
+program path before launch. After confirmation, the program receives the
+URL as its sole argument. HTTP hosts use ASCII names without user info.
+
 ## Tables
 
 Start a row with `|` and delimit fields with `|`. Put point on the table and

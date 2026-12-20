@@ -2,7 +2,7 @@
 (library (cf org)
   (export org-commands)
   (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-archive) (cf org-edit)
-          (cf org-table) (only (cf org-planning) org-repeat-edits) (cf orderless))
+          (cf org-table) (cf org-links) (only (cf org-planning) org-repeat-edits) (cf orderless))
 
   (define (require-org ctx)
     (unless (eq? (ctx 'mode) 'org) (error 'org "Select an Org buffer"))
@@ -229,6 +229,7 @@
       templates)
     (editor-mode! 'org '(".org" ".org_archive") "#" 0)
     (append (org-edit-commands require-org) (org-table-commands with-outline)
+      (org-link-commands require-org with-outline)
       (list
         (session-command "org-ctrl-c-ctrl-c" "Toggle this checkbox or task, or align this table."
                          '#("C-c C-c" "s-RET") (toggle 'auto))

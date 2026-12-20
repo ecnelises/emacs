@@ -27,15 +27,17 @@ today, agenda = b"\x03A", b"\x03a"
 todo = b"\x03\x14"
 week = b"\x03\x01"
 refile = b"\x03\x17"
+insert_link, open_link = b"\x03\x0c", b"\x03\x0f"
 
 
 @contextmanager
-def editor(path, initial, extra=None, capture=None):
+def editor(path, initial, extra=None, capture=None, **environment):
     path.write_bytes(initial.encode())
     master, slave = pty.openpty()
     pending = b""
     env = dict(HOME=str(path.parent), CHEZ_EDITOR_STATE="off", XDG_CONFIG_HOME=str(path.parent),
                PATH="/usr/bin:/bin", TERM="xterm-256color", LC_ALL="en_US.UTF-8")
+    env.update(environment)
     if extra or capture:
         profile = path.parent / "test.scm"
         source = (scheme / "init.scm").read_text()
@@ -307,4 +309,82 @@ with TemporaryDirectory() as folder:
         check(b"\r", inbox + "\r\n* TODO 买菜\r\nSCHEDULED: <" + stamp(now) + ">\r\n", extra)
         check(undo, inbox, extra)
 
-print("Org planning, recurrences, tables, outline edits, undo and agenda passed")
+    # Empty description adopts the selected text. The heading can have
+    # metadata that is absent from the link. Following it edits no bytes.
+    original = "中文 😀\r\n* TODO 目标 :work:\r\n"
+    linked = "[[*目标][中文 😀]]\r\n* TODO 目标 :work:\r\n"
+    with editor(path, original) as (send, check):
+        check(b"\x13" + "中文 😀\r".encode() + insert_link + "*目标\r\r".encode(), linked)
+        check(undo, original)
+        check(redo + open_link + todo, linked.replace("TODO", "DONE"))
+
+    body = "* Inbox\n:PROPERTIES:\n:CUSTOM_ID: place\n:ID: 1234\n:END:\n"
+    for target in ("#place", "id:1234", "Inbox"):
+        original = "[[" + target + "]]\n" + body
+        with editor(path, original) as (send, check):
+            check(open_link + todo, original.replace("* Inbox", "* TODO Inbox"))
+    with editor(path, "[[*Topic]]\n* Topic\n* Topic") as (send, check):
+        send(open_link, b"Choose heading 1/2")
+        check(b"3\r" + todo, "[[*Topic]]\n* Topic\n* TODO Topic")
+
+    with editor(path, "[[*First]][[*Second]]\n* First\n* Second") as (send, check):
+        check(b"\x06" * 10 + open_link + todo, "[[*First]][[*Second]]\n* First\n* TODO Second")
+    with editor(path, "#+begin_example\n[[file:tasks.org]]\n#+end_example") as (send, check):
+        send(b"\x0e" + open_link, b"Link inside a literal block")
+
+    with editor(path, "[[file:tasks.org::*OldNew]]\n* Old") as (send, check):
+        check(b"\x0e\x05New\x01\x10" + open_link + todo, "[[file:tasks.org::*OldNew]]\n* TODO OldNew")
+
+    linked_file = base / "linked 资料.org"
+    for suffix, expected in (("", "!top\n* Item\nend"), ("::*Item", "top\n!* Item\nend"),
+                             ("::3", "top\n* Item\n!end")):
+        linked_file.write_text("top\n* Item\nend")
+        target = ("~/" if suffix == "::3" else "") + linked_file.name + suffix
+        with editor(path, "[[file:" + target + "][note]]") as (send, check):
+            send(open_link, b"Opened Org file link")
+            check(b"!", expected, linked_file)
+
+    for target, reason in [
+        ("file:missing.org", b"existing local file"),
+        ("file://host/note", b"Invalid local file"),
+        ("file:linked 资料.org::99", b"line outside file"),
+        ("*Missing", b"heading not found"),
+        ("elisp:example", b"Unsupported Org link"),
+        ("https://name@host.invalid/home", b"Invalid HTTP link"),
+    ]:
+        original = f"[[{target}]]"
+        with editor(path, original) as (send, check):
+            send(open_link, reason)
+            check(b"", original)
+    assert not (base / "missing.org").exists()
+
+    # Replace the OS opener with an offline recorder. The URL is a single
+    # literal argument and declining must never launch a process.
+    browser = base / "test browser"
+    record = base / "visited"
+    browser.write_text('#!/bin/sh\nset -eu\ntest "$#" = 1\nprintf %s "$1" > "$HOME/visited"\n')
+    browser.chmod(0o700)
+    uri = "https://example.invalid/a?name=$HOME&n=1#part"
+    with editor(path, "", CHEZ_EDITOR_ORG_BROWSER=str(browser)) as (send, check):
+        send(insert_link + b"not]valid\r", b"without brackets")
+        check(insert_link + uri.encode() + b"\rExample\r", f"[[{uri}][Example]]")
+        send(open_link, b"Type yes")
+        send(b"no\r", b"Cancelled")
+        assert not record.exists()
+        send(open_link + b"yes\r", b"Sent URL to browser")
+        assert record.read_text() == uri
+
+    # A remote document must never resolve its links against the local
+    # filesystem or start the local browser. Its own headings still work.
+    ssh = base / "ssh"
+    ssh.write_text("#!/bin/sh\n/bin/cat >/dev/null\n"
+                   "printf 'CHEZ1 file\\n[[file:tasks.org]]\\n[[https://example.invalid]]\\n"
+                   "[[*Here]]\\n* Here\\n'\n")
+    ssh.chmod(0o700)
+    with editor(path, "", PATH=f"{base}:/usr/bin:/bin") as (send, check):
+        send(b"\x18\x06ssh://fixture/doc.org\r", b"Opened SSH file")
+        send(open_link, b"Remote Org links")
+        send(b"\x0e" + open_link, b"Remote Org links")
+        send(b"\x0e" + open_link, b"Org heading")
+
+print("Org planning, recurrences, tables, outline edits, undo, agenda and links passed")
