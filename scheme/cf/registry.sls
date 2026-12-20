@@ -37,6 +37,7 @@
     '(("language-server-start" "Connect Language Server" start "C-c l s")
       ("language-server-reconnect" "Reconnect Server" reconnect "C-c l r")
       ("language-server-stop" "Stop Server" stop "C-c l k")
+      ("language-server-rename" "Review Server Rename" rename "C-c l R")
       ("language-server-hover" "Type at Point" hover "C-c l h" "s-U")
       ("language-server-complete" "Server Completion" completion "C-c l /")
       ("language-server-definition" "Server Definition" definition "C-c l .")

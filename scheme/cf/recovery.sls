@@ -177,16 +177,23 @@
       (define (saved! path s)
         (guard (c (else (error 'after-save "File saved. An after-save hook failed")))
           (notify-file 'after-save path s)))
-      ;; Keep the destination locked from preview through publication. The
-      ;; same guarded writer as Save detects external changes during a prompt.
-      (define (with-output raw prepare)
+      ;; Reserve a closed path across confirmation and publication, including
+      ;; files that are binary or do not yet exist. Never orphan a draft.
+      (define (with-closed-path raw use)
         (let* ((path (expand-path raw)) (key (key-of path)))
           (when (find-key key) (error 'output "Destination is already open"))
-          (when (and (file-exists? path) (file-symbolic-link? path))
+          (when (file-symbolic-link? path)
             (error 'output "Refusing a symbolic link"))
           (acquire key path
             (lambda (handle dir)
               (pending dir #f #f)
+              (let ((result (use)))
+                (when handle (unlock handle))
+                result)))))
+      (define (with-output raw prepare)
+        (let ((path (expand-path raw)))
+          (with-closed-path path
+            (lambda ()
               (let ((old (load-text path)) (active #t))
                 (define (write! s)
                   (unless active (error 'output "Expired destination"))
@@ -194,10 +201,8 @@
                   (notify-file 'before-save path s)
                   (save-text path old s)
                   (saved! path s))
-                (let ((result (dynamic-wind void (lambda () (prepare old write!))
-                                (lambda () (set! active #f)))))
-                  (when handle (unlock handle))
-                  result))))))
+                (dynamic-wind void (lambda () (prepare old write!))
+                              (lambda () (set! active #f))))))))
       (define (save! i checked?)
         (let* ((d (doc i)) (s (text i)) (name (draft-name (document-dir d) s)))
           (when (document-untitled? d) (error 'save "Choose a path with Save As"))
@@ -321,6 +326,7 @@
                      indices))
           ((save-as) (save-as! (car args) (cadr args)))
           ((with-output) (apply with-output args))
+          ((with-closed-path) (apply with-closed-path args))
           ((save) (save! (car args) #f))
           ((save-all)
            (let ((changed (filter dirty? indices)))

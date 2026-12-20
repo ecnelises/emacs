@@ -10,13 +10,16 @@
     (define recent (guard (c (else '())) (ctx 'recent)))
     (define projects (ctx 'projects recent))
     (define actions
-      '(("Project file" . "workbench-project-find-file")
+      '(("Context actions" . "workbench-act")
+        ("Project file" . "workbench-project-find-file")
         ("Browse directory" . "dired-jump")
         ("Open path" . "workbench-find-file")
         ("Scratch buffer" . "workbench-scratch")
         ("Terminal" . "workbench-project-terminal")
         ("Search project" . "workbench-project-search")
         ("Git status" . "workbench-git-status")
+        ("GitHub" . "workbench-github-dispatch")
+        ("FreshRSS" . "workbench-freshrss")
         ("Open notes" . "workbench-open-notes")
         ("Agenda" . "consult-org-agenda")
         ("Capture" . "org-capture")
@@ -47,7 +50,7 @@
     (append
       (list
         (session-command "workbench-open-workbench" "Find actions, open buffers, projects and recent files."
-                         '#("C-c W" "s-W") dashboard)
+                         '#("C-c W" "s-W" "C-; w" "C-c ; w") dashboard)
         (session-command "workbench-find-file" "Open or create a file."
                          '#() (lambda (ctx) (ctx 'open (ctx 'prompt "Open file: ")) "Opened file"))
         (session-command "workbench-scratch" "Start an untitled buffer."
@@ -57,8 +60,8 @@
         (session-command "kill-ring-clear" "Forget all text in the session kill ring."
                          '#() (lambda (ctx) (ctx 'clear-kills)))
         (tool "dired-jump" "Browse, filter and sort the current directory." '#("C-x C-j" "s-J") 'directory)
-        (tool "workbench-git-status" "Inspect Git changes and visit a worktree diff line."
-              '#("C-c g" "s-M") 'git))
+        (session-command "workbench-git-status" "Inspect changes and choose a Git action."
+                         '#("C-c g" "s-M") (lambda (ctx) (ctx 'project 'git ctx))))
       (if (null? options) '()
           (list (session-command "workbench-open-notes" "Open the configured notes file." '#("C-c n" "s-H")
                                  (lambda (ctx) (ctx 'open (car options)) "Notes"))))))

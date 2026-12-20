@@ -342,6 +342,30 @@
         (let ((d (if (memq op '(narrow widen seek)) (writable current focus)
                      (vector-ref (car current) focus))))
           (case op
+            ;; A reviewed batch uses the same transaction and undo frame
+            ;; as multi-buffer replace. Slots are resolved by the caller
+            ;; immediately before submitting, never by the server.
+            ((apply-many)
+             (let* ((name (car args)) (plans (cadr args)) (ids (map car plans)))
+               (unless (and (assv focus plans)
+                            (let loop ((xs ids))
+                              (or (null? xs) (and (not (memv (car xs) (cdr xs))) (loop (cdr xs))))))
+                 (error 'native "Invalid document batch"))
+               (for-each
+                 (lambda (plan)
+                   (unless (and (fixnum? (car plan)) (<= 0 (car plan)) (< (car plan) count)
+                                (zero? (scope (vector-ref (car current) (car plan))))
+                                (vector? (cdr plan)) (positive? (vector-length (cdr plan))))
+                     (error 'native "Invalid or narrowed document in batch")))
+                 plans)
+               (invoke-slots
+                 (cons (vector name "" '#() '#("review"))
+                       (lambda (views params)
+                         (vector-for-each
+                           (lambda (v i) (editor-request v 'submit (cdr (assv i plans))))
+                           views (list->vector ids))
+                         '#()))
+                 '() (and file-at (file-at focus)) void (list->vector ids))))
             ((apply)
              (let ((name (car args)) (edits (cadr args)) (p (caddr args)) (m (cadddr args)))
                (invoke
@@ -389,7 +413,7 @@
             ((bounds)
              (let ((doc (vector-ref (car current) (car args))))
                (values (origin doc) (size doc))))
-            ((scope) (scope d))
+            ((scope) (scope (if (null? args) d (vector-ref (car current) (car args)))))
             ((visible)
              (let ((src (if (null? args) d (vector-ref (car current) (car args)))))
                (read-range src 0 (size src))))
@@ -464,10 +488,13 @@
                   (invoke entry params path)))
               (invoke entry params #f))))
       (define (invoke entry params path . precommit)
+        (invoke-slots entry params path (if (null? precommit) void (car precommit)) #f))
+      (define (invoke-slots entry params path precommit targets)
         (let* ((args (vector-ref (car entry) 3))
                (multi (and args (member "review" (vector->list args))))
-               (slots (if multi (list->vector (cons focus (remv focus (iota count))))
-                          (vector focus)))
+               (slots (cond (targets targets)
+                            (multi (list->vector (cons focus (remv focus (iota count)))))
+                            (else (vector focus))))
                (draft #f) (expired #f))
           (validate-args! args params)
           (dynamic-wind
@@ -508,7 +535,7 @@
                     (notify-command 'after-command (vector-ref (car entry) 0) path (point d)))
                   ;; The archive writer must succeed before deleting the
                   ;; original. All fallible edit validation has finished.
-                  (unless (null? precommit) ((car precommit)))
+                  (precommit)
                   (if changed
                       (begin
                         (for-each drop future) (set! future '())

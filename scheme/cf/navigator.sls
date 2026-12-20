@@ -2,10 +2,30 @@
 ;; Shared local traversal for the file picker, directory browser and
 ;; project searches. The picker carries typed targets, never parsed labels.
 (library (cf navigator)
-  (export project-root walk-project prefix? project-file browse-directory known-projects)
+  (export project-root walk-project prefix? project-file browse-directory known-projects
+          regular-file-stamp check-buffer-path!)
   (import (chezscheme) (cf orderless) (cf files) (cf recovery))
 
   (define info (foreign-procedure "cf_path_info" (string u8*) int))
+
+  ;; Includes device, inode, size and change times. A missing path is valid
+  ;; for a destination or a tracked deletion. Never treat a link as missing.
+  (define (regular-file-stamp path)
+    (define read-stamp (foreign-procedure "cf_file_stamp" (string u8*) int))
+    (define bytes (make-bytevector 56))
+    (case (read-stamp path bytes)
+      ((1) bytes) ((0) #f)
+      (else (error 'file "Expected a regular file without symlinks"))))
+
+  (define (check-buffer-path! ctx path closed?)
+    ;; Also guard case aliases on common macOS volumes and missing paths
+    ;; already visited by the editor. A copy reads saved bytes only.
+    (do ((i 0 (+ i 1))) ((= i (ctx 'count)))
+      (when (and (or closed? (ctx 'dirty? i))
+                 (string-ci=? (string-normalize-nfc path)
+                              (string-normalize-nfc (absolute-path (ctx 'buffer-path i)))))
+        (error 'file (if closed? "Path is already open. Close the buffer first"
+                         "Save changes to this file first")))))
 
   (define (project-root dir)
     (let loop ((d dir))

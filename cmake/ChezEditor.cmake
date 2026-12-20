@@ -83,6 +83,13 @@ if(BUILD_TESTING)
     add_test(NAME core.emacs COMMAND "${CHEZ_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}")
     set_tests_properties(core.emacs PROPERTIES TIMEOUT 90)
+    add_test(NAME core.services COMMAND "${CHEZ_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/test/core/service-workflow.py" "$<TARGET_FILE:emacs>" "${chez_share}")
+    add_test(NAME core.actions COMMAND "${CHEZ_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/test/core/action-workflow.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}")
+    add_test(NAME core.language COMMAND "${CHEZ_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/test/core/language-workflow.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}")
+    set_tests_properties(core.services core.actions core.language PROPERTIES TIMEOUT 60)
     if(NOT chez_has_treesitter)
       set_tests_properties(core.emacs PROPERTIES ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")
     endif()

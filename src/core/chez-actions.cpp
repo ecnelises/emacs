@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// File operations selected in Scheme. Never overwrite an existing entry,
+// even if another process creates it while the confirmation is on screen.
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+struct File
+{
+  int fd;
+  ~File () { if (fd >= 0) close (fd); }
+};
+
+// Opaque 56-byte snapshot shared with (cf actions) and (cf git).
+void
+stamp (const struct stat &st, unsigned char *out)
+{
+#ifdef __APPLE__
+  auto m = st.st_mtimespec, c = st.st_ctimespec;
+#else
+  auto m = st.st_mtim, c = st.st_ctim;
+#endif
+  uint64_t data[] = {uint64_t (st.st_dev), uint64_t (st.st_ino), uint64_t (st.st_size),
+                     uint64_t (m.tv_sec), uint64_t (m.tv_nsec),
+                     uint64_t (c.tv_sec), uint64_t (c.tv_nsec)};
+  std::memcpy (out, data, sizeof data);
+}
+
+bool
+matches (const struct stat &st, const unsigned char *expected)
+{
+  unsigned char now[56];
+  stamp (st, now);
+  return S_ISREG (st.st_mode) && !std::memcmp (now, expected, sizeof now);
+}
+
+int
+exclusive_rename (const char *from, const char *to)
+{
+#ifdef __APPLE__
+  return renamex_np (from, to, RENAME_EXCL);
+#elif defined __linux__ && defined RENAME_NOREPLACE
+  return renameat2 (AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE);
+#else
+  errno = ENOTSUP;
+  return -1;
+#endif
+}
+}
+
+extern "C" int
+cf_file_stamp (const char *path, unsigned char *out)
+{
+  struct stat st {};
+  if (lstat (path, &st))
+    return errno == ENOENT ? 0 : -1;
+  if (!S_ISREG (st.st_mode))
+    return -1;
+  stamp (st, out);
+  return 1;
+}
+
+extern "C" int
+cf_file_action (int op, const char *from, const char *to, const unsigned char *expected) noexcept
+try
+  {
+    auto result = [] (int rc) { return !rc ? 1 : errno == EEXIST ? 0 : -1; };
+    if (op == 2)
+      return result (mkdir (to, 0777));
+    struct stat st {};
+    if (lstat (from, &st) || !matches (st, expected))
+      return -2;
+    if (op == 1)
+      {
+        if (st.st_nlink != 1 || st.st_uid != geteuid ())
+          return -3;
+        return result (exclusive_rename (from, to));
+      }
+    if (op != 0)
+      return -1;
+
+    File input {open (from, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)};
+    if (input.fd < 0 || fstat (input.fd, &st) || !matches (st, expected))
+      return -2;
+    std::string temp (to);
+    temp += ".copy-XXXXXX";
+    File output {mkstemp (temp.data ())};
+    if (output.fd < 0)
+      return -1;
+    struct Cleanup
+    {
+      const char *path;
+      ~Cleanup () { unlink (path); }
+    } cleanup {temp.c_str ()};
+    // Copy only the reviewed length, even if another writer keeps appending.
+    off_t left = st.st_size;
+    while (left > 0)
+      {
+        char buf[65536];
+        ssize_t n = read (input.fd, buf, left < off_t (sizeof buf) ? size_t (left) : sizeof buf);
+        if (n < 0 && errno == EINTR)
+          continue;
+        if (n <= 0)
+          return -2;
+        left -= n;
+        for (ssize_t at = 0; at < n; )
+          {
+            ssize_t wrote = write (output.fd, buf + at, n - at);
+            if (wrote < 0 && errno == EINTR)
+              continue;
+            if (wrote <= 0)
+              return -1;
+            at += wrote;
+          }
+      }
+    // The new file is private. Preserve the owner's executable bit.
+    if (fchmod (output.fd, 0600 | (st.st_mode & S_IXUSR)) || fsync (output.fd))
+      return -1;
+    if (lstat (from, &st) || !matches (st, expected))
+      return -2;
+    return result (link (temp.c_str (), to));
+  }
+catch (...) { return -1; }

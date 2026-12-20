@@ -325,7 +325,7 @@
                      #t
                      (begin (workspace 'discard) (project 'stop-all) #f)))
                 (else (dispatch action) (poll-terminal) (workspace 'tick)
-                      (let ((done (project 'poll))) (when done (report done))) #t)))
+                      (let ((done (project 'poll))) (when done (show) (report done))) #t)))
         (loop)))))
 
 (dynamic-wind

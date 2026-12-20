@@ -25,7 +25,7 @@ target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_B
 
 if(UNIX)
   set(chez_native_sources src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-job.cpp
-                          src/core/chez-terminal.cpp src/core/chez-syntax.cpp)
+                          src/core/chez-terminal.cpp src/core/chez-syntax.cpp src/core/chez-actions.cpp)
   # Keep standalone packages relocatable. Grammars are loaded only from
   # an explicitly configured directory, never from a visited project.
   option(EMACS_CHEZ_TREESITTER "Use an installed static Tree-sitter runtime" ON)
