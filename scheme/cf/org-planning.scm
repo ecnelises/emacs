@@ -1,35 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Work in civil days. Local timezone changes must not turn +1 into +0 or +2.
 (library (cf org-planning)
-  (export org-day org-planning-label org-plan-edit org-tags-edit)
-  (import (chezscheme) (cf org-outline))
-
-  (define (org-day d)
-    (format "~4,'0d-~2,'0d-~2,'0d" (date-year d) (date-month d) (date-day d)))
-  (define (number s a b)
-    (let loop ((i a) (x 0))
-      (if (= i b) x
-          (let ((c (string-ref s i)))
-            (and (char<=? #\0 c #\9)
-                 (loop (+ i 1) (+ (* 10 x) (- (char->integer c) 48))))))))
-  (define (civil day month year)
-    (and day month year (<= 1 year 9999)
-         (guard (e (else #f)) (make-date 0 0 0 12 day month year 0))))
-  (define (parse-day s)
-    (and (= (string-length s) 10)
-         (char=? (string-ref s 4) #\-) (char=? (string-ref s 7) #\-)
-         (civil (number s 8 10) (number s 5 7) (number s 0 4))))
-  (define (read-day s now)
-    (or (cond
-          ((string-ci=? s "today") now)
-          ((and (<= 2 (string-length s) 5) (memv (string-ref s 0) '(#\- #\+)))
-           (let ((days (number s 1 (string-length s)))
-                 (start (civil (date-day now) (date-month now) (date-year now))))
-             (and days
-                  (time-utc->date (add-duration (date->time-utc start)
-                    (make-time 'time-duration 0 (* (if (starts? s "-") -86400 86400) days))) 0))))
-          (else (parse-day s)))
-        (error 'org "Expected YYYY-MM-DD, today, +N, -N or - to clear")))
+  (export org-day org-planning-label org-plan-edit org-tags-edit org-repeat-edits org-calendar-days)
+  (import (chezscheme) (cf org-outline) (cf org-calendar))
 
   ;; Each member points into the unmodified planning line. The range for
   ;; replacing its date excludes optional time, repeater and warning fields.
@@ -81,6 +54,83 @@
                               (cons (make-field key row a date (if (> tail word) tail after)
                                                 day (+ end 1)) out))))))))))
 
+  (define (tokens s)
+    (define n (string-length s))
+    (let loop ((a (skip-space s 0)) (out '()))
+      (if (= a n) (reverse out)
+          (let end ((i a))
+            (if (or (= i n) (memv (string-ref s i) '(#\space #\tab)))
+                (loop (skip-space s i) (cons (substring s a i) out))
+                (end (+ i 1)))))))
+  (define (field-suffix f)
+    (tokens (substring (row-body (field-row f)) (field-date-end f) (- (field-end f) 1))))
+  (define (field-repeat f)
+    (let loop ((parts (field-suffix f)) (rule #f))
+      (if (null? parts) rule
+          (let ((next (repeat-rule (car parts))))
+            (when (and next rule) (error 'org "More than one repeater on this timestamp"))
+            (loop (cdr parts) (or next rule))))))
+
+  ;; Plain date changes preserve the exact existing suffix. A specified time
+  ;; or repeater updates only that component and keeps warning offsets.
+  (define (set-suffix old options)
+    (define clock (and (clock? (car options)) (car options)))
+    (define rest (if clock (cdr options) options))
+    (define repeat (and (pair? rest) (car rest)))
+    (define (old-clock? s)
+      (or (clock? s) (and (= (string-length s) 11) (char=? #\- (string-ref s 5))
+                         (clock? (substring s 0 5)) (clock? (substring s 6 11)))))
+    (define parts (if old (field-suffix old) '()))
+    (define (choose x pred)
+      (let ((matches (filter pred parts)))
+        (when (> (length matches) 1) (error 'org "Duplicate timestamp component"))
+        (or x (and (pair? matches) (car matches)))))
+    (unless (or (not repeat)
+                (and (null? (cdr rest)) (or (string=? repeat "once") (repeat-rule repeat))))
+      (error 'org "Use DATE [HH:MM] [+1d, ++1w, .+1m or once]"))
+    (let* ((time (choose clock old-clock?)) (rule (choose repeat repeat-rule))
+           (other (remp (lambda (s) (or (old-clock? s) (repeat-rule s))) parts)))
+      (with-output-to-string
+        (lambda ()
+          (for-each
+            (lambda (x) (when x (display " ") (display x)))
+            (cons time (cons (and rule (not (equal? rule "once")) rule) other)))))))
+
+  ;; Update the existing drawer, or create it just after the last planning
+  ;; line. Never scan child properties or rewrite unrelated metadata.
+  (define (last-repeat-edit rows fields now)
+    (define last (field-row (car (last-pair fields))))
+    (define i (+ 1 (org-row-at rows (row-start last))))
+    (define eol (if (string=? (row-eol last) "") (org-newline rows) (row-eol last)))
+    (define stamp (format ":LAST_REPEAT: [~a ~2,'0d:~2,'0d]" (stamp-day now) (date-hour now) (date-minute now)))
+    (define (line j) (row-body (vector-ref rows j)))
+    (define (prefix s) (substring s 0 (skip-space s 0)))
+    (if (and (< i (vector-length rows)) (string-ci=? (trim-left (trim-right (line i))) ":PROPERTIES:"))
+        (let loop ((j (+ i 1)) (change #f))
+          (when (= j (vector-length rows)) (error 'org "Unclosed properties drawer"))
+          (let* ((s (line j)) (token (string-upcase (trim-left (trim-right s)))) (at (org-pos rows j)))
+            (cond ((equal? token ":END:")
+                   (or change (vector at at (string-append (prefix (line i)) stamp eol))))
+                  ((starts? token ":LAST_REPEAT:")
+                   (when change (error 'org "Duplicate LAST_REPEAT property"))
+                   (loop (+ j 1)
+                         (vector (+ at (skip-space s 0)) (+ at (string-length s)) stamp)))
+                  (else (loop (+ j 1) change)))))
+        (let* ((at (+ (row-start last) (string-length (row-body last))))
+               (line-break (string-append eol (prefix (row-body last)))))
+          (vector at at (string-append line-break ":PROPERTIES:" line-break stamp line-break ":END:")))))
+
+  (define (org-repeat-edits rows head now)
+    (define fields (read-fields rows head (lambda (s) (error 'org s))))
+    (define (advance f)
+      (let ((rule (and (not (equal? (field-name f) "CLOSED:")) (field-repeat f))))
+        (and rule
+             (let* ((next (repeat-after-completion (parse-day (field-day f)) rule now))
+                    (at (row-start (field-row f))))
+               (vector (+ at (field-date-start f)) (+ at (field-date-end f)) (stamp-day next))))))
+    (let ((edits (filter values (map advance fields))))
+      (if (null? edits) '() (append edits (list (last-repeat-edit rows fields now))))))
+
   ;; Read only the contiguous metadata following the heading. An ambiguous
   ;; timestamp can still be found in the full agenda, but never counts as due.
   (define (org-planning-label rows head today)
@@ -114,19 +164,75 @@
                 ((2) (if (string=? scheduled today) "scheduled today" "pending"))
                 ((3) "upcoming") ((4) "undated") (else "invalid date")) "]")))
 
+  (define-record-type event (fields day rule label suffix))
+
+  ;; A bare timestamp on a heading or at the start of a body line is an
+  ;; appointment. Ignore inactive dates, drawers and examples. Retain only
+  ;; the first appointment in a section, and never read a child's body.
+  (define (appointment rows head)
+    (define (read-stamp s a)
+      (let ((end (and (<= (+ a 12) (string-length s)) (find-string s ">" (+ a 11)))))
+        (and end
+             (or (= (+ a 11) end) (> (skip-space s (+ a 11)) (+ a 11)))
+             (let* ((day (substring s (+ a 1) (+ a 11)))
+                    (parts (tokens (substring s (+ a 11) end))))
+               (and (parse-day day)
+                    (let ((tail (if (and (pair? parts) (for-all char-alphabetic? (string->list (car parts))))
+                                    (cdr parts) parts)))
+                      (make-event day (guard (e (else #f)) (exists repeat-rule parts)) "Event"
+                        (apply string-append (map (lambda (s) (string-append " " s)) tail)))))))))
+    (let loop ((i head))
+      (and (< i (vector-length rows))
+           (let* ((row (vector-ref rows i)) (s (row-body row)))
+             (and (or (= i head) (= 0 (row-level row)))
+                  (or (and (not (row-literal? row))
+                           (let ((a (if (= i head) (find-string s "<" 0) (skip-space s 0))))
+                             (and a (< a (string-length s)) (char=? (string-ref s a) #\<)
+                                  (read-stamp s a))))
+                      (loop (+ 1 i))))))))
+
+  ;; Return at most one row per heading per civil day, even when a deadline
+  ;; and a schedule coincide. Restart intervals cannot be projected until
+  ;; the user has actually completed the task.
+  (define (org-calendar-days rows head dates)
+    (define fields (call/cc (lambda (return) (read-fields rows head (lambda (_) (return #f))))))
+    (define planned (and fields (remp (lambda (f) (equal? (field-name f) "CLOSED:")) fields)))
+    (define (series f)
+      (let ((row (row-body (field-row f))))
+        (make-event (field-day f) (guard (e (else #f)) (field-repeat f)) (field-name f)
+                    (substring row (field-date-end f) (- (field-end f) 1)))))
+    (define events
+      (cond ((not planned) '())
+            ((pair? planned) (map series planned))
+            ((appointment rows head) => list)
+            (else '())))
+    (define (on-day date)
+      (let* ((day (org-day date))
+             (match (find (lambda (e)
+                            (or (equal? day (event-day e))
+                                (and (event-rule e)
+                                     (repeat-on-day? (parse-day (event-day e)) (event-rule e) date))))
+                          events)))
+        (and match (cons day (string-append (event-label match) " <" (stamp-day date)
+                                            (event-suffix match) ">")))))
+    (if (null? events) '() (filter values (map on-day dates))))
+
   (define (org-plan-edit rows head key input now)
     (define fields (read-fields rows head (lambda (s) (error 'org s))))
     (define old (find (lambda (f) (string=? key (field-name f))) fields))
-    (define day (and (not (string=? input "-")) (read-day input now)))
-    (define text (and day (string-append (org-day day) " "
-                       (vector-ref '#("Sun" "Mon" "Tue" "Wed" "Thu" "Fri" "Sat") (date-week-day day)))))
+    (define parts (tokens input))
+    (define day (and (not (string=? input "-")) (read-day (if (null? parts) "" (car parts)) now)))
+    (define update? (and day (pair? (cdr parts))))
+    (define text (and day (string-append (stamp-day day)
+                              (if update? (set-suffix old (cdr parts)) ""))))
     (cond
       (old
        (let* ((row (field-row old)) (at (row-start row)) (s (row-body row))
               (first? (= (field-start old) (skip-space s 0)))
               (next (skip-space s (field-end old))))
          (cond
-           (day (vector (+ at (field-date-start old)) (+ at (field-date-end old)) text))
+           (day (vector (+ at (field-date-start old))
+                        (+ at (if update? (- (field-end old) 1) (field-date-end old))) text))
            ((and first? (= next (string-length s)))
             ;; Preserve the document's missing final newline.
             (if (string=? (row-eol row) "")

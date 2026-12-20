@@ -2,7 +2,7 @@
 (library (cf org)
   (export org-commands)
   (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-archive) (cf org-edit)
-          (cf org-table) (cf orderless))
+          (cf org-table) (only (cf org-planning) org-repeat-edits) (cf orderless))
 
   (define (require-org ctx)
     (unless (eq? (ctx 'mode) 'org) (error 'org "Select an Org buffer"))
@@ -96,9 +96,23 @@
                        ((equal? old "DONE") "TODO")
                        ((= i (row-level row)) " TODO")
                        (else "TODO "))))
-      (ctx 'apply (vector (vector at (+ at (string-length old)) next))
-           (if (and (>= p at) (equal? old "")) (+ p (string-length next)) p) #f)
-      (trim-right (trim-left next))))
+      (let ((edits (and (equal? old "TODO") (org-repeat-edits rows (heading parents) (current-date)))))
+        (if (pair? edits)
+            (let ((point
+                   (fold-left
+                     (lambda (point edit)
+                       (let ((a (vector-ref edit 0)) (b (vector-ref edit 1))
+                             (n (string-length (vector-ref edit 2))))
+                         (cond ((<= p a) point)
+                               ((>= p b) (+ point n (- a b)))
+                               (else (- point (max 0 (- p a n)))))))
+                     p edits)))
+              (ctx 'apply (list->vector edits) point #f)
+              "Repeated TODO")
+            (begin
+              (ctx 'apply (vector (vector at (+ at (string-length old)) next))
+                   (if (and (>= p at) (equal? old "")) (+ p (string-length next)) p) #f)
+              (trim-right (trim-left next)))))))
 
   (define (toggle op)
     (lambda (ctx)

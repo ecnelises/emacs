@@ -10,7 +10,7 @@
     (define input
       (trim-right (trim-left
         (ctx 'prompt (if tags? "Tags (a:b, - clears): "
-                         (string-append key " YYYY-MM-DD, today, +/-N, - clears: "))))))
+                         (string-append key " YYYY-MM-DD, today, +/-N [HH:MM] [+1w], - clears: "))))))
     (define edit
       (if tags? (org-tags-edit (vector-ref rows head) input)
           (org-plan-edit rows head key input (current-date))))

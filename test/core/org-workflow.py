@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import struct
 import subprocess
@@ -23,6 +24,8 @@ outline = b"\x03\x18"
 mark = b"\x03,m"
 schedule, deadline, tags = b"\x03\x13", b"\x03\x04", b"\x03\x11"
 today, agenda = b"\x03A", b"\x03a"
+todo = b"\x03\x14"
+week = b"\x03\x01"
 
 
 @contextmanager
@@ -139,6 +142,42 @@ with TemporaryDirectory() as folder:
         check(deadline + b"-\r", original)
         check(outline + b"nB", original + "\n* TODO B")
 
+    # A supplied time or repeater changes that component only. Completing
+    # the task advances both timestamps and writes one last-repeat stamp.
+    old = ("* TODO 账单\r\n  SCHEDULED: <2028-01-31 Mon 09:00 +1m -1d> "
+           "DEADLINE: <2028-02-29 +1y>\r\n  :PROPERTIES:\r\n  :ID: 名字\r\n"
+           "  :LAST_REPEAT: [2018-01-01 Mon]\r\n  :END:\r\nBody\r\n** TODO Child")
+    with editor(path, old) as (send, check):
+        send(schedule + b"today +0d\r", b"Use +N")
+        send(schedule + b"today 24:00\r", b"Use DATE")
+        changed = old.replace("09:00 +1m", "08:25 ++2w")
+        check(schedule + b"2028-01-31 08:25 ++2w\r", changed)
+        check(schedule + b"2028-01-31 once\r", changed.replace(" ++2w", ""))
+        check(undo + undo, old)
+        send(b"\x13Body\r" + todo + save, b"Saved")
+        repeated = path.read_bytes().decode()
+        masked = re.sub(r"(?<=:LAST_REPEAT: )\[" + stamp(now) + r" \d\d:\d\d\]", "[stamp]", repeated)
+        assert masked == (old.replace("2028-01-31 Mon", "2028-02-29 Tue")
+                          .replace("2028-02-29 +1y", "2029-02-28 Wed +1y")
+                          .replace("[2018-01-01 Mon]", "[stamp]")), masked
+        check(b"!", repeated.replace("Body", "Body!"))
+        check(undo + undo, old)
+        check(redo, repeated)
+
+    old = "* TODO Drill\nSCHEDULED: <2000-01-01 ++1d> DEADLINE: <2000-01-01 .+2w>"
+    with editor(path, old) as (send, check):
+        send(todo + save, b"Saved")
+        repeated = path.read_text()
+        assert ("SCHEDULED: <" + stamp(now + timedelta(days=1)) + " ++1d> DEADLINE: <" +
+                stamp(now + timedelta(days=14)) + " .+2w>\n:PROPERTIES:\n:LAST_REPEAT: [") in repeated
+        assert repeated.endswith("\n:END:")
+        check(undo, old)
+
+    ambiguous = "* TODO Bad\nSCHEDULED: <2028-01-01 +1d ++1w>"
+    with editor(path, ambiguous) as (send, check):
+        send(todo, b"More than one repeater")
+        check(b"", ambiguous)
+
     malformed = "* TODO A\nDEADLINE: <2026-04-30> DEADLINE: <2026-05-30>\n"
     with editor(path, malformed) as (send, check):
         send(deadline + b"-\r", b"Ambiguous")
@@ -206,4 +245,30 @@ with TemporaryDirectory() as folder:
         send(today, b"Agenda today 1/2")
         check(b"\r\x03\x14", disk.replace("TODO Past", "DONE Past") + "\n", extra)
 
-print("Org planning, tags, outline edits, scoped undo and today agenda passed")
+    # Exactly one occurrence per heading per day. Restart intervals depend
+    # on completion. Appointments can be on a heading or in its body.
+    def after(days):
+        return stamp(now + timedelta(days=days))
+
+    extra.write_text(f"* Birthday <{after(2)} 20:00>\n* Standup\n<{after(0)} 08:00>\n"
+                     f"* Code\n#+begin_src text\n<{after(0)}>\n#+end_src\n"
+                     f"* Older\n[{after(0)}]\n* DONE Skip <{after(0)}>\n")
+    work = (f"* TODO Daily\nSCHEDULED: <{after(0)} +1d> DEADLINE: <{after(3)}>\n"
+            f"* TODO Twice\nSCHEDULED: <{after(2)} +2d>\n"
+            f"* TODO Read\nSCHEDULED: <{after(0)} .+1d>\n"
+            f"* TODO Late\nDEADLINE: <{after(-1)}>\n"
+            f"* TODO Later\nDEADLINE: <{after(7)}>\n")
+    with editor(path, work, extra) as (send, check):
+        send(agenda, b"Open TODOs 1/5")
+        send(cancel + today, b"Agenda today 1/4")
+        send(b"standup", b"Agenda today 1/1")
+        send(cancel + week, b"Agenda 7 days 1/14")
+        send(b"daily", b"Agenda 7 days 1/7")
+        send(cancel + week + b"twice", b"Agenda 7 days 1/3")
+        send(b" " + after(4)[:10].encode(), b"Agenda 7 days 1/1")
+        check(b"\r" + tags + b"here\r", work.replace("Twice", "Twice :here:"))
+        send(week + b"birthday", b"Agenda 7 days 1/1")
+        expected = extra.read_text().replace("Birthday", "TODO Birthday")
+        check(b"\r" + todo, expected, extra)
+
+print("Org planning, recurrences, tables, outline edits, undo and agenda passed")

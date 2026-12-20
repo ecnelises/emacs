@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf consult)
   (export consult-commands)
-  (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf org-planning) (cf syntax)
+  (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf org-planning) (only (cf org-calendar) advance-day) (cf syntax)
           (cf files) (cf recovery))
 
   ;; Only inspect a chosen match, never move point or create a buffer
@@ -106,8 +106,12 @@
                  (cons (format "~a  ~a" (+ 1 row) (cdr entry)) (cons (ctx 'slot) (car entry)))))
              entries) preview?)))
 
-  (define (tasks ctx files preview? today?)
-    (define day (org-day (current-date)))
+  (define (tasks ctx files preview? scope)
+    (define week? (eq? scope 'week))
+    (define calendar? (not (eq? scope 'all)))
+    (define now (current-date))
+    (define day (org-day now))
+    (define dates (if week? (map (lambda (d) (advance-day now d)) (iota 7)) (list now)))
     (define entries '())
     (define seen (make-hashtable string-hash string=?))
     (define size 0)
@@ -117,12 +121,24 @@
     (define (scan file s target)
       (let ((rows (org-scan s)))
         (do ((j 0 (+ j 1))) ((= j (vector-length rows)))
-          (let ((row (vector-ref rows j)))
-            (when (and (> (row-level row) 0) (equal? (org-task-state (org-title row)) "TODO"))
+          (let* ((row (vector-ref rows j)) (heading? (> (row-level row) 0))
+                 (state (and heading? (org-task-state (org-title row)))))
+            (define (add key date detail)
+              (let ((label (string-append (if week? (string-append date "  ") "")
+                                          (path-last file) "  " (row-body row) detail)))
+                (set! entries (cons (cons key (cons label (target (row-start row)))) entries))))
+            (when (and heading? (not (equal? state "DONE")) (or calendar? (equal? state "TODO")))
               (let-values (((rank plan) (org-planning-label rows j day)))
-                (when (or rank (not today?))
-                  (let ((label (string-append (path-last file) "  " (row-body row) plan)))
-                    (set! entries (cons (cons rank (cons label (target (row-start row)))) entries))))))))))
+                (when (and (equal? state "TODO") (or rank (not calendar?)))
+                  (add (if week? (string-append day rank) rank) day plan))
+                (when calendar?
+                  (let ((range (if (and rank (equal? state "TODO")) (cdr dates) dates)))
+                    (unless (null? range)
+                      (for-each
+                        (lambda (entry)
+                          (add (string-append (if week? (car entry) "") "3") (car entry)
+                               (string-append "  " (cdr entry))))
+                        (org-calendar-days rows j range)))))))))))
     ;; Prefer the live view, including narrowing and unsaved edits. Keep
     ;; unopened files off the buffer list until a result is accepted.
     (for-each
@@ -149,8 +165,9 @@
                   (scan name s (lambda (pos) (vector name revision pos)))))))))
       files)
     (let* ((all (reverse entries))
-           (sorted (if today? (list-sort (lambda (a b) (string<? (car a) (car b))) all) all)))
-      (jump ctx (if today? "Agenda today" "Open TODOs") (map cdr sorted) preview?)))
+           (sorted (if calendar? (list-sort (lambda (a b) (string<? (car a) (car b))) all) all)))
+      (jump ctx (case scope ((week) "Agenda 7 days") ((today) "Agenda today") (else "Open TODOs"))
+            (map cdr sorted) preview?)))
 
   (define (consult-commands . options)
     (define toggle? (and (pair? options) (boolean? (car options))))
@@ -183,7 +200,9 @@
                               (ctx 'clear-recent)
                               "History cleared"))
       (session-command "consult-org-agenda" "Jump to a TODO in an open or configured Org file."
-                       '#("C-c a" "s-Y") (lambda (ctx) (tasks ctx files preview? #f)))
-      (session-command "org-agenda-today" "Open overdue tasks, deadlines and scheduled TODOs through today."
-                       '#("C-c A") (lambda (ctx) (tasks ctx files preview? #t)))))
+                       '#("C-c a" "s-Y") (lambda (ctx) (tasks ctx files preview? 'all)))
+      (session-command "org-agenda-today" "Open today's appointments and outstanding TODOs."
+                       '#("C-c A") (lambda (ctx) (tasks ctx files preview? 'today)))
+      (session-command "org-agenda-week" "Today and six days ahead, including repeated tasks."
+                       '#("C-c C-a") (lambda (ctx) (tasks ctx files preview? 'week)))))
 )

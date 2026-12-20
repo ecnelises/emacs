@@ -28,3 +28,45 @@ emoji. Proportional fonts in Cocoa can have different pixel widths. Use
 rejected. Lines inside source blocks, examples or drawers are protected.
 Formulas, automatic number formatting and spreadsheet recalculation are
 outside this command set.
+
+## Planning and recurring tasks
+
+Use `C-c C-s` for a schedule and `C-c C-d` for a deadline. Enter a date,
+`today`, or a relative number of days such as `+2` or `-1`. A lone `-`
+clears the field. A date by itself retains the previous time, repeater and
+warning. You can include a 24-hour time and a repeater.
+
+| Input | When you complete the task |
+| --- | --- |
+| `today 08:30 +1d` | Advance the previous date by one day, even if it remains overdue. |
+| `2027-01-01 ++1w` | Advance by whole weeks to the first later occurrence after today. |
+| `+2 .+1m` | Start the next month-long interval on the actual completion day. |
+| `today once` | Remove the repeater. The next completion changes TODO to DONE. |
+
+Supported intervals are 1 to 9999 days (`d`), weeks (`w`), months (`m`)
+or years (`y`). An invalid day at month end moves to that month's last day.
+A scheduled TODO with a repeating timestamp stays TODO on `C-c C-t`.
+That command advances each repeating schedule or deadline and updates
+`:LAST_REPEAT:` in the entry's property drawer. These changes share one
+undo step. Unsupported or ambiguous repeaters stop completion before
+editing. Hourly intervals and habit ranges are unsupported.
+
+## Agenda
+
+Use `C-c a` for open TODOs, `C-c A` for today and `C-c C-a` for today
+plus the next six days. The calendar includes outstanding tasks today
+and projects fixed intervals into the week. A restart interval (`.+`)
+has no further dates until completion. A schedule and deadline on the
+same day produce a single row for that heading.
+
+A heading with no planning line can supply a calendar appointment through
+an active timestamp on the heading or at the start of a body line. The
+calendar uses the first such timestamp before any child headings. It
+ignores inactive dates, DONE entries, examples and drawers. Only planning
+lines trigger repetition on task completion.
+
+Filter by terms in any order, including the ISO day in the week view.
+Return jumps to the original heading, even for a future occurrence.
+Completing a repeated task there always advances the date stored in the
+file. Projections do not create extra tasks. Each agenda scan reads open
+buffers and configured files again, so edits appear before saving.
