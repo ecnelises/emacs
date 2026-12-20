@@ -40,6 +40,13 @@ to filter lines, ESC y for the session kill ring and C-c C-c to toggle
 a task in a .org file.  C-c g uses the optional Git executable for
 read-only status and diffs.
 
+C-c w v splits right and C-c w s splits below.  Use C-c w u to undo
+a layout change.  C-c w p switches open projects, including their
+independent builds and shells.  C-c , h searches registered keys.
+C-c l f formats the current buffer and C-c l s starts its configured
+language server.  Both require the selected program on PATH.  See
+tools/chez/DAILY.md for the Scheme declarations and optional grammars.
+
 The bundled profile stores up to 300 recent paths in plaintext.
 Run M-x recentf-clear
 to erase this list and set (recent-files! 0) in init.ss to disable it.

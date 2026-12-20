@@ -237,14 +237,24 @@ CLI, and exercises batch and terminal editing with system tools on PATH.
 [Keyboard tests and limits](tools/chez/DAILY.md) cover the two front
 ends. [Experiments](tools/chez/EDITING-NOTES.md) record timings.
 
+The [Scheme workspace](tools/chez/DAILY.md#workspaces-and-window-history)
+shares the project, window and code commands between PTY and Cocoa.
+Recursive splits use per-view markers and share untouched drafts across
+undo frames. The [code tools](tools/chez/DAILY.md#language-tools) include
+an optional Tree-sitter runtime, local stdio language servers and guarded
+formatter edits. The PTY fixture exercises 24 documents. The native test
+checks undo and redo with 81 buffers. Cocoa probes cover nested split views,
+marked text and live palette changes.
+
 Keep the optional Lisp host for packages and services outside that workflow.
 
 1. Verify physical keyboard layouts, real system IME composition and
    cancellation, accessibility, long sessions and distribution on another Mac.
 2. Extend the per-document save and draft protocols to recover interrupted
    multi-file writes. Measure concurrent writers and large-file memory use.
-3. Extend lexical Scheme tools with binding-aware navigation and incremental
-   syntax. [Workbench packages in Scheme](tools/chez/DAILY.md#workbench-packages-in-scheme)
+3. Extend lexical Scheme tools with binding-aware navigation and move
+   language requests off the interaction loop. Measure syntax update
+   times above the current automatic highlighting limit. [Workbench packages in Scheme](tools/chez/DAILY.md#workbench-packages-in-scheme)
    cover the action picker, project and directory navigation, read-only
    Git inspection, searchable kill history, Org tasks and archives,
    Consult navigation, Orderless filtering, recent files and search counts.

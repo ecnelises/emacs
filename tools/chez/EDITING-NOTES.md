@@ -10,6 +10,90 @@ EMACS_CHEZ_TTY_BENCH=1 python3 test/core/chez-tty.py --embedded \
   "$PWD/out/daily/emacs" "$PWD/out/daily/share/chez-emacs"
 ```
 
+### Workspace and source display, December 2026
+
+A Release run with the bundled profile, local grammars available to
+the Python parser test and precompiled Chez libraries produced the
+following PTY samples in milliseconds. The driver sends a single ASCII
+character and waits for the cursor-show escape. It drops 10 warmups
+and reports the 50th and 95th of 100 sorted samples. These exclude
+hardware key handling, terminal rasterization and Cocoa display.
+
+| Workload | p50 | p95 |
+| --- | ---: | ---: |
+| 24 open documents, editing one | 0.029 | 0.037 |
+| 35,328 Scheme characters with colors and line numbers | 2.486 | 3.482 |
+| Same source shown in three nested panes | 2.529 | 3.544 |
+| 16 characters, single pane | 0.030 | 0.033 |
+| 1,000,000 characters, single pane | 0.034 | 0.041 |
+| 1,000,000 characters, mirrored | 0.040 | 0.049 |
+| 1,000,000 characters, narrowed to 32 | 0.031 | 0.035 |
+| 1,000,000 characters, background job | 0.038 | 0.043 |
+
+The uncompiled run of the same workload measured 0.034 ms p95 for
+24 documents and 3.668 ms for the three-pane source case. Syntax
+analysis is shared by visible panes with the same revision. It is
+still synchronous on each edited revision. The million-character
+plain-text case bypasses source analysis. Large code files also
+skip automatic coloring beyond 65,536 accessible characters.
+
+The 4,096-file chooser opened in 11.49 ms. Warm filtering measured
+1.07 / 1.27 ms p50 / p95. The 20,000-line picker opened in 6.92 ms
+with warm filtering at 3.83 / 4.00 ms. Project diagnostics and literal
+misses over 128 files measured 7.91 / 8.80 and 7.53 / 7.95 ms after
+initial scans of 19.71 and 8.03 ms.
+
+Batch startup regressed as the Scheme libraries grew. A source-loaded
+batch quit reached a median of 152.33 ms for 11 processes. To compare
+the two ways of loading the same libraries, launch each command 11 times
+from the checkout and pipe the same three input forms into each process.
+
+```sh
+printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs -Q --batch
+printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs --script tools/chez/native.ss @embedded
+```
+
+The first command with the bundled library took 34.89 ms median. The
+second loaded the same sources and took 144.90 ms. The timer includes
+process launch, initialization, executing the forms and exiting. Both
+used the bundled profile with no personal profile override. Build all
+libraries together to keep generated identities consistent, then
+concatenate their compiled objects. Loading user profiles from source
+keeps command replacement and failed reload recovery independent of
+the library build.
+
+### Regression cases worth keeping
+
+* Use a 24-document grouped replace, undo, redo and save. Open a document
+  between undo and redo, seek it and step through the older frames.
+  The 81-buffer test checks that moving the live cursor detaches a shared
+  draft. Merely comparing saved bytes misses that failure.
+* After splitting, replace one scalar before a selection containing an
+  emoji in a second pane. A Cocoa edit notification for typing a single
+  letter included five unchanged characters. Treating the whole range as
+  replaced collapsed the other selection at zero. Trim the unchanged
+  prefix and suffix for marker updates. Use UTF-16 ranges for AppKit.
+* Hide one project shell after setting a variable, start a second shell
+  and switch back. Test both process identity and the variable. In
+  parallel, stop one build and inspect the other project's output.
+* Exercise a definition lookup after an emoji in a file whose path
+  contains Chinese text. Check definition navigation, unsaved diagnostics, completion,
+  undo and reconnect with a real clangd. For formatting, make a test
+  tool write text and then exit unsuccessfully. Compare the original
+  bytes and the still-unsaved user edit.
+* Configure once with both `EMACS_CHEZ_TREESITTER` and
+  `EMACS_CHEZ_PRECOMPILE` disabled. Run `core.emacs` from that build.
+  This caught a missing size declaration masked by the parser header.
+  Separately, set `EMACS_TEST_GRAMMAR_DIR` to a trusted directory with
+  a Python grammar for the incremental parse and undo test.
+* The Cocoa probe posts local events to the development executable,
+  module host and packaged app. It simulates marked text and
+  invokes text input methods. A real candidate window, physical layouts,
+  focus switching between applications and long editing sessions remain
+  manual checks.
+
+### Earlier measurements
+
 Elapsed milliseconds from a one-byte append through the final cursor-show
 sequence on a 90 by 12 PTY. Each case drops 10 warmups and measures 100
 insertions. The million-character buffer starts as one long ASCII line.

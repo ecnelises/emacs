@@ -36,6 +36,14 @@ The `terminal` and `cocoa` presets use the same embedded runtime in their
 own directories. The `cocoa` preset starts a window by default.
 Use `--` before a file name starting with a dash.
 
+When the build finds a matching native Chez compiler it produces
+`editor.fasl` with Chez's own `compile-library`. The installed CLI and
+app read that file from their resource directory. Rebuild with CMake
+after changing a library under `tools/chez/cf`. The entry scripts and
+`init.ss` are loaded as source. Profile reload only replaces definitions
+and settings in the profile. Configure with
+`-DEMACS_CHEZ_PRECOMPILE=OFF` to use source libraries throughout.
+
 ### macOS application
 
 ```sh
@@ -84,8 +92,9 @@ Start without arguments for a recoverable untitled buffer. Open two
 UTF-8 files with `C-x C-f` or ⌘O. Select a word with `C-s` or ⌘F.
 Replace it throughout the open buffers with `C-c , r` or ⌘R, then
 confirm. Inspect both using `C-x b` or ⌘]. A single `C-x u` or ⌘Z
-undoes the group. Redo with `C-x r` or ⌘⇧Z and save all. The editor
-can hold up to 16 buffers and two panes.
+undoes the group. Redo with `C-x r` or ⌘⇧Z and save all. The workspace
+grows as files open. See [window history](#workspaces-and-window-history)
+for layouts, project switching and the limits on visible panes.
 
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
@@ -94,7 +103,7 @@ can hold up to 16 buffers and two panes.
 | Save as a new file | C-x C-w | ⌘⇧S |
 | Save all changed named files | C-x s | ⌘⌥S |
 | Run a registered command | ESC x | ⌘⇧P |
-| Complete a Scheme identifier | ESC / or ESC Tab | `⌘\` |
+| Complete an identifier | ESC / or ESC Tab | `⌘\` |
 | Project shell | C-x p s or C-c t, C-c T, C-c e | ⌘4 |
 | Hide the shell | C-] | ⌘4 |
 | Reload personal Scheme | C-c , R | ⌘⇧R |
@@ -103,7 +112,7 @@ In the command prompt press Return to list commands, type part of a name,
 or enter `2 duplicate` to pass a count. The names omit `chez-edit-`.
 For a `"selection"` argument an empty response uses the active region.
 Completion takes a prefix of up to 128 scalars at the end of an identifier
-in a Scheme buffer. It combines project definitions with Chez exports,
+in a source buffer. It adds Chez exports to Scheme project definitions,
 deduplicates names and inserts the chosen suffix as one undoable edit.
 This is lexical completion. Imports and local scope are not resolved.
 
@@ -118,11 +127,133 @@ without paths to recover an available untitled draft. See
 The interactive shell starts in the current project using `$SHELL`
 or `/bin/sh`. The two front ends use a PTY and the native VT grid.
 Hide the session to resume editing and reopen it with the same shortcut.
-The existing shell keeps its directory across buffer switches. Type
-`exit` to end it before starting in another project. One session is
-available. There is no scrollback browser, mouse protocol or full EAT
+Each project keeps its own shell and working directory until `exit`
+or editor shutdown. Hidden PTYs continue to drain. A shell can keep a
+process running while a second project uses a different shell. There
+is no scrollback browser, mouse protocol or full EAT
 integration. Use the separate [build commands](#compile-test-and-run-without-compileel)
 for retained logs and jumping to errors.
+
+## Workspaces and window history
+
+Use the Workbench `C-c w` prefix or the Cocoa Window menu. Press
+`C-c w ?` to filter the available suffixes and run the selected command.
+
+| Operation | Terminal | Cocoa |
+| --- | --- | --- |
+| Split below with the next buffer on the first split | C-x 2 | ⌘2 |
+| Mirror the active pane below | C-c w s | Split Below |
+| Mirror the active pane on the right | C-c w v or C-x 3 | ⌘3 |
+| Focus next pane in tree order | C-c w w or C-x o | ⌘0 or click |
+| Close a pane and leave the buffer open | C-c w d or C-x 0 | Close Pane |
+| Keep only this pane | C-c w o or C-x 1 | ⌘1 |
+| Balance child sizes at each split | C-c w b | Balance Panes |
+| Undo / redo a layout change | C-c w u / C-c w r | ⌘[ / Redo Layout |
+| Switch between projects with open files | C-c w p or C-x t p | Switch Open Project |
+| Save / restore the current project's layout | C-c w S / C-c w R | Save / Restore Project Layout |
+
+With one buffer, `C-x 2` mirrors it. Further splits nest under the
+active pane. Each live pane has its own point, mark and scroll position.
+Selecting a visible buffer focuses its view. Text edits and undo update
+the markers of other views. Replacement, save, recovery and undo count
+each buffer once. Closing a buffer removes all its views. A history
+frame predating a split initializes the new view from the recorded
+cursor. Layout history remembers up to 32 split trees and their focused
+pane. Restoring a removed view can initialize its cursor from the
+buffer. Restored layouts start with equal divider proportions.
+
+There is no fixed buffer count. Available memory, file handles and
+draft locks still constrain a session. Split commands allow 128 visible
+panes. If a terminal cannot fit the tree it shows the focused view alone.
+Project switching remembers the departing layout in memory and leaves
+other buffers open. Use Git roots or `.chez-project` markers to group files.
+
+Saving a layout is explicit. Under `CHEZ_EDITOR_STATE` the private
+`layout-*/windows` file stores absolute paths in plaintext, the split
+directions and the focused pane. Scratch buffers and files without a
+saved path cannot be recorded. Save files first. A saved layout omits
+text, selections and divider proportions. It does not replace draft
+recovery. Restoring from a file in that project reuses open buffers and
+rejects missing files. With `CHEZ_EDITOR_STATE=off` use in-memory history.
+
+## Language tools
+
+The project index, references, completion and `M-g i` use the current
+source language. Scheme retains its form scanner. C and C++ share a
+lookup domain. Project-wide diagnostics and the definition list can
+include multiple languages. The fallback scanner recognizes common
+declarations, strings, comments and delimiter errors. Lexical matches
+can be ambiguous and the scanner cannot model every language construct.
+
+CMake detects an installed static Tree-sitter library and headers. Set
+`EMACS_CHEZ_TREESITTER=OFF` at configure time to omit this integration.
+To opt into trusted grammar modules, start the editor with an absolute
+`CHEZ_EDITOR_GRAMMARS` directory. For example, put a compatible
+`libtree-sitter-python.dylib` there on macOS or use the `.so` suffix
+on Linux. Grammars execute native code. The editor never searches a
+visited project for them. The last tree per language supports incremental
+reparsing. Missing modules, incompatible grammars, input above 512 KiB
+or more than 131,072 spans use the Scheme scanner. Check the backend for
+the current buffer with `C-c l i`.
+
+| Action | Terminal | Cocoa Code menu |
+| --- | --- | --- |
+| Format unsaved text as one undo group | C-c l f | ⌘= |
+| Show parser, definition count and first syntax issue | C-c l i | Syntax Information |
+| Connect or synchronize this file | C-c l s | Connect Language Server |
+| Restart / disconnect | C-c l r / C-c l k | Reconnect / Stop Server |
+| Show type information | C-c l h | ⌘⇧U |
+| Complete a plain identifier | C-c l / | Server Completion |
+| Follow a project-local definition | C-c l . | Server Definition |
+| Visit a server diagnostic | C-c l n | Server Diagnostics |
+| Check project structure without a server | C-c l d | Project → Check Sources |
+
+Copy the `editor-mode!`, `editor-formatter!` and `editor-server!`
+calls from [init.ss](init.ss) to an older profile. A minimal C rule is
+
+```scheme
+(editor-mode! 'c '(".c" ".h") "//" 2)
+(editor-formatter! 'c "clang-format" "--assume-filename=%f")
+(editor-server! 'c "clangd" "--background-index=false" "--enable-config=false")
+```
+
+The bundled formatter rules mirror Workbench's `buffer-format.el`.
+Programs receive UTF-8 on stdin and arguments directly. `%f` expands
+to the absolute path, `%d` to its parent and `%b` to its basename.
+Only explicit requests run the selected tool. Use tools and projects
+you trust. GUI launches inherit the application environment. Supply
+an absolute program path if the tool is absent from that PATH. Missing programs, timeouts, invalid output and nonzero exit
+leave edits untouched. Widen first. Formatting accepts up to 2,097,152
+characters and 8 MiB output. Saving remains a separate command.
+
+One stdio server is active at a time for one document. Connecting to
+another file replaces it. Commands synchronize unsaved text on demand
+with UTF-16 positions. Diagnostics require server push support.
+Hover shows the first returned text. Definition uses the first local
+location. Completion inserts a matching identifier suffix. Workspace
+edits, snippets, server commands and background indexing are outside
+this client. A request can block input for up to about 4.5 seconds.
+A transport error disconnects it. Profile reload also stops the server.
+Use `C-c l s` to reconnect. The integration test exercises clangd.
+Other configured servers depend on the protocols supported by the tool.
+
+## Display and input
+
+The bundled `(editor-display! 'light 'code #t "IBM Plex Mono" 17 "PingFang SC")`
+selects the Lacold Blue light palette, source gutters, syntax colors,
+Cocoa font, size and CJK fallback. The native monospaced font is used
+when the named font is absent. Use `'dark` or `'system` for other
+palettes and `#t` or `#f` instead of `'code` for all or no gutters.
+The terminal uses its own fonts and background, with matching indexed
+foreground colors. Cocoa uses temporary attributes for syntax. The
+first structural issue gets a gutter indicator. Automatic highlighting
+covers accessible source buffers up to 65,536 scalars. Narrow larger
+files to highlight a region. Plain text and larger files remain editable.
+
+Use `C-c ; t` for palette selection, `C-c ; T` to toggle, `C-c ; n` for
+numbers and `C-c ; s` for syntax. Terminals sending CSI-u or modifyOtherKeys
+for Control-semicolon can use `C-;` as the prefix. Cocoa exposes View
+menu actions and ⌘⇧L. Interactive preferences reset on profile reload.
 
 ## Workbench packages in Scheme
 
@@ -142,7 +273,7 @@ an Org directory, the Elisp recent file list or a capture template.
 | `consult-yank-pop` for session text history | M-y or C-c y | ⌘⇧V |
 | `consult-line` in the current buffer | M-s l | ⌘⇧F |
 | `consult-line-multi` across open buffers | M-s L | ⌘⇧G |
-| `consult-imenu` for Scheme definitions and Org headings | M-g i | ⌘⇧I |
+| `consult-imenu` for source definitions and Org headings | M-g i | ⌘⇧I |
 | `consult-buffer` for open buffers and recent files | C-c b | ⌘⇧B |
 | `consult-recent-file` for closed files | C-x C-r | ⌘⇧O |
 | `consult-org-agenda` for open TODOs | C-c a | ⌘⇧Y |
@@ -326,6 +457,26 @@ storage, including drafts and positions.
 
 ### Writing an interactive package
 
+Import `(cf registry)`, place the definition before `profile-serve`
+and append `(list my-up)` to the standalone command list.
+
+```scheme
+(define-command my-up
+  (title "Uppercase Here") (keys "C-c j j") (group "Tools")
+  (run (ctx) (ctx 'call "upcase")))
+```
+
+This adds a nested terminal sequence, a Tools menu item and an M-x
+entry. `C-c j ?` lists suffixes and `C-c , h` or ⌘⇧K searches registered
+keys by name, documentation or sequence. Press Return to execute.
+The project, Window, Code and View declarations live in
+[cf/registry.sls](cf/registry.sls). Rebuild native modules and Scheme
+files together. Existing project commands now come from that registry.
+Remove duplicate registrations from personal Workbench copies. Duplicate
+names, keys or conflicting prefixes abort the reload and keep the previous
+commands. Basic text input and system shortcuts are handled by each host.
+
+The original procedure form remains available.
 Import `(cf interactive)` and add `(list append-marker)` alongside
 `(org-commands)` inside the standalone branch. Define the command before
 `profile-serve`.
@@ -461,7 +612,7 @@ a window session and runs separately via the check-chez-gui target.
 | --- | --- | --- |
 | Find file by part of its path | C-x p f or C-c f | ⌘P |
 | Find literal text | C-x p g | ⌘G |
-| Check Scheme structure | C-x p d or C-c l d | ⌘; |
+| Check source structure | C-x p d or C-c l d | ⌘; |
 | Go to definition | M-. or C-x p . | ⌘T |
 | Find identifier occurrences | M-? or C-x p r | ⌘U |
 | List definitions | C-x p i | ⌘I |
@@ -483,9 +634,9 @@ Choose among multiple results with the arrows and Return or cancel with
 C-g in the terminal. Jumping selects the match, so typing replaces it.
 Go Back retains 64 locations and restores the selection on an unchanged
 buffer. Widen before visiting a hidden location. Re-run a search if the
-disk version changed during selection. A session can hold 16 buffers.
+disk version changed during selection.
 
-The scanner recognizes define, define-syntax, define-record-type and
+The Scheme scanner recognizes define, define-syntax, define-record-type and
 define-condition-type. References include the definition and can include
 unrelated bindings with the same spelling. Diagnostics report the first
 structural problem per Scheme file. Datum comments are unsupported.
@@ -524,7 +675,10 @@ side effects. Changed or unsaved scripts must be reconciled first.
 Use Next Error, edit, save and run again. Go Back restores the previous
 position. Check Scheme Sources remains available for non-executing scans.
 
-One job can run at a time. The editor merges standard output and error.
+Each project can run one job at a time. Run builds in different projects
+concurrently. Stop Job, Build Output and Next Error use the focused
+project. Exiting the editor cancels its jobs. The editor merges standard
+output and error.
 Open Output for a snapshot, select a line to jump and reopen to refresh.
 The newest 256 KiB, up to 1,000 lines and 1,024 characters per line, are
 retained. A partial first line after wrap is dropped. A modal picker can
@@ -543,12 +697,12 @@ UTF-8 source limit as project search applies.
 
 ### Independent Cocoa editor on macOS
 
-Run `out/daily/emacs --gui` with zero to sixteen local UTF-8 paths.
+Run `out/daily/emacs --gui` with optional local UTF-8 paths.
 A missing file starts empty. For the module build, add `chez_cocoa` to
 the build targets and pass `gui.ss` in place of `tty.ss`.
 
-The editor uses one AppKit window, one or two scrolling plain-text views
-and a status line. It does not load Workbench, user Elisp or major modes.
+The editor uses one AppKit window, a tree of scrolling plain-text views
+and a status line. It loads the Scheme Workbench commands.
 Open additional files from the File menu or with ⌘O.
 
 | Key | Action |
@@ -582,8 +736,8 @@ becomes a single workspace edit. AppKit's own undo manager is disabled.
 The core translates UTF-16 ranges to scalar positions and rejects split
 surrogates. Commands and undo compare snapshots, then send
 the span between their unchanged prefix and suffix. Initial display, cycling to an unseen buffer,
-updates to a different document in the second pane and error recovery
-synchronize the whole buffer. Two views of one file receive the same
+updates to a different document in another pane and error recovery
+synchronize the whole buffer. Views of the same file receive the same
 incremental splice. Each NSTextView maintains a full copy for layout.
 
 Run the opt-in test from a logged-in macOS desktop.
@@ -600,6 +754,8 @@ focus after prompts, external file conflict, cancelling and confirming
 a single-buffer close, completion, untitled Save As and a live shell.
 It also navigates Workbench and directory search, transfers text via
 private AppKit pasteboards, replaces a yank and undoes both edits.
+The 117 steps include a nested three-pane layout, live theme switch,
+line number and keyword attribute checks and an IME commit after splitting.
 It filters lines, cancels and revisits locations, edits Org tasks
 and checks checkbox clicks and undo. The mouse probe verifies the glyph
 and hit view, then sends a synthetic event directly to that text view.
@@ -613,11 +769,11 @@ real input sources before relying on this for extended composition work.
 ### Full-screen terminal
 
 `out/daily/emacs -nw` starts the editor on a POSIX terminal.
-Give zero to sixteen UTF-8 paths, including new files.
+Give UTF-8 paths for any initial buffers, including new files.
 
 | Keys | Operation |
 | --- | --- |
-| Arrows or C-b / C-f / C-p / C-n | Move by Unicode scalar or logical line |
+| Arrows or C-b / C-f / C-p / C-n | Move by text cluster or logical line |
 | C-a / C-e | Start or end of line |
 | C-SPC, then move | Extend a selection from the mark |
 | C-g / C-l | Cancel selection or prompt / repaint |
@@ -641,28 +797,15 @@ paths and ~/ paths. A new file is created only on save. Reopening a path
 focuses the existing buffer, including its unsaved edits. Directory aliases
 are resolved while the final filename is kept literal. Adding buffers
 preserves undo and redo. Subsequent workspace replacements include the
-new buffers. Open up to sixteen buffers. A pending draft still requires
+new buffers. A pending draft still requires
 an explicit restart with --recover. Cocoa users migrating from the first
 split implementation should use ⌘0 for the other pane. ⌘O now opens files.
 
-With one file, C-x 2 or ⌘2 shows the same buffer in both panes. With
-multiple files, split once for the next buffer, then repeat to show the
-focused file twice. Return to one pane before splitting to another file.
-Each pane has its own point, mark and scroll position. Edits move the other
-pane’s markers with the text. Both views count as one buffer during
-replacement, save, recovery and undo. Undo keeps focus in the current pane.
-Crossing back into history from before a split initializes both selections
-from the single recorded cursor.
-
-When the panes show different buffers, cycling skips the other visible
-buffer when a third is available.
-With two distinct visible buffers it changes focus. Closing a pane keeps the buffer open.
+See [workspaces](#workspaces-and-window-history) for pane commands.
 Closing a buffer releases its lock and asks before discarding unsaved
-edits. In a split this leaves the companion as the only pane. History
-retains edits to other buffers, including the surviving part of grouped
-edits. Undo never reopens a closed buffer. On Cocoa, ⌘W quits when only
-one buffer remains. Use ⌘Q to quit all buffers together.
-Below five terminal rows only the focused pane is visible.
+edits. History retains changes to surviving buffers, including the
+surviving part of grouped edits. Undo never reopens a closed buffer.
+On Cocoa, ⌘W quits when only one buffer remains. Use ⌘Q to quit all.
 
 For example, search with C-s, type a word and press RET. Cut with C-w,
 switch buffers with C-x b and insert with C-y. Save both with C-x s. The asterisk marks a revision different from the last save.
@@ -672,12 +815,13 @@ step. Undo and redo retain at most 64 groups.
 
 The viewport renders visible slices and updates changed rows. Long lines
 scroll horizontally at point. Widths use the core VT scalar tables and
-four-column tabs. Complex emoji clusters, bidi and terminal-specific
-widths can still disagree with cursor placement. Vertical movement uses
-scalar columns. The terminal supports common ANSI sequences and ESC w
-for M-w. It has no graphical IME, system clipboard or review screen.
-The Scheme prefix uses single-character suffixes. The terminal supplies
-one copy for duplicate and prompts for a missing comment prefix.
+four-column tabs. Motion and deletion handle common combining marks and
+the core emoji sequence table. Vertical movement uses display columns
+with a scalar fallback beyond 8,192 columns. Unusually long clusters,
+bidi and terminal-specific widths can still disagree with the display.
+The terminal accepts committed IME text from the host terminal. It has
+no graphical candidate window, system clipboard or review screen.
+The terminal supplies one copy for duplicate and prompts for a missing comment prefix.
 
 Save writes a temporary sibling. New paths use exclusive creation. For
 existing paths the writer requires an owned, owner-writable regular file
@@ -715,8 +859,9 @@ separates visible reads from persistence. Existing personal profiles can
 keep their command handlers. To adopt the mode rules, import `(cf hooks)`
 and copy the editor-mode! declarations from tools/chez/init.ss before
 profile-serve. The bundled profile includes Scheme, Elisp, C-family,
-Python, shell and Ruby rules. The standalone hosts use file suffixes
-and do not start Emacs major modes or language servers.
+Python, shell, Ruby, JavaScript, Go, Rust and Swift rules among others.
+The standalone hosts use file suffixes. Language servers require an
+explicit [connect command](#language-tools).
 
 | Terminal | Cocoa | Action |
 | --- | --- | --- |
@@ -736,7 +881,7 @@ inside the new pair. Undo and redo the change. Save while narrowed, widen
 and check the surrounding code. The PTY suite runs this workflow on a
 copy of the editor's own hooks library and imports it in a new process.
 
-Narrowing affects both panes of the buffer. Point, mark, line numbers,
+Narrowing affects all panes of the buffer. Point, mark, line numbers,
 select-all, searches and command offsets become relative to the visible
 text. Each buffer contributes only its own visible portion to a workspace
 replacement. Save, save hooks and recovery drafts always see the full file.
@@ -768,7 +913,7 @@ gui-edit, tty-erase and the built-in coding command names in
 [cf/coding.sls](cf/coding.sls) are reserved. Edit the command declarations passed
 to profile-serve. The hosts consume those commands and their key vectors.
 Full Emacs preferences and the separate bindings vector are ignored.
-The terminal accepts custom single-character suffixes under C-c comma.
+The terminal reads nested suffixes under C-c, C-x, M-g and M-s.
 R, h and z are built in. The [Workbench packages](#workbench-packages-in-scheme)
 also have dedicated key sequences. Cocoa maps simple s- keys and s-RET
 and lists commands in its menu.
@@ -899,7 +1044,7 @@ replacement, a new file, competing opens and external changes.
 tools/chez/run native one.txt two.txt
 ```
 
-Start with zero to sixteen UTF-8 files. Omit file arguments for one empty buffer.
+Start with local UTF-8 files. Omit file arguments for one empty buffer.
 The prompt shows the zero-based buffer slot, point and mark. Enter
 one command per line. Example with two files containing `alpha` follows.
 
