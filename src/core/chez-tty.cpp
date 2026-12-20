@@ -212,10 +212,30 @@ cf_path_info (const char *path, unsigned char *out)
   return S_ISDIR (st.st_mode) ? 2 : 1;
 }
 
+// Read one small preference without following a link or waiting on a
+// special file. Distinguish a missing file from an unsafe destination.
+int
+cf_theme_read (const char *path, unsigned char *bytes, size_t capacity)
+{
+  File file {open (path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)};
+  if (file.fd < 0)
+    return errno == ENOENT ? -1 : -2;
+  struct stat st {};
+  if (fstat (file.fd, &st) || !S_ISREG (st.st_mode)
+      || st.st_nlink != 1 || st.st_uid != geteuid ()
+      || st.st_size <= 0 || size_t (st.st_size) >= capacity)
+    return -2;
+  ssize_t n;
+  do
+    n = read (file.fd, bytes, capacity);
+  while (n < 0 && errno == EINTR);
+  return n == st.st_size ? int (n) : -2;
+}
+
 // Write a sibling temporary file. Check the expected bytes immediately
 // before publication. A new file uses link for exclusive creation.
 int
-cf_file_save (const char *path, int exists, const char *old, size_t old_len,
+cf_file_save (const char *path, int operation, const char *old, size_t old_len,
              const char *text, size_t len) noexcept
 try
   {
@@ -231,9 +251,11 @@ try
     } cleanup {name.c_str ()};
     if (!send_all (tmp.fd, text, len))
       return -1;
-    if (!exists)
+    // 0 creates a private file, 1 replaces an existing regular file,
+    // 2 creates a new owner-executable script. Never chmod a live path.
+    if (operation == 0 || operation == 2)
       {
-        if (fsync (tmp.fd))
+        if ((operation == 2 && fchmod (tmp.fd, 0700)) || fsync (tmp.fd))
           return -1;
         if (link (name.c_str (), path) == 0)
           return 1;

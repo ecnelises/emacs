@@ -14,6 +14,7 @@ files = {
     "chez-edit": source / "chez-edit",
     "WORKBENCH.md": source / "WORKBENCH.md",
     "DAILY.md": source / "DAILY.md",
+    "KEYS.md": source / "KEYS.md",
     "EDITING-NOTES.md": source / "EDITING-NOTES.md",
     "COPYING": source.parent / "COPYING",
     "lib/libchez_text.so": text,

@@ -91,7 +91,7 @@
         (lambda (ctx) (git-write ctx op))))
     (list
       (session-command "workbench-act" "Choose an action for the selection, file or repository."
-                       '#("C-c ; e" "C-; e") context-actions)
+                       '#("C-c ; e" "C-; e" "C-.") context-actions)
       (file "copy-file" "Copy saved bytes to a new private file." 'copy)
       (file "rename-file" "Move a closed file without replacing an existing entry." 'rename)
       (file "make-directory" "Create a directory under an existing parent." 'mkdir)

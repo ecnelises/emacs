@@ -46,6 +46,12 @@
             ((clear-recent) (workspace 'clear-recent))
             ((yank-pop) (submit!) (ring 'choose))
             ((clear-kills) (ring 'clear))
+            ((kill)
+             (let* ((a (car args)) (b (cadr args)) (text (view 'read a b)))
+               (when (= a b) (error 'kill "Nothing to cut"))
+               (submit!)
+               ;; Publish the copy only after the edit and hooks succeed.
+               (view 'apply name (vector (vector a b "")) a #f (lambda () (ring 'copy text)))))
             ((available?) (and (lookup (car args)) #t))
             ((call)
              (let ((h (lookup (car args))))

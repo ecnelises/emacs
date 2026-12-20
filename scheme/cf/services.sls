@@ -83,16 +83,18 @@
         (error 'github "Enter an issue or PR number"))
       (number-string (string->number s))))
 
-  (define (read-repo ctx)
-    (define s (ctx 'prompt "Repository (owner/name): "))
+  (define (valid-repo? s)
     (define slash (find-string s "/" 0))
-    (unless (and slash (< 0 slash (- (string-length s) 1))
+    (and slash (< 0 slash (- (string-length s) 1))
                  (not (find-string s "/" (+ slash 1)))
                  (not (char=? #\- (string-ref s 0)))
                  (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c)
-                                         (memv c '(#\- #\_ #\. #\/)))) (string->list s)))
-      (error 'github "Expected owner/name"))
-    s)
+                                         (memv c '(#\- #\_ #\. #\/)))) (string->list s))))
+
+  (define (read-repo ctx)
+    (let ((s (ctx 'prompt "Repository (owner/name): ")))
+      (unless (valid-repo? s) (error 'github "Expected owner/name"))
+      s))
 
   (define (summary item)
     (format "#~a ~a  ~a  @~a" (number-string (field item "number"))
@@ -107,10 +109,10 @@
                             (text comment "createdAt") (text comment "body")))
                   (items (field item "comments"))))))
 
-  (define (github ctx repo)
+  (define (github ctx repo executable)
     (define directory (path-parent (absolute-path (ctx 'path))))
     (define (gh . args)
-      (fetch directory (cons "gh" (append args (if repo (list "--repo" repo) '())))
+      (fetch directory (cons executable (append args (if repo (list "--repo" repo) '())))
              "GitHub failed. Check gh, gh auth status and repository access"))
     (define (diff number)
       (read-page ctx (string-append "PR diff #" number)
@@ -146,7 +148,7 @@
                         ("Issue by number" . issue) ("PR by number" . pr) ("PR diff by number" . diff))
                       (if repo '() '(("Other repository" . other)))))))
       (case action
-        ((other) (github ctx (read-repo ctx)))
+        ((other) (github ctx (read-repo ctx) executable))
         ((issue pr) (view (symbol->string action) (read-number ctx)) "GitHub")
         ((diff) (diff (read-number ctx)) "GitHub")
         (else (apply listing action)))))
@@ -272,12 +274,24 @@
   (define (service-commands . options)
     (define helper (if (null? options) (getenv "CHEZ_EDITOR_FRESHRSS") (car options)))
     (define root (if (< (length options) 2) (getenv "CHEZ_EDITOR_MAILDIR") (cadr options)))
-    (unless (and (<= (length options) 2)
+    (define executable (if (< (length options) 3) "gh" (or (caddr options) "gh")))
+    (define (current ctx)
+      ;; Resolve on demand. Never infer a repository by executing a string
+      ;; extracted from the visited document.
+      (let* ((dir (path-parent (absolute-path (ctx 'path))))
+             (response (parse (fetch dir (list executable "repo" "view" "--json" "nameWithOwner")
+                                       "No GitHub repository for this file")))
+             (name (text response "nameWithOwner")))
+        (unless (valid-repo? name) (error 'github "Invalid GitHub repository"))
+        (github ctx name executable)))
+    (unless (and (<= (length options) 3)
                  (for-all (lambda (p) (or (not p) (and (string? p) (path-absolute? p)
                                                        (not (find-string p "\x0;" 0))))) options))
-      (error 'services "Expected absolute FreshRSS helper and mail directory paths or #f"))
+      (error 'services "Expected absolute helper, mail directory and gh paths or #f"))
     (list (session-command "workbench-github-dispatch" "Read issues, PRs, comments and diffs with gh."
-                           '#("C-c G") (lambda (ctx) (github ctx #f)))
+                           '#("C-c G" "C-c ; g" "C-; g") (lambda (ctx) (github ctx #f executable)))
+          (session-command "workbench-github-dispatch-current-repo" "Inspect the current GitHub repository."
+                           '#("C-c ; G" "C-; G") current)
           (session-command "workbench-freshrss" "Read a FreshRSS unread stream with a configured helper."
                            '#("C-c r") (lambda (ctx) (fresh ctx helper)))
           (session-command "workbench-mail" "Search and read local Maildir and .eml messages."

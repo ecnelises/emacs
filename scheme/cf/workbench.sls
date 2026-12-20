@@ -3,7 +3,7 @@
 ;; keep a second registry or evaluate strings from the filesystem.
 (library (cf workbench)
   (export workbench-commands)
-  (import (chezscheme) (cf interactive) (cf orderless))
+  (import (chezscheme) (cf interactive) (cf orderless) (cf files))
 
   (define (dashboard ctx)
     (define slots (iota (ctx 'count)))
@@ -59,6 +59,15 @@
                          '#("M-y" "C-c y" "s-V") (lambda (ctx) (ctx 'yank-pop)))
         (session-command "kill-ring-clear" "Forget all text in the session kill ring."
                          '#() (lambda (ctx) (ctx 'clear-kills)))
+        (session-command "dired" "Browse a directory by path." '#("C-x d")
+          (lambda (ctx)
+            (let* ((path (ctx 'prompt "Directory (RET here): "))
+                   (dir (cond ((equal? path "") (path-parent (absolute-path (ctx 'path))))
+                              ((equal? path "~") (getenv "HOME"))
+                              ((and (>= (string-length path) 2) (equal? (substring path 0 2) "~/"))
+                               (path-build (getenv "HOME") (substring path 2 (string-length path))))
+                              (else (absolute-path path)))))
+              (ctx 'project 'directory dir))))
         (tool "dired-jump" "Browse, filter and sort the current directory." '#("C-x C-j" "s-J") 'directory)
         (session-command "workbench-git-status" "Inspect changes and choose a Git action."
                          '#("C-c g" "s-M") (lambda (ctx) (ctx 'project 'git ctx))))

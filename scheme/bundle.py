@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
     (contents / "MacOS/emacs").chmod(0o755)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(icon, resources / "Emacs.icns")
-    for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "WORKBENCH.md", "EDITING-NOTES.md", "chez.boot",
+    for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "WORKBENCH.md", "KEYS.md", "EDITING-NOTES.md", "chez.boot",
                  "petite.boot", "init.ss", "gui.ss", "tty.ss", "native.ss"):
         shutil.copyfile(share / name, resources / name)
     if (share / "editor.fasl").is_file():

@@ -343,7 +343,7 @@
            ((save-layout load-layout) (navigate (car args) (root-of)))
            (else (navigate (car args)))))
         ((git) (apply git-status (current-dir) pick visit-file visit-change args))
-        ((directory) (visit-file (browse-directory pick (current-dir))))
+        ((directory) (visit-file (browse-directory pick (if (pair? args) (car args) (current-dir)))))
         ((file)
          (let-values (((root recursive?) (if (pair? args) (values (car args) #t)
                                              (project-root (current-dir)))))

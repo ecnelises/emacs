@@ -136,7 +136,10 @@ if(BUILD_TESTING)
       add_test(NAME core.chez-tty COMMAND "${CHEZ_TEST_PYTHON}"
         "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" "${EMACS_CHEZ_EXECUTABLE}"
         --script "${PROJECT_SOURCE_DIR}/scheme/tty.ss" "$<TARGET_FILE:chez_text>")
-      set_tests_properties(core.chez-tty PROPERTIES TIMEOUT 90)
+      add_test(NAME core.chez-coding COMMAND "${CHEZ_TEST_PYTHON}"
+        "${PROJECT_SOURCE_DIR}/test/core/coding-workflow.py" "${EMACS_CHEZ_EXECUTABLE}"
+        --script "${PROJECT_SOURCE_DIR}/scheme/tty.ss" "$<TARGET_FILE:chez_text>")
+      set_tests_properties(core.chez-tty core.chez-coding PROPERTIES TIMEOUT 90)
       if(NOT chez_has_treesitter)
         set_tests_properties(core.chez-tty PROPERTIES ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")
       endif()

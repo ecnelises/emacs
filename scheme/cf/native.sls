@@ -2,7 +2,8 @@
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile)
-  (import (chezscheme) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry))
+  (import (chezscheme) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
+          (only (cf tools) format-point))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
@@ -345,9 +346,10 @@
             ;; A reviewed batch uses the same transaction and undo frame
             ;; as multi-buffer replace. Slots are resolved by the caller
             ;; immediately before submitting, never by the server.
-            ((apply-many)
-             (let* ((name (car args)) (plans (cadr args)) (ids (map car plans)))
-               (unless (and (assv focus plans)
+            ((apply-many format-many)
+             (let* ((name (car args)) (plans (cadr args)) (ids (map car plans))
+                    (format? (eq? op 'format-many)))
+               (unless (and (pair? plans) (or format? (assv focus plans))
                             (let loop ((xs ids))
                               (or (null? xs) (and (not (memv (car xs) (cdr xs))) (loop (cdr xs))))))
                  (error 'native "Invalid document batch"))
@@ -355,7 +357,8 @@
                  (lambda (plan)
                    (unless (and (fixnum? (car plan)) (<= 0 (car plan)) (< (car plan) count)
                                 (zero? (scope (vector-ref (car current) (car plan))))
-                                (vector? (cdr plan)) (positive? (vector-length (cdr plan))))
+                                (vector? (cdr plan)) (positive? (vector-length (cdr plan)))
+                                (or (not format?) (= (vector-length (cdr plan)) 1)))
                      (error 'native "Invalid or narrowed document in batch")))
                  plans)
                (invoke-slots
@@ -365,7 +368,8 @@
                            (lambda (v i) (editor-request v 'submit (cdr (assv i plans))))
                            views (list->vector ids))
                          '#()))
-                 '() (and file-at (file-at focus)) void (list->vector ids))))
+                 '() (and file-at (file-at (if format? (car ids) focus)))
+                 void (list->vector ids) (and format? plans))))
             ((apply)
              (let ((name (car args)) (edits (cadr args)) (p (caddr args)) (m (cadddr args)))
                (invoke
@@ -488,9 +492,10 @@
                   (invoke entry params path)))
               (invoke entry params #f))))
       (define (invoke entry params path . precommit)
-        (invoke-slots entry params path (if (null? precommit) void (car precommit)) #f))
-      (define (invoke-slots entry params path precommit targets)
+        (invoke-slots entry params path (if (null? precommit) void (car precommit)) #f #f))
+      (define (invoke-slots entry params path precommit targets format-plans)
         (let* ((args (vector-ref (car entry) 3))
+               (primary (if format-plans (caar format-plans) focus))
                (multi (and args (member "review" (vector->list args))))
                (slots (cond (targets targets)
                             (multi (list->vector (cons focus (remv focus (iota count)))))
@@ -502,7 +507,7 @@
             (lambda ()
               (when path
                 (notify-command 'before-command (vector-ref (car entry) 0) path
-                                (point (vector-ref (car current) focus))))
+                                (point (vector-ref (car current) primary))))
               (let ((active (vector-ref (car current) focus)))
                 (set! draft
                   (allocate (car current)
@@ -529,10 +534,23 @@
                   (when changed
                     (vector-for-each (lambda (slot) (vector-set! marks slot #f)) slots))
                   (vector-set! marks focus mark)
+                  ;; Formatting may target a dirty sibling while the active
+                  ;; document is clean. Preserve its selection, and remap
+                  ;; both endpoints of every formatted document.
+                  (when format-plans
+                    (set! marks (vector-copy (cdr current)))
+                    (for-each
+                      (lambda (plan)
+                        (let* ((i (car plan)) (edit (vector-ref (cdr plan) 0))
+                               (old (vector-ref (car current) i)))
+                          (check (move (vector-ref draft i) (format-point edit (point old))))
+                          (vector-set! marks i (format-point edit (vector-ref marks i)))))
+                      format-plans))
                   ;; Run before publication. An exception drops every draft
                   ;; and leaves the redo stack intact.
                   (when path
-                    (notify-command 'after-command (vector-ref (car entry) 0) path (point d)))
+                    (notify-command 'after-command (vector-ref (car entry) 0) path
+                                    (point (vector-ref draft primary))))
                   ;; The archive writer must succeed before deleting the
                   ;; original. All fallible edit validation has finished.
                   (precommit)

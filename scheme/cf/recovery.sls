@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf recovery)
   (export open-workspace content-id milliseconds)
-  (import (chezscheme) (cf files) (cf hooks) (cf recentf))
+  (import (chezscheme) (cf files) (cf hooks) (cf recentf)
+          (only (cf tools) milliseconds format-for-save format-edit))
   (define file-key (foreign-procedure "cf_file_key" (string u8*) int))
   (define lock (foreign-procedure "cf_draft_lock" (string string) int))
   (define unlock (foreign-procedure "cf_draft_unlock" (int) void))
@@ -75,10 +76,6 @@
                (s (string-append (place-prefix d) (number->string pos))))
           (unless (or (equal? old s) (and (not old) (= 0 pos)))
             (save-text path old s))))))
-
-  (define (milliseconds)
-    (let ((t (current-time 'time-monotonic)))
-      (+ (* 1000 (time-second t)) (quotient (time-nanosecond t) 1000000))))
 
   (define (open-workspace args)
     (define recover? (and (pair? args) (equal? "--recover" (car args))))
@@ -203,11 +200,32 @@
                   (saved! path s))
                 (dynamic-wind void (lambda () (prepare old write!))
                               (lambda () (set! active #f))))))))
-      (define (save! i checked?)
-        (let* ((d (doc i)) (s (text i)) (name (draft-name (document-dir d) s)))
-          (when (document-untitled? d) (error 'save "Choose a path with Save As"))
-          (unless checked? (notify-file 'before-save (document-path d) s))
-          (save-text (document-path d) (document-original d) s)
+      ;; Compute all results and run all before-save hooks before changing
+      ;; a buffer. Publish a single undo frame even with Save All. A later
+      ;; disk conflict still leaves the exact pending text visible and dirty.
+      ;; Reuse the prepared string on the single-buffer path. Save All
+      ;; retains only changed spans instead of a copy of every open file.
+      (define (prepare! slots destination checked?)
+        (let loop ((rest slots) (plans '()) (single #f))
+          (if (null? rest)
+              (begin
+                (unless (null? plans) (view 'format-many "format-on-save" (reverse plans)))
+                single)
+              (let* ((i (car rest)) (d (doc i)) (path (or destination (document-path d)))
+                     (old (text i))
+                     (next (format-for-save path old
+                             (lambda ()
+                               (unless (zero? (view 'scope i))
+                                 (error 'format "Widen before formatting on save"))
+                               (unless (or checked? (equal? (document-original d) (load-text path)))
+                                 (error 'save "file changed on disk"))))))
+                (notify-file 'before-save path next)
+                (loop (cdr rest)
+                      (if (equal? next old) plans (cons (cons i (vector (format-edit old next))) plans))
+                      (and (null? (cdr slots)) next))))))
+      (define (save! i s)
+        (let* ((d (doc i)) (name (draft-name (document-dir d) s)))
+          (save-text (document-path d) (document-original d) s (editor-option? 'executable-scripts))
           (document-original-set! d s)
           (document-saved-set! d (view 'stamp i))
           (guard (c (else
@@ -220,18 +238,17 @@
           (history 'record (document-path d))
           (saved! (document-path d) s)))
       (define (save-as! i raw)
-        (let* ((old (doc i)) (path (expand-path raw)) (key (key-of path))
-               (s (text i)) (stamp (view 'stamp i)))
+        (let* ((old (doc i)) (path (expand-path raw)) (key (key-of path)))
           (when (or (find-key key) (file-exists? path))
             (error 'save-as "Choose a new path. Destination exists or is open"))
           (acquire key path
             (lambda (handle dir)
-              (let ((next (make-document (document-id old) path key handle dir #f s
-                                         (draft-name dir s) #f stamp stamp)))
-                (pending dir #f #f)
-                (notify-file 'mode-activated path 'save-as)
-                (notify-file 'before-save path s)
-                (save-text path #f s)
+              (pending dir #f #f)
+              (notify-file 'mode-activated path 'save-as)
+              (let* ((s (prepare! (list i) path #t)) (stamp (view 'stamp i))
+                     (next (make-document (document-id old) path key handle dir #f s
+                                          (draft-name dir s) #f stamp stamp)))
+                (save-text path #f s (editor-option? 'executable-scripts))
                 (vector-set! docs i next))))
           ;; Ownership has transferred. A cleanup or notification failure
           ;; must never release the new lock or mark the new file dirty.
@@ -241,7 +258,7 @@
                 (clear! old)))
             (lambda () (when (document-handle old) (unlock (document-handle old)))))
           (history 'record path)
-          (saved! path s)))
+          (saved! path (document-original (doc i)))))
       (define (checkpoint i)
         (let ((stamp (view 'stamp i)) (d (doc i)))
           (unless (= stamp (document-written d))
@@ -327,7 +344,10 @@
           ((save-as) (save-as! (car args) (cadr args)))
           ((with-output) (apply with-output args))
           ((with-closed-path) (apply with-closed-path args))
-          ((save) (save! (car args) #f))
+          ((save)
+           (let ((i (car args)))
+             (when (document-untitled? (doc i)) (error 'save "Choose a path with Save As"))
+             (save! i (prepare! (list i) #f #f))))
           ((save-all)
            (let ((changed (filter dirty? indices)))
              ;; Reject known conflicts and hook failures before any write.
@@ -336,9 +356,9 @@
                  (let ((d (doc i)))
                    (when (document-untitled? d) (error 'save "Save untitled buffers first"))
                    (unless (equal? (document-original d) (load-text (document-path d)))
-                     (error 'save "File changed on disk. No files saved"))
-                   (notify-file 'before-save (document-path d) (text i))))
+                     (error 'save "File changed on disk. No files saved"))))
                changed)
+             (prepare! changed #f #t)
              ;; A notification can fail after its file was committed. Count
              ;; published revisions, including that file, when reporting it.
              (guard (c (else
@@ -346,7 +366,7 @@
                           (format "Save All stopped. ~a/~a saved. ~a"
                                   (length (remp dirty? changed)) (length changed)
                                   (if (message-condition? c) (condition-message c) "Write failed")))))
-               (for-each (lambda (i) (save! i #t)) changed))
+               (for-each (lambda (i) (save! i (text i))) changed))
              (if (= 1 (length changed)) "Saved 1 buffer"
                  (format "Saved ~a buffers" (length changed)))))
           ((discard)

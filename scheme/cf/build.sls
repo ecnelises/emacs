@@ -1,22 +1,35 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf build)
   (export make-build)
-  (import (chezscheme))
+  (import (chezscheme) (only (cf hooks) project-commands))
 
   (define launch (foreign-procedure "cf_job_start" (string string) int))
   (define job-read (foreign-procedure "cf_job_poll" (string u8* int) int))
   (define cancel (foreign-procedure "cf_job_cancel" (string) void))
 
-  (define (suggest root kind)
-    (let ((entry
-           (find (lambda (row) (file-regular? (path-build root (car row))))
-             '(("Makefile" "make" "make test")
+  ;; Only marker presence influences the prompt. Commands come from the
+  ;; user's trusted Scheme profile and constants, never from project text.
+  (define rules
+             '(("GNUmakefile" "make" "make check")
+               ("Makefile" "make" "make test")
+               ("makefile" "make" "make test")
                ("Cargo.toml" "cargo build" "cargo test")
                ("package.json" "npm run build" "npm test")
                ("Gemfile" "bundle exec rake" "bundle exec rake test")
                ("go.mod" "go build ./..." "go test ./...")
                ("pyproject.toml" "python -m compileall ." "python -m pytest")
-               ("mix.exs" "mix compile" "mix test")))))
+               ("mix.exs" "mix compile" "mix test")
+               ("Package.swift" "swift build" "swift test")
+               ("build.zig" "zig build" "zig build test")
+               ("dune-project" "dune build" "dune runtest")
+               ("CMakeLists.txt" "cmake -S . -B build && cmake --build build"
+                                "ctest --test-dir build --output-on-failure")))
+  (define (suggest root kind)
+    (let ((entry
+           (find (lambda (row)
+                   (let ((path (path-build root (car row))))
+                     (and (not (file-symbolic-link? path)) (file-regular? path))))
+                 (append (project-commands) rules))))
       (and entry ((if (eq? kind 'compile) cadr caddr) entry))))
 
   ;; Only recognize location prefixes. Output is never Scheme or shell input.
@@ -27,19 +40,24 @@
         (and (<= j n) (string=? (substring line i j) token) j)))
     (define (number i delimiter)
       (let loop ((j i) (v 0))
-        (and (< j n) (< (- j i) 10)
-             (let ((c (string-ref line j)))
-               (cond ((char<=? #\0 c #\9)
-                      (loop (+ j 1) (+ (* 10 v) (- (char->integer c) 48))))
-                     ((and (> v 0) (after j delimiter)) => (lambda (end) (cons v end)))
-                     (else #f))))))
-    (or (let loop ((i 0))
+        (and (< (- j i) 10)
+             (cond ((and (< j n) (char<=? #\0 (string-ref line j) #\9))
+                    (loop (+ j 1) (+ (* 10 v) (- (char->integer (string-ref line j)) 48))))
+                   ((and (> v 0) (if delimiter (after j delimiter) (and (= j n) j)))
+                    => (lambda (end) (cons v end)))
+                   (else #f)))))
+    (define start
+      (let loop ((i 0))
+        (cond ((and (< i n) (char=? (string-ref line i) #\space)) (loop (+ i 1)))
+              ((after i "--> ")) (else 0))))
+    (or (let loop ((i start))
           (and (< i n)
                (if (char=? (string-ref line i) #\:)
                    (let ((row (number (+ i 1) ":")))
-                     (and (> i 0) row
-                          (let ((col (number (cdr row) ":")))
-                            (list (substring line 0 i) (car row) (if col (car col) 1)))))
+                     (and (> i start) row
+                          (let ((col (or (number (cdr row) ":")
+                                         (and (> start 0) (number (cdr row) #f)))))
+                            (list (substring line start i) (car row) (if col (car col) 1)))))
                    (loop (+ i 1)))))
         ;; Chez reader and expander errors end in "at line N, char M of PATH".
         (and (after 0 "Exception")
@@ -50,6 +68,24 @@
                            (col (and row (number (cdr row) " of "))))
                       (if col (list (substring line (cdr col) n) (car row) (car col))
                           (loop (+ i 1)))))))))
+
+  ;; Preserve diagnostic paths in colored output while discarding terminal
+  ;; controls. Never emit compiler escape sequences to the host terminal.
+  (define (plain-line s)
+    (define n (string-length s))
+    (define (skip-csi i)
+      (if (or (= i n) (char<=? #\@ (string-ref s i) #\~)) (+ i 1)
+          (skip-csi (+ i 1))))
+    (with-output-to-string
+      (lambda ()
+        (let loop ((i 0) (used 0))
+          (when (and (< i n) (< used 1024))
+            (let ((c (string-ref s i)))
+              (if (and (char=? c #\esc) (< (+ 1 i) n) (char=? (string-ref s (+ i 1)) #\[))
+                  (loop (skip-csi (+ i 2)) used)
+                  (begin
+                    (write-char (if (or (char<? c #\space) (char<=? #\x7f c #\x9f)) #\space c))
+                    (loop (+ i 1) (+ used 1))))))))))
 
   ;; Retain the newest lines. A wrap can split UTF-8 or a location prefix,
   ;; so discard the incomplete first line before interpreting any fields.
@@ -63,10 +99,8 @@
               (let* ((n (min count 1000)) (v (make-vector n)))
                 (do ((i 0 (+ i 1))) ((= i n) v)
                   (vector-set! v i (vector-ref rows (modulo (+ (- count n) i) 1000)))))
-              (let ((line (substring s 0 (min 1024 (string-length s)))))
-                (do ((i 0 (+ i 1))) ((= i (string-length line)))
-                  (when (char<? (string-ref line i) #\space) (string-set! line i #\space)))
-                (vector-set! rows (modulo count 1000) line)
+              (begin
+                (vector-set! rows (modulo count 1000) (plain-line s))
                 (loop (+ count 1))))))))
 
   (define (shell-word s)
@@ -95,7 +129,9 @@
       (let* ((dir (root-of))
              (key (string-append (symbol->string kind) dir))
              (script (and (eq? kind 'script) (script-path)))
-             (default (and (not script) (hashtable-ref commands key (suggest dir kind))))
+             (suggestion (and (not script) (suggest dir kind)))
+             (previous (hashtable-ref commands key #f))
+             (default (if (and previous (equal? (car previous) suggestion)) (cdr previous) suggestion))
              (input (prompt (if script (format "Run saved ~a? Type yes" (path-last script))
                                 (format "~a in ~a~a" kind (path-last dir)
                                   (if default (format " [~a]" default) "")))))
@@ -112,7 +148,7 @@
         (set! started (current-time 'time-utc))
         (when (zero? (launch dir cmd)) (error 'build "Cannot start command"))
         (set! active kind)
-        (unless script (hashtable-set! commands key cmd))
+        (unless script (hashtable-set! commands key (cons suggestion cmd)))
         (set! root dir)
         (set! cursor -1)
         (set! log '#())

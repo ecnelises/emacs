@@ -41,7 +41,7 @@ foreach(boot petite.boot chez.boot)
 endforeach()
 file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/scheme"
   "${PROJECT_SOURCE_DIR}/scheme/cf/*.sls")
-set(chez_resources native.ss tty.ss gui.ss init.ss DAILY.md WORKBENCH.md EDITING-NOTES.md)
+set(chez_resources native.ss tty.ss gui.ss init.ss DAILY.md WORKBENCH.md KEYS.md EDITING-NOTES.md)
 foreach(source IN LISTS chez_resources libraries)
   configure_file("scheme/${source}" "${chez_share}/${source}" COPYONLY)
 endforeach()
@@ -95,11 +95,18 @@ if(BUILD_TESTING)
     set_tests_properties(core.emacs PROPERTIES TIMEOUT 90)
     add_test(NAME core.services COMMAND "${CHEZ_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/test/core/service-workflow.py" "$<TARGET_FILE:emacs>" "${chez_share}")
-    add_test(NAME core.actions COMMAND "${CHEZ_TEST_PYTHON}"
-      "${PROJECT_SOURCE_DIR}/test/core/action-workflow.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}")
-    add_test(NAME core.language COMMAND "${CHEZ_TEST_PYTHON}"
-      "${PROJECT_SOURCE_DIR}/test/core/language-workflow.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}")
-    set_tests_properties(core.services core.actions core.language PROPERTIES TIMEOUT 60)
+    add_test(NAME core.palette COMMAND "${CHEZ_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/test/core/palette-workflow.py" "$<TARGET_FILE:emacs>" "${chez_share}")
+    foreach(suite IN ITEMS action language coding motion)
+      set(name "${suite}")
+      if(suite STREQUAL "action")
+        set(name actions)
+      endif()
+      add_test(NAME core.${name} COMMAND "${CHEZ_TEST_PYTHON}"
+        "${PROJECT_SOURCE_DIR}/test/core/${suite}-workflow.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}")
+      set_tests_properties(core.${name} PROPERTIES TIMEOUT 60)
+    endforeach()
+    set_tests_properties(core.services core.palette PROPERTIES TIMEOUT 60)
     if(NOT chez_has_treesitter)
       set_tests_properties(core.emacs PROPERTIES ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")
     endif()

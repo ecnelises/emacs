@@ -189,7 +189,8 @@ with tempfile.TemporaryDirectory() as tmp:
     if shutil.which("clangd"):
         # Test indexing only inside this disposable project. The ordinary
         # profile deliberately leaves background indexing disabled.
-        profile.write_text(default.replace("--background-index=false", "--background-index=true"))
+        profile.write_text(default + '\n(editor-server! \'c "clangd" "--background-index=true" '
+                           '"--clang-tidy=false" "--enable-config=false" "--log=error")\n')
         main, header = repo / "main.c", repo / "lib.h"
         main.write_text('#include "lib.h"\nint main() { /*😀*/ return square(3); }\n')
         header.write_text("int square(int);\n")

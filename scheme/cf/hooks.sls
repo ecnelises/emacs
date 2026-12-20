@@ -2,19 +2,24 @@
 (library (cf hooks)
   (export file-hook! command-hook! remember-positions! install-file-hooks!
           standalone-profile? notify-file notify-command remember-positions?
+          editor-options! editor-option? terminal-clipboard!
           recent-files! recent-file-limit anzu-mode! anzu-mode?
           kill-ring-limit! kill-ring-limit
           editor-display! automatic-completion! automatic-completion? focus-mode? display-options set-display-option!
-          editor-formatter! editor-server! editor-tool
+          focus-unit! focus-unit install-theme! theme-writer
+          editor-formatter! editor-server! editor-tool editor-file-mode!
+          editor-project! project-commands editor-format-on-save!
           editor-mode! mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme))
 
   ;; Publish a complete profile only after loading and validation succeed.
   (define-record-type registry
     (fields (mutable hooks) (mutable places?) (mutable modes) (mutable recents)
-            (mutable anzu?) (mutable kills) (mutable tools) (mutable display) (mutable completion?)))
+            (mutable anzu?) (mutable kills) (mutable tools) (mutable display) (mutable completion?)
+            (mutable focus-unit) (mutable theme-writer) (mutable options)))
   (define staged (make-parameter #f))
-  (define (empty-registry) (make-registry '() #f '() 0 #f 1 '() '#(system #f #f "" 15 "" 15 #f) #f))
+  (define (empty-registry)
+    (make-registry '() #f '() 0 #f 1 '() '#(system #f #f "" 15 "" 15 #f) #f 'sentence #f '()))
   (define live (empty-registry))
   (define (standalone-profile?) (and (staged) #t))
   (define (install-file-hooks! load! . activate)
@@ -44,11 +49,26 @@
               (cons (cons (string->immutable-string suffix) mode) (registry-modes (staged)))))
           suffixes))))
 
+  ;; Predicates match a path without reading the document. They participate
+  ;; in exactly the same precedence order as the suffix declarations.
+  (define (editor-file-mode! name matches? comment indent)
+    (unless (and (symbol? name) (procedure? matches?)
+                 (bitwise-bit-set? (procedure-arity-mask matches?) 1)
+                 (or (not comment) (and (string? comment) (> (string-length comment) 0)))
+                 (fixnum? indent) (<= 0 indent 16))
+      (error 'editor-file-mode! "Expected mode, path predicate, comment prefix and indent"))
+    (when (staged)
+      (registry-modes-set! (staged)
+        (cons (cons matches? (make-mode name (and comment (string->immutable-string comment)) indent))
+              (registry-modes (staged))))))
+
   (define (mode-for-file path)
     (let* ((n (string-length path))
            (rule (find (lambda (rule)
-                         (let* ((s (car rule)) (i (- n (string-length s))))
-                           (and (>= i 0) (string-ci=? s (substring path i n)))))
+                         (let ((s (car rule)))
+                           (if (procedure? s) (s (string->immutable-string path))
+                               (let ((i (- n (string-length s))))
+                                 (and (>= i 0) (string-ci=? s (substring path i n)))))))
                        (registry-modes live))))
       (if rule (cdr rule) plain)))
 
@@ -57,8 +77,21 @@
                  (boolean? color?) (string? font) (string? han) (fixnum? size) (<= 9 size 42))
       (error 'editor-display! "Invalid palette, gutter, syntax or font setting"))
     (when (staged)
+      (registry-theme-writer-set! (staged) #f)
       (registry-display-set! (staged)
         (vector palette numbers color? (string->immutable-string font) size (string->immutable-string han) size #f))))
+  (define (install-theme! name writer)
+    (when (staged)
+      (let ((next (vector-copy (registry-display (staged)))))
+        (vector-set! next 0 name)
+        (registry-display-set! (staged) next)
+        (registry-theme-writer-set! (staged) writer))))
+  (define (theme-writer) (registry-theme-writer live))
+  (define (focus-unit! unit)
+    (unless (memq unit '(sentence paragraph line))
+      (error 'focus-unit! "Expected sentence, paragraph or line"))
+    (when (staged) (registry-focus-unit-set! (staged) unit)))
+  (define (focus-unit) (registry-focus-unit live))
   (define (automatic-completion! enabled?)
     (unless (boolean? enabled?) (error 'completion "Expected a boolean"))
     (when (staged) (registry-completion?-set! (staged) enabled?)))
@@ -78,8 +111,47 @@
     (when (staged)
       (registry-tools-set! (staged)
         (cons (cons (cons kind mode) (map string->immutable-string argv)) (registry-tools (staged))))))
+  (define (editor-options! . flags)
+    (unless (for-all (lambda (flag) (memq flag '(keep-selection start-workbench executable-scripts))) flags)
+      (error 'editor-options! "Unknown editor option" flags))
+    (when (staged) (registry-options-set! (staged) flags)))
+  (define (editor-option? flag) (and (memq flag (registry-options live)) #t))
+  (define (terminal-clipboard! copy paste)
+    (unless (and (string? copy) (path-absolute? copy) (string? paste) (path-absolute? paste))
+      (error 'terminal-clipboard! "Expected two absolute program paths"))
+    (tool! 'clipboard 'tty (list copy paste)))
+
   (define (editor-formatter! mode . argv) (tool! 'format mode argv))
   (define (editor-server! mode . argv) (tool! 'server mode argv))
+  ;; Save-time execution must always be scoped to explicitly trusted roots.
+  ;; An empty list disables the rule for a mode on this profile.
+  (define (editor-format-on-save! mode . directories)
+    (unless (and (symbol? mode)
+                 (for-all (lambda (dir)
+                            (and (string? dir) (path-absolute? dir)
+                                 (not (memv #\nul (string->list dir))) (file-directory? dir)))
+                          directories))
+      (error 'editor-format-on-save! "Use existing absolute trusted directories"))
+    (when (staged)
+      (registry-tools-set! (staged)
+        (cons (cons (cons 'save-format mode)
+                    (map (lambda (dir)
+                           (parameterize ((current-directory dir))
+                             (let ((root (current-directory)))
+                               (when (equal? root "/") (error 'format "Choose a specific directory"))
+                               (string->immutable-string (string-append root "/")))))
+                         directories))
+              (registry-tools (staged))))))
+  (define (editor-project! marker compile test)
+    (unless (and (for-all (lambda (s)
+                            (and (string? s) (positive? (string-length s))
+                                 (not (exists (lambda (c) (char<? c #\space)) (string->list s)))))
+                          (list marker compile test))
+                 (equal? marker (path-last marker)) (not (member marker '("." ".."))))
+      (error 'editor-project! "Expected marker file name, compile command and test command"))
+    (tool! 'build 'project (list marker compile test)))
+  (define (project-commands)
+    (map cdr (filter (lambda (row) (eq? (caar row) 'build)) (registry-tools live))))
   (define (editor-tool kind mode)
     (let ((entry (assoc (cons kind mode) (registry-tools live))))
       (and entry (cdr entry))))

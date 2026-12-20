@@ -28,7 +28,7 @@
                   ((name) (mode-name (current-edit-mode)))
                   ((change)
                    (cond ((not prev) 0)
-                         ((eq? name 'scheme) (scheme-depth v head a))
+                         ((memq name '(scheme racket)) (scheme-depth v head a))
                          ((memv prev '(#\( #\[ #\{)) 1)
                          ((and (eq? name 'python) (char=? prev #\:)) 1)
                          (else 0)))
@@ -99,8 +99,8 @@
   (define (enclosing v p m expand?)
     (define lo (min p (or m p))) (define hi (max p (or m p)))
     (define stack '())
-    (unless (eq? (mode-name (current-edit-mode)) 'scheme)
-      (error 'form "Requires Scheme mode"))
+    (unless (memq (mode-name (current-edit-mode)) '(scheme racket))
+      (error 'form "Requires Scheme or Racket mode"))
     (call/cc
       (lambda (found)
         (unless

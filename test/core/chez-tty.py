@@ -952,15 +952,15 @@ with tempfile.TemporaryDirectory() as tmp:
         with editor(table, greeting=b"init.ss failed. Using defaults.") as tty:
             tty.send(b"a")
             tty.expect(b"Chez *")
-            init.write_text(body.replace("(text (vector-ref args 1))",
-                                         "(text (string-upcase (vector-ref args 1)))"))
+            init.write_text(body.replace("(define input-filter values)",
+                                         "(define input-filter string-upcase)"))
             tty.send(prefix + b"R")
             tty.expect(b"Reloaded Scheme profile")
             tty.send(b"b" + save + quit_keys)
         assert table.read_text() == "aB"
         table.write_text("")
-        init.write_text(body.replace("(text (vector-ref args 1))",
-                                     "(text (string-upcase (vector-ref args 1)))"))
+        init.write_text(body.replace("(define input-filter values)",
+                                     "(define input-filter string-upcase)"))
         with editor(table) as tty:
             tty.send(b"a")
             tty.expect(b"Chez *")
@@ -1063,8 +1063,8 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(missing) as tty:
         tty.send(b"a")
         tty.expect(b"Chez *")
-        profile.write_text(source.replace("(text (vector-ref args 1))",
-                                          "(text (string-upcase (vector-ref args 1)))"))
+        profile.write_text(source.replace("(define input-filter values)",
+                                          "(define input-filter string-upcase)"))
         tty.send(prefix + b"R")
         tty.expect(b"Reloaded Scheme profile")
         tty.send(b"b")
@@ -1076,8 +1076,8 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"aBC")
         tty.send(b"\x1f\x1f\x18r" + save + quit_keys)
     assert missing.read_bytes() == b"aB"
-    profile.write_text(source.replace("(text (vector-ref args 1))",
-                                      "(text (string-upcase (vector-ref args 1)))"))
+    profile.write_text(source.replace("(define input-filter values)",
+                                      "(define input-filter string-upcase)"))
     with editor(missing, crash=True) as tty:
         tty.send(b"c")
         wait_for_drafts([b"aBC"])

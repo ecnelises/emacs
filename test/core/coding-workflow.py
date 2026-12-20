@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Check Workbench build selection, diagnostics and transactional save format."""
+import contextlib
+import fcntl
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+embedded = sys.argv[1] == "--embedded"
+cmd = [Path(sys.argv[2]).resolve(), "-nw"] if embedded else sys.argv[1:]
+scheme = Path(sys.argv[3]).resolve() if embedded else Path(sys.argv[-2]).resolve().parent
+startup = (scheme / "init.ss").read_text()
+save, all_files, reload_keys = b"\x18\x13", b"\x18s", b"\x03,R"
+
+
+@contextlib.contextmanager
+def editor(*paths):
+    master, slave = pty.openpty()
+    pending = b""
+
+    def send(keys, match):
+        nonlocal pending
+        os.write(master, keys)
+        end = time.monotonic() + 8.0
+        while match not in pending:
+            if not select.select([master], [], [], max(0, end - time.monotonic()))[0]:
+                raise AssertionError((match, pending[-700:]))
+            pending += os.read(master, 65536)
+        pending = pending.split(match, 1)[1]
+
+    try:
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 15, 135, 0, 0))
+        with subprocess.Popen([*cmd, *paths], env=env, stdin=slave, stdout=slave, stderr=slave) as child:
+            try:
+                send(b"", b"C-x C-s save")
+                yield send
+                send(b"\x18\x03", b"\x1b[?1049l")
+                assert child.wait(timeout=3) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    home = Path(tmp).resolve()
+    source = home / "Project β"
+    source.mkdir()
+    (source / ".chez-project").touch()
+    profile = home / "personal.ss"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("CHEZ_EDITOR_")}
+    env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), CHEZ_EDITOR_PROFILE=str(profile),
+               CHEZ_EDITOR_STATE=str(home / "state"), FORMAT_ROOT=str(source))
+    # Check exact names and path predicates against the public mode registry
+    # after it becomes live, without opening any real configuration files.
+    profile.write_text(startup + r'''
+(editor-file-mode! 'ruby (lambda (p) (equal? (path-last p) "Brewfile")) "#" 2)
+(file-hook! 'visit
+  (lambda (path text)
+    (for-each
+      (lambda (pair)
+        (unless (eq? (mode-name (mode-for-file (car pair))) (cadr pair))
+          (error 'mode-check "Wrong association" pair)))
+      '(("Brewfile" ruby) ("Gemfile" ruby) ("Makefile" make)
+        ("CMakeLists.txt" cmake) ("NotCMakeLists.txt" text)
+        ("BUILD" python) ("BUILD.blade" python) ("go.mod" gomod)
+        ("Dockerfile.dev" dockerfile) ("lib.rkt" racket)
+        ("a/.ssh/config" ssh-config) ("a/.ssh/config.d/host.conf" ssh-config)
+        ("other/config.d/host.conf" text) ("example.ll" llvm)
+        ("t.td" tablegen) ("task.mir" mir) ("x.jsonc" jsonc)
+        ("app.cjs" javascript) ("app.mts" typescript) ("env.toml" toml)))))
+''')
+    demo = source / "Example.swift"
+    demo.write_text("main\n")
+    target = source / "诊断.swift"
+    target.write_text("head\nabc\n")
+    (source / "Package.swift").write_text("never evaluated")
+    (source / "report").write_text("printf '\\033[31m  --> 诊断.swift:2:2\\033[0m\\n'\n")
+    with editor(demo) as send:
+        send(b"\x18pc", b"[swift build]")
+        send(b"sh report\r", b"compile exited 0")
+        send(b"\x18pn", "诊断.swift:2:2".encode())
+        send(b"!" + save, b"Saved")
+        send(b"\x18pt", b"[swift test]")
+        send(b"\x07", b"cancelled")
+        profile.write_text(startup + '\n(editor-project! "Package.swift" "echo custom-build" "echo custom-test")\n')
+        send(reload_keys, b"Reloaded Scheme")
+        send(b"\x18pc", b"[echo custom-build]")
+        send(b"\r", b"compile exited 0")
+        send(b"\x18po", b"custom-build")
+        send(b"\x07\x18pt", b"[echo custom-test]")
+        send(b"\x07", b"cancelled")
+    assert target.read_text() == "head\na!bc\n"
+    print("Reviewed build defaults, reload, colored diagnostics and project jump passed")
+
+    first, second = source / "CMakeLists.txt", source / "second.cmake"
+    sibling = home / (source.name + "-elsewhere")
+    sibling.mkdir()
+    outside = sibling / "CMakeLists.txt"
+    for path in (first, second, outside):
+        path.write_text("abc\n")
+    configure = r'''
+(editor-formatter! 'cmake "tr" "a-z" "A-Z")
+(editor-format-on-save! 'cmake (getenv "FORMAT_ROOT"))
+'''
+    profile.write_text(startup + configure)
+    with editor(first, second, outside) as send:
+        send(b"a\x18bb\x18bc" + all_files, b"Saved 3 buffers")
+        assert [p.read_text() for p in (first, second, outside)] == ["AABC\n", "BABC\n", "cabc\n"]
+        # The active buffer was not a target. One undo reverses both formatters.
+        profile.write_text(startup)
+        send(reload_keys, b"Reloaded Scheme")
+        send(b"\x18u" + all_files, b"Saved 2 buffers")
+        assert [p.read_text() for p in (first, second, outside)] == ["aabc\n", "babc\n", "cabc\n"]
+        send(b"\x18r" + all_files, b"Saved 2 buffers")
+    assert [p.read_text() for p in (first, second)] == ["AABC\n", "BABC\n"]
+
+    profile.write_text(startup + configure + r'''
+(editor-formatter! 'cmake "/bin/sh" "-c"
+  "if test \"$1\" = second.cmake; then cat; exit 7; else tr A-Z a-z; fi" "format" "%b")
+''')
+    with editor(first, second) as send:
+        send(b"\x01X\x18b\x01Y" + all_files, b"exited 7")
+        assert [p.read_text() for p in (first, second)] == ["AABC\n", "BABC\n"]
+        profile.write_text(startup)
+        send(reload_keys, b"Reloaded Scheme")
+        send(all_files, b"Saved 2 buffers")
+    assert [p.read_text() for p in (first, second)] == ["XAABC\n", "YBABC\n"]
+
+    profile.write_text(startup + configure)
+    named = source / "named.cmake"
+    with editor() as send:
+        send(b"lower" + save + os.fsencode(named) + b"\r", b"Saved")
+        send(b"\x01Z" + save, b"Saved")
+    assert named.read_text() == "ZLOWER"
+    (source / "link").symlink_to(sibling, target_is_directory=True)
+    # A resolved parent outside the trusted root must be skipped too.
+    with editor(source / "link" / "CMakeLists.txt") as send:
+        send(b"\x01d" + save, b"Saved")
+    assert outside.read_text() == "dcabc\n"
+
+    # Remove three characters before both ends of a reversed selection.
+    # Typing after the save must replace the last two letters, not append.
+    profile.write_text(startup + configure + "\n(editor-formatter! 'cmake \"tr\" \"-d\" \" \")\n")
+    selection = source / "selection.cmake"
+    selection.write_text("   abcde\n")
+    with editor(selection) as send:
+        send(b"\x05\x00\x02\x02" + save, b"Saved")
+        assert selection.read_text() == "abcde\n"
+        send(b"X" + save, b"Saved")
+    assert selection.read_text() == "abcX\n"
+    print("Trusted format-on-save, selection, Save All, undo/redo, rollback and Save As passed")

@@ -53,7 +53,7 @@
       ("toggle-syntax" "Toggle Syntax Colors" syntax "C-c ; s" "C-; s")
       ("text-scale-increase" "Larger Type" larger "s-=" "s-+")
       ("text-scale-reset" "Reset Type Size" reset "s-0")
-      ("focus-mode" "Focus on Current Line" focus "C-; f" "C-c ; f")
+      ("focus-mode" "Focus Writing" focus "C-; f" "C-c ; f")
       ("text-scale-decrease" "Smaller Type" smaller "s--")))
 
   (define (display-entry row)
@@ -71,11 +71,11 @@
       ("winner-redo" "Redo Layout" redo "C-c w r")
       ("save-window-layout" "Save Project Layout" save-layout "C-c w S")
       ("restore-window-layout" "Restore Project Layout" load-layout "C-c w R")
-      ("workbench-tab-new-for-project" "New Project Tab" new-tab "C-x t 2" "s-t")
+      ("workbench-tab-new-for-project" "New Project Tab" new-tab "C-x t 2" "C-x t p" "s-t")
       ("tab-next" "Next Tab" next-tab "C-x t o" "s-}")
       ("tab-previous" "Previous Tab" previous-tab "C-x t O" "s-{")
       ("tab-close" "Close Tab" close-tab "C-x t 0")
-      ("switch-project" "Switch Open Project" switch-project "C-x t p" "C-c w p")))
+      ("switch-project" "Switch Open Project" switch-project "C-c w p")))
 
   (define (window-entry row)
     (command-entry "Window" (lambda (ctx op) (ctx 'window op)) row))
@@ -93,7 +93,7 @@
       ("complete-symbol" "Complete Identifier" complete "M-/" "s-\\")
       ("list-definitions" "List Definitions" index "C-x p i" "s-i")
       ("go-back" "Go Back" back "M-," "C-x p ," "s-y")
-      ("workbench-project-terminal" "Project Terminal" terminal "C-x p s" "C-c e" "C-c t" "C-c T" "s-4")
+      ("workbench-project-terminal" "Project Terminal" terminal "C-x p s" "C-c e" "C-c E" "C-c t" "C-c T" "s-4")
       ("run-scheme-script" "Run Saved Scheme Script" script "C-x p e" "s-5")
       ("workbench-project-compile" "Compile" compile "C-x p c" "s-9")
       ("workbench-project-test" "Test" test "C-x p t" "s-8")
@@ -181,7 +181,7 @@
               (session-command "group-undo" "Undo last command" '#("C-c , z")
                  (lambda (ctx) 'undo))
               (session-command "describe-bindings" "Find a key or command and run it."
-                 '#("C-c , h" "s-K") (lambda (ctx) (ctx 'bindings binding-picker))))))
+                 '#("C-c , h" "s-K" "C-h B") (lambda (ctx) (ctx 'bindings binding-picker))))))
     (for-each
       (lambda (h)
         (let ((spec (car h)))

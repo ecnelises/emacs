@@ -234,11 +234,15 @@ cf_text_line (Draft *d, size_t index, int by_offset, unsigned char *out) noexcep
 try
   {
     auto text = d->visible ();
-    size_t line = index;
+    size_t line = index, last;
     emacs_rope_range range;
-    if ((by_offset && !text.line_at (index, line)) || !text.line_range (line, range))
+    // Statistics count physical lines, excluding the empty one after
+    // a final LF. The editor can place point on that line (and at offset
+    // zero in an empty view). LF rank at EOF is constant time.
+    if ((by_offset && !text.line_at (index, line)) || !text.line_range (line, range)
+        || !text.line_at (text.characters (), last))
       return 0;
-    uint64_t fields[] = {line, text.line_statistics ().lines,
+    uint64_t fields[] = {line, last + 1,
                          range.start.character, range.end.character};
     std::memcpy (out, fields, sizeof fields);
     return 1;

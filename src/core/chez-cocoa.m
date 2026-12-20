@@ -14,6 +14,7 @@
 @property NSSplitView *split;
 @property NSScrollView *sidebar;
 @property NSTextField *status;
+@property NSArray<NSColor *> *syntaxColors;
 @property NSMenu *commands;
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
@@ -35,6 +36,7 @@ static CFEditingWindow *host;
 // additional numbers. Keep a nearby line start as the scroll anchor.
 @interface CFLineRuler : NSRulerView
 @property NSUInteger anchor, row, diagnostic;
+@property NSColor *numberColor;
 @end
 
 @implementation CFLineRuler
@@ -75,7 +77,7 @@ static CFEditingWindow *host;
       BOOL problem = pos <= self.diagnostic && self.diagnostic < end;
       NSString *text = [NSString stringWithFormat:@"%lu", (unsigned long) ++line];
       NSDictionary *attrs = @{NSFontAttributeName: font, NSForegroundColorAttributeName:
-                                problem ? NSColor.systemRedColor : NSColor.secondaryLabelColor};
+                                problem ? host.syntaxColors[6] : self.numberColor};
       NSSize size = [text sizeWithAttributes:attrs];
       [text drawAtPoint:NSMakePoint (self.ruleThickness - size.width - 7,
                                      p.y + (NSHeight (r) - size.height) / 2)
@@ -535,7 +537,8 @@ cf_gui_status (const char *path, const char *status, int dirty)
 
 // Display settings never modify the Scheme document or its undo state.
 void
-cf_gui_appearance (int pane, int theme, int numbers, const char *family, int size, const char *han)
+cf_gui_appearance (int pane, int theme, int numbers, const char *family, int size, const char *han,
+                   const unsigned char *colors)
 {
   @autoreleasepool
     {
@@ -545,6 +548,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       BOOL dark = theme == 2;
       NSAppearance *appearance = theme ? [NSAppearance appearanceNamed:
         dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] : nil;
+      host.window.appearance = appearance;
       scroll.appearance = appearance;
       NSFont *font = [NSFont fontWithName:[NSString stringWithUTF8String:family] size:size];
       if (!font)
@@ -559,11 +563,19 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
         }
       v.font = font;
       host.status.font = [NSFont systemFontOfSize:MAX (11, size - 5)];
-      v.backgroundColor = theme ? rgb (dark ? 0x1E1F20 : 0xF7F7F7) : NSColor.textBackgroundColor;
-      v.textColor = theme ? rgb (dark ? 0xCACBCC : 0x46484A) : NSColor.textColor;
-      v.insertionPointColor = theme ? rgb (dark ? 0x6899C2 : 0x3874AC) : NSColor.textColor;
+      // Matches store! in (cf palette). Copy into AppKit values before
+      // returning to Chez. Rendering another keystroke needs no decoding.
+      uint32_t p[11];
+      memcpy (p, colors, sizeof p);
+      v.textColor = theme ? rgb (p[0]) : NSColor.textColor;
+      v.backgroundColor = theme ? rgb (p[1]) : NSColor.textBackgroundColor;
+      v.insertionPointColor = theme ? rgb (p[2]) : NSColor.textColor;
       v.selectedTextAttributes = @{NSBackgroundColorAttributeName:
-         theme ? rgb (dark ? 0x344657 : 0xDCE8F3) : NSColor.selectedTextBackgroundColor};
+         theme ? rgb (p[3]) : NSColor.selectedTextBackgroundColor};
+      host.syntaxColors = theme
+        ? @[v.textColor, rgb (p[10]), rgb (p[7]), rgb (p[4]), rgb (p[8]), rgb (p[9]), rgb (p[6])]
+        : @[v.textColor, NSColor.systemBlueColor, NSColor.systemGreenColor, NSColor.secondaryLabelColor,
+            NSColor.systemOrangeColor, NSColor.systemBlueColor, NSColor.systemRedColor];
       if (numbers && ![scroll.verticalRulerView isKindOfClass:CFLineRuler.class])
         {
           CFLineRuler *ruler = [[CFLineRuler alloc] initWithScrollView:scroll
@@ -576,12 +588,18 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       scroll.hasVerticalRuler = numbers;
       scroll.rulersVisible = numbers;
       if (numbers)
-        scroll.verticalRulerView.ruleThickness = MAX (45, 3.6 * size);
+        {
+          CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
+          ruler.numberColor = theme ? rgb (p[5]) : NSColor.secondaryLabelColor;
+          ruler.ruleThickness = MAX (45, 3.6 * size);
+          ruler.needsDisplay = YES;
+        }
     }
 }
 
 void
-cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdiff_t diagnostic, ptrdiff_t focus)
+cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdiff_t diagnostic,
+               ptrdiff_t focus, ptrdiff_t focusEnd)
 {
   @autoreleasepool
     {
@@ -594,11 +612,7 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
       [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:all];
       [layout removeTemporaryAttribute:NSUnderlineStyleAttributeName forCharacterRange:all];
       [layout removeTemporaryAttribute:NSUnderlineColorAttributeName forCharacterRange:all];
-      NSColor *accent = theme ? v.insertionPointColor : NSColor.systemBlueColor;
-      NSColor *comment = theme ? rgb (theme == 2 ? 0x6C6E70 : 0x878A8D) : NSColor.secondaryLabelColor;
-      NSArray *palette = @[v.textColor, accent, theme ? v.textColor : NSColor.systemGreenColor,
-                           comment, theme ? v.textColor : NSColor.systemOrangeColor, accent,
-                           NSColor.systemRedColor];
+      NSArray *palette = host.syntaxColors;
       for (int i = 0; i < count; ++i)
         {
           uint32_t row[3];
@@ -607,10 +621,10 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
           [layout addTemporaryAttribute:NSForegroundColorAttributeName value:palette[row[2]]
                       forCharacterRange:NSMakeRange (row[0], row[1] - row[0])];
         }
-      if (focus >= 0 && (NSUInteger) focus <= n)
+      if (focus >= 0 && focusEnd >= focus && (NSUInteger) focusEnd <= n)
         {
-          NSRange line = [v.string lineRangeForRange:NSMakeRange (focus, 0)];
-          NSColor *muted = [v.textColor colorWithAlphaComponent:0.42];
+          NSRange line = NSMakeRange (focus, focusEnd - focus);
+          NSColor *muted = theme ? palette[3] : [v.textColor colorWithAlphaComponent:0.42];
           if (line.location)
             [layout addTemporaryAttribute:NSForegroundColorAttributeName value:muted
                         forCharacterRange:NSMakeRange (0, line.location)];
@@ -622,7 +636,7 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
         {
           NSRange range = [v.string rangeOfComposedCharacterSequenceAtIndex:diagnostic];
           [layout addTemporaryAttributes:@{NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
-                                           NSUnderlineColorAttributeName: NSColor.systemRedColor}
+                                           NSUnderlineColorAttributeName: palette[6]}
                        forCharacterRange:range];
         }
       if (scroll.rulersVisible)
@@ -797,7 +811,24 @@ cf_gui_next (unsigned char *result)
                 && !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption)))
               return event.modifierFlags & NSEventModifierFlagShift ? 51 : 50;
             if (event.keyCode == 53 || (ctrl && [key isEqualToString:@"g"])) return 47;
-            if (host.pendingKey || (ctrl && ([@[@";", @"x", @"c"] containsObject:key])))
+            BOOL option = (event.modifierFlags & NSEventModifierFlagOption) != 0;
+            BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+            BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
+            if (ctrl && !command && !host.pendingKey
+                && ([key isEqualToString:@"/"] || [key isEqualToString:@"_"]))
+              return option ? 5 : 4;
+            if (option && !ctrl && !command && !host.pendingKey
+                && event.keyCode >= 123 && event.keyCode <= 126)
+              {
+                NSString *direction = @[@"left", @"right", @"down", @"up"][event.keyCode - 123];
+                host.payload = [[(shift ? @"M-S-" : @"M-") stringByAppendingString:direction]
+                                 dataUsingEncoding:NSUTF8StringEncoding];
+                uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+                memcpy (result, fields, sizeof fields);
+                return 45;
+              }
+            if (host.pendingKey || (ctrl && !command && !option
+                                    && [@[@";", @"x", @"c", @".", @"h"] containsObject:key]))
               {
                 NSString *token = ctrl ? [@"C-" stringByAppendingString:key]
                   : (event.modifierFlags & NSEventModifierFlagShift) ? event.charactersIgnoringModifiers.uppercaseString

@@ -18,7 +18,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.ss", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
-                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/EDITING-NOTES.md", "scheme/init.ss", "scheme/native.ss",
+                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EDITING-NOTES.md", "scheme/init.ss", "scheme/native.ss",
                  "scheme/gui.ss", "scheme/tty.ss"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
