@@ -16,11 +16,37 @@ struct Draft
   Buffer buffer;
   View view;
   std::optional<Transaction> pending;
+  // The active pane uses view. The inactive pane follows every splice
+  // through ordinary buffer markers, including multi-range transactions.
+  uint64_t split = 0;
+  bool bottom = false;
+  std::shared_ptr<const Marker> peer_point, peer_mark;
+
+  void remember (size_t p, ptrdiff_t mark)
+  {
+    auto cursor = buffer.track (p, EMACS_POSITION_BEFORE);
+    auto anchor = mark < 0 ? nullptr : buffer.track (mark, EMACS_POSITION_BEFORE);
+    peer_point = std::move (cursor);
+    peer_mark = std::move (anchor);
+  }
+
+  ptrdiff_t anchor () const
+  {
+    return peer_mark ? ptrdiff_t (peer_mark->position ().value ()) : -1;
+  }
 
   explicit Draft (std::string_view s) : buffer (s, 0), view (buffer.view ()) {}
   explicit Draft (const Draft &base)
     : stamp (base.stamp), buffer (base.buffer.snapshot (), 0), view (buffer.view ())
-  { view.move (base.view.positions ().point.charpos); }
+  {
+    view.move (base.view.positions ().point.charpos);
+    if (base.split)
+      {
+        remember (base.peer_point->position ().value (), base.anchor ());
+        split = base.split;
+        bottom = base.bottom;
+      }
+  }
 
   Transaction &batch ()
   {
@@ -46,6 +72,42 @@ void cf_text_free (Draft *d) noexcept { delete d; }
 uint64_t cf_text_stamp (Draft *d) noexcept { return d->stamp; }
 size_t cf_text_size (Draft *d) noexcept { return d->buffer.snapshot ().text ().characters (); }
 size_t cf_text_point (Draft *d) noexcept { return d->view.positions ().point.charpos; }
+
+// A fresh split clones the selection. History frames from this same
+// split remember which pane was writing, even after a focus change.
+// Return the active mark, -1 for no mark, or -2 for failure.
+ptrdiff_t
+cf_text_pane (Draft *d, uint64_t split, int bottom, ptrdiff_t mark) noexcept
+try
+  {
+    if (!split)
+      {
+        d->peer_point.reset ();
+        d->peer_mark.reset ();
+      }
+    else if (split != d->split)
+      d->remember (cf_text_point (d), mark);
+    else if (bool (bottom) != d->bottom)
+      {
+        auto p = d->peer_point->position ().value ();
+        auto m = d->anchor ();
+        d->remember (cf_text_point (d), mark);
+        d->view.move (p);
+        mark = m;
+      }
+    d->split = split;
+    d->bottom = bottom;
+    return mark;
+  }
+catch (...) { return -2; }
+
+ptrdiff_t
+cf_text_peer_position (Draft *d, int mark) noexcept
+{
+  if (!d->split)
+    return -1;
+  return mark ? d->anchor () : ptrdiff_t (*d->peer_point->position ());
+}
 
 // Describe one splice between snapshots. The old range addresses
 // NSTextStorage (UTF-16), the new range addresses TextStorage (scalars).
