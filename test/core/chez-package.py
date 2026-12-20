@@ -8,7 +8,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[2]
-cmake, chez = sys.argv[1:]
+cmake, chez = sys.argv[1:3]
+embedded = "--embedded" in sys.argv[3:]
 with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     home = Path(tmp)
     source = home / "source"
@@ -16,6 +17,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "tools/chez/chez", "tools/chez/chez-edit", "tools/chez/package.py",
+                 "tools/chez/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
                  "tools/chez/DAILY.md", "tools/chez/init.ss", "tools/chez/native.ss",
                  "tools/chez/gui.ss", "tools/chez/tty.ss"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
@@ -29,14 +31,30 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     assert not list(source.rglob("*.el"))
     run([cmake, "-S", source, "-B", build, "-DBUILD_TESTING=OFF",
          "-DCMAKE_BUILD_TYPE=Release", "-DEMACS_CHEZ_EXECUTABLE=" + chez], check=True)
-    run([cmake, "--build", build, "--target", "package-chez-editor", "-j4"], check=True)
-    run([cmake, "-E", "tar", "xzf", build / "ChezEditor.tar.gz"], cwd=home, check=True)
+    target = "package-emacs" if embedded else "package-chez-editor"
+    run([cmake, "--build", build, "--target", target, "-j4"], check=True)
+    if embedded:
+        run(["/usr/bin/ditto", "-x", "-k", build / "ChezEmacs.zip", home], check=True)
+        bundle = home / "Chez Emacs.app"
+        assert not list(build.rglob("*.so"))
+        assert not any(f.suffix in {".el", ".elc", ".pdmp", ".so"} or f.name == "chez"
+                       for f in bundle.rglob("*"))
+        run(["/usr/bin/codesign", "--verify", "--strict", bundle], check=True)
+    else:
+        run([cmake, "-E", "tar", "xzf", build / "ChezEditor.tar.gz"], cwd=home, check=True)
     source.rename(home / "unavailable-source")
     build.rename(home / "unavailable-build")
-    package = home / "ChezEditor"
+    if embedded:
+        binary = bundle / "Contents/MacOS/emacs"
+        host = [binary, "--batch"]
+        tty = ["--embedded", binary, bundle / "Contents/Resources"]
+    else:
+        package = home / "ChezEditor"
+        host = [package / "chez-edit", "native"]
+        tty = ["--package", package]
     env = dict(HOME=tmp, PATH="/usr/bin:/bin", LC_ALL="en_US.UTF-8")
-    result = run([package / "chez-edit", "native"], env=env, cwd=home, check=True,
+    result = run(host, env=env, cwd=home, check=True,
                  input=b'(insert-text "relocated")\n(show)\n(quit)\n', capture_output=True)
     assert b'"relocated"' in result.stdout, result
-    run([sys.executable, root / "test/core/chez-tty.py", "--package", package],
+    run([sys.executable, root / "test/core/chez-tty.py", *tty],
         cwd=home, env=env, check=True)

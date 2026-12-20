@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Build the local macOS application from a statically linked editor."""
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+exe, share, icon = map(Path, sys.argv[1:])
+output = exe.parent
+info = {
+    "CFBundleIdentifier": "local.emacs.chez",
+    "CFBundlePackageType": "APPL",
+    "CFBundleName": "Chez Emacs",
+    "CFBundleDisplayName": "Chez Emacs",
+    "CFBundleExecutable": "emacs",
+    "CFBundleShortVersionString": "31.1",
+    "CFBundleVersion": "31.1.1",
+    "CFBundleIconFile": "Emacs.icns",
+    "NSHighResolutionCapable": True,
+    "CFBundleDocumentTypes": [{
+        "CFBundleTypeName": "Text",
+        "CFBundleTypeRole": "Editor",
+        "LSHandlerRank": "Alternate",
+        "LSItemContentTypes": ["public.text", "public.source-code", "public.plain-text"],
+    }],
+}
+with tempfile.TemporaryDirectory(dir=output) as tmp:
+    app = Path(tmp) / "Chez Emacs.app"
+    contents = app / "Contents"
+    resources = contents / "Resources"
+    (contents / "MacOS").mkdir(parents=True)
+    (resources / "cf").mkdir(parents=True)
+    shutil.copyfile(exe, contents / "MacOS/emacs")
+    (contents / "MacOS/emacs").chmod(0o755)
+    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    shutil.copyfile(icon, resources / "Emacs.icns")
+    for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "chez.boot",
+                 "petite.boot", "init.ss", "gui.ss", "tty.ss", "native.ss"):
+        shutil.copyfile(share / name, resources / name)
+    for lib in (Path(__file__).parent / "cf").glob("*.sls"):
+        shutil.copyfile(share / "cf" / lib.name, resources / "cf" / lib.name)
+    # Ad hoc signing uses no signing identity or network service.
+    subprocess.run(["/usr/bin/codesign", "--force", "-s", "-", "--timestamp=none", app],
+                   check=True)
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", app], check=True)
+    archive = Path(tmp) / "ChezEmacs.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+        for file in sorted(app.rglob("*")):
+            if file.is_file():
+                package.write(file, file.relative_to(tmp))
+    destination = output / app.name
+    if destination.exists():
+        # Never write over a running executable in place. Restrict replacement
+        # to our own build product.
+        marker = destination / "Contents/Info.plist"
+        if (destination.is_symlink() or not marker.is_file() or
+                plistlib.loads(marker.read_bytes()).get("CFBundleIdentifier") != info["CFBundleIdentifier"]):
+            raise SystemExit(f"Unrecognized application at {destination}")
+        previous = Path(tmp) / "previous.app"
+        destination.rename(previous)
+        try:
+            app.rename(destination)
+        except OSError:
+            previous.rename(destination)
+            raise
+    else:
+        app.rename(destination)
+    archive.replace(output / archive.name)
+print(destination)

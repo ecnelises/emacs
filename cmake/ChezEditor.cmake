@@ -56,3 +56,20 @@ if(BUILD_TESTING)
     set_tests_properties(core.emacs PROPERTIES TIMEOUT 45)
   endif()
 endif()
+
+if(APPLE)
+  find_program(CHEZ_BUNDLE_PYTHON python3)
+  if(CHEZ_BUNDLE_PYTHON)
+    set(bundle_icon "${PROJECT_SOURCE_DIR}/nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns")
+    if(EMACS_CHEZ_EXECUTABLE)
+      add_custom_target(check-emacs-package
+        COMMAND "${CHEZ_BUNDLE_PYTHON}" "${PROJECT_SOURCE_DIR}/test/core/chez-package.py"
+          "${CMAKE_COMMAND}" "${EMACS_CHEZ_EXECUTABLE}" --embedded
+        USES_TERMINAL VERBATIM)
+    endif()
+    add_custom_target(package-emacs
+      COMMAND "${CHEZ_BUNDLE_PYTHON}" "${PROJECT_SOURCE_DIR}/tools/chez/bundle.py"
+        "$<TARGET_FILE:emacs>" "${chez_share}" "${bundle_icon}"
+      DEPENDS emacs VERBATIM)
+  endif()
+endif()
