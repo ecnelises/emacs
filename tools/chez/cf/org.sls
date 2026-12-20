@@ -105,8 +105,10 @@
     (lambda (ctx)
       (with-outline ctx
         (lambda (rows i p parents)
-          (let* ((row (vector-ref rows i)) (col (checkbox row)))
-            (cond ((and col (not (eq? op 'todo))) (toggle-box ctx rows i parents col))
+          (let* ((row (vector-ref rows i)) (col (checkbox row))
+                 (hit (ctx 'click)))
+            (cond ((and hit (not (and col (<= (abs (- hit (row-start row) col)) 1)))) "")
+                  ((and col (not (eq? op 'todo))) (toggle-box ctx rows i parents col))
                   ((or (eq? op 'todo) (and (eq? op 'auto) (> (row-level row) 0)))
                    (todo ctx rows parents p))
                   (else (error 'org "Place point on a checkbox or heading"))))))))
@@ -154,7 +156,7 @@
       (session-command "org-ctrl-c-ctrl-c" "Toggle this checkbox or task."
                        '#("C-c C-c" "s-RET") (toggle 'auto))
       (session-command "org-toggle-checkbox" "Toggle a list checkbox and refresh its count."
-                       '#() (toggle 'box))
+                       '#("mouse-1") (toggle 'box))
       (session-command "org-todo" "Toggle TODO and DONE on the enclosing heading."
                        '#("C-c C-t" "s-T") (toggle 'todo))
       (session-command "org-mark-subtree" "Select the current heading and its children."

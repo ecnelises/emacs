@@ -19,6 +19,7 @@
 @property int action;
 @property BOOL syncing, coding;
 @property NSUInteger prefix, suffix, baseLength;
+@property NSUInteger clickOffset;
 @property NSRange lastSelection;
 @property NSData *payload;
 @end
@@ -31,6 +32,35 @@ static CFEditingWindow *host;
 @end
 
 @implementation CFCodeView
+- (void)mouseDown:(NSEvent *)event
+{
+  // Let AppKit track drags and composition. Only offer a plain click on
+  // an actual glyph to Scheme, which checks the Org list syntax and mode.
+  BOOL single = self == host.view && event.clickCount == 1 && !self.hasMarkedText
+    && !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
+                                | NSEventModifierFlagShift | NSEventModifierFlagOption));
+  [super mouseDown:event];
+  if (!single || self.hasMarkedText || self.selectedRange.length || host.action)
+    return;
+  NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+  point.x -= self.textContainerOrigin.x;
+  point.y -= self.textContainerOrigin.y;
+  NSLayoutManager *layout = self.layoutManager;
+  NSUInteger glyph = [layout glyphIndexForPoint:point inTextContainer:self.textContainer];
+  if (glyph >= layout.numberOfGlyphs
+      || !NSPointInRect (point, [layout boundingRectForGlyphRange:NSMakeRange (glyph, 1)
+                                                   inTextContainer:self.textContainer]))
+    return;
+  NSUInteger i = [layout characterIndexForGlyphAtIndex:glyph];
+  NSString *s = self.string;
+  for (NSUInteger a = i > 1 ? i - 2 : 0; a <= i && a + 2 < s.length; ++a)
+    if ([s characterAtIndex:a] == '[' && [s characterAtIndex:a + 2] == ']')
+      {
+        host.clickOffset = i;
+        host.action = 42;
+        break;
+      }
+}
 - (void)insertNewline:(id)sender
 {
   if (host.coding && self == host.view && !self.hasMarkedText)
@@ -440,6 +470,11 @@ cf_gui_next (unsigned char *result)
               {
                 int action = host.action;
                 host.action = 0;
+                if (action == 42)
+                  {
+                    uint64_t index = host.clickOffset;
+                    memcpy (result, &index, sizeof index);
+                  }
                 return action;
               }
           }

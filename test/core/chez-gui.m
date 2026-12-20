@@ -26,6 +26,29 @@ buffer_picker (NSView *root)
   return nil;
 }
 
+static void
+click_character (NSTextView *view, NSUInteger index)
+{
+  NSLayoutManager *layout = view.layoutManager;
+  NSUInteger glyph = [layout glyphIndexForCharacterAtIndex:index];
+  NSRect r = [layout boundingRectForGlyphRange:NSMakeRange (glyph, 1)
+                               inTextContainer:view.textContainer];
+  NSPoint p = NSMakePoint (NSMidX (r) + view.textContainerOrigin.x, NSMidY (r) + view.textContainerOrigin.y);
+  p = [view convertPoint:p toView:nil];
+  // A background window can consume the first click for activation.
+  // Verify the hit target and deliver the event to that text view.
+  if ([view.window.contentView hitTest:p] != view) exit (16);
+  for (int i = 1; i >= 0; --i)
+    {
+      NSEvent *event = [NSEvent mouseEventWithType:i ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown
+                                        location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                                    windowNumber:view.window.windowNumber context:nil eventNumber:i+1
+                                      clickCount:1 pressure:i ? 0 : 1];
+      if (i) [NSApp postEvent:event atStart:YES];
+      else [view mouseDown:event];
+    }
+}
+
 void
 cf_gui_test (const char *scratch)
 {
@@ -48,21 +71,25 @@ cf_gui_test (const char *scratch)
             switch (filtering++)
               {
               case 0:
-                [editor insertText:@"😀 中文" replacementRange:NSMakeRange (0, 0)];
+                [editor insertText:@"😀 " replacementRange:NSMakeRange (0, 0)];
                 break;
               case 1:
+                if (![editor.string isEqualToString:@"😀 "]) exit (15);
+                [editor insertText:@"中文" replacementRange:editor.selectedRange];
+                break;
+              case 2:
                 if (![panel.title containsString:@"1 matches"]) exit (12);
                 key (panel, @"\r", 36, 0);
                 break;
-              case 2:
+              case 3:
                 [editor insertText:@"TEST two.new.ss" replacementRange:NSMakeRange (0, 0)];
                 break;
-              case 3:
+              case 4:
                 if (![panel.title containsString:@"3 matches"]) exit (13);
                 key (panel, @"\uf701", 125, NSEventModifierFlagFunction);
                 key (panel, @"\r", 36, 0);
                 break;
-              case 4: key (panel, @"\033", 53, 0); break;
+              case 5: key (panel, @"\033", 53, 0); break;
               default: exit (14);
               }
             return;
@@ -444,22 +471,31 @@ cf_gui_test (const char *scratch)
           case 87:
             key (w, @"T", 17, cmd | NSEventModifierFlagShift); break;
           case 88:
-            CHECK ([v.string hasPrefix:@"* DONE 计划 [1/1]"]);
+            CHECK ([v.string hasPrefix:@"* DONE 计划🌟 [1/1]"]);
             key (w, @"s", 1, cmd); break;
           case 89:
             CHECK (!w.documentEdited);
             key (w, @"F", 3, cmd | NSEventModifierFlagShift); break;
           case 90:
-            CHECK (filtering == 2 && v.selectedRange.location == [v.string rangeOfString:@"- [X]"].location);
+            CHECK (filtering == 3 && v.selectedRange.location == [v.string rangeOfString:@"- [X]"].location);
             key (w, @"G", 5, cmd | NSEventModifierFlagShift); break;
           case 91:
-            CHECK (filtering == 4 && [v.string hasPrefix:@"test\n"] && v.selectedRange.location == 5);
+            CHECK (filtering == 5 && [v.string hasPrefix:@"test\n"] && v.selectedRange.location == 5);
             key (w, @"y", 16, cmd); break;
           case 92:
             CHECK ([v.string hasPrefix:@"* DONE"] && v.selectedRange.location == [v.string rangeOfString:@"- [X]"].location);
             key (w, @"I", 34, cmd | NSEventModifierFlagShift); break;
           case 93:
-            CHECK (filtering == 5 && !w.documentEdited && v.selectedRange.location == [v.string rangeOfString:@"- [X]"].location);
+            CHECK (filtering == 6 && !w.documentEdited && v.selectedRange.location == [v.string rangeOfString:@"- [X]"].location);
+            click_character (v, [v.string rangeOfString:@"[X]"].location + 1); break;
+          case 94:
+            CHECK (w.documentEdited && [v.string containsString:@"[0/1]\n- [ ]"]);
+            key (w, @"z", 6, cmd); break;
+          case 95:
+            CHECK (!w.documentEdited);
+            click_character (v, [v.string rangeOfString:@"[X]" options:NSBackwardsSearch].location); break;
+          case 96:
+            CHECK (!w.documentEdited && [v.string containsString:@"[1/1]\n- [X]"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

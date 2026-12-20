@@ -17,7 +17,7 @@
 
   (define (make-invoker run workspace view selection focused prompt confirm choose pick project)
     (define search (make-anzu-search run workspace view selection focused))
-    (define (dispatch entry count)
+    (define (dispatch entry count . click)
       (let* ((i (focused)) (spec (car entry)) (name (vector-ref spec 0))
              (mode (workspace 'mode i)) (live? #t) (applied? #f))
         (define (context op . args)
@@ -26,6 +26,7 @@
             ((mode) (mode-name mode))
             ((path) (workspace 'path i))
             ((selection) (selection))
+            ((click) (and (pair? click) (car click)))
             ((prompt) (prompt (car args)))
             ((choose) (apply choose args))
             ((pick) (apply pick args))
