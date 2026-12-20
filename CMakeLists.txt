@@ -95,7 +95,7 @@ if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
         "${CMAKE_COMMAND}" "${EMACS_CHEZ_EXECUTABLE}"
       USES_TERMINAL VERBATIM)
     add_custom_target(package-chez-editor
-      COMMAND "${CHEZ_TEST_PYTHON}" "${PROJECT_SOURCE_DIR}/tools/chez/package.py"
+      COMMAND "${CHEZ_TEST_PYTHON}" "${PROJECT_SOURCE_DIR}/scheme/package.py"
         "${EMACS_CHEZ_EXECUTABLE}" "$<TARGET_FILE:chez_text>" "$<TARGET_FILE:chez_cocoa>"
         "${CMAKE_CURRENT_BINARY_DIR}/ChezEditor.tar.gz"
       DEPENDS chez_text chez_cocoa VERBATIM)
@@ -110,10 +110,10 @@ if(BUILD_TESTING)
   endif()
   if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
     add_test(NAME core.chez-source COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
-      "${PROJECT_SOURCE_DIR}/test/core/chez-source.ss" "${PROJECT_SOURCE_DIR}/tools/chez")
+      "${PROJECT_SOURCE_DIR}/test/core/chez-source.ss" "${PROJECT_SOURCE_DIR}/scheme")
     add_test(NAME core.chez-native COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-native.ss" "$<TARGET_FILE:chez_text>"
-      "${PROJECT_SOURCE_DIR}/tools/chez/init.ss")
+      "${PROJECT_SOURCE_DIR}/scheme/init.ss")
     set_tests_properties(core.chez-native PROPERTIES TIMEOUT 15)
     if(TARGET chez_cocoa)
       add_library(chez_gui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-gui.m)
@@ -135,7 +135,7 @@ if(BUILD_TESTING)
     if(CHEZ_TEST_PYTHON)
       add_test(NAME core.chez-tty COMMAND "${CHEZ_TEST_PYTHON}"
         "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" "${EMACS_CHEZ_EXECUTABLE}"
-        --script "${PROJECT_SOURCE_DIR}/tools/chez/tty.ss" "$<TARGET_FILE:chez_text>")
+        --script "${PROJECT_SOURCE_DIR}/scheme/tty.ss" "$<TARGET_FILE:chez_text>")
       set_tests_properties(core.chez-tty PROPERTIES TIMEOUT 90)
       if(NOT chez_has_treesitter)
         set_tests_properties(core.chez-tty PROPERTIES ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")

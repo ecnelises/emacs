@@ -29,7 +29,7 @@ use this preset. To install in a private prefix, run
 `cmake --install out/daily --prefix "$HOME/.local/chez-editor"`
 and keep `bin` and `share` together when moving it.
 
-`tools/chez/run terminal` and `tty` select `-nw`. `cocoa` and `gui`
+`scheme/run terminal` and `tty` select `-nw`. `cocoa` and `gui`
 select `--gui`. `native` selects the [batch protocol](#line-oriented-host).
 They use `out/daily/emacs` when present and otherwise try the module build.
 The `terminal` and `cocoa` presets use the same embedded runtime in their
@@ -39,7 +39,7 @@ Use `--` before a file name starting with a dash.
 When the build finds a matching native Chez compiler it produces
 `editor.fasl` with Chez's own `compile-library`. The installed CLI and
 app read that file from their resource directory. Rebuild with CMake
-after changing a library under `tools/chez/cf`. The entry scripts and
+after changing a library under `scheme/cf`. The entry scripts and
 `init.ss` are loaded as source. Profile reload only replaces definitions
 and settings in the profile. Configure with
 `-DEMACS_CHEZ_PRECOMPILE=OFF` to use source libraries throughout.
@@ -514,15 +514,15 @@ file. The launcher uses the local Chez 10.4.1 build, or Chez on PATH.
 Set `EMACS_CHEZ` to override the executable.
 
 ```sh
-tools/chez/run elisp-terminal notes.txt
-tools/chez/run elisp-cocoa notes.txt
+scheme/run elisp-terminal notes.txt
+scheme/run elisp-cocoa notes.txt
 ```
 
 These launch the Elisp terminal and Cocoa builds with
-`--scheme-init=/absolute/path/to/tools/chez/init.ss`. Specify another
+`--scheme-init=/absolute/path/to/scheme/init.ss`. Specify another
 trusted file directly with that option to use your own profile. The
 script has full user permissions. For a profile outside this directory
-set its Scheme library directory to the absolute path of `tools/chez`.
+set its Scheme library directory to the absolute path of `scheme`.
 
 This replaces site startup, early-init.el, init.el and automatic user
 package setup for that invocation. Only the shortcuts and preferences
@@ -575,7 +575,7 @@ cmake -S . -B out/chez-only -DEMACS_BUILD_EDITOR=OFF -DEMACS_BUILD_CHEZ=OFF -DCM
   -DEMACS_CHEZ_EXECUTABLE="$PWD/out/local/chezscheme/10.4.1/bin/chez"
 cmake --build out/chez-only --target chez_text
 ctest --test-dir out/chez-only -R '^core.chez-'
-out/local/chezscheme/10.4.1/bin/chez --script tools/chez/tty.ss out/chez-only/libchez_text.so notes.txt
+out/local/chezscheme/10.4.1/bin/chez --script scheme/tty.ss out/chez-only/libchez_text.so notes.txt
 ```
 
 ### Module-based macOS archive
@@ -593,7 +593,7 @@ out/chez-only/ChezEditor/chez-edit gui notes.txt
 Move the whole ChezEditor directory together. Use a fresh destination when
 extracting. The package includes Chez, two boot images, Scheme sources,
 the native modules and launchers. It targets the build machine's platform.
-Use `chez-edit` in place of `tools/chez/run` for tty, gui and native examples.
+Use `chez-edit` in place of `scheme/run` for tty, gui and native examples.
 The default profile in the package is `scheme/init.ss`. Put customizations
 in a separate copy selected with CHEZ_EDITOR_PROFILE. Neither init.el nor
 installed Emacs packages run here. The compatibility host and its
@@ -857,7 +857,7 @@ These short bursts exclude draft writes, terminal rendering and display latency.
 Rebuild both native modules after updating this checkout. The text FFI now
 separates visible reads from persistence. Existing personal profiles can
 keep their command handlers. To adopt the mode rules, import `(cf hooks)`
-and copy the editor-mode! declarations from tools/chez/init.ss before
+and copy the editor-mode! declarations from scheme/init.ss before
 profile-serve. The bundled profile includes Scheme, Elisp, C-family,
 Python, shell, Ruby, JavaScript, Go, Rust and Swift rules among others.
 The standalone hosts use file suffixes. Language servers require an
@@ -905,7 +905,7 @@ The embedded editor discovers a personal profile automatically. For the
 module build, or to select a particular copy, run
 
 ```sh
-CHEZ_EDITOR_PROFILE="$HOME/.config/emacs/init.ss" tools/chez/run tty notes.txt
+CHEZ_EDITOR_PROFILE="$HOME/.config/emacs/init.ss" scheme/run tty notes.txt
 ```
 
 Keep insert-text and find-next with one string parameter each. The names
@@ -1020,7 +1020,7 @@ stops startup and prints its location. To load pending drafts as unsaved
 edits, use the following command or substitute gui for tty.
 
 ```sh
-tools/chez/run tty --recover notes.txt second.txt
+scheme/run tty --recover notes.txt second.txt
 ```
 
 Recovery adds one undo step per recovered buffer. Save recovered changes after review.
@@ -1041,7 +1041,7 @@ replacement, a new file, competing opens and external changes.
 ### Line-oriented host
 
 ```sh
-tools/chez/run native one.txt two.txt
+scheme/run native one.txt two.txt
 ```
 
 Start with local UTF-8 files. Omit file arguments for one empty buffer.
@@ -1083,7 +1083,7 @@ specific to the Emacs host.
 
 ## Add Scheme to an existing Lisp session
 
-Run this fork and use `M-x load-file` on the checkout's `tools/chez/daily.el`.
+Run this fork and use `M-x load-file` on the checkout's `scheme/daily.el`.
 It loads trusted local code, starts one shared worker, and enables shortcuts
 in text and programming modes. The mode line shows **Chez**. This
 compatibility profile shadows Workbench EAT on C-c e in those buffers.
@@ -1093,7 +1093,7 @@ For persistent use load it **after** Workbench sets up its macOS keys.
 
 ```elisp
 (load-file (expand-file-name
-            "~/Developer/oss/editor/emacs/tools/chez/daily.el"))
+            "~/Developer/oss/editor/emacs/scheme/daily.el"))
 ```
 
 The loader tries the checkout's local Chez 10.4.1 before PATH. Set
@@ -1163,7 +1163,7 @@ replayed. A failed reload retains the previous worker. Reload validates
 declarations. Run tests after changing handler semantics.
 
 Existing one-argument `peer-serve` handlers and the separate
-`tools/chez/load.el` command installer still work. Daily commands use
+`scheme/load.el` command installer still work. Daily commands use
 two-argument handlers in `cf/daily.sls`. Views carry zero-based character
 offsets from the accessible start. Argument zero is the active mark or
 `#f`. Remaining arguments come from the Lisp interactive wrapper. Submit
@@ -1187,7 +1187,7 @@ uses real minibuffer input via keyboard macros, applies a two-buffer
 review, and reverses it.
 
 For keyboard smoke tests start an isolated build with `-Q --no-splash`
-and absolute paths. On the terminal load `tools/chez/daily.el` and
+and absolute paths. On the terminal load `scheme/daily.el` and
 `test/core/chez-keys.el`, then type C-c e d, C-c e /, C-c e g 1 RET within
 ten seconds. On Cocoa also load `libcocoa_input_probe.so` first. It queues
 local AppKit key events automatically. The test checks text and point
@@ -1201,7 +1201,7 @@ These tests do not measure physical latency or subjective responsiveness.
 Run the following from the checkout, substituting elisp-terminal or elisp-cocoa.
 
 ```sh
-tools/chez/run elisp-terminal --batch \
+scheme/run elisp-terminal --batch \
   -l test/core/chez-daily-bench.el -f chez-daily-bench
 ```
 

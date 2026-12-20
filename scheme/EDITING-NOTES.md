@@ -50,7 +50,7 @@ from the checkout and pipe the same three input forms into each process.
 
 ```sh
 printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs -Q --batch
-printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs --script tools/chez/native.ss @embedded
+printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs --script scheme/native.ss @embedded
 ```
 
 The first command with the bundled library took 34.89 ms median. The

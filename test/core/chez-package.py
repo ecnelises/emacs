@@ -16,13 +16,13 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     build = home / "build"
     for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
-                 "tools/chez/chez", "tools/chez/compile.ss", "tools/chez/chez-edit", "tools/chez/package.py",
-                 "tools/chez/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
-                 "tools/chez/DAILY.md", "tools/chez/EDITING-NOTES.md", "tools/chez/init.ss", "tools/chez/native.ss",
-                 "tools/chez/gui.ss", "tools/chez/tty.ss"):
+                 "scheme/chez", "scheme/compile.ss", "scheme/chez-edit", "scheme/package.py",
+                 "scheme/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
+                 "scheme/DAILY.md", "scheme/EDITING-NOTES.md", "scheme/init.ss", "scheme/native.ss",
+                 "scheme/gui.ss", "scheme/tty.ss"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
-    for name in ("tools/chez/cf", "src/core"):
+    for name in ("scheme/cf", "src/core"):
         copytree(root / name, source / name)
     data = Path("admin/unidata")
     (source / data).mkdir(parents=True)

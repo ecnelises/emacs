@@ -26,7 +26,7 @@ if test "$4" = "@embedded"; then
 EOF
     "$1" --gui --scheme-init="$dir/.probe.ss" "$dir/one.ss"
 else
-    "$1" --script "$2/test/core/chez-gui.ss" "$3" "${5:-$2/tools/chez/gui.ss}" "$4" "$dir/one.ss" "$dir/two"
+    "$1" --script "$2/test/core/chez-gui.ss" "$3" "${5:-$2/scheme/gui.ss}" "$4" "$dir/one.ss" "$dir/two"
 fi
 printf '😀x你中\n😀x你中' | cmp - "$dir/one.ss"
 printf 'test\ntest\ntest' | cmp - "$dir/two.new.ss"

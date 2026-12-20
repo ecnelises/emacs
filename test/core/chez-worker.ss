@@ -3,7 +3,7 @@
 ;; different phases, including after the host acknowledges submission.
 (import (chezscheme))
 (library-directories
- (cons (string-append (path-parent (car (command-line))) "/../../tools/chez")
+ (cons (string-append (path-parent (car (command-line))) "/../../scheme")
        (library-directories)))
 (import (cf peer))
 (define prior #f)

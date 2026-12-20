@@ -39,10 +39,10 @@ set(chez_share "${CMAKE_CURRENT_BINARY_DIR}/share/chez-emacs")
 foreach(boot petite.boot chez.boot)
   configure_file("${machine}/${boot}" "${chez_share}/${boot}" COPYONLY)
 endforeach()
-file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/tools/chez"
-  "${PROJECT_SOURCE_DIR}/tools/chez/cf/*.sls")
+file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/scheme"
+  "${PROJECT_SOURCE_DIR}/scheme/cf/*.sls")
 foreach(source IN ITEMS native.ss tty.ss gui.ss init.ss DAILY.md EDITING-NOTES.md ${libraries})
-  configure_file("tools/chez/${source}" "${chez_share}/${source}" COPYONLY)
+  configure_file("scheme/${source}" "${chez_share}/${source}" COPYONLY)
 endforeach()
 # Build one relocatable library with the compiler that matches the
 # embedded kernel. Profiles and front ends stay source-loaded for reload.
@@ -51,10 +51,10 @@ set(chez_cache "${chez_share}/editor.fasl")
 if(EMACS_CHEZ_PRECOMPILE AND EMACS_CHEZ_EXECUTABLE AND NOT CMAKE_CROSSCOMPILING
     AND "${chez_machine}" STREQUAL "${machine}")
   set(chez_stage "${CMAKE_CURRENT_BINARY_DIR}/chez-libraries")
-  configure_file(tools/chez/compile.ss "${chez_stage}/compile.ss" COPYONLY)
+  configure_file(scheme/compile.ss "${chez_stage}/compile.ss" COPYONLY)
   set(staged_libraries)
   foreach(source IN LISTS libraries)
-    configure_file("tools/chez/${source}" "${chez_stage}/${source}" COPYONLY)
+    configure_file("scheme/${source}" "${chez_stage}/${source}" COPYONLY)
     list(APPEND staged_libraries "${chez_stage}/${source}")
   endforeach()
   add_custom_command(OUTPUT "${chez_cache}"
@@ -100,7 +100,7 @@ if(APPLE)
         USES_TERMINAL VERBATIM)
     endif()
     add_custom_target(package-emacs
-      COMMAND "${CHEZ_BUNDLE_PYTHON}" "${PROJECT_SOURCE_DIR}/tools/chez/bundle.py"
+      COMMAND "${CHEZ_BUNDLE_PYTHON}" "${PROJECT_SOURCE_DIR}/scheme/bundle.py"
         "$<TARGET_FILE:emacs>" "${chez_share}" "${bundle_icon}"
       DEPENDS emacs VERBATIM)
   endif()
