@@ -45,10 +45,10 @@ indigo and red. Faces can combine bold, italic, underline, strike and
 background. See [the Scheme face definitions](cf/org-font-lock.scm)
 for all names. Highlighting changes only the display.
 
-The scanner caches lines with their incoming block state. Above 262,144
-characters in Cocoa and 32,768 in Terminal, it colors groups of 96 lines
-near point or in the terminal viewport, with two extra groups on either
-side. A block that begins outside this window can lose its context.
+The scanner caches lines with their incoming block state. Above 32,768
+characters, it colors groups of 96 lines in each visible pane, with
+two extra groups on either side. A block that begins outside this
+window can lose its context.
 Single lines longer than 262,144 characters are left plain.
 
 ## Outline visibility

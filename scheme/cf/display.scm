@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf display)
   (export make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
-          org-display-window org-terminal-window theme-appearance theme-rgb theme-tty)
+          org-terminal-window theme-appearance theme-rgb theme-tty)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose)
           (only (cf org-font-lock) make-org-fontifier))
   (define (focus-range view p mode)
@@ -61,10 +61,8 @@
                      data)))))))
   ;; Anchor large documents in groups of 96 logical lines. Repeated motion
   ;; inside a group reuses the scan. A folded outline can show many groups
-  ;; at once in a short terminal, so collect the actual visible groups.
+  ;; at once, so collect the actual visible groups in both front ends.
   (define (group row) (quotient row 96))
-  (define (org-display-window view p)
-    (and (> (view 'size) 262144) (list (group (vector-ref (view 'line-at p) 0)))))
   (define (org-terminal-window view top bottom folds)
     (and (> (view 'size) 32768)
          (let loop ((v top) (out '()))
