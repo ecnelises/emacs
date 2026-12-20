@@ -2,6 +2,10 @@
 // An inline field editor, independent of the document's text and undo
 // history. Scheme owns completion, candidate selection and path semantics.
 #import <Cocoa/Cocoa.h>
+#import <CoreText/CoreText.h>
+#import <QuartzCore/QuartzCore.h>
+#import "chez-canvas.h"
+#import "chez-metal.h"
 
 static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
 
@@ -15,21 +19,135 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
 @property int action, capture;
 @property NSString *token;
 @property BOOL path;
+@property BOOL direct;
+@property (readonly) NSDictionary *metalMetrics;
+@property (readonly) NSData *metalReadback;
+- (void)paintRows;
 - (void)updateLayout;
 @end
 
+// Only the labels and their background are scene data. Keep the actual
+// field editor, button targets, titles, identifiers, accessibility tree,
+// input method and hit testing in AppKit.
+@interface CFMiniSurface : NSView
+@property (readonly) NSColor *backgroundColor;
+@end
+@interface CFMiniLabel : NSTextField
+@end
+@interface CFMiniCandidate : NSButton
+@end
+
+@implementation CFMiniSurface
+- (BOOL)isFlipped { return YES; }
+- (BOOL)isAccessibilityElement { return NO; }
+- (NSView *)hitTest:(NSPoint)p { return nil; }
+- (NSColor *)backgroundColor { return host.view.backgroundColor ?: NSColor.textBackgroundColor; }
+- (void)drawRect:(NSRect)dirty { [(CFMiniBuffer *)self.superview paintRows]; }
+@end
+
+@implementation CFMiniLabel
+- (BOOL)wantsUpdateLayer { return NO; }
+- (void)drawRect:(NSRect)dirty
+{
+  if (!NSGraphicsContext.currentContext.isDrawingToScreen || ![(CFMiniBuffer *)self.superview direct])
+    [super drawRect:dirty];
+}
+@end
+
+@implementation CFMiniCandidate
+- (BOOL)wantsUpdateLayer { return NO; }
+- (void)drawRect:(NSRect)dirty
+{
+  if (!NSGraphicsContext.currentContext.isDrawingToScreen || ![(CFMiniBuffer *)self.superview direct])
+    [super drawRect:dirty];
+}
+@end
+
+static NSTextField *
+mini_label (NSString *title)
+{
+  NSTextField *label = [[CFMiniLabel alloc] initWithFrame:NSZeroRect];
+  label.bordered = label.editable = label.selectable = label.drawsBackground = NO;
+  label.usesSingleLineMode = YES;
+  label.lineBreakMode = NSLineBreakByTruncatingMiddle;
+  label.stringValue = title;
+  return label;
+}
+
+static void
+mini_text (CFTextFrame *frame, NSString *string, NSFont *font, NSColor *ink, NSRect rect)
+{
+  CGFloat width = rect.size.width - 4;
+  if (!string.length || !font || width < 1) return;
+  NSDictionary *attrs = @{NSFontAttributeName:font};
+  NSAttributedString *text = [[NSAttributedString alloc] initWithString:string attributes:attrs];
+  CTLineRef line = CTLineCreateWithAttributedString ((__bridge CFAttributedStringRef)text);
+  if (!line) return;
+  if (CTLineGetTypographicBounds (line, NULL, NULL, NULL) > width)
+    {
+      NSAttributedString *suffix = [[NSAttributedString alloc] initWithString:@"…" attributes:attrs];
+      CTLineRef dots = CTLineCreateWithAttributedString ((__bridge CFAttributedStringRef)suffix);
+      CTLineRef shortLine = CTLineCreateTruncatedLine (line, width, kCTLineTruncationMiddle, dots);
+      CFRelease (dots);
+      CFRelease (line);
+      if (!shortLine) return;
+      line = shortLine;
+    }
+  CGFloat y = round (NSMidY (rect) + (font.ascender + font.descender) * .5);
+  for (id item in (__bridge NSArray *)CTLineGetGlyphRuns (line))
+    {
+      CTRunRef run = (__bridge CTRunRef)item;
+      NSDictionary *style = (__bridge NSDictionary *)CTRunGetAttributes (run);
+      NSFont *actual = style[NSFontAttributeName] ?: font;
+      CFIndex count = CTRunGetGlyphCount (run);
+      for (CFIndex i = 0; i < count; i += 64)
+        {
+          CGGlyph glyphs[64];
+          CGPoint positions[64];
+          CFRange range = CFRangeMake (i, MIN (count - i, 64));
+          CTRunGetGlyphs (run, range, glyphs);
+          CTRunGetPositions (run, range, positions);
+          for (CFIndex j = 0; j < range.length; ++j)
+            {
+              positions[j].x += NSMinX (rect) + 2;
+              positions[j].y = y - positions[j].y;
+            }
+          [frame glyphs:glyphs positions:positions count:range.length font:actual ink:ink
+                   bold:NO italic:NO];
+        }
+    }
+  CFRelease (line);
+}
+
+static void
+mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
+{
+  if (frame) [frame fill:rect color:color above:NO];
+  else { [color setFill]; NSRectFill (rect); }
+}
+
 @implementation CFMiniBuffer
+{
+  CFMiniSurface *surface;
+  CFMetalCanvas *canvas;
+  NSRange visibleRows;
+  BOOL failed;
+}
 
 - (instancetype)initWithTitle:(NSString *)title
 {
   if ((self = [super initWithFrame:NSZeroRect]))
     {
       self.identifier = @"ChezMinibufferView";
+      self.wantsLayer = YES;
+      surface = [[CFMiniSurface alloc] initWithFrame:self.bounds];
+      surface.wantsLayer = YES;
+      [self addSubview:surface];
       self.previous = host.window.firstResponder;
       self.rows = [NSMutableArray array];
-      self.prompt = [NSTextField labelWithString:title];
+      self.prompt = mini_label (title);
       self.field = [[NSTextField alloc] initWithFrame:NSZeroRect];
-      self.count = [NSTextField labelWithString:@""];
+      self.count = mini_label (@"");
       self.count.identifier = @"ChezMinibufferCount";
       self.field.identifier = @"ChezMinibuffer";
       self.field.accessibilityLabel = title;
@@ -38,14 +156,13 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
       self.field.focusRingType = NSFocusRingTypeNone;
       self.field.usesSingleLineMode = YES;
       self.field.delegate = self;
-      self.field.font = host.view.font;
+      self.field.font = editor_font (NO, 0, NO);
       self.field.textColor = host.view.textColor;
-      self.prompt.font = [NSFont systemFontOfSize:MAX (13, self.field.font.pointSize - 2)
-                                           weight:NSFontWeightSemibold];
+      self.prompt.font = editor_font (NO, 0, YES);
       self.prompt.lineBreakMode = NSLineBreakByTruncatingMiddle;
       self.prompt.textColor = host.syntaxColors[1] ?: NSColor.controlAccentColor;
-      self.count.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
-      self.count.textColor = NSColor.secondaryLabelColor;
+      self.count.font = editor_font (NO, -2, NO);
+      self.count.textColor = [self.field.textColor colorWithAlphaComponent:0.68];
       self.lineHeight = MAX (24, ceil (self.field.intrinsicContentSize.height) + 5);
       [self addSubview:self.prompt];
       [self addSubview:self.field];
@@ -56,6 +173,11 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
       [self updateLayout];
       [host.window makeFirstResponder:self.field];
       NSTextView *editor = (NSTextView *)self.field.currentEditor;
+      editor.font = self.field.font;
+      editor.typingAttributes = @{NSFontAttributeName:self.field.font,
+                                  NSForegroundColorAttributeName:self.field.textColor};
+      editor.insertionPointColor = host.view.insertionPointColor;
+      editor.selectedTextAttributes = host.view.selectedTextAttributes;
       editor.automaticQuoteSubstitutionEnabled = NO;
       editor.automaticDashSubstitutionEnabled = NO;
       editor.automaticTextReplacementEnabled = NO;
@@ -71,12 +193,14 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
   NSSize size = self.superview.bounds.size;
   CGFloat w = size.width, h = self.lineHeight;
   NSInteger visible = MIN ((NSInteger)self.used, MAX (1, floor ((size.height * .60 - h - 12) / h)));
-  NSInteger top = MAX (0, self.selected + 1 - visible);
+  NSInteger top = MAX (0, MIN ((NSInteger)self.used, self.selected + 1) - visible);
+  visibleRows = NSMakeRange (top, visible);
   self.frame = NSMakeRect (0, 0, w, 12 + (visible + 1) * h);
+  surface.frame = self.bounds;
   // A label with a trailing space can otherwise elide a short prompt
   // such as "Find file: ~/" at the exact intrinsic width on Retina.
   CGFloat label = MIN (floor (w * .40), ceil (self.prompt.intrinsicContentSize.width) + 8);
-  CGFloat right = w - 14 - ceil (self.count.intrinsicContentSize.width);
+  CGFloat right = w - 14 - ceil (self.count.intrinsicContentSize.width) - 6;
   self.prompt.frame = NSMakeRect (14, floor (6 + (h - self.prompt.intrinsicContentSize.height) / 2),
                                   label, self.prompt.intrinsicContentSize.height);
   self.field.frame = NSMakeRect (label + 22, floor (6 + (h - self.field.intrinsicContentSize.height) / 2),
@@ -88,26 +212,84 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
       NSButton *row = self.rows[i];
       row.hidden = i < top || i >= top + visible;
       if (!row.hidden)
-        row.frame = NSMakeRect (14, 6 + h * (visible - i + top), w - 28, h);
+        row.frame = NSMakeRect (14, 6 + h * (visible - i + top), MAX (1, w - 28), h);
     }
-  self.needsDisplay = YES;
+  surface.needsDisplay = YES;
 }
 
-- (void)drawRect:(NSRect)dirty
+- (NSDictionary *)metalMetrics { return canvas.metrics; }
+- (NSData *)metalReadback { return canvas.readback; }
+
+- (void)viewWillMoveToWindow:(NSWindow *)window
 {
-  [host.view.backgroundColor setFill];
-  NSRectFill (self.bounds);
-  [NSColor.separatorColor setFill];
-  NSRectFill (NSMakeRect (0, NSHeight (self.bounds) - 1, NSWidth (self.bounds), 1));
-  if (self.selected >= 0 && self.selected < (NSInteger)self.used)
+  if (window != self.window)
     {
-      NSRect r = self.rows[self.selected].frame;
-      NSColor *color = host.view.selectedTextAttributes[NSBackgroundColorAttributeName];
-      [(color ?: NSColor.selectedTextBackgroundColor) setFill];
-      NSRectFill (NSInsetRect (r, -14, 0));
-      [self.prompt.textColor setFill];
-      NSRectFill (NSMakeRect (0, r.origin.y, 3, r.size.height));
+      [canvas detach];
+      canvas = nil;
+      failed = NO;
     }
+  [super viewWillMoveToWindow:window];
+}
+
+- (void)paintRows
+{
+  BOOL screen = NSGraphicsContext.currentContext.isDrawingToScreen;
+  CGFloat scale = self.window.backingScaleFactor;
+  CFTimeInterval start = CACurrentMediaTime ();
+  NSRect visible = surface.bounds;
+  CFTextFrame *packet = nil;
+  if (screen)
+    {
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      BOOL enabled = CFMetalTextView.rendererMode == 1 && surface.layer && surface.window
+        && scale > 0 && !NSIsEmptyRect (visible);
+      if (canvas.failed) failed = YES;
+      if (!enabled) failed = NO;
+      if (canvas && (!enabled || failed || ![canvas matches:surface visible:visible scale:scale]))
+        {
+          [canvas detach];
+          canvas = nil;
+        }
+      if (enabled && !failed && !canvas)
+        {
+          canvas = [[CFMetalCanvas alloc] initWithView:surface visible:visible scale:scale];
+          if (!canvas) failed = YES;
+        }
+      if (canvas)
+        packet = [[CFTextFrame alloc] initWithView:surface visible:visible scale:scale];
+      if (self.direct != (packet != nil))
+        {
+          self.direct = packet != nil;
+          self.prompt.needsDisplay = self.count.needsDisplay = YES;
+          for (NSButton *row in self.rows) if (!row.hidden) row.needsDisplay = YES;
+        }
+      [CATransaction commit];
+    }
+  if (!packet) mini_fill (nil, visible, surface.backgroundColor);
+  mini_fill (packet, NSMakeRect (0, 0, NSWidth (visible), 1), NSColor.separatorColor);
+  if (visibleRows.length)
+    mini_fill (packet, NSMakeRect (14, NSHeight (visible) - self.lineHeight - 6,
+                                  MAX (0, NSWidth (visible) - 28), 1),
+               [self.field.textColor colorWithAlphaComponent:.13]);
+  if (self.selected >= 0 && NSLocationInRange (self.selected, visibleRows))
+    {
+      NSRect r = [surface convertRect:self.rows[self.selected].frame fromView:self];
+      NSColor *color = host.view.selectedTextAttributes[NSBackgroundColorAttributeName];
+      mini_fill (packet, NSInsetRect (r, -14, 0), color ?: NSColor.selectedTextBackgroundColor);
+      mini_fill (packet, NSMakeRect (0, r.origin.y, 3, r.size.height), self.prompt.textColor);
+    }
+  if (!packet) return;
+  for (NSUInteger i = visibleRows.location; i < NSMaxRange (visibleRows); ++i)
+    {
+      NSButton *row = self.rows[i];
+      mini_text (packet, row.attributedTitle.string, row.font, self.field.textColor,
+                 [surface convertRect:row.frame fromView:self]);
+    }
+  for (NSTextField *label in @[self.prompt, self.count])
+    mini_text (packet, label.stringValue, label.font, label.textColor,
+               [surface convertRect:label.frame fromView:self]);
+  [canvas submit:packet visible:visible start:start];
 }
 
 - (void)choose:(NSButton *)button { self.action = 100 + (int)button.tag; }
@@ -116,10 +298,13 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
 {
   if (self.used == self.rows.count)
     {
-      NSButton *row = [NSButton buttonWithTitle:@"" target:self action:@selector(choose:)];
+      NSButton *row = [[CFMiniCandidate alloc] initWithFrame:NSZeroRect];
+      row.target = self;
+      row.action = @selector(choose:);
       row.identifier = @"ChezCandidate";
       row.tag = self.used;
       row.bordered = NO;
+      row.font = self.field.font;
       row.alignment = NSTextAlignmentLeft;
       row.lineBreakMode = NSLineBreakByTruncatingMiddle;
       [self addSubview:row];
@@ -225,6 +410,9 @@ cf_gui_mini_set (const char *input)
       NSString *s = [NSString stringWithUTF8String:input];
       mini.field.stringValue = s;
       NSTextView *editor = (NSTextView *)mini.field.currentEditor;
+      editor.font = mini.field.font;
+      editor.typingAttributes = @{NSFontAttributeName:mini.field.font,
+                                  NSForegroundColorAttributeName:mini.field.textColor};
       editor.selectedRange = NSMakeRange (s.length, 0);
       [editor scrollRangeToVisible:editor.selectedRange];
     }
@@ -264,7 +452,7 @@ cf_gui_mini_read (int total, int selected)
       mini.action = 0;
       mini.token = nil;
       mini.selected = selected;
-      mini.count.stringValue = total > 0 ? [NSString stringWithFormat:@"%d", total] : @"";
+      mini.count.stringValue = total > 0 ? [NSString stringWithFormat:@"%d", total] : total < 0 ? @"…" : @"";
       [mini updateLayout];
       [NSApp updateWindows];
       NSTextView *editor = (NSTextView *)mini.field.currentEditor;
@@ -281,6 +469,8 @@ cf_gui_mini_read (int total, int selected)
             if (event) [mini handleEvent:event];
             [NSApp updateWindows];
             editor = (NSTextView *)mini.field.currentEditor;
+            // A negative total indicates pending remote path completion.
+            if (!event && total < 0 && editor && !editor.hasMarkedText) break;
           }
       host.payload = [(mini.token ?: editor.string ?: mini.field.stringValue)
                        dataUsingEncoding:NSUTF8StringEncoding];
