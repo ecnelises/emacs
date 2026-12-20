@@ -391,6 +391,18 @@
               (remember-position! origin)
               (string-append "Remote diagnostic  " line))))))
     (define jobs (make-remote-jobs prompt choose visit-remote-output))
+    ;; The minibuffer keeps editing while this LIST request is in flight.
+    ;; Only poll this request, never publish other jobs or run their prompts
+    ;; recursively inside the active file reader.
+    (define (complete-remote uri)
+      (remote 'start 'LIST uri ""
+        (lambda (reply)
+          (let-values (((rows partial?) (remote-results uri 'LIST reply)))
+            (cons (map car rows) partial?))))
+      (lambda (op)
+        (case op
+          ((poll) (remote 'poll #t))
+          ((cancel) (remote 'cancel)))))
     (define (native-open uri root hit query)
       (define origin (position))
       (define existing (workspace 'remote-slot uri))
@@ -482,6 +494,9 @@
         ((suggest dismiss-suggestion accept-suggestion cycle-suggestion)
          (apply suggestions op args))
         ((submit-task) (apply tasks 'start args))
+        ((complete-remote)
+         (if (car args) (complete-remote (car args))
+             (and (native-here) (remote-dir (workspace 'path (focused))))))
         ((visit-existing) (visit-file (car args)))
         ((open-path)
          (if (ssh-path? (car args)) (open-uri (car args))

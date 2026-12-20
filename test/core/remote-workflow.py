@@ -110,6 +110,54 @@ exec "$HELPER" "$mode"
         assert (root / "rescue.txt").read_text() == "C" + initial
     print("Native GET/PATCH, preserved bytes, directory and search passed")
 
+    # TAB starts an async listing in the existing file minibuffer. Keep
+    # editing there while waiting, then reuse the pipe to open a candidate.
+    remote_dir = url(tree)[:-1] + b"/"
+    leaf_dir = url(nested)[:-1] + b"/"
+    visits = len((root / "log").read_text().splitlines())
+    with editor(source, "local", **env) as (send, _):
+        send(op + remote_dir + b"su" + cancel, b"Cancelled")
+        assert len((root / "log").read_text().splitlines()) == visits
+        send(op + remote_dir + b"su\t", b"leaf.txt")
+        send(b"\x7f", "测试 $HOME".encode())
+        send(b"sub\t", b"leaf.txt")
+        send(b"le\t", b"/sub/leaf.txt")
+        send(b"\r", b"Opened native SSH file")
+        send(b"!" + save, b"Saved SSH file")
+        assert other.read_text() == "!α😀\nfoo ! found\n"
+        send(undo + save, b"Saved SSH file")
+        send(op, b"TAB for SSH")
+        send(b"\t", b"leaf.txt")
+        send(b"\x0c", "测试 $HOME".encode())
+        send("测试".encode() + b"\t\r", b"Opened native SSH file")
+        assert len((root / "log").read_text().splitlines()) == visits + 1
+        send(b"\x18d" + remote_dir + b"su\t", b"No subdirectories")
+        send(b"\r", b"Remote directory")
+        send(b"leaf\r", b"Native SSH buffer")
+    with editor(source, "local", **env) as (send, _):
+        gate = root / "hold-save"
+        gate.touch()
+        try:
+            send(op + leaf_dir + b"le\t", b"SSH listing")
+            send(b"a", b"/sub/lea")
+        finally:
+            gate.unlink()
+        send(b"", b"leaf.txt")
+        send(b"\x0e\r", b"Opened native SSH file")
+        send(b"\x1bxremote-disconnect\r", b"Disconnected native file and job channels")
+        gate.touch()
+        try:
+            send(op + remote_dir + b"\t", b"SSH listing")
+            send(cancel, b"Cancelled")
+        finally:
+            gate.unlink()
+        send(op + remote_dir + b"sub/le\t\r", b"Native SSH buffer")
+        send(op + remote_dir + b"invalid/\t", b"Remote file unavailable")
+        send(b"\x0c", b"sub/")
+        send(b"unmatched", b"No matches")
+        send(cancel, b"Cancelled")
+    print("Native path TAB, parent, C-g, queued Return, live filtering and directory-only completion passed")
+
     # No files from the remote host are persisted in local layout or draft state.
     assert not any(b"ssh+native://" in p.read_bytes() for p in state.rglob("*") if p.is_file())
     assert not list(tree.rglob(".emacs-range-*"))

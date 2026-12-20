@@ -48,12 +48,31 @@ hosts and repositories.
 
 ## Working within a remote tree
 
+In the `C-x C-f` minibuffer, type `ssh+native://dev@host/work/pr`
+and press `TAB`. The editor requests the parent directory and completes
+the name. Pressing `TAB` on a directory enters it and lists its children
+without leaving the minibuffer. If you are already editing a native file,
+press `TAB` at the empty prompt to start in that file's directory. Use
+`C-x d` for the same workflow with only directories visible.
+
+* Typing an address alone never connects. Continue typing while the
+  listing is pending. Later keystrokes filter the reply without allowing
+  the old prefix to replace newer input. Press `C-g` to cancel.
+* Use `C-n` and `C-p` to move, `TAB` to complete and Return to open.
+  Matches support space-separated terms, case folding and Unicode
+  normalization. Type a leading dot to include hidden names.
+* Use `C-l` or `..` followed by `TAB` to list the parent. Backspace after
+  a trailing slash in a listed directory also returns to its parent.
+* A partial listing may omit names. Enter a literal path
+  with `C-j` if a name is missing. Completion only reads directory entries.
+  Opening and saving still require an existing regular file.
+
 Opening a file directly sets its parent as the project root. Opening a
 file through the directory picker uses the directory you selected it in.
 Project file search preserves that root when jumping to a nested source.
 To work from a higher root, use `C-x C-j`, go up via `../` and open a
 file there. A picker displays results on demand. Local Dired's bulk
-actions, live sidebar and Tab completion are unavailable on these URLs.
+actions and live sidebar are unavailable on these URLs.
 
 | Keys | Native buffer action |
 | --- | --- |
@@ -218,9 +237,15 @@ ctest --preset daily -R '^(core\.(remote-editor|remote-code|ssh)|tools\.remote(-
 
 The tests use isolated temporary files, real helper processes, an
 OpenSSH stand-in and PTY input. They exercise UTF-8 page boundaries,
-shared connections, guarded patches, reconnects, name handling,
-directory and literal search, Git, job confirmation, interruption,
-terminal resumption, diagnostic navigation, project replacement, and,
+shared connections, guarded patches, reconnects, name handling, minibuffer
+completion during delayed replies, directory and literal search, Git,
+job confirmation, interruption, terminal resumption, diagnostic navigation,
+project replacement and,
 where available, a real C++ compiler fix/rebuild and clangd navigation.
-See [save timings](REMOTE-BENCH.md) for the local benchmark.
-They do not measure latency over a real network or install on a server.
+
+The [save benchmark](REMOTE-BENCH.md) also times 20 diagnostic jumps
+between two open, small source files. A macOS arm64 Release run on
+2026-12-21 measured 16.76 ms median and 17.90 ms P95 from PTY input to
+the diagnostic message, including a fresh source check per jump. The
+run used a warm connection to a local helper via the SSH stand-in.
+It measures neither real network latency nor visible presentation.
