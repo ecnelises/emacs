@@ -9,6 +9,10 @@ editable buffer with undo, language mode and `C-x C-s`.
 Existing `ssh://` URLs keep the [single-file Python transport](DAILY.md#editing-an-ssh-file).
 The standalone editor runs both clients in Chez. An old Elisp remote
 configuration or helper built before ER3 needs migration.
+For build diagnostic navigation, update the app and the helper together.
+This app also accepts the original ER3 helper for file operations, jobs
+and viewing output. Earlier clients may reject the added `locate`
+capability during the handshake.
 
 ## Install the helper on the host
 
@@ -58,7 +62,9 @@ actions, live sidebar and Tab completion are unavailable on these URLs.
 | `C-x p g` / `C-x p G` | Literal search below the project root or current file's directory |
 | `M-,` | Return to a previous location |
 | `C-x p c` / `C-x p t` | Enter a remote compile or test command and confirm with `yes` |
-| `C-x p o` | Inspect output of the most recent completed job in this root |
+| `C-x p o` | Inspect the latest job output in this root. Return on a build location jumps to the source |
+| `M-g n` / `M-g p` | Visit the next / previous build or test diagnostic |
+| `C-x p n` / `C-x p p` | Alternate keys for the same actions |
 | `C-x p k` | Cancel the remote job |
 | `C-c g` | Choose Git status, working-tree diff or index diff and confirm with `yes` |
 | `C-g` | Cancel the active request |
@@ -163,11 +169,44 @@ trusted projects. There are no remote staging or commit commands.
 
 The helper limits each job to 110 seconds and the client to 120 seconds.
 The viewer retains the tail of completed output, up to 256 KiB and 1,000
-lines, for eight recent roots. Use the viewer for diagnostics. Remote
-next-error navigation is unavailable. Cancellation closes the SSH pipe.
+lines per report for eight recent roots. A Git query replaces the visible
+report and keeps the last build or test available for navigation. A new
+confirmed build or test immediately invalidates earlier diagnostics for
+that root, even if the new job is cancelled. Cancellation closes the SSH pipe.
 The helper terminates the job's process group on pipe closure or timeout.
 A network outage may delay detection and detached children can outlive
 their parent. Check the remote state before starting a replacement job.
+
+### Build, jump, fix and repeat
+
+1. From a native buffer press `C-x p c`. Enter a command such as
+   `c++ -std=c++17 -fsyntax-only src/main.cpp` and confirm with `yes`.
+2. When it exits, press `M-g n` or `` C-x ` `` for the next project
+   location. `M-g p` moves backward. Both wrap. From `C-x p o` use the
+   arrow keys and Return to choose a diagnostic. A nested file inherits
+   the same working root. Use `M-,` to return to the previous position.
+3. Fix the error and save with `C-x C-s`. In `C-x p c` press Return to
+   reuse the displayed command and confirm again. The same workflow
+   applies to `C-x p t`. Only the last completed build or test of the
+   same kind in this root offers a default, limited to one printable line
+   of at most 72 UTF-8 bytes. Profile reload clears these in-memory reports.
+
+Locations such as `src/main.cpp:12:7:`, Rust `--> src/main.rs:4:2` and
+Chez reader errors are parsed from the cleaned output. Paths must be
+project-relative or absolute inside the selected root. Leading `./`
+is allowed. Parent traversal and symlinks below the root are refused.
+Use root-relative paths when a build runs in a subdirectory. Line and
+column numbers start at one and columns count Unicode scalars. A compiler
+using byte offsets or tab-expanded columns may place point nearby.
+
+The helper captures the project directory identity and host time at
+launch. Each jump reads the source again, checks metadata and content
+against any open buffer, and refuses unsaved changes, different text or
+an edit detected since launch. Switching buffers, moving point or editing
+while waiting discards the reply. The checks rely on the remote clock
+and filesystem timestamp resolution. Generated files and files with
+newer timestamps may require another build. Reconcile the document with
+`C-x p R` before retrying if another writer changed it.
 
 ## Local regression checks
 
@@ -181,6 +220,7 @@ The tests use isolated temporary files, real helper processes, an
 OpenSSH stand-in and PTY input. They exercise UTF-8 page boundaries,
 shared connections, guarded patches, reconnects, name handling,
 directory and literal search, Git, job confirmation, interruption,
-terminal resumption and, where available, real clangd navigation.
+terminal resumption, diagnostic navigation, project replacement, and,
+where available, a real C++ compiler fix/rebuild and clangd navigation.
 See [save timings](REMOTE-BENCH.md) for the local benchmark.
 They do not measure latency over a real network or install on a server.

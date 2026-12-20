@@ -2,6 +2,96 @@
 // --job is a different SSH channel from document traffic. Builds receive
 // only a command typed and confirmed in the editor. Project paths remain
 // ordinary arguments to chdir. The child never inherits the protocol pipe.
+
+// Capture the working directory's identity and the launch time on the
+// host doing the build. A client clock can be ahead or behind by hours.
+// Keep the stamp in the job frame, separate from untrusted command output.
+std::string
+job_stamp (int dir)
+{
+  struct stat st;
+  timespec now;
+  if (fstat (dir, &st) != 0 || clock_gettime (CLOCK_REALTIME, &now) != 0)
+    return {};
+  return std::to_string (now.tv_sec) + " " + std::to_string (now.tv_nsec)
+    + " " + std::to_string ((uint64_t) st.st_dev)
+    + " " + std::to_string ((uint64_t) st.st_ino);
+}
+
+// LOCATE re-reads one build source under the project root on the separate
+// workspace channel. Walk components relative to open descriptors. A
+// diagnostic is data, never an arbitrary absolute path or shell argument.
+Status
+locate_source (const char *root, std::string_view body)
+{
+  uint64_t sec, ns, dev, ino;
+  if (!field (body, sec, ' ') || !field (body, ns, ' ') || ns >= 1000000000
+      || !field (body, dev, ' ') || !field (body, ino, '\n')
+      || body.empty () || !text_data (body)
+      || std::any_of (body.begin (), body.end (), [] (unsigned char c) {
+           return c < 32 || c == 127;
+         }))
+    return protocol;
+  std::string path (root);
+  if (!path.ends_with ('/'))
+    path += '/';
+  path += body;
+  if (path.size () > 4096)
+    return inaccessible;
+  int fd = open (root, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0)
+    return inaccessible;
+  struct stat st;
+  if (fstat (fd, &st) != 0 || dev != (uint64_t) st.st_dev || ino != (uint64_t) st.st_ino)
+    {
+      close (fd);
+      return stale_edit;
+    }
+  for (;;)
+    {
+      size_t slash = body.find ('/');
+      auto component = body.substr (0, slash);
+      int next = -1;
+      if (!component.empty () && component != "." && component != "..")
+        {
+          int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY;
+          if (slash != body.npos)
+            flags |= O_DIRECTORY;
+          next = openat (fd, std::string (component).c_str (), flags);
+        }
+      close (fd);
+      if (next < 0)
+        return inaccessible;
+      fd = next;
+      if (slash == body.npos)
+        break;
+      body.remove_prefix (slash + 1);
+    }
+  auto recent = [=] (timespec t) {
+    return t.tv_sec >= 0 && ((uint64_t) t.tv_sec > sec
+           || ((uint64_t) t.tv_sec == sec && (uint64_t) t.tv_nsec >= ns));
+  };
+  Status result;
+  if (fstat (fd, &st) != 0 || !S_ISREG (st.st_mode) || st.st_size < 0)
+    result = not_regular;
+  else if (st.st_size > (off_t) document_limit)
+    result = out_of_range;
+  // A replacement or a write followed by restoring mtime changes ctime.
+#if defined __APPLE__
+  else if (recent (st.st_mtimespec) || recent (st.st_ctimespec))
+#else
+  else if (recent (st.st_mtim) || recent (st.st_ctim))
+#endif
+    result = stale_edit;
+  else
+    {
+      RemoteWatch watch (fd, path.c_str (), st);
+      result = stream_document (fd, st.st_size, watch);
+    }
+  close (fd);
+  return result;
+}
+
 Status
 run_job (const char *path, std::string_view op, const std::string &body)
 {
@@ -17,14 +107,21 @@ run_job (const char *path, std::string_view op, const std::string &body)
   size_t used = 0, end = 0;
   bool truncated = false;
   int streams[2];
-  if (pipe (streams) < 0)
-    return io_error;
+  int dir = open (path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (dir < 0)
+    return inaccessible;
+  auto stamp = job_stamp (dir);
+  if (stamp.empty () || pipe (streams) < 0)
+    {
+      close (dir);
+      return io_error;
+    }
   pid_t child = fork ();
   if (!child)
     {
       close (streams[0]);
       int null = open ("/dev/null", O_RDONLY);
-      if (setpgid (0, 0) < 0 || chdir (path) < 0 || null < 0
+      if (setpgid (0, 0) < 0 || fchdir (dir) < 0 || null < 0
           || dup2 (null, STDIN_FILENO) < 0 || dup2 (streams[1], STDOUT_FILENO) < 0
           || dup2 (streams[1], STDERR_FILENO) < 0)
         _exit (126);
@@ -61,6 +158,7 @@ run_job (const char *path, std::string_view op, const std::string &body)
       _exit (127);
     }
 
+  close (dir);
   close (streams[1]);
   if (child < 0)
     {
@@ -111,7 +209,8 @@ run_job (const char *path, std::string_view op, const std::string &body)
       return io_error;
     }
   int code = WIFEXITED (status) ? WEXITSTATUS (status) : 128 + WTERMSIG (status);
-  std::string response = std::to_string (code) + (truncated ? " 1\n" : " 0\n");
+  std::string response = std::to_string (code) + (truncated ? " 1 " : " 0 ")
+                         + stamp + "\n";
   if (used == capacity)
     response.append (output.get () + end, capacity - end);
   response.append (output.get (), end);

@@ -305,7 +305,8 @@ directory_request (const char *path, bool recursive, std::string_view query)
 Status
 workspace (Requests &requests, bool jobs)
 {
-  if (std::puts (jobs ? "CAPS 3 jobs git" : "CAPS 3 page patch list files find") < 0 || std::fflush (stdout))
+  if (std::puts (jobs ? "CAPS 3 jobs git locate" : "CAPS 3 page patch list files find locate") < 0
+      || std::fflush (stdout))
     return io_error;
   for (;;)
     {
@@ -335,16 +336,20 @@ workspace (Requests &requests, bool jobs)
         return protocol;
       body.resize (count);
       Status result;
+      // Trailing slashes cause open to follow a final symlink. Keep
+      // document operations separate so GET/PATCH retain file semantics.
+      if (jobs || op == "LOCATE" || op == "LIST" || op == "FILES" || op == "FIND")
+        while (length > 1 && path[length - 1] == '/')
+          path[--length] = 0;
       if (jobs)
         result = run_job (path, op, body);
+      else if (op == "LOCATE" && count && count <= 4200)
+        result = locate_source (path, body);
       else if (op == "PATCH" || (op == "GET" && !count))
         result = document_request (path, body, op == "PATCH");
       else if (((op == "LIST" || op == "FILES") && !count)
                || (op == "FIND" && count && count <= max_query && text_data (body)))
         {
-          // A trailing slash would cause open to follow a final symlink.
-          while (length > 1 && path[length - 1] == '/')
-            path[--length] = 0;
           result = directory_request (path, op != "LIST", body);
         }
       else

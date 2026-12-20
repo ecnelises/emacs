@@ -1,6 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf build)
-  (export make-build (rename (lines build-output-lines)))
+  (export make-build build-offset step-build-location
+          (rename (lines build-output-lines) (location build-location)))
   (import (chezscheme) (only (cf hooks) project-commands))
 
   (define launch (foreign-procedure "cf_job_start" (string string) int))
@@ -55,8 +56,7 @@
                (if (char=? (string-ref line i) #\:)
                    (let ((row (number (+ i 1) ":")))
                      (and (> i start) row
-                          (let ((col (or (number (cdr row) ":")
-                                         (and (> start 0) (number (cdr row) #f)))))
+                          (let ((col (or (number (cdr row) ":") (number (cdr row) #f))))
                             (list (substring line start i) (car row) (if col (car col) 1)))))
                    (loop (+ i 1)))))
         ;; Chez reader and expander errors end in "at line N, char M of PATH".
@@ -68,6 +68,29 @@
                            (col (and row (number (cdr row) " of "))))
                       (if col (list (substring line (cdr col) n) (car row) (car col))
                           (loop (+ i 1)))))))))
+
+  ;; Skip non-location rows and wrap in both directions. A fresh reverse
+  ;; traversal starts on the last row even if the output has a single entry.
+  (define (step-build-location log cursor backwards? eligible?)
+    (let ((n (vector-length log)) (step (if backwards? -1 1)))
+      (let loop ((i (if (and backwards? (< cursor 0)) 0 cursor)) (left n))
+        (and (positive? left)
+             (let* ((next (modulo (+ i step) n)) (loc (location (vector-ref log next))))
+               (if (and loc (eligible? loc)) next (loop next (- left 1))))))))
+
+  ;; Locations use one-based lines and scalar columns, clipped before the
+  ;; line ending. Validate before opening a new document or changing focus.
+  (define (build-offset s row col)
+    (let ((n (string-length s)))
+      (let loop ((p 0) (line 1) (column 1))
+        (cond ((and (= line row)
+                    (or (= column col) (= p n) (char=? (string-ref s p) #\newline)
+                        (and (char=? (string-ref s p) #\return) (< (+ p 1) n)
+                             (char=? (string-ref s (+ p 1)) #\newline))))
+               p)
+              ((= p n) (error 'build "Line outside file"))
+              ((char=? (string-ref s p) #\newline) (loop (+ p 1) (+ line 1) 1))
+              (else (loop (+ p 1) line (+ column 1)))))))
 
   ;; Preserve diagnostic paths in colored output while discarding terminal
   ;; controls. Never emit compiler escape sequences to the host terminal.
@@ -197,11 +220,7 @@
          (when active (snapshot!))
          (if (zero? (vector-length log)) status
              (select (choose status log (max 0 cursor)))))
-        ((next-error)
+        ((next-error previous-error)
          (when active (snapshot!))
-         (let ((n (vector-length log)))
-           (let loop ((offset 1))
-             (if (> offset n)
-                 (string-append status " (no locations)")
-                 (let ((i (modulo (+ cursor offset) n)))
-                   (if (location (vector-ref log i)) (select i) (loop (+ 1 offset))))))))))))
+         (let ((i (step-build-location log cursor (eq? op 'previous-error) values)))
+           (if i (select i) (string-append status " (no locations)"))))))))

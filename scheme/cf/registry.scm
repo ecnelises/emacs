@@ -131,7 +131,8 @@
       ("workbench-project-test" "Test" test "C-x p t" "s-8")
       ("stop-job" "Stop Job" stop "C-x p k" "s-.")
       ("build-output" "Build Output" output "C-x p o" "s-7")
-      ("next-error" "Next Error" next-error "C-x p n" "C-x `" "s-6")))
+      ("next-error" "Next Error" next-error "C-x p n" "C-x `" "M-g n" "s-6")
+      ("previous-error" "Previous Error" previous-error "C-x p p" "M-g p")))
 
   (define (command-entry group invoke row)
     (let ((action (caddr row)))

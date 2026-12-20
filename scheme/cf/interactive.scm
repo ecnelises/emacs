@@ -116,7 +116,7 @@
             ((projects) (project 'known (car args)))
             ((project)
              (unless (memq (car args) '(file directory sidebar sidebar-refresh sidebar-find search directory-search diagnostics compile test git
-                                       definition references index back script stop output next-error
+                                       definition references index back script stop output next-error previous-error
                                        remote-revert remote-disconnect))
                (error 'session "Unknown project action"))
              (submit!)

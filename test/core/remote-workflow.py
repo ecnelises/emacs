@@ -45,6 +45,12 @@ case "$9" in
 esac
 if test -e delayed; then sleep 1; fi
 while test -e hold-save; do sleep 0.05; done
+if test "$mode" = --job && test -e old-jobs; then
+    echo CAPS 3 jobs git
+    IFS= read -r header
+    printf 'DATA 10\\n0 0\\nplain\\nEND 0\\n'
+    exit 0
+fi
 if test -e broken; then exit 255; fi
 if test -e mismatch; then echo CAPS 2; exit 0; fi
 if test -e bad-page; then
@@ -239,6 +245,141 @@ exec "$HELPER" "$mode"
         assert sample.read_text() == "xint two;\n"
     print("Confirmed remote build/test, cancellation and read-only Git passed")
 
+    # Jobs report host timestamps. The workspace channel checks each
+    # diagnostic source before the editor can change focus or open a buffer.
+    def remote_build(command, kind="compile", code=1):
+        send(b"\x18pc" if kind == "compile" else b"\x18pt", f"Remote {kind} command".encode())
+        send(command.encode() + b"\r", b"Type yes")
+        name = "BUILD" if kind == "compile" else "TEST"
+        send(b"yes\r", f"Remote {name} exited {code}".encode(), seconds=12)
+
+    src = work / "src"
+    src.mkdir(mode=0o700)
+    nested_file = src / "中文 header.hpp"
+    nested_text = "α😀\r\nxyzt\r\n"
+    nested_file.write_bytes(nested_text.encode())
+    sample.write_text("first\nsecond\n")
+    (work / "alias").symlink_to(src)
+    next_error, previous_error = b"\x18pn", b"\x18pp"
+    first = "Remote diagnostic  ./src/中文 header.hpp:2:3:".encode()
+    second = f"Remote diagnostic  {sample}:1:2:".encode()
+    with editor(source, "local", override, initial=url(sample)[:-1].decode(),
+                greeting=b"Opened native SSH file", **env) as (send, _):
+        remote_build(r"""printf '../ignored:2:3: skip\n/not-here.cpp:1:1: skip\n\033[31m./src/中文 header.hpp:2:3: error\033[0m\n%s/sample.cpp:1:2: warning\n' "$PWD"; exit 1""")
+        send(b"\x1bgp", second)
+        send(b"\x18`", first)
+        # A nested diagnostic inherits the root of the completed build.
+        send(b"\x1bgn", second)
+        send(previous_error, first)
+        send(b"\x1b,", b"Previous location")
+        send(b"\x18po", b"Remote BUILD exited 1")
+        send(b"\r", first)
+        if os.getenv("EMACS_CHEZ_REMOTE_BENCH") == "1":
+            elapsed = []
+            for marker in (second, first) * 10:
+                start = time.perf_counter()
+                send(next_error, marker)
+                elapsed.append((time.perf_counter() - start) * 1000)
+            elapsed.sort()
+            print(f"ER3 local PTY, {len(elapsed)} cross-file jumps, "
+                  f"p50 {elapsed[9]:.2f} ms, p95 {elapsed[18]:.2f} ms")
+        send(b"!" + save, b"Saved SSH file")
+        assert nested_file.read_bytes() == "α😀\r\nxy!zt\r\n".encode()
+        send(previous_error, second)
+        send(next_error, b"Remote source or project changed")
+        send(next_error, second)
+        send(b"x" + previous_error, b"Remote source or project changed")
+        send(next_error, b"Remote buffer has unsaved edits")
+        send(undo, b"first")
+        send(next_error, b"Remote source or project changed")
+        send(next_error, second)
+        send(b"?" + save, b"Saved SSH file")
+        assert sample.read_bytes() == b"f?irst\nsecond\n"
+
+        # Reject out-of-tree paths, intermediate links and nonexistent lines.
+        remote_build("echo '../ignored.cpp:1:1: error'; echo /outside.cpp:2:3:; exit 1")
+        send(next_error, b"no locations in project")
+        remote_build("echo 'alias/中文 header.hpp:2:1: error'; echo sample.cpp:88:3:; exit 1")
+        send(next_error, b"Remote file unavailable")
+        send(next_error, b"Line outside file")
+
+        # A late callback cannot navigate away after intervening typing.
+        remote_build("echo sample.cpp:2:1:; exit 1", "test")
+        send(b"\x1bxremote-disconnect\r", b"Disconnected native file and job channels")
+        gate = root / "hold-save"
+        gate.touch()
+        try:
+            send(next_error, b"Remote LOCATE running")
+            send(b"Z", b"f?Zirst")
+        finally:
+            gate.unlink()
+        send(b"", b"Stale remote diagnostic discarded")
+        send(undo, b"f?irst")
+        send(next_error, b"Remote diagnostic  sample.cpp:2:1:")
+
+        # Restoring mtime after changing content must still fail the ctime check.
+        old = sample.stat()
+        sample.write_text("outside\n")
+        os.utime(sample, ns=(old.st_atime_ns, old.st_mtime_ns))
+        send(next_error, b"Remote source or project changed")
+        remote_build("echo sample.cpp:1:1:; exit 1")
+        send(next_error, b"Buffer differs from remote file")
+        send(revert, b"Reverted remote buffer")
+        send(next_error, b"Remote diagnostic  sample.cpp:1:1:")
+        # A read-only Git report never becomes a diagnostics source.
+        send(b"\x03g", b"Remote Git")
+        send(b"\r", b"Type yes")
+        send(b"yes\r", b"AM sample.cpp")
+        send(cancel, b"Cancelled")
+        send(next_error, b"Remote diagnostic  sample.cpp:1:1:")
+        send(b"\x18pt", b"Remote test command")
+        send(b"sleep 1\r", b"Type yes")
+        send(b"yes\r", b"Remote TEST running")
+        send(b"\x18pk", b"Cancelled remote job")
+        send(next_error, b"No completed remote job output")
+
+        # An older ER3 job channel still offers output without unsafe jumps.
+        send(b"\x1bxremote-disconnect\r", b"Disconnected native file and job channels")
+        (root / "old-jobs").touch()
+        try:
+            remote_build("echo plain", code=0)
+            send(b"\x18po", b"plain")
+            send(cancel, b"Cancelled")
+            send(next_error, b"Update emacs-remote")
+        finally:
+            (root / "old-jobs").unlink()
+    print("Remote next/previous error, output selection, path, revision and stale reply checks passed")
+
+    if shutil.which("c++", path=env["PATH"]):
+        problem = src / "problem.cpp"
+        problem.write_text("int answer() {\n  return missing;\n}\n")
+        command = "c++ -std=c++17 -fsyntax-only src/problem.cpp"
+        with editor(source, "local", override, initial=url(sample)[:-1].decode(),
+                    greeting=b"Opened native SSH file", **env) as (send, _):
+            remote_build(command)
+            send(next_error, b"Remote diagnostic  src/problem.cpp:2:")
+            send(b"\x01\x0b  return 42;" + save, b"Saved SSH file")
+            assert problem.read_text() == "int answer() {\n  return 42;\n}\n"
+            send(b"\x18pc", f"[{command}]".encode())
+            send(b"\r", b"Type yes")
+            send(b"yes\r", b"Remote BUILD exited 0", seconds=12)
+            send(next_error, b"no locations in project")
+        print("Remote compiler diagnostic, fix, save and confirmed rebuild passed")
+
+    # A path can still match after a project has been replaced in place.
+    # Both files predate the job, so only directory identity catches this.
+    live = tree / "live"
+    replacement = tree / "replacement"
+    for folder in (live, replacement):
+        folder.mkdir(mode=0o700)
+        (folder / "same.cc").write_text("identical\n")
+    with editor(source, "local", override, initial=url(live / "same.cc")[:-1].decode(),
+                greeting=b"Opened native SSH file", **env) as (send, _):
+        remote_build("echo same.cc:1:2:; exit 1")
+        live.rename(tree / "prior")
+        replacement.rename(live)
+        send(next_error, b"Remote source or project changed")
+
     # Simulate loss of the SSH channel under a silent command. The job
     # helper must kill the child process group even with no stdout pending.
     command = b"touch started; sleep 1; touch escaped"
@@ -246,7 +387,7 @@ exec "$HELPER" "$mode"
     request = f"ER3 TEST {len(wd)} {len(command)}\n".encode() + wd + command
     with subprocess.Popen([helper, "--job"], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE) as proc:
-        assert proc.stdout.readline() == b"CAPS 3 jobs git\n"
+        assert proc.stdout.readline() == b"CAPS 3 jobs git locate\n"
         proc.stdin.write(request)
         proc.stdin.flush()
         for _ in range(200):
