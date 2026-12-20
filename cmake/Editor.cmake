@@ -155,7 +155,7 @@ if(HOST_DUMPING STREQUAL "pdumper" AND NOT HOST_NATIVE_COMP STREQUAL "yes"
 else()
   # Native compilation has an additional bootstrap cycle for .eln files.
   set(native_dump "")
-  add_custom_target(emacs ALL
+  add_custom_target(emacs-elisp ALL
     COMMAND ${shared_generation} "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" src
     WORKING_DIRECTORY "${editor_dir}"
     DEPENDS temacs editor_tools editor_doc
@@ -172,27 +172,27 @@ if(BUILD_TESTING)
     COMMAND "${editor_dir}/src/emacs" -Q --batch
       -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-keyboard.el"
       -f core-keyboard-check
-    DEPENDS emacs USES_TERMINAL VERBATIM)
+    DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
   add_custom_target(check-tty-colors
     COMMAND "${editor_dir}/src/emacs" -Q --batch
       -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-colors.el"
       -f core-tty-color-check
-    DEPENDS emacs USES_TERMINAL VERBATIM)
+    DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
   add_custom_target(bench-tty-split-scroll
     COMMAND "${editor_dir}/src/emacs" -Q --batch
       -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-scroll-benchmark.el"
       -f core-tty-split-benchmark
-    DEPENDS emacs USES_TERMINAL VERBATIM)
+    DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
   add_custom_target(bench-tty-scroll
     COMMAND "${editor_dir}/src/emacs" -Q --batch
       -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-scroll-benchmark.el"
       -f core-tty-scroll-benchmark
-    DEPENDS emacs USES_TERMINAL VERBATIM)
+    DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
   add_custom_target(check-tty-layout
     COMMAND "${editor_dir}/src/emacs" -Q --batch
       -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-layout.el"
       -f core-tty-check
-    DEPENDS emacs USES_TERMINAL VERBATIM)
+    DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
   find_program(EMACS_TIC_EXECUTABLE tic)
   if(EMACS_TIC_EXECUTABLE)
     set(test_terminfo "${CMAKE_CURRENT_BINARY_DIR}/test-terminfo")
@@ -205,7 +205,7 @@ if(BUILD_TESTING)
           "${editor_dir}/src/emacs" -Q --batch
           -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-layout.el"
           -f core-tty-check-drivers
-        DEPENDS emacs USES_TERMINAL VERBATIM)
+        DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
     endif()
     add_custom_target(check-tty-rgb
       COMMAND "${EMACS_TIC_EXECUTABLE}" -x -o "${test_terminfo}"
@@ -214,7 +214,7 @@ if(BUILD_TESTING)
         "${editor_dir}/src/emacs" -Q --batch
         -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-colors.el"
         -f core-tty-rgb-check
-      DEPENDS emacs USES_TERMINAL VERBATIM)
+      DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
     add_custom_target(check-tty-sync
       COMMAND "${EMACS_TIC_EXECUTABLE}" -x -o "${test_terminfo}"
         "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-sync.ti"
@@ -224,7 +224,7 @@ if(BUILD_TESTING)
         -f core-tty-check-sync
         -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-keyboard.el"
         -f core-keyboard-check-sync
-      DEPENDS emacs USES_TERMINAL VERBATIM)
+      DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
   endif()
   # Run the GC-heavy editing cases separately under the same deadline.
   # Complementary ERT selectors also cover newly added tests.
@@ -365,7 +365,7 @@ if(BUILD_TESTING)
 endif()
 
 if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
-  add_custom_command(TARGET emacs POST_BUILD
+  add_custom_command(TARGET emacs-elisp POST_BUILD
     COMMAND "${CMAKE_COMMAND}" "-Deditor=${editor_dir}"
       "-Dsource_dir=${CMAKE_CURRENT_SOURCE_DIR}"
       -P "${CMAKE_CURRENT_LIST_DIR}/CocoaBundle.cmake" VERBATIM)
@@ -396,7 +396,7 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
         "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
         -Q --no-splash -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-face-bench.el"
         -f core-cocoa-face-and-exit
-      DEPENDS emacs USES_TERMINAL VERBATIM)
+      DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
     if("emacs-module.c" IN_LIST editor_C_sources)
       add_library(cocoa_input_probe MODULE EXCLUDE_FROM_ALL test/core/cocoa-input.m)
       target_include_directories(cocoa_input_probe PRIVATE "${editor_dir}/src")
@@ -410,7 +410,7 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
       add_custom_target(bench-cocoa-scroll
         COMMAND "${CMAKE_COMMAND}" -E env --unset=EMACS_COCOA_METAL ${scroll_command}
         COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas ${scroll_command}
-        DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
+        DEPENDS emacs-elisp cocoa_input_probe USES_TERMINAL VERBATIM)
 
       foreach(workload IN ITEMS input replace key-cost)
         add_custom_target(bench-cocoa-${workload}
@@ -418,7 +418,7 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
             "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
             -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-scroll.el"
             -f core-cocoa-${workload}-and-exit
-          DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
+          DEPENDS emacs-elisp cocoa_input_probe USES_TERMINAL VERBATIM)
       endforeach()
 
       set(repaint_command
@@ -431,20 +431,20 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
           EMACS_COCOA_RASTER_CACHE=0 ${repaint_command}
         COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas
           EMACS_COCOA_RASTER_CACHE=1 ${repaint_command}
-        DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
+        DEPENDS emacs-elisp cocoa_input_probe USES_TERMINAL VERBATIM)
       add_custom_target(check-cocoa-metal
         COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=verify
           "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
           -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-smoke.el"
           -f core-check-cocoa-and-exit
-        DEPENDS emacs cocoa_input_probe check-cocoa-atlas USES_TERMINAL VERBATIM)
+        DEPENDS emacs-elisp cocoa_input_probe check-cocoa-atlas USES_TERMINAL VERBATIM)
     endif()
     add_custom_target(check-cocoa-gui
       COMMAND "${CMAKE_COMMAND}" -E env --unset=EMACS_COCOA_METAL EMACS_COCOA_VERIFY_REPAIR=1
         "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
         -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-smoke.el"
         -f core-check-cocoa-and-exit
-      DEPENDS emacs USES_TERMINAL VERBATIM)
+      DEPENDS emacs-elisp USES_TERMINAL VERBATIM)
     if(TARGET editor_services)
       add_test(NAME editor.cocoa-bytecode COMMAND ${run_clean}
         "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs" -Q --batch

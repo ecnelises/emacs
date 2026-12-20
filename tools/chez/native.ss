@@ -5,10 +5,11 @@
 (unless (pair? (cdr (command-line)))
   (error 'native "usage: chez --script native.ss LIBCHEZ_TEXT [FILE ...]"))
 (library-directories (cons root (library-directories)))
-(load-shared-object (cadr (command-line)))
+(define embedded? (equal? (cadr (command-line)) "@embedded"))
+(load-shared-object (and (not embedded?) (cadr (command-line))))
 (import (cf native))
 
-(define handlers (load-profile (string-append root "/init.ss")))
+(define handlers (load-editor-profile root))
 (define (contents path)
   (let ((port (open-file-input-port path)))
     (dynamic-wind void

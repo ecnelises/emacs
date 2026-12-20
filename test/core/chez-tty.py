@@ -14,7 +14,14 @@ import termios
 import time
 
 
-if sys.argv[1] == "--package":
+embedded = sys.argv[1] == "--embedded"
+if embedded:
+    chez = Path(sys.argv[2]).resolve()
+    scheme = Path(sys.argv[3]).resolve()
+    command = [chez, "-nw"]
+    # Never use a developer's interactive profile in a regression.
+    os.environ["XDG_CONFIG_HOME"] = "/nonexistent"
+elif sys.argv[1] == "--package":
     bundle = Path(sys.argv[2]).resolve()
     command = [bundle / "chez-edit", "tty"]
     scheme = bundle / "scheme"
@@ -453,7 +460,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check = Path(tmp, "check.ss")
     check.write_text("(import (chezscheme) (cf hooks))\n"
                      "(unless (eq? #t (remember-positions?)) (exit 1))\n")
-    subprocess.run([chez, "--libdirs", tmp, "--script", check],
+    subprocess.run([chez, *([] if embedded else ["--libdirs", tmp]), "--script", check],
                    cwd=tmp, check=True, timeout=4)
 
     project = Path(tmp, "project")

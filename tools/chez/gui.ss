@@ -4,8 +4,10 @@
 (import (chezscheme))
 (define root (path-parent (car (command-line))))
 (library-directories (cons root (library-directories)))
-(load-shared-object (cadr (command-line)))
-(load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so"))
+(define embedded? (equal? (cadr (command-line)) "@embedded"))
+(load-shared-object (and (not embedded?) (cadr (command-line))))
+(unless embedded?
+  (load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so")))
 (import (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
 
 (define open-gui (foreign-procedure "cf_gui_open" () int))

@@ -3,7 +3,8 @@
 (import (chezscheme))
 (define root (path-parent (car (command-line))))
 (library-directories (cons root (library-directories)))
-(load-shared-object (cadr (command-line)))
+(define embedded? (equal? (cadr (command-line)) "@embedded"))
+(load-shared-object (and (not embedded?) (cadr (command-line))))
 (import (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf daily) (cf peer) (cf editor))
 
 (define handlers (load-editor-profile root))

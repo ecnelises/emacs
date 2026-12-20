@@ -13,7 +13,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     home = Path(tmp)
     source = home / "source"
     build = home / "build"
-    for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake",
+    for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "tools/chez/chez", "tools/chez/chez-edit", "tools/chez/package.py",
                  "tools/chez/DAILY.md", "tools/chez/init.ss", "tools/chez/native.ss",

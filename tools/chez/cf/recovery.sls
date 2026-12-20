@@ -82,7 +82,9 @@
 
   (define (open-workspace args)
     (define recover? (and (pair? args) (equal? "--recover" (car args))))
-    (define initial (if recover? (cdr args) args))
+    (define remaining (if recover? (cdr args) args))
+    (define initial (if (and (pair? remaining) (equal? "--" (car remaining)))
+                        (cdr remaining) remaining))
     (define docs (make-vector 16 #f))
     (define indices '())
     (define (doc i) (vector-ref docs i))

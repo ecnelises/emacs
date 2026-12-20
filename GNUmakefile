@@ -34,6 +34,19 @@
 # But run 'autogen.sh' first, if the source was checked out directly
 # from the repository.
 
+# The unconfigured fork defaults to the standalone Scheme application.
+# A configured Autotools tree keeps its own Makefile and bootstrap targets.
+ifeq ($(wildcard Makefile)$(filter-out all emacs check,$(MAKECMDGOALS)),)
+.PHONY: all emacs check
+all: emacs
+emacs:
+	cmake --preset daily
+	cmake --build --preset daily --target emacs
+check: emacs
+	cmake --build --preset daily
+	ctest --preset daily
+else
+
 # Display help.
 
 ifeq (help,$(filter help,$(MAKECMDGOALS)))
@@ -43,7 +56,8 @@ help:
 	$(info $.INSTALL.REPO, Makefile or visit this URL:)
 	$(info $.https://www.gnu.org/prep/standards/html_node/Standard-Targets.html)
 	$(info $.)
-	$(info $.make all              -- compile and build Emacs)
+	$(info $.make                 -- build out/daily/emacs with Chez in a fresh tree)
+	$(info $.After explicit ./configure the following Autotools targets apply:)
 	$(info $.make install          -- install Emacs)
 	$(info $.make TAGS             -- update tags tables)
 	$(info $.make clean            -- delete built files but preserve configuration)
@@ -121,6 +135,7 @@ bootstrap: Makefile
 
 .PHONY: bootstrap default $(ORDINARY_GOALS)
 
+endif
 endif
 endif
 endif

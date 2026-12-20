@@ -3,6 +3,18 @@
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out="$here/../../out"
+case ${1:-} in
+    terminal|cocoa|tty|gui|native)
+        if [ -x "$out/daily/emacs" ]; then
+            case $1 in
+                terminal|tty) mode=-nw ;;
+                cocoa|gui) mode=--gui ;;
+                native) mode=--batch ;;
+            esac
+            shift
+            exec "$out/daily/emacs" "$mode" "$@"
+        fi ;;
+esac
 if [ -z "${EMACS_CHEZ:-}" ]; then
     EMACS_CHEZ="$out/local/chezscheme/10.4.1/bin/chez"
     if [ ! -x "$EMACS_CHEZ" ]; then
@@ -15,13 +27,13 @@ if [ -z "$EMACS_CHEZ" ]; then
 fi
 export EMACS_CHEZ
 case "${1:-}" in
-    terminal) editor="$out/terminal/editor/src/emacs" ;;
-    cocoa) editor="$out/release-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs" ;;
-    native|tty|gui)
-        script=$1
+    elisp-terminal) editor="$out/elisp-terminal/editor/src/emacs" ;;
+    elisp-cocoa) editor="$out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs" ;;
+    native|tty|gui|terminal|cocoa)
+        case $1 in terminal) script=tty ;; cocoa) script=gui ;; *) script=$1 ;; esac
         shift
         exec "$EMACS_CHEZ" --script "$here/$script.ss" "$out/chez-only/libchez_text.so" "$@" ;;
-    *) echo 'Usage: tools/chez/run terminal|cocoa|native|tty|gui [FILE ...]' >&2; exit 2 ;;
+    *) echo 'Usage: tools/chez/run terminal|cocoa|native|tty|gui|elisp-terminal|elisp-cocoa [FILE ...]' >&2; exit 2 ;;
 esac
 shift
 exec "$editor" --scheme-init="$here/init.ss" "$@"
