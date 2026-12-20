@@ -22,17 +22,17 @@ The editor supplies the `.scm` library search rule for profiles. For
 a plain Chez process, use the [script setup](DAILY.md#personal-startup-and-migration).
 Rebuild after changing a library. Reload after changing the profile.
 
-The following map covers the 21 personal Workbench modules and ten
-Lacold themes. Rows describe the available workflows. Package-specific
-APIs and private variables need new Scheme code.
+Use this map to migrate individual workflows. The command names and
+keys below refer to this fork. Package-specific Elisp APIs and private
+variables need new Scheme code.
 
 | Earlier configuration | Integrated workflow |
 | --- | --- |
-| `startup-support`, `workbench-core`, `workbench` | `(cf profile)` installs editing and language defaults. `C-c W` opens the dashboard. `C-g` returns to the document. |
+| `startup-support`, `workbench-core`, `workbench` | `(cf profile)` installs editing and language defaults. `C-c W` opens Workbench. `/` searches the combined list. `q` returns to the document. |
 | `editor-ui`, `focus-mode`, `themes/lacold-*` | `C-; t` chooses a theme, `C-; T` switches between paired variants, `C-; f` focuses text. Ten Lacold palettes, Solarized and system appearance are available. |
 | `macos-keys`, `editor-tools` | [Movement and selection](KEYS.md), `C-c d` duplicate, undo/redo, contextual help and kill history share the Scheme command table. AppKit handles native input and pasteboard operations. |
 | `completion-stack`, `navigation-tools` | `M-s l` lines, `M-s r` project search, `M-g i` symbols, `M-g g` go to line, `M-g e` diagnostics. `C-.` lists context actions. `C-h B` searches bindings. |
-| `file-actions`, `file-tools` | `C-x d` chooses a directory. `C-x C-j` starts in the current directory. `C-; b` toggles the sidebar. [File and Git actions](#files-and-git) operate on reviewed paths. |
+| `file-actions`, `file-tools` | [Find file](DAILY.md#opening-files-and-directories) completes paths. `C-x d` chooses a directory. `C-x C-j` locates the current file in [Dired](#files-and-git). `C-; b` toggles the sidebar. |
 | `window-layout`, `project-tools` | `C-c w` window prefix, `C-x t p` new tab, `C-c w p` switch project. `C-x p f/g/G/c/t/d/s` selects files, searches, builds, tests, checks and opens the terminal. `C-c e` and `C-c E` share the project terminal in the editor. |
 | `language-support`, `buffer-format` | [Mode rules](cf/development.scm), indentation, completion, project commands, explicit language server connections and optional format-on-save. |
 | `org-support`, `org-checkbox-click`, `org-monthly-archive` | Capture, agenda, outline edits, checkbox and progress updates, mouse toggling in AppKit and monthly archiving. |
@@ -45,6 +45,34 @@ bulk Wdired edits, Racket XP annotations and full external package
 interfaces remain outside these workflows. The former ERT files still
 belong to the old host. Run `core.profile`, `core.motion`, `core.palette`,
 `core.actions` and `core.coding` for the integrated behavior.
+
+### Startup and history
+
+The bundled profile (`-Q`) starts in scratch with no arguments. For
+Workbench on a clean launch, keep the `C-c W` binding in
+`(workbench-commands)` and include `'start-workbench` in `editor-options!`
+as below.
+Explicit files open directly. A single local directory opens Dired.
+A recovered edit or startup warning keeps the document visible.
+
+`workbench-open-workbench` now opens a [read-only page](KEYS.md#navigation-pages).
+Use `workbench-search` for the earlier combined picker. Rebind personal
+shortcuts that should go straight to search. `workbench-find-file` uses
+the same minibuffer as `C-x C-f`. The Scheme commands `dired` and
+`dired-jump` share the directory page.
+
+With `start-workbench` enabled, Workbench and recent-file lookups
+supplement this editor's history with `recentf` and `projects.eld` from
+`$XDG_CONFIG_HOME/emacs/` or `~/.config/emacs/`. Workbench shows project
+roots from open and recent files first. The [history reader](cf/workbench-history.scm)
+recognizes literal strings in the generated `recentf-list` assignment
+and single-path project records. It skips missing, remote and unsafe
+entries, reads at most 256 KiB per file and checks up to 256 entries
+for eight usable paths per list. It neither evaluates nor updates these
+files. `recentf-clear` affects only the [private list](DAILY.md#recent-file-privacy).
+Omit `start-workbench` to skip both older lists and keep manual access
+to Workbench. `(recent-files! 0)` or `CHEZ_EDITOR_STATE=off` disables
+both sources of recent files.
 
 ### Personal settings
 
@@ -71,15 +99,16 @@ which overrides this default. Omit the path from `editor-theme!` to keep
 interactive theme changes in memory. A modified or unsafe preference
 file is protected from replacement.
 
-Select options in one `editor-options!` call. Omit `start-workbench`
-when disabling the dashboard. `keep-selection` keeps the selection
+Select options in one `editor-options!` call. `keep-selection` keeps the selection
 after `M-w`. Clipboard programs run on explicit terminal copy, cut
 or paste. `executable-scripts` requests owner-only execute permission
 for a newly saved shebang script. Drafts and existing files keep their
 normal permissions. To bind the buffer picker to `C-x b`, replace
 `(consult-commands)` in the package list with
 `(bind-command (consult-commands) "consult-buffer" "C-x b")`.
-The bundled profile cycles buffers on `C-x b`. `C-x C-b` opens a list.
+In a document the bundled profile cycles buffers on `C-x b` and lists
+documents on `C-x C-b`. On a page both keys open `consult-buffer`, which
+also lists Workbench, visited Dired directories and recent files.
 
 ### Development tools
 
@@ -283,6 +312,23 @@ Other encodings and binary messages may be omitted. Attachments are
 never extracted or opened.
 
 ## Files and Git
+
+In Dired use `n`/`p` to move and Return or `f` to visit a file or enter
+a directory. `^` or the `../` row goes up. Tab expands or collapses a
+subdirectory inline. Press `/` and type words to filter visible paths.
+The first Return selects a row and the second opens it.
+
+Directories come first. `.` toggles dotfiles, initially visible. `(`
+toggles sizes and modification times. `s` chooses name, newest, largest
+or extension order. `g` refreshes the listing. Dired skips symlinks and
+special files. Use `?` for actions.
+
+`m` toggles a file mark and advances. `u` removes a mark and advances.
+`U` clears all marks. `C` copies and `R` renames the one visible marked
+file, or the current file if no marks are visible. Multiple visible
+marks block these operations. `+` creates a directory. Relative
+destinations resolve from the Dired root, even on an expanded row.
+There is no bulk rename or delete command.
 
 `C-c ; e` lists context actions. `copy-file` copies saved bytes,
 `rename-file` moves a closed, owned, single-link file on the same

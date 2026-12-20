@@ -102,7 +102,7 @@ frontend shortcuts. Workbench line editing, comment prefixes, go to
 line, saved places, project lookup and project shell have direct
 equivalents. Selected [Workbench packages](#workbench-packages-in-scheme)
 also run in Scheme. See [Workbench](WORKBENCH.md) for configuration,
-file actions, services and limits. This branch has no Lisp loader or VM.
+file actions, services and limits. This branch has no Elisp loader or VM.
 For the former implementation and its build instructions, use revision
 `ebf0fa2e4ea` in a separate worktree. The `elisp-terminal` and
 `elisp-cocoa` presets and `tools/chez/run` were retired. Use
@@ -138,7 +138,8 @@ server is started when visiting a file.
 
 ### One editing session
 
-Start without arguments for a recoverable untitled buffer. Open two
+Start without arguments under the bundled profile for a recoverable
+untitled buffer. From Workbench, press `s` to reach scratch. Open two
 UTF-8 files with `C-x C-f` or ⌘O. Select a word with `C-s` or ⌘F.
 Replace it throughout the open buffers with `C-c , r` or ⌘R, then
 confirm. Inspect both using `C-x b` or ⌘]. A single `C-x u` or ⌘Z
@@ -152,14 +153,15 @@ for layouts, project switching and the limits on visible panes.
 | Save, prompting for an untitled path | C-x C-s | ⌘S |
 | Save as a new file | C-x C-w | ⌘⇧S |
 | Save all changed named files | C-x s | ⌘⌥S |
-| Run a registered command | ESC x | ⌘⇧P |
+| Run a registered command | ESC x | ⌥X or ⌘⇧P |
 | Complete an identifier | ESC / or ESC Tab | `⌘\` |
 | Project shell | C-x p s or C-c t, C-c T, C-c e | ⌘4 |
 | Hide the shell | C-] | ⌘4 |
 | Reload personal Scheme | C-c , R | ⌘⇧R |
 
-In the command prompt press Return to list commands, type part of a name,
-or enter `2 duplicate` to pass a count. The names omit `chez-edit-`.
+Type part of a command name to filter as you go. An exact name ranks
+first. Press Return on an empty prompt to browse commands or enter
+`2 duplicate` to pass a count. The names omit `chez-edit-`.
 For a `"selection"` argument an empty response uses the active region.
 Completion takes a prefix of up to 128 scalars at the end of an identifier
 in a source buffer. It adds Chez exports to Scheme project definitions,
@@ -399,18 +401,46 @@ whole snapshot. Use C-x C-j for hidden files and sorting.
 Cocoa also recognizes registered C-c, C-x and C-; prefixes. C-g cancels
 a pending prefix, a completion hint or the current language request.
 
+## Opening files and directories
+
+Press `C-x C-f` or ⌘O. The Find file minibuffer opens at the bottom of
+the window in both front ends. The prompt shows the base directory of
+the current local file or Dired page. From scratch or a remote file it
+uses the working directory, falling back to home when started at `/`.
+Type a relative path, an absolute path or `~/`. Enter a full `ssh://`
+file address for remote editing. Completion covers local paths only.
+
+- Type `.` at the start of a component to include dotfiles. Matches
+  ignore case and rank prefixes before substrings and separate words.
+  Directories come first within each rank. Move through the results
+  with ↑/↓ or `C-p`/`C-n`. Up to eight rows appear at once.
+- Press Tab to extend a common prefix. If it stops at an ambiguity,
+  choose a row and press Tab to fill the name or descend into a directory.
+- Return accepts a selected candidate. With no selection it uses the
+  typed path, so a new filename opens an unsaved document. A directory
+  opens Dired. Empty input opens the base directory. `C-j` always uses
+  the typed path, even with a row selected.
+- Use `C-l` or Meta-↑ to go up. At the end of the input, Meta-Backspace
+  (⌥Delete on Cocoa) removes a component. Backspace after a trailing
+  slash does the same. `C-g` cancels the prompt.
+
+Try `out/daily/emacs -nw .` to start in Dired. From a document,
+`C-x d` prompts for a local directory and `C-x C-j` locates the current
+file in Dired. See [Dired keys and file actions](WORKBENCH.md#files-and-git).
+
 ## Workbench packages in Scheme
 
 Try `out/daily/emacs -Q -nw tasks.org notes.scm` or replace `-nw` with
-`--gui`. The bundled profile enables the following commands. Only files
-you open participate in task and line searches. The editor does not read
-an Org directory, the Elisp recent file list or a capture template.
+`--gui`. The bundled profile enables the following commands. Its line
+and task searches cover open documents. A personal profile can add
+agenda files and [Workbench history](WORKBENCH.md#startup-and-history).
 
 | Scheme command | Terminal | Cocoa |
 | --- | --- | --- |
-| `workbench-open-workbench` for actions, projects, buffers and history | C-c W | ⌘⇧W |
+| `workbench-open-workbench` for actions, recent files and projects | C-c W | ⌘⇧W |
 | `workbench-project-find-file` for ranked paths | C-c f or C-x p f | ⌘P |
-| `dired-jump` for local directory browsing | C-x C-j | ⌘⇧J |
+| `dired` to choose a directory | C-x d | C-x d |
+| `dired-jump` at the current file | C-x C-j | ⌘⇧J |
 | `workbench-directory-search` from this file's directory | C-x p G | ⌘⇧D |
 | `workbench-git-status` to inspect disk changes | C-c g | ⌘⇧M |
 | `workbench-open-notes` when configured | C-c n | ⌘⇧H |
@@ -418,7 +448,7 @@ an Org directory, the Elisp recent file list or a capture template.
 | `consult-line` in the current buffer | M-s l | ⌘⇧F |
 | `consult-line-multi` across open buffers | M-s L | ⌘⇧G |
 | `consult-imenu` for source definitions and Org headings | M-g i | ⌘⇧I |
-| `consult-buffer` for open buffers and recent files | C-c b | ⌘⇧B |
+| `consult-buffer` for documents, pages and recent files | C-c b | ⌘⇧B |
 | `consult-recent-file` for closed files | C-x C-r | ⌘⇧O |
 | `consult-org-agenda` for open TODOs | C-c a | ⌘⇧Y |
 | `org-ctrl-c-ctrl-c` on a list checkbox or heading | C-c C-c | ⌘Return |
@@ -429,29 +459,28 @@ an Org directory, the Elisp recent file list or a capture template.
 
 ### One Workbench for both front ends
 
-Press C-c W, type `action project file`, then Return. In the next picker
-try `ctlgscm !test` for a path like `src/catalog.scm`. Each positive term
+Press `C-c W` to open Workbench in the main editing area. Select an
+action, recent file or project with ↑/↓ or `C-p`/`C-n` and Return.
+On Cocoa you can also click an entry. Press `g` to refresh. The page
+lists configured actions and up to eight entries each for files and
+projects. Choose a project to start its file picker.
+
+Press `/` to search actions, open documents, projects and recent files
+together. From a document use `M-x workbench-search` directly. For
+example, search for `action project file` and press Return in a project.
+In the next picker try `ctlgscm !test` for a path like `src/catalog.scm`.
+Each positive term
 can match a subsequence. An exact basename ranks ahead of a basename
 prefix, a path fragment and a scattered match. Exclusions stay literal.
 The picker scans up to 100,000 project paths with a soft 1.5 second
 budget. The first 200 displayed rows are chosen after filtering. A
 partial listing is labelled. Reopening the picker reads the tree again.
 
-The Workbench opens on demand. It derives up to eight project roots
-from open files and the editor's existing recent paths. Selecting a
-project starts its file picker. `buffer` and `recent` narrow the list to
-matching entries. Use `terminal` to resume the project shell. The
-action list follows the loaded commands, including profile reloads.
-The default startup still accepts text immediately in a new scratch buffer.
-
-In the directory browser type part of a name and press Return to open
-a file or enter a directory. `../` goes up. Filter by `@ Options` for
-name, newest, largest or extension sorting, details, hidden files and
-refresh. Directories come first and dotfiles are visible initially.
-Details show byte sizes and local modification times. Symlinks and special
-files are skipped. The browser reads metadata without opening file contents.
-Use [file actions](WORKBENCH.md#files-and-git) for guarded individual
-changes. There is no bulk directory editor.
+Workbench and Dired are read-only pages over the current document.
+`C-g` cancels an inner prompt first. On the page, `q` or `C-g` returns
+to the document with its selection intact. Save All, multi-buffer
+replacement and recovery operate on documents. Use `C-c b` to revisit
+`*Workbench*` or a remembered Dired directory. See [page keys](KEYS.md#navigation-pages).
 
 These workflows use Scheme and the editor's local file primitives.
 No `fzf`, `rg`, `ls`, Dired extensions or Transient installation is needed.
@@ -502,8 +531,8 @@ copy. Set `(kill-ring-limit! 1)` for just the latest transfer.
 
 Type ESC then s then l for M-s l. Try `beta 文档 !old` to require both
 words in any order and exclude lines containing `old`. Matching ignores
-case and treats terms literally. M-x uses the same rules on command names
-after Return. Consult filters as you type. Use ↑ or ↓ to move, Return to
+case and treats terms literally. M-x applies the same rules to command
+names. Both filter as you type. Use ↑ or ↓ to move, Return to
 jump and C-g in the terminal or Escape on Cocoa to cancel. C-p, C-n and
 C-u move up, move down and clear the terminal filter. Point stays put
 until you choose. M-, or ⌘Y returns to the previous location.
@@ -611,11 +640,15 @@ resolve beside the source. Absolute paths and `~/` also work. Create the
 parent directory first. Replace any package call with `'()` to disable
 it. Set `(anzu-mode! #f)` to hide search counts. Reload with C-c , R or ⌘⇧R.
 
-**Recent file privacy.** Visits and saves record up to 300 absolute paths
+### Recent file privacy
+
+Visits and saves record up to 300 absolute paths
 in plaintext in `~/.chez-editor/recent/paths` or the corresponding
 `CHEZ_EDITOR_STATE` directory. New files enter the list on save. Untitled
 buffers, symlinks and names containing line breaks are skipped. Run
-`M-x recentf-clear` and confirm to clear this editor's list. Use
+`M-x recentf-clear` and confirm to clear this editor's list. The
+[optional read-only lists](WORKBENCH.md#startup-and-history) can still
+show paths from the earlier editor. Use
 `(recent-files! 0)` to disable recording and lookup without erasing existing
 entries. Clear before disabling. `CHEZ_EDITOR_STATE=off` disables all state
 storage, including drafts and positions.
@@ -842,7 +875,7 @@ project. Exiting the editor cancels its jobs. The editor merges standard
 output and error.
 Open Output for a snapshot, select a line to jump and reopen to refresh.
 The newest 256 KiB, up to 1,000 lines and 1,024 characters per line, are
-retained. A partial first line after wrap is dropped. A modal picker can
+retained. A partial first line after wrap is dropped. Waiting for input can
 delay pipe draining. Stop or normal editor exit kills the active process
 group. Detached children can outlive it. This runner does not emulate an
 interactive terminal.
@@ -864,11 +897,13 @@ the build targets and pass `gui.scm` in place of `tty.scm`.
 
 The editor uses one AppKit window, a tree of scrolling plain-text views
 and a status line. It loads the Scheme Workbench commands.
-Open additional files from the File menu or with ⌘O.
+Open additional files from the File menu or with ⌘O. Prompts and
+filtered lists use the bottom minibuffer. Click a candidate to accept
+it or press Escape to cancel. Confirmations still use dialogs.
 
 | Key | Action |
 | --- | --- |
-| ⌘O | Open a path or visit a new file |
+| ⌘O or C-x C-f | Complete a path, visit a new file or open Dired |
 | ⌘2 / ⌘⇧E / ⌘1 | Split above and below / focus the other pane / keep only this pane |
 | ⌘B | Choose an open buffer from a list with unsaved markers |
 | ⌘] | Cycle through open buffers |
@@ -913,9 +948,10 @@ undo and redo, duplication, selection replacement, save, live opening,
 splitting, the buffer picker, profile reload, find, multi-buffer replacement,
 focus after prompts, external file conflict, cancelling and confirming
 a single-buffer close, completion, untitled Save As and a live shell.
-It also navigates Workbench and directory search, transfers text via
-private AppKit pasteboards, replaces a yank and undoes both edits.
-The 117 steps include a nested three-pane layout, live theme switch,
+It also navigates Workbench, filters Dired, checks selection after
+cancelling Find file and leaving Dired, transfers text via private
+AppKit pasteboards, replaces a yank and undoes both edits.
+The checks include a nested three-pane layout, live theme switch,
 line number and keyword attribute checks and an IME commit after splitting.
 It filters lines, cancels and revisits locations, edits Org tasks
 and checks checkbox clicks and undo. The mouse probe verifies the glyph
@@ -941,7 +977,7 @@ Give UTF-8 paths for any initial buffers, including new files.
 | C-s, then RET | Select the next literal match, wrapping once. An empty query repeats. |
 | C-x h | Select the entire buffer |
 | M-w / C-w / C-k / C-y | Copy / cut / kill to end of line / yank from the session kill ring |
-| C-x C-f | Open a path or visit a new file |
+| C-x C-f | Complete a path, visit a new file or open Dired |
 | C-x 2 / C-x o / C-x 1 | Split above and below / focus the other pane / keep only this pane |
 | C-x C-b | List buffers. Move with arrows or C-p / C-n, select with RET, cancel with C-g |
 | C-x b | Cycle to the next buffer |
@@ -1193,7 +1229,7 @@ Checks run on idle events at least 400 ms apart, or after about three
 seconds of continuous input. Only changed revisions are serialized.
 Writes are synchronous and per file. Large drafts can pause input.
 An interruption can lose recent edits or leave a partial set of drafts
-and temporary siblings. Modal dialogs and ongoing IME composition can
+and temporary siblings. Prompts and ongoing IME composition can
 delay checkpoints. Undo history, selection and layout are not persisted.
 The PTY test kills subprocesses and checks recovery, including an empty
 replacement, a new file, competing opens and external changes.

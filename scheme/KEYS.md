@@ -2,8 +2,8 @@
 
 `C-` means Control. In a terminal, `M-f` means Meta-f or Escape followed
 by f. Modified arrows require a terminal that sends xterm-style sequences.
-In Cocoa use Option with the arrows. Keep Option-letter combinations for
-native text entry. To run a named command use `M-x` or ⌘⇧P.
+In Cocoa use Option with the arrows. ⌥S and ⌥G start the `M-s` and `M-g`
+prefixes. To run a named command use `M-x` (⌥X on Cocoa) or ⌘⇧P.
 
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
@@ -31,6 +31,30 @@ The sentence selector recognizes adjacent Chinese sentences and closing
 quotes. Sentence and paragraph selection share the focus highlighter's
 scan budget of 96 lines and 4,096 characters in each direction. On a
 blank line or oversized block, use Shift + Meta + arrow to extend manually.
+
+## Navigation pages
+
+| Action | Terminal | Cocoa |
+| --- | --- | --- |
+| Open Workbench | C-c W or C-c ; w | ⌘⇧W or C-; w |
+| [Complete a filename or directory](DAILY.md#opening-files-and-directories) | C-x C-f | C-x C-f or ⌘O |
+| Choose a local directory | C-x d | C-x d |
+| Locate the current file in Dired | C-x C-j | ⌘⇧J |
+| Find a document, page or recent file | C-c b | ⌘⇧B |
+
+On either page use ↑/↓ or `C-p`/`C-n` to move, Return to open, `b` to
+switch buffers, `g` to refresh and `q` or `C-g` to return to the document.
+In a prompt `C-g` cancels just that prompt.
+
+- **Workbench** shows the actions enabled in your profile. Press `f`
+  for Find file, `d` for Dired, `p` for project files (Find file outside
+  a project), `s` to reuse or create an untitled buffer, `t` for the
+  terminal or `m` for Git. Use `a` for agenda, `c` for capture and `n`
+  for configured notes. `/` searches actions, buffers, projects and history.
+- **Dired** accepts `n`/`p` for next/previous, `^` for parent and Tab
+  to expand a directory. `/` filters the listing. Press Return to
+  select a match and Return again to open it. `?` lists
+  [directory actions](WORKBENCH.md#files-and-git).
 
 ## Personal Workbench bindings
 
