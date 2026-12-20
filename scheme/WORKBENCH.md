@@ -41,7 +41,7 @@ APIs and private variables need new Scheme code.
 The old vendored packages are unnecessary on this path. Git, `gh`,
 formatters, language servers and the optional feed helper remain separate
 programs for the operations that use them. Gnus network transports, TRAMP,
-bulk Wdired edits, Babel evaluation, Racket XP and full external package
+bulk Wdired edits, Racket XP annotations and full external package
 interfaces remain outside these workflows. The former ERT files still
 belong to the old host. Run `core.profile`, `core.motion`, `core.palette`,
 `core.actions` and `core.coding` for the integrated behavior.
@@ -155,7 +155,55 @@ edits. It also reads existing configured UTF-8 files up to 2 MiB each,
 with a combined limit of 4M characters. Missing files are skipped.
 A disk result opens only on acceptance and a changed revision requires
 a fresh search. This is a TODO list with searchable planning metadata.
-It does not expand recurring schedules or run Org Babel.
+It does not expand recurring schedules.
+
+## Planning and outline editing
+
+| Key | Action |
+| --- | --- |
+| `C-c A` | Review overdue items, today's deadlines and scheduled tasks due by today |
+| `C-c C-s` / `C-c C-d` | Set the schedule / deadline |
+| `C-c C-q` | Replace heading tags |
+| `C-c C-x n` / `C-c C-x c` | Insert a sibling TODO / a child TODO |
+| `C-c C-x u` / `C-c C-x d` | Move a subtree up / down among siblings |
+| `C-c C-x l` / `C-c C-x r` | Promote / demote a subtree |
+
+Dates accept `YYYY-MM-DD`, `today`, `+N` or `-N` days. A single `-`
+clears the field. Keep time, repeater and reminder suffixes by editing
+only the date. Tags accept `work:review` or space-separated names. A
+single `-` clears them. Filter the full agenda with `overdue`, `today`,
+`pending`, `upcoming` or `undated`. Days use the local calendar.
+Promoting a subtree places it after the parent's remaining children.
+Demotion nests it under its previous sibling. Each command is one undo.
+
+## Org source blocks
+
+In an Org buffer, put point on or inside this block and press `C-c C-v e`.
+
+```org
+#+begin_src scheme
+(define (square n) (* n n))
+(map square '(1 2 3))
+#+end_src
+#+RESULTS:
+: (1 4 9)
+```
+
+Confirm only trusted code. The interpreter runs as your user in a separate
+process, with the local document's parent directory as its working directory.
+It has access to your files and programs. Visiting, moving, saving and
+rendering blocks never run them. `C-g` stops a pending task. Side effects
+outside the editor cannot be undone.
+
+Use `scheme`, `chez`, `chezscheme`, `python`, `python3`, `sh`, `shell`,
+`bash` or `ruby` with no header arguments. The interpreter receives the
+current in-memory source on stdin. Scheme also prints non-void values.
+Results replace only an adjacent `#+RESULTS:` section with colon-prefixed
+lines. `C-c C-v k` removes it. Both edits undo in one step. `C-c C-v t`
+extracts the current block to a path you choose and refuses existing
+destinations. The subset omits named results, tables, noweb, sessions,
+and document-specified commands. Execution accepts up to 262,144 source
+characters, 256 KiB of output and ten seconds.
 
 ## GitHub and FreshRSS
 
@@ -189,7 +237,7 @@ printf '%s\n' '{"items":[{"title":"News","origin":{"title":"Local"},"summary":{"
 
 The reader displays plain text from `content.content` or `summary.content`
 and the first alternate URL. It never opens links or marks articles read.
-Both services start only on request. Each foreground helper call has a
+Both services start only on request. Each background helper call has a
 10-second deadline and a 4 MiB output limit. Errors omit helper stderr.
 Use `Next page` for long articles and diffs. Filter within the displayed
 page, select `Back` to return or use `C-g` to leave the service.

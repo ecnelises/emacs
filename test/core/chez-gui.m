@@ -165,7 +165,7 @@ cf_gui_test (const char *scratch)
                 break;
               }
         NSTextView *v = (NSTextView *)w.firstResponder;
-        if (++attempts > 159)
+        if (++attempts > 184)
           {
             NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
             exit (3);
@@ -701,6 +701,33 @@ cf_gui_test (const char *scratch)
           case 139:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"* DONE 计划🌟 [1/1]\n- [X] 中文 😀 [X]\n"]);
             CHECK (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @"z", 6, 0);
+            key (w, @"z", 6, 0); break;
+          case 140:
+            if (![v isKindOfClass:NSClassFromString (@"CFGridView")]) exit (22);
+            if (![[v accessibilityValue] containsString:@"chez>"])
+              {
+                step = 140;
+                break;
+              }
+            key (w, @"(", 25, 0);
+            key (w, @"+", 24, 0);
+            key (w, @" ", 49, 0);
+            key (w, @"6", 22, 0);
+            key (w, @" ", 49, 0);
+            key (w, @"7", 26, 0);
+            key (w, @")", 29, 0);
+            key (w, @"\r", 36, 0); break;
+          case 141:
+            if (![[v accessibilityValue] containsString:@"13"])
+              {
+                step = 141;
+                break;
+              }
+            key (w, @"4", 21, cmd); break;
+          case 142:
+            CHECK (!w.documentEdited && [v.string hasPrefix:@"* DONE 计划"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

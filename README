@@ -31,6 +31,9 @@ The personal startup file is $XDG_CONFIG_HOME/emacs/init.scm or
 ~/.config/emacs/init.scm.  If absent, init.ss still works in that directory.
 Start from scheme/init.scm and use -Q for built-in defaults.  Existing
 init.el files are left alone.  See scheme/WORKBENCH.md for migration.
+See scheme/DAILY.md for single-file SSH editing, project language servers
+and the separate Chez REPL (C-c z z).  Try C-c A for today's Org tasks
+and C-c C-v e to evaluate a trusted Org source block.
 Use M-x (ESC x) or Command-Shift-P to list Scheme commands.
 Start with C-c W or Command-Shift-W for Workbench actions, projects,
 buffers and recent files.  Try C-c f for ranked project paths, ESC s l

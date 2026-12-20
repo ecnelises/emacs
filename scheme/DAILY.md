@@ -108,6 +108,34 @@ For the former implementation and its build instructions, use revision
 `elisp-cocoa` presets and `tools/chez/run` were retired. Use
 `scheme/run terminal` or `scheme/run cocoa`.
 
+### Editing an SSH file
+
+Press `C-x C-f` or ⌘O and enter `ssh://user@alias/absolute/path`.
+You can also launch `out/daily/emacs -nw ssh://alias/home/me/notes.org`.
+Use a previously configured OpenSSH host or alias with non-interactive
+login, a known host key and remote Python 3. Spaces and Unicode in the
+path are literal. The user and host support letters, digits, underscores,
+dots and dashes. Configure nonstandard ports in the SSH host entry.
+
+The helper runs for one request over SSH and exits. It needs no server
+installation. The editor supports existing regular UTF-8 files up to
+4 MiB. `C-x C-s` or ⌘S sends a snapshot. Write access requires an
+owner-writable, singly linked ordinary file owned by the remote account.
+Symlinks and special modes are refused for writes. The helper compares
+the original bytes, prepares a sibling temporary file, checks identity
+and content again, then replaces the path. It preserves ordinary mode
+and group. ACLs and extended attributes can be lost. A concurrent writer
+can still race the final check and rename. Avoid shared or sensitive files.
+
+Wait for `Saved SSH file`. Typing during a write keeps newer edits dirty.
+A timeout, cancellation, lost connection or missing acknowledgment can
+leave the final state uncertain. Verify remotely before retrying. On a
+conflict, `C-x C-w` saves to a **new local file** for comparison. Save
+All refuses dirty SSH buffers. Remote buffers stay in memory, outside
+draft recovery, local history and project tooling. Use local Save As
+for a durable copy before quitting. No remote shell, Git or language
+server is started when visiting a file.
+
 ### One editing session
 
 Start without arguments for a recoverable untitled buffer. Open two
@@ -262,11 +290,17 @@ the [default rules](cf/profile.scm). A minimal C rule is
 The bundled formatter rules mirror Workbench's `buffer-format.el`.
 Programs receive UTF-8 on stdin and arguments directly. `%f` expands
 to the absolute path, `%d` to its parent and `%b` to its basename.
-Only explicit requests run the selected tool. Use tools and projects
+Explicit formatting and opt-in save rules run these tools. Use tools and projects
 you trust. GUI launches inherit the application environment. Supply
 an absolute program path if the tool is absent from that PATH. Missing programs, timeouts, invalid output and nonzero exit
 leave edits untouched. Widen first. Formatting accepts up to 2,097,152
-characters and 8 MiB output. Saving remains a separate command.
+characters and 8 MiB output. `C-c l f` changes the buffer. The optional
+[save rule](WORKBENCH.md#development-tools) also runs for Save As and Save
+All. Formatting runs in the background. Wait for `Saved` before closing
+or building. `C-g` cancels the newest task. A change to a target during
+formatting cancels publication of the whole group. An external disk
+change detected during preparation stops the save. Write operations are
+guarded separately per file, including the final replacement check.
 
 ### Live language server
 
@@ -275,8 +309,22 @@ serves all eligible open sources under the same project root with
 identical server arguments. This includes C and C++ with the bundled
 profile. The nearest `.chez-project` or `.git` sets the root, falling
 back to the file's directory. Untitled buffers, symlinks, narrowed
-buffers and sources over 1,048,576 characters are excluded. Connecting
-to another project or server replaces the connection.
+buffers, SSH files and sources over 1,048,576 characters are excluded.
+
+The editor supports up to eight simultaneous connections, keyed by
+project root and server argument list. Use `C-c l s` once per project
+and server. A C++ project and a Racket project can stay connected
+while you switch between them. `C-c l k` stops the connection for the
+current project and language. A connection with no matching document
+is reclaimed after about five seconds.
+
+With Racket and `racket-langserver` installed, the built-in profile
+detects `racket` on PATH and launches `racket -l racket-langserver`
+on request. For an application launched without your shell PATH, put
+`(editor-server! 'racket "/absolute/path/to/racket" "-l" "racket-langserver")`
+after `(editor-defaults!)`. Try `C-c l h` and `C-c l .` in a trusted
+`.rkt` project. This uses the common Chez LSP client. Racket XP's
+macro-expansion annotations and tail-position overlays are unavailable.
 
 Switch buffers with `C-x b` or ⌘]. Unsaved changes synchronize on idle
 and before requests. The editor handles UTF-16 positions and keeps
@@ -287,8 +335,10 @@ without running snippets or server commands.
 
 Continue editing while waiting. A new query supersedes the previous one.
 Moving point or changing the text invalidates the outstanding result.
-Requests time out after about 4.5 seconds. Transport failures and profile
-reloads disconnect the server. Use `C-c l r` to restart it.
+Requests time out after about 4.5 seconds. A transport failure is
+isolated to the affected connection. `C-c l r` restarts that server.
+A successful profile reload disconnects all servers and cancels pending
+external commands. A rejected profile keeps the active session.
 
 ### Review a rename
 
@@ -474,6 +524,9 @@ Search still works past both limits.
 
 ### Editing and archiving Org tasks
 
+See [planning, subtree editing and source blocks](WORKBENCH.md#planning-and-outline-editing)
+for the full key list.
+
 Use a `.org` or `.org_archive` buffer and widen before structural edits.
 Try the following text with point on a list item.
 
@@ -611,6 +664,36 @@ accessible start. This enters the same validation, hook and undo path as
 a text command. Keep ordinary `command` handlers for batch calls. Interactive
 session actions need the Terminal or Cocoa front end.
 
+### Asynchronous commands
+
+Use `(ctx 'process label directory argv stdin timeout-ms max-bytes failure finish)`
+as the final action in a session command. The editor launches an argument
+vector, pipes UTF-8 input to the child, discards stderr and waits for
+successful completion. Pass `#f` for `failure` to see the exit status.
+The command returns to the event loop. Keep the time limit below two
+minutes and the input and output at or below 16 MiB.
+
+```scheme
+(define count-lines
+  (session-command "count-lines-async" "Count newlines in the accessible text."
+    '#("C-c j l")
+    (lambda (ctx)
+      (ctx 'process "Count lines" (current-directory) '("wc" "-l")
+           (ctx 'view 'visible) 2000 128 #f
+           (lambda (fresh output)
+             (format "~a newlines" (string->number
+               (list->string (remp char-whitespace? (string->list output))))))))))
+```
+
+The callback receives a **fresh** context and output string. The original
+context expires when its command returns. The editor checks document
+identity, path, revision and narrowing before delivering the result on
+an idle turn. Read the current selection again inside the callback when
+mapping cursor positions. Register commands via `profile-serve`. Use `C-g`
+to cancel the latest active task. Successful profile reload and exit
+terminate pending tasks. Killing a process cannot roll back its external
+effects.
+
 ## Using the Scheme runtime
 
 ### Optional module build
@@ -653,6 +736,36 @@ fresh HOME with only system tools on PATH. The graphical workflow needs
 a window session and runs separately via the check-chez-gui target.
 
 ## Editing in the terminal and Cocoa
+
+### Working on Scheme itself
+
+Use `C-c z z` in a local project to open a persistent Chez REPL with its
+own PTY. `C-]` in a terminal or ⌘4 in Cocoa hides it. `C-c z z` resumes
+it in the same project. Enter `(exit)` to end the interpreter. The
+ordinary project shell and REPL have separate sessions.
+
+| Key | Operation |
+| --- | --- |
+| `C-c z e` | Evaluate the selection or all accessible Scheme and view the output |
+| `C-c z i` | Evaluate and insert output as `;; =>` comments after the containing line |
+| `C-c z d` | Jump to the lexical binding at point |
+| `C-c z r` | Filter occurrences of that binding |
+| `C-c z n` | Review a local rename, then apply it as one undoable edit |
+
+Evaluation asks for confirmation, then uses a fresh Chez process beside
+the source file. It can read and write files and execute commands as
+your account. Use trusted code only. Unlike the REPL, each evaluation
+starts with a fresh environment. The limits are 262,144 source
+characters, 64 KiB of output and ten seconds. `C-g` cancels the newest
+task. A delayed reply cannot apply edits to a changed document.
+
+The lexical commands use Chez tokens and binding scopes without running
+the code. They handle lambda formals, common let variants, named let and
+internal definitions. Renaming parses the result a second time to detect
+capture in either direction. They require a widened Scheme buffer up to
+262,144 characters. Free names, unknown macros, quasiquotation and other
+unsupported forms may be rejected. Use `M-.` and `M-?` for project-wide
+source lookup.
 
 ### Navigate a project from Scheme
 

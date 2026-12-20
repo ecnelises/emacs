@@ -10,6 +10,35 @@ EMACS_CHEZ_TTY_BENCH=1 python3 test/core/chez-tty.py --embedded \
   "$PWD/out/daily/emacs" "$PWD/out/daily/share/chez-emacs"
 ```
 
+### Background tasks and Org, December 21, 2026
+
+Release build on Apple Silicon, Chez 10.4.1. The command above gave
+these PTY input-to-cursor-show times in milliseconds. Each input row
+uses 100 samples after ten warmups. Searches use twenty warm queries.
+
+| Workload | p50 | p95 |
+| --- | ---: | ---: |
+| 24 buffers | 0.030 | 0.035 |
+| Scheme syntax and gutter | 2.610 | 3.725 |
+| Three panes with syntax | 2.628 | 3.730 |
+| Million-character line | 0.040 | 0.056 |
+| Million-character line with a build | 0.038 | 0.059 |
+| 4,096 file picker | 1.25 | 2.71 |
+| 20,000 line picker | 3.95 | 4.29 |
+
+A second run used a 132 × 20 PTY, a one-line Scheme file and one ASCII
+keystroke per redraw. Input took 0.040 ms p50 and 0.051 ms p95 before
+starting a formatter that waits two seconds, then 0.044 ms p50 and
+0.058 ms p95 during the wait. Each burst comprised 110 characters
+with the first ten discarded. Cancelling the process with `C-g` and
+saving preserved all 220 characters. Display hardware, physical input,
+network latency and idle completion are outside these measurements.
+
+The integration tests use a real clangd when available. An offline
+protocol fixture substitutes for Racket. The SSH test replaces only
+the local SSH executable and runs the shipped remote helper against
+temporary files. It does not establish a network connection.
+
 ### Workbench profile and .scm sources, December 20, 2026
 
 Release build with 45 Scheme libraries. From a fresh process, the
