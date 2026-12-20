@@ -373,6 +373,47 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Reloaded Scheme profile")
         tty.send(close_key + quit_keys)
     assert not drafts()
+    code = Path(tmp, "edit.ss")
+    code.write_text("(outer (inner 1))")
+    with editor(code) as tty:
+        tty.send(b"\x13inner\r" + prefix + b"e\x18nn")
+        tty.expect(b"C-x n w to widen")
+        tty.send(b"\x01" + prefix + b"/" + save)
+        tty.expect(b"Saved")
+        assert code.read_text() == "(outer ;; (inner 1))"
+        tty.send(b"\x1f\x18nw\x05\r(\r\tcode" + save + quit_keys)
+    assert code.read_text() == "(outer (inner 1))\n(\n    code"
+
+    # Fail *after* the grouped command has staged both documents.
+    # Redo must still be available and no staged region can escape.
+    u, v = Path(tmp, "hooks.py"), Path(tmp, "hooks.c")
+    u.write_text("a")
+    v.write_text("a")
+    profile.write_text(source + """
+(command-hook! 'before-command
+  (lambda (name path point)
+    (when (equal? name "duplicate") (error 'test "duplicate disabled"))))
+(command-hook! 'after-command
+  (lambda (name path point)
+    (when (and (eq? 'python (mode-name (current-edit-mode))) (equal? name "replace"))
+      (error 'test "reject grouped edit"))))
+""")
+    with editor(u, v) as tty:
+        tty.send(prefix + b"d")
+        tty.expect(b"duplicate disabled")
+        tty.send(b"b\x1f" + prefix + b"r" + b"a\rX\ryes\r")
+        tty.expect(b"reject grouped edit")
+        tty.send(b"\x18r" + prefix + b"/" + save + b"\x18b" + prefix + b"/" + save)
+        tty.expect(b"Saved")
+        tty.expect(b"Saved")
+        profile.write_text(source + """
+(editor-mode! 'custom '(".c") "!!" 3)
+""")
+        tty.send(prefix + b"R")
+        tty.expect(b"Reloaded Scheme profile")
+        tty.send(b"\x01" + prefix + b"/\x05\r\t" + save + quit_keys)
+    assert u.read_text() == "# ba"
+    assert v.read_text() == "!! // a\n   "
     del os.environ["CHEZ_EDITOR_PROFILE"]
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):

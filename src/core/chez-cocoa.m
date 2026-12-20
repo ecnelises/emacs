@@ -13,13 +13,37 @@
 @property NSMenu *commands;
 @property NSPopUpButton *buffers;
 @property int action;
-@property BOOL syncing;
+@property BOOL syncing, coding;
 @property NSUInteger prefix, suffix, baseLength;
 @property NSRange lastSelection;
 @property NSData *payload;
 @end
 
 static CFEditingWindow *host;
+
+// Let AppKit resolve input methods and key bindings before interpreting
+// newline and tab. Paste and marked-text commits remain literal input.
+@interface CFCodeView : NSTextView
+@end
+
+@implementation CFCodeView
+- (void)insertNewline:(id)sender
+{
+  if (host.coding && self == host.view && !self.hasMarkedText)
+    host.action = 19;
+  else
+    [super insertNewline:sender];
+}
+- (void)insertTab:(id)sender
+{
+  if (host.coding && self == host.view && !self.hasMarkedText)
+    host.action = 20;
+  else
+    [super insertTab:sender];
+}
+@end
+
+void cf_gui_coding (int enabled) { host.coding = enabled != 0; }
 
 @implementation CFEditingWindow
 - (BOOL)windowShouldClose:(NSWindow *)sender
@@ -79,7 +103,7 @@ new_pane (void)
   scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   scroll.hasVerticalScroller = YES;
   scroll.borderType = NSNoBorder;
-  NSTextView *v = [[NSTextView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
+  NSTextView *v = [[CFCodeView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
   v.richText = NO;
   v.allowsUndo = NO;
   v.importsGraphics = NO;

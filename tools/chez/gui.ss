@@ -6,7 +6,7 @@
 (library-directories (cons root (library-directories)))
 (load-shared-object (cadr (command-line)))
 (load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so"))
-(import (cf native) (cf recovery) (cf panes) (cf daily) (cf editor) (cf peer))
+(import (cf native) (cf hooks) (cf recovery) (cf panes) (cf daily) (cf editor) (cf peer))
 
 (define open-gui (foreign-procedure "cf_gui_open" () int))
 (define close-gui (foreign-procedure "cf_gui_close" () void))
@@ -14,6 +14,7 @@
 (define layout (foreign-procedure "cf_gui_layout" (int) void))
 (define ack (foreign-procedure "cf_gui_ack" () void))
 (define send-text (foreign-procedure "cf_gui_show_pane" (u8* size_t int int size_t size_t size_t size_t) int))
+(define coding (foreign-procedure "cf_gui_coding" (int) void))
 (define status (foreign-procedure "cf_gui_status" (string string int) void))
 (define clear-menu (foreign-procedure "cf_gui_clear_commands" () void))
 (define menu (foreign-procedure "cf_gui_command" (string string int) void))
@@ -54,7 +55,7 @@
     (when (< n 0) (error 'gui "Cancelled"))
     (payload n)))
 
-(define (invoke run spec count)
+(define (invoke run spec count mode)
   (let loop ((args (vector->list (vector-ref spec 3))) (values '()))
     (if (null? args) (apply run (vector-ref spec 0) (reverse values))
         (let ((arg (car args)))
@@ -64,7 +65,7 @@
                   (error 'gui "Cancelled"))
               (loop (cdr args)
                     (cons (cond ((equal? arg "count") 1)
-                                ((equal? arg "comment") (prompt "Line comment prefix"))
+                                ((equal? arg "comment") (or (mode-comment mode) (prompt "Line comment prefix")))
                                 ((equal? (vector-ref arg 0) "number")
                                  (string->number (prompt (vector-ref arg 1))))
                                 (else (prompt (vector-ref arg 1)))) values)))))))
@@ -80,9 +81,10 @@
   (define (report message)
     (let*-values (((p mark) (selection))
                   ((line total start end) (apply values (vector->list (view 'line-at p)))))
+      (coding (mode-indent (workspace 'mode slot)))
       (status (workspace 'path slot)
-              (format "Chez    ~a/~a    ~aLine ~a, column ~a    ~a"
-                      (+ 1 slot) (workspace 'count) (if (zero? (view 'scope)) "" "Narrow    ")
+              (format "Chez    ~a/~a    ~a    ~aLine ~a, column ~a    ~a"
+                      (+ 1 slot) (workspace 'count) (mode-name (workspace 'mode slot)) (if (zero? (view 'scope)) "" "Narrow    ")
                       (+ 1 line) (+ 1 (- p start)) message)
               (if (dirty? slot) 1 0))))
   (define (pane-selection peer?)
@@ -169,12 +171,14 @@
     (case action
       ((17) (view 'narrow) "Narrowed to selection")
       ((18) (view 'widen) "Widened")
+      ((19) (run "newline-indent") "")
+      ((20) (run "indent-tab") "")
       ((4) (undo) "Undo")
       ((5) (redo) "Redo")
       ((-1) (error 'gui "Invalid UTF-16 input"))
       (else
        (let* ((spec (car (list-ref handlers (- action 100))))
-              (state (invoke run spec (workspace 'count))))
+              (state (invoke run spec (workspace 'count) (workspace 'mode slot))))
          (if (= 1 (vector-length state))
              (format "~a matches" (vector-ref state 0))
              (vector-ref spec 0))))))

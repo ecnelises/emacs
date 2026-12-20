@@ -1,39 +1,85 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf hooks)
-  (export file-hook! remember-positions! install-file-hooks! notify-file remember-positions?)
+  (export file-hook! command-hook! remember-positions! install-file-hooks!
+          standalone-profile? notify-file notify-command remember-positions?
+          editor-mode! mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme))
 
-  ;; Registrations belong to a single successful standalone profile load.
-  ;; The same init.ss may also be loaded by the full Emacs peer.
+  ;; Publish a complete profile only after loading and validation succeed.
+  (define-record-type registry
+    (fields (mutable hooks) (mutable places?) (mutable modes)))
   (define staged (make-parameter #f))
-  (define live (vector '() #f))
-
+  (define live (make-registry '() #f '()))
+  (define (standalone-profile?) (and (staged) #t))
   (define (install-file-hooks! load!)
-    (let ((next (vector '() #f)))
+    (let ((next (make-registry '() #f '())))
       (let ((handlers (parameterize ((staged next)) (load!))))
         (set! live next)
         handlers)))
 
-  (define (file-hook! event callback)
-    (unless (and (memq event '(visit before-save after-save before-close))
-                 (procedure? callback)
-                 (bitwise-bit-set? (procedure-arity-mask callback) 2))
-      (error 'file-hook! "Expected a file event and a two-argument handler"))
+  (define-record-type mode (fields name comment indent))
+  (define plain (make-mode 'text #f 0))
+  (define current-edit-mode (make-parameter plain))
+
+  (define (editor-mode! name suffixes comment indent)
+    (unless (and (symbol? name) (pair? suffixes) (list? suffixes)
+                 (for-all (lambda (s) (and (string? s) (> (string-length s) 0))) suffixes)
+                 (or (not comment) (and (string? comment) (> (string-length comment) 0)))
+                 (fixnum? indent) (<= 0 indent 16))
+      (error 'editor-mode! "Expected name, suffixes, comment prefix or #f, and indent 0–16"))
     (when (staged)
-      (vector-set! (staged) 0
-        (append (vector-ref (staged) 0) (list (cons event callback))))))
+      (let ((mode (make-mode name (and comment (string->immutable-string comment)) indent)))
+        (for-each
+          (lambda (suffix)
+            (registry-modes-set! (staged)
+              (cons (cons (string->immutable-string suffix) mode) (registry-modes (staged)))))
+          suffixes))))
+
+  (define (mode-for-file path)
+    (let* ((n (string-length path))
+           (rule (find (lambda (rule)
+                         (let* ((s (car rule)) (i (- n (string-length s))))
+                           (and (>= i 0) (string-ci=? s (substring path i n)))))
+                       (registry-modes live))))
+      (if rule (cdr rule) plain)))
+
+  (define (register! event callback arity)
+    (unless (and (procedure? callback)
+                 (bitwise-bit-set? (procedure-arity-mask callback) arity))
+      (error 'hook (if (= arity 2) "Expected a two-argument handler"
+                       "Expected a three-argument handler")))
+    (when (staged)
+      (registry-hooks-set! (staged)
+        (append (registry-hooks (staged)) (list (cons event callback))))))
+
+  (define (file-hook! event callback)
+    (unless (memq event '(visit before-save after-save before-close))
+      (error 'file-hook! "Unknown file event"))
+    (register! event callback 2))
+
+  (define (command-hook! event callback)
+    (unless (memq event '(before-command after-command))
+      (error 'command-hook! "Unknown command event"))
+    (register! event callback 3))
 
   (define (remember-positions! enabled?)
     (unless (boolean? enabled?) (error 'remember-positions! "Expected a boolean"))
-    (when (staged) (vector-set! (staged) 1 enabled?)))
+    (when (staged) (registry-places?-set! (staged) enabled?)))
 
-  (define (remember-positions?) (vector-ref live 1))
+  (define (remember-positions?) (registry-places? live))
+
+  (define (notify-command event name path point)
+    (for-each
+      (lambda (entry)
+        (when (eq? (car entry) event)
+          ((cdr entry) (string->immutable-string name) (string->immutable-string path) point)))
+      (registry-hooks live)))
 
   (define (notify-file event path value)
-    ;; Do not expose mutable save buffers or filenames to profile code.
     (let ((arg (delay (if (string? value) (string->immutable-string value) value))))
       (for-each
         (lambda (entry)
           (when (eq? (car entry) event)
-            ((cdr entry) (string->immutable-string path) (force arg))))
-        (vector-ref live 0)))))
+            (parameterize ((current-edit-mode (mode-for-file path)))
+              ((cdr entry) (string->immutable-string path) (force arg)))))
+        (registry-hooks live)))))

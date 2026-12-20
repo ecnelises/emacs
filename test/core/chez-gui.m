@@ -239,6 +239,22 @@ cf_gui_test (const char *scratch)
             key (w, @"z", 6, cmd); break;
           case 40:
             CHECK ([v.string isEqualToString:@"😀x你中\n😀x你中"] && !w.documentEdited);
+            v.selectedRange = NSMakeRange (0, 0);
+            break;
+          case 41: key (w, @"(", 25, 0); break;
+          case 42: key (w, @"\r", 36, 0); break;
+          case 43:
+            CHECK ([v.string hasPrefix:@"(\n  😀"]);
+            key (w, @"\t", 48, 0); break;
+          case 44:
+            CHECK ([v.string hasPrefix:@"(\n    😀"]);
+            key (w, @"/", 44, cmd); break;
+          case 45:
+            CHECK ([v.string hasPrefix:@"(\n    ;; 😀"]);
+            key (w, @"z", 6, cmd); break;
+          case 46: case 47: case 48: key (w, @"z", 6, cmd); break;
+          case 49:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"😀x你中\n😀x你中"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

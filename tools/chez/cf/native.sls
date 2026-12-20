@@ -2,7 +2,7 @@
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile)
-  (import (chezscheme) (cf peer) (cf editor) (cf hooks))
+  (import (chezscheme) (cf peer) (cf editor) (cf hooks) (cf coding))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
@@ -87,7 +87,8 @@
              (load-profile path))))
       (unless (and (list? entries) (for-all valid? entries))
         (error 'profile "Malformed Scheme command"))
-      (let loop ((rest entries) (seen '("gui-edit" "tty-erase")))
+      (let loop ((rest entries) (seen '("gui-edit" "tty-erase" "newline-indent" "indent-tab"
+                                       "shift-left" "shift-right" "select-form")))
         (if (null? rest)
             (unless (and (member "insert-text" seen) (member "find-next" seen))
               (error 'profile "Profile needs insert-text and find-next"))
@@ -99,7 +100,7 @@
                                (equal? (vector-ref (vector-ref args 0) 0) "string"))
                     (error 'profile "Expected one string argument" name))))
               (loop (cdr rest) (cons name seen)))))
-      entries))
+      (append entries (coding-commands "C-c ,"))))
 
   ;; A frame pairs native branches with the active selection anchor.
   (define (drop frame) (vector-for-each release (car frame)))
@@ -192,7 +193,7 @@
       (error 'native "expected 1–16 buffers"))
     (let ((current #f) (past '()) (future '()) (live #t) (busy #f)
           (focus 0) (count (vector-length texts))
-          (generation 0) (shared #f) (bottom? #f))
+          (file-at #f) (generation 0) (shared #f) (bottom? #f))
       (define (sync-pane! frame id side)
         (let* ((d (vector-ref (car frame) focus))
                (marks (cdr frame))
@@ -207,9 +208,15 @@
       ;; hiding text on undo, including changes in background buffers.
       (define (restore-pane! frame)
         (do ((i 0 (+ i 1))) ((= i count))
-          (let ((d (vector-ref (car frame) i)))
-            (unless (= (scope d) (scope (vector-ref (car current) i)))
-              (widen! d (cdr frame) i))))
+          (let ((d (vector-ref (car frame) i)) (now (vector-ref (car current) i)))
+            (unless (= (scope d) (scope now))
+              (if (= (stamp d) (stamp now))
+                  ;; Undo in another buffer must not change this restriction.
+                  (let ((copy (check (branch now))))
+                    (vector-set! (car frame) i copy)
+                    (vector-set! (cdr frame) i (vector-ref (cdr current) i))
+                    (release d))
+                  (widen! d (cdr frame) i)))))
         (sync-pane! frame (if shared generation 0) bottom?))
       (define (ready)
         (unless (and live current (not busy)) (error 'native "closed or busy editor")))
@@ -306,7 +313,7 @@
                          (editor-request (vector-ref views 0) 'submit
                                          (vector (vector 0 (size d) s)))
                          (vector (string-length s) '#() 0))))
-               args))
+               args #f))
             ((share)
              (unless shared
                (sync-pane! current (+ 1 generation) #f)
@@ -338,6 +345,7 @@
             ((widen) (widen! d (cdr current) focus))
             ((append) (append-buffer! (car args) (if (null? (cdr args)) 0 (cadr args))))
             ((close) (close-buffer! (car args)))
+            ((file-at) (set! file-at (car args)))
             ((commands) (set! handlers (car args)))
             ((stamp) (stamp (vector-ref (car current) (car args))))
             ((size) (size d))
@@ -396,8 +404,12 @@
         (ready)
         (let ((entry (find (lambda (x) (equal? name (vector-ref (car x) 0))) handlers)))
           (unless entry (error 'native "unknown command" name))
-          (invoke entry params)))
-      (define (invoke entry params)
+          (if file-at
+              (let ((path (file-at focus)))
+                (parameterize ((current-edit-mode (mode-for-file path)))
+                  (invoke entry params path)))
+              (invoke entry params #f))))
+      (define (invoke entry params path)
         (let* ((args (vector-ref (car entry) 3))
                (multi (and args (member "review" (vector->list args))))
                (slots (if multi (list->vector (cons focus (remv focus (iota count))))
@@ -407,6 +419,9 @@
           (dynamic-wind
             (lambda () (when expired (error 'native "expired command")) (set! busy #t))
             (lambda ()
+              (when path
+                (notify-command 'before-command (vector-ref (car entry) 0) path
+                                (point (vector-ref (car current) focus))))
               (set! draft (allocate (car current) branch))
               (let-values (((state changed)
                             (execute (cdr entry) (car current) draft slots
@@ -430,6 +445,10 @@
                   (when changed
                     (vector-for-each (lambda (slot) (vector-set! marks slot #f)) slots))
                   (vector-set! marks focus mark)
+                  ;; Run before publication. An exception drops every draft
+                  ;; and leaves the redo stack intact.
+                  (when path
+                    (notify-command 'after-command (vector-ref (car entry) 0) path (point d)))
                   (if changed
                       (begin
                         (for-each drop future) (set! future '())

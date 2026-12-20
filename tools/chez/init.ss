@@ -7,6 +7,14 @@
 ;; Restore point only when the saved file contents still match.
 (remember-positions! #t)
 
+;; Later suffix rules override earlier ones. Zero keeps literal tabs.
+(editor-mode! 'scheme '(".ss" ".scm" ".sls" ".sps") ";;" 2)
+(editor-mode! 'elisp '(".el") ";;" 2)
+(editor-mode! 'c '(".c" ".cc" ".cpp" ".h" ".hpp" ".m" ".mm") "//" 2)
+(editor-mode! 'python '(".py") "#" 4)
+(editor-mode! 'shell '(".sh" ".zsh" ".bash") "#" 2)
+(editor-mode! 'ruby '(".rb") "#" 2)
+
 (define prefix "C-c ,")
 (define settings
   '#(#("use-dialog-box" 0) #("use-short-answers" 1)

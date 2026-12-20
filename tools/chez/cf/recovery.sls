@@ -166,9 +166,11 @@
               (document-written-set! (doc i) (view 'stamp i)))))
         indices)
       (switch 0)
+      (view 'file-at (lambda (i) (document-path (doc i))))
       (lambda (op . args)
         (case op
           ((count) (length indices))
+          ((mode) (mode-for-file (document-path (doc (car args)))))
           ((path) (document-path (doc (car args))))
           ((open) (open! (car args) view))
           ((close)
