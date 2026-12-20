@@ -2,10 +2,6 @@
 #import "nsmetal.h"
 #include <stdio.h>
 #include <string.h>
-#include "core/jank.h"
-
-/* The standalone benchmark never submits a surface.  */
-struct jank_frame jank_capture_frame (void) { return (struct jank_frame){0}; }
 
 /* Time the main-thread handoff, excluding rasterization and presentation.
    A nil presenter records candidates without touching a bitmap.  */

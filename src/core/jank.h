@@ -66,7 +66,6 @@ struct jank_frame
   uint64_t id, input, start, generation, draw_start;
   unsigned input_slot;
 };
-struct jank_frame jank_capture_frame (void);
 struct jank_frame jank_frame_start (void);
 uint64_t jank_clock (void);
 void jank_publish (struct jank_frame, enum jank_kind, uint64_t, uint64_t);

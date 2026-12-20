@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import "chez-metal.h"
+#import <Metal/Metal.h>
+
+#define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "Metal failure at %d: %s\n", __LINE__, #expr); return 1; } } while (0)
+
+static void
+drain (NSWindow *window, double seconds)
+{
+  NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
+  do
+    @autoreleasepool
+      {
+        [window displayIfNeeded];
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]
+                                               inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event) [NSApp sendEvent:event];
+        [NSApp updateWindows];
+      }
+  while (end.timeIntervalSinceNow > 0);
+}
+
+int
+main (void)
+{
+  @autoreleasepool
+    {
+      [NSApplication sharedApplication];
+      [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+      [NSApp finishLaunching];
+      NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect (0, 0, 670, 385)
+                                                     styleMask:NSWindowStyleMaskTitled
+                                                       backing:NSBackingStoreBuffered defer:NO];
+      window.title = @"Chez TextKit and Metal test";
+      window.releasedWhenClosed = NO;
+      [window center];
+      NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:window.contentView.bounds];
+      scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      window.contentView = scroll;
+      setenv ("EMACS_COCOA_METAL", "verify", 1);
+      CFMetalTextView *view = [[CFMetalTextView alloc] initWithFrame:window.contentView.bounds];
+      view.richText = NO;
+      view.font = [NSFont fontWithName:@"Menlo" size:16];
+      view.textContainerInset = NSMakeSize (12, 12);
+      view.verticallyResizable = YES;
+      view.horizontallyResizable = NO;
+      view.autoresizingMask = NSViewWidthSizable;
+      view.maxSize = NSMakeSize (CGFLOAT_MAX, CGFLOAT_MAX);
+      view.textContainer.containerSize = NSMakeSize (scroll.contentSize.width, CGFLOAT_MAX);
+      view.textContainer.widthTracksTextView = YES;
+      scroll.documentView = view;
+      NSMutableString *text = [NSMutableString string];
+      for (int i = 0; i < 100; ++i)
+        [text appendFormat:@"(define (answer%d) 42)   ; 你好 世界  👩🏽‍💻\n", i];
+      view.string = text;
+      view.backgroundColor = NSColor.whiteColor;
+      view.textColor = NSColor.blackColor;
+      [view.layoutManager addTemporaryAttribute:NSForegroundColorAttributeName
+                                         value:NSColor.systemBlueColor
+                             forCharacterRange:NSMakeRange (0, 7)];
+      [window makeFirstResponder:view];
+      [window orderFrontRegardless];
+      drain (window, 0.7);
+      NSLog (@"Metal initial %@", view.metalMetrics);
+      CHECK (MTLCreateSystemDefaultDevice ());
+      CHECK ([view.metalMetrics[@"checked"] integerValue] > 0);
+      for (int i = 0; i < 40; ++i)
+        {
+          [view scrollPoint:NSMakePoint (0, i * 14)];
+          drain (window, 0.024);
+        }
+      NSLog (@"Metal scroll %@", view.metalMetrics);
+      CHECK ([view.metalMetrics[@"scrollPixels"] integerValue] > 0);
+      [view scrollPoint:NSZeroPoint];
+      drain (window, 0.1);
+      [view setSelectedRange:NSMakeRange (1, 6)];
+      drain (window, 0.1);
+      [view insertText:@"syntax" replacementRange:view.selectedRange];
+      CHECK ([view.string hasPrefix:@"(syntax"]);
+      for (int i = 0; i < 16; ++i)
+        {
+          [view.layoutManager addTemporaryAttribute:NSForegroundColorAttributeName
+                                             value:i % 2 ? NSColor.redColor : NSColor.blueColor
+                                 forCharacterRange:NSMakeRange (0, 7)];
+          drain (window, 0.03);
+        }
+      drain (window, 0.25);
+      NSLog (@"Metal edit %@", view.metalMetrics);
+      CHECK ([view.metalMetrics[@"checked"] integerValue] > 5);
+      if (CGDisplayIsAsleep (CGMainDisplayID ()))
+        fprintf (stderr, "Display asleep. Skipping presentation timing.\n");
+      else
+        CHECK ([view.metalMetrics[@"presented"] integerValue] > 0);
+      CHECK ([view.metalMetrics[@"atlasGlyphs"] integerValue] > 0);
+      CHECK ([view.metalMetrics[@"partial"] boolValue]);
+      CHECK (![view.metalMetrics[@"failed"] boolValue]);
+      CHECK (![view.metalMetrics[@"errors"] integerValue]);
+      [view setMarkedText:@"中文" selectedRange:NSMakeRange (2, 0)
+         replacementRange:NSMakeRange (NSNotFound, 0)];
+      drain (window, 0.1);
+      CHECK (view.hasMarkedText && !view.metalMetrics);
+      [view unmarkText];
+      [window setContentSize:NSMakeSize (542, 271)];
+      drain (window, 0.3);
+      CHECK ([view.metalMetrics[@"checked"] integerValue] > 0);
+      CHECK ([view.string containsString:@"中文"]);
+      NSLayoutManager *layout = view.layoutManager;
+      NSRange selection = view.selectedRange;
+      CFMetalTextView.rendererMode = 0;
+      [view applyRendererMode];
+      drain (window, 0.1);
+      CHECK (!view.metalMetrics && layout == view.layoutManager);
+      CHECK (NSEqualRanges (selection, view.selectedRange));
+      view.font = [NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightRegular];
+      CFMetalTextView.rendererMode = 1;
+      [view applyRendererMode];
+      drain (window, 0.4);
+      CHECK (layout == view.layoutManager && [view.metalMetrics[@"completed"] integerValue] > 0);
+      CHECK (![view.metalMetrics[@"checked"] integerValue]);
+      for (int i = 0; i < 40; ++i)
+        {
+          [view scrollPoint:NSMakePoint (0, i * 14)];
+          drain (window, 0.024);
+        }
+      NSLog (@"Metal regular %@", view.metalMetrics);
+      CHECK ([view.metalMetrics[@"completed"] unsignedIntegerValue] > 5);
+      CHECK ([view.metalMetrics[@"prepareP95ms"] doubleValue] > 0);
+      CHECK (![view.metalMetrics[@"failed"] boolValue]);
+      [window close];
+    }
+  return 0;
+}

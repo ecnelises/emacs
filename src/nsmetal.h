@@ -78,4 +78,5 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
 - (IOSurfaceRef)takeSpareSurface CF_RETURNS_RETAINED;
 - (void)detach;
 - (NSArray *)status;
+- (NSDictionary<NSString *, NSNumber *> *)metrics;
 @end

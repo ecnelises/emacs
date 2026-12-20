@@ -15,6 +15,8 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     source = home / "source"
     build = home / "build"
     for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
+                 "src/nsmetal.m", "src/nsmetal.h", "src/nsglyphatlas.m", "src/nsglyphatlas.h",
+                 "src/nsframescene.mm", "scheme/METAL.md", "scheme/REMOTE.md", "scheme/ORG.md",
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
@@ -24,6 +26,8 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         copy2(root / name, source / name)
     for name in ("scheme/cf", "src/core"):
         copytree(root / name, source / name)
+    for header in (root / "lib-src").glob("remote-*.h"):
+        copy2(header, source / "lib-src" / header.name)
     data = Path("admin/unidata")
     (source / data).mkdir(parents=True)
     for path in (root / data).glob("emoji*.txt"):

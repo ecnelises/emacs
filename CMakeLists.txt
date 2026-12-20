@@ -47,11 +47,16 @@ if(UNIX)
   target_link_libraries(chez_text PRIVATE emacs_core)
   chez_syntax(chez_text)
   if(APPLE)
-    enable_language(OBJC)
+    enable_language(OBJC OBJCXX)
+    add_library(chez_metal STATIC src/core/chez-metal.m src/nsmetal.m
+                src/nsglyphatlas.m src/nsframescene.mm)
+    set_target_properties(chez_metal PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED YES)
+    target_compile_options(chez_metal PRIVATE -fobjc-arc)
+    target_link_libraries(chez_metal PUBLIC emacs_core "-framework Cocoa"
+      "-framework CoreText" "-framework IOSurface" "-framework QuartzCore" "-framework Metal")
     add_library(chez_cocoa MODULE src/core/chez-cocoa.m)
-    target_link_libraries(chez_cocoa PRIVATE emacs_core)
+    target_link_libraries(chez_cocoa PRIVATE chez_metal)
     target_compile_options(chez_cocoa PRIVATE -fobjc-arc)
-    target_link_libraries(chez_cocoa PRIVATE "-framework Cocoa")
   endif()
   add_executable(emacs-remote lib-src/emacs-remote.cpp)
   target_link_libraries(emacs-remote PRIVATE emacs_core)
@@ -118,10 +123,28 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/scheme/init.scm")
     set_tests_properties(core.chez-native PROPERTIES TIMEOUT 15)
     if(TARGET chez_cocoa)
+      foreach(probe scene-record glyph-atlas chez-metal)
+        add_executable(${probe}_test EXCLUDE_FROM_ALL test/core/${probe}.m)
+        target_include_directories(${probe}_test PRIVATE src)
+        target_compile_options(${probe}_test PRIVATE -fobjc-arc)
+        target_link_libraries(${probe}_test PRIVATE chez_metal)
+      endforeach()
+      add_custom_target(check-chez-metal
+        COMMAND scene-record_test --check
+        COMMAND glyph-atlas_test
+        COMMAND chez-metal_test
+        DEPENDS scene-record_test glyph-atlas_test chez-metal_test
+        USES_TERMINAL VERBATIM)
       add_library(chez_gui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-gui.m)
       target_compile_options(chez_gui_probe PRIVATE -fobjc-arc)
       target_link_libraries(chez_gui_probe PRIVATE "-framework Cocoa")
       if(TARGET emacs)
+        add_custom_target(check-emacs-metal
+          COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=verify CHEZ_VERIFY_METAL=1
+            /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-gui.sh"
+            "$<TARGET_FILE:emacs>" "${PROJECT_SOURCE_DIR}"
+            "$<TARGET_FILE:chez_gui_probe>" "@embedded" "${chez_share}/gui.scm"
+          DEPENDS chez_gui_probe emacs USES_TERMINAL VERBATIM)
         add_custom_target(check-emacs-gui
           COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-gui.sh"
             "$<TARGET_FILE:emacs>" "${PROJECT_SOURCE_DIR}"

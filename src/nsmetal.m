@@ -157,6 +157,8 @@ static NSUInteger repairErrors;
   struct jank_frames traces;
   CFTimeInterval latestHost;
   NSUInteger offered, submitted, completed, coalesced, checked, presented, skipped, acknowledged;
+  NSUInteger feedbackCount, gpuCount, prepareCount;
+  double displayMS[128], gpuMS[128], prepareMS[128];
 }
 
 - (instancetype)initWithParent:(CALayer *)owner
@@ -394,6 +396,34 @@ static NSUInteger repairErrors;
            @(surfaceRects), @(surfacePixels), @(drawablePixels),
            @(surfaceBlits), @(surfaceDraws),
            @(background.count), @(background.pixels), @(background.scanned)];
+}
+
+// Taken on demand on the main thread. Never sort on the drawing path.
+static NSNumber *
+percentile95 (const double *times, NSUInteger count)
+{
+  NSUInteger n = MIN (count, 128UL);
+  NSMutableArray<NSNumber *> *latencies = [NSMutableArray arrayWithCapacity:n];
+  for (NSUInteger i = 0; i < n; ++i)
+    [latencies addObject:@(times[i])];
+  [latencies sortUsingSelector:@selector(compare:)];
+  return n ? latencies[(95 * n - 1) / 100] : @0;
+}
+
+// Limit presentation samples to this viewport generation. A completed
+// command alone gives no evidence that its drawable reached the screen.
+- (NSDictionary<NSString *, NSNumber *> *)metrics
+{
+  return @{@"offered": @(offered), @"completed": @(completed), @"checked": @(checked),
+           @"presented": @(feedbackCount), @"skipped": @(skipped), @"failed": @(failed),
+           @"coalesced": @(coalesced), @"atlasGlyphs": @(drawnGlyphs),
+           @"candidates": @(candidates), @"scrollPixels": @(scrollPixels),
+           @"backgroundPixels": @(background.pixels), @"reused": @(reused),
+           @"unchanged": @(unchanged), @"errors": @(repairErrors),
+           @"partial": @(surfaceTiles > paintTiles),
+           @"prepareP95ms": percentile95 (prepareMS, prepareCount),
+           @"gpuSamples": @(gpuCount), @"gpuP95ms": percentile95 (gpuMS, gpuCount),
+           @"offerToDisplayP95ms": percentile95 (displayMS, feedbackCount)};
 }
 
 static struct emacs_surface_layout
@@ -1081,13 +1111,15 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
               if (trace.id)
                 jank_finish_frame (&live->traces, trace.id,
                                    visible ? JANK_PRESENT : JANK_SKIPPED, end, display);
-              if (!live->verify)
-                return;
               live->acknowledged = MAX (live->acknowledged, serial);
               if (!visible)
                 live->skipped++;
-              else if (serial > live->presented)
-                live->presented = serial;
+              else
+                {
+                  live->presented = MAX (live->presented, serial);
+                  if (host && presentedAt >= host)
+                    live->displayMS[live->feedbackCount++ % 128] = (presentedAt - host) * 1000;
+                }
             });
           }];
         }
@@ -1108,8 +1140,11 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
     dispatch_async (dispatch_get_main_queue (), ^{
       if (ok)
         {
-          if (gpuStart && gpuEnd)
-            jank_publish (trace, JANK_GPU, gpuStart, gpuEnd);
+          if (gpuStart && gpuEnd >= gpuStart)
+            {
+              self->gpuMS[self->gpuCount++ % 128] = (gpuEnd - gpuStart) / 1e6;
+              jank_publish (trace, JANK_GPU, gpuStart, gpuEnd);
+            }
           /* The source is still busy until finish.  Its damage mask
              includes every intervening edit, even coalesced ones.
              Give the copy its own mask before either can be reused.
@@ -1244,8 +1279,10 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
         jank_finish_frame (&traces, latestTrace.id, JANK_COALESCED, jank_clock (), 0);
       coalesced++;
     }
-  latestTrace = failed ? (struct jank_frame){0} : jank_capture_frame ();
+  latestTrace = failed ? (struct jank_frame){0} : jank_frame_start ();
   latestTrace.draw_start = drawStart;
+  if (drawStart && latestTrace.start >= drawStart)
+    prepareMS[prepareCount++ % 128] = (latestTrace.start - drawStart) / 1e6;
   latestHost = latestTrace.id ? CACurrentMediaTime () : 0;
   if (latestTrace.id)
     jank_track_frame (&traces, latestTrace);
