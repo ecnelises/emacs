@@ -1,98 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf peer)
-  (export peer-connect peer-serve profile-serve editor-command peer-round peer-slot peer-revision peer-cursor
+  (export profile-serve peer-round peer-slot peer-revision peer-cursor
           peer-size peer-value peer-error peer-same-session?
           profile-consumer (rename (make-peer make-local-peer)))
-  (import (chezscheme) (only (cf snapshot) write-json-string))
-
-  ;; Peer v2 frames contain arrays, strings, unsigned integers and null.
-  ;; Never pass JSON text, including editor contents, to the Scheme reader.
-  (define (write-field x port)
-    (cond
-      ((vector? x)
-       (write-char #\[ port)
-       (do ((i 0 (+ i 1))) ((= i (vector-length x)))
-         (unless (zero? i) (write-char #\, port))
-         (write-field (vector-ref x i) port))
-       (write-char #\] port))
-      ((string? x) (write-json-string x port))
-      ((and (integer? x) (exact? x) (>= x 0)) (display x port))
-      (else (error 'peer-round "invalid request field" x))))
-
-  ;; Read exactly one LF-terminated frame, including on short pipe reads.
-  (define (read-frame input bytes)
-    (let loop ((i 0))
-      (when (= i (bytevector-length bytes))
-        (error 'peer-round "reply exceeds 65536 bytes"))
-      (let ((b (get-u8 input)))
-        (when (eof-object? b) (error 'peer-round "editor disconnected"))
-        (if (= b 10)
-            (let ((data (make-bytevector i)))
-              (bytevector-copy! bytes 0 data 0 i)
-              (open-bytevector-input-port data (make-transcoder (utf-8-codec) 'none 'raise)))
-            (begin (bytevector-u8-set! bytes i b) (loop (+ i 1)))))))
-
-  (define (parse-reply in)
-    (define (bad) (error 'peer-round "malformed editor reply"))
-    (define (take)
-      (let ((c (get-char in))) (if (eof-object? c) (bad) c)))
-    (define (expect c) (unless (char=? c (take)) (bad)))
-    (define (hex)
-      (let loop ((n 0) (i 4))
-        (if (zero? i) n
-            (let ((v (string->number (string (take)) 16)))
-              (unless (and v (integer? v) (<= 0 v 15)) (bad))
-              (loop (+ (* 16 n) v) (- i 1))))))
-    (define (escape)
-      (let ((c (take)))
-        (case c
-          ((#\" #\\ #\/) c)
-          ((#\b) #\backspace) ((#\f) #\page) ((#\n) #\newline)
-          ((#\r) #\return) ((#\t) #\tab)
-          ((#\u)
-           (let ((a (hex)))
-             (cond
-               ((<= #xd800 a #xdbff)
-                (expect #\\) (expect #\u)
-                (let ((b (hex)))
-                  (unless (<= #xdc00 b #xdfff) (bad))
-                  (integer->char (+ #x10000 (* (- a #xd800) 1024) (- b #xdc00)))))
-               ((<= #xdc00 a #xdfff) (bad))
-               (else (integer->char a)))))
-          (else (bad)))))
-    (define (text)
-      (let-values (((out result) (open-string-output-port)))
-        (let loop ()
-          (let ((c (take)))
-            (cond ((char=? c #\") (result))
-                  ((char<? c #\space) (bad))
-                  (else (put-char out (if (char=? c #\\) (escape) c))
-                        (loop)))))))
-    (define (digit? c) (and (char? c) (char<=? #\0 c #\9)))
-    (define (value depth)
-      (when (> depth 6) (bad))
-      (let ((c (take)))
-        (case c
-          ((#\[)
-           (if (eqv? (lookahead-char in) #\])
-               (begin (take) '#())
-               (let loop ((items '()))
-                 (let ((next (cons (value (+ depth 1)) items)))
-                   (case (take)
-                     ((#\]) (list->vector (reverse next)))
-                     ((#\,) (loop next))
-                     (else (bad)))))))
-          ((#\") (text))
-          ((#\n) (expect #\u) (expect #\l) (expect #\l) #f)
-          (else
-           (unless (digit? c) (bad))
-           (let loop ((n (- (char->integer c) 48)))
-             (if (digit? (lookahead-char in))
-                 (loop (+ (* n 10) (- (char->integer (take)) 48)))
-                 n))))))
-    (let ((result (value 0)))
-      (unless (eof-object? (get-char in)) (bad))
-      result))
+  (import (chezscheme))
 
   ;; A view is immutable. Reusing an old view sends its old revision,
   ;; so an intervening edit or cursor move yields a stale reply.
@@ -107,123 +18,15 @@
       (and (vector? v) (= 2 (vector-length v))
            (equal? (vector-ref v 0) "error") (vector-ref v 1))))
 
-  (define (send-frame output frame)
-    (let* ((text (with-output-to-string
-                   (lambda ()
-                     (write-field frame (current-output-port))
-                     (newline))))
-           (bytes (string->utf8 text)))
-      (when (> (bytevector-length bytes) 65536)
-        (error 'peer-round "request exceeds 65536 bytes"))
-      (put-bytevector output bytes)
-      (flush-output-port output)))
-
-  (define (views exchange rows)
-    (vector-map
-     (lambda (row)
-       (unless (and (vector? row) (= 5 (vector-length row)))
-         (error 'peer-round "invalid slot reply"))
-       (apply make-peer exchange (vector->list row)))
-     rows))
-
-  (define (round-trip input output buffer id op payload)
-    (send-frame output (vector id op payload))
-    (let ((reply (parse-reply (read-frame input buffer))))
-      (unless (and (vector? reply) (= 2 (vector-length reply))
-                   (eqv? id (vector-ref reply 0)) (vector? (vector-ref reply 1)))
-        (error 'peer-round "unexpected reply sequence"))
-      (vector-ref reply 1)))
-
-  (define (peer-connect)
-    (let ((input (standard-input-port))
-          (output (standard-output-port))
-          (buffer (make-bytevector 65536))
-          (id 0))
-      (define (exchange op payload)
-        (let ((rows (round-trip input output buffer id op payload)))
-          (set! id (+ id 1))
-          (views exchange rows)))
-      (exchange "hello" 2)))
-
-  ;; Only explicitly declared editing handlers are candidates for M-x.
-  (define (editor-command name scope handler)
-    (unless (and (string? name) (memq scope '(buffer buffers)) (procedure? handler))
-      (error 'editor-command "expected a name, buffer or buffers, and a handler"))
-    (cons (vector name (symbol->string scope)) handler))
-
-  ;; A resident handler may retain Scheme data but its views expire when
-  ;; it returns.  A single sequence spans calls, including failed ones.
-  (define (peer-serve first . more)
-    (serve #f (cons first more)))
-
-  ;; A profile is distinct from the legacy M-x installer.  Only the
-  ;; explicit profile loader can publish its keys and preferences.
+  ;; The loader stages commands before publication. No stdin or sidecar
+  ;; fallback is allowed outside a profile installation.
   (define profile-consumer (make-parameter #f))
-  (define (profile-serve settings bindings commands)
-    (if (profile-consumer)
-        ((profile-consumer) settings bindings commands)
-        (serve (vector settings bindings) commands)))
-
-  (define (serve profile entries)
-    (let ((commands entries)
-          (input (standard-input-port))
-          (output (standard-output-port))
-          (buffer (make-bytevector 65536))
-          (id 1))
-      (define (run handler rows args)
-        (let ((active? #t) (pending? #f))
-          (define (exchange op payload)
-            (unless (and active? (not pending?))
-              (error 'peer-round "expired or busy peer view"))
-            (set! pending? #t)
-            (let ((reply (round-trip input output buffer id op payload)))
-              (set! id (+ id 1))
-              (set! pending? #f)
-              (views exchange reply)))
-          (dynamic-wind
-            (lambda ()
-              (unless active? (error 'peer-serve "expired command")))
-            (lambda ()
-              (guard (c (else
-                         ;; A broken exchange cannot be resynchronized.
-                         (when pending? (raise c))
-                         (let ((msg (with-output-to-string
-                                     (lambda () (display-condition c)))))
-                           (vector id "error" (substring msg 0 (min 512 (string-length msg)))))))
-                ;; Extended calls carry one invocation-local argument vector.
-                (let* ((slots (views exchange rows))
-                       (result (if args (handler slots args) (handler slots))))
-                  (when pending? (error 'peer-serve "incomplete exchange"))
-                  (if args (vector id "done" result) (vector id "done")))))
-            (lambda () (set! active? #f)))))
-      (let ((names (map car commands)))
-        (set! commands
-              (map (lambda (entry)
-                     (let ((name (if (vector? (car entry)) (vector-ref (car entry) 0)
-                                     (car entry))))
-                       (unless (and (string? name) (procedure? (cdr entry)))
-                         (error 'peer-serve "expected (name . procedure)" entry))
-                       (cons name (cdr entry))))
-                   commands))
-        (send-frame output
-                    (if profile
-                        (vector 0 "ready" 3 (list->vector names) profile)
-                        (vector 0 "ready" (if (exists vector? names) 2 1)
-                                (list->vector names)))))
-      (let loop ()
-        (let ((call (parse-reply (read-frame input buffer))))
-          (unless (and (vector? call) (or (= 3 (vector-length call))
-                                    (and (= 4 (vector-length call))
-                                         (vector? (vector-ref call 3))))
-                       (eqv? id (vector-ref call 0)) (string? (vector-ref call 1))
-                       (vector? (vector-ref call 2)))
-            (error 'peer-serve "invalid invocation"))
-          (let ((entry (assoc (vector-ref call 1) commands)))
-            (unless entry (error 'peer-serve "unknown command"))
-            (send-frame output (run (cdr entry) (vector-ref call 2)
-                                    (and (= 4 (vector-length call)) (vector-ref call 3)))))
-          (set! id (+ id 1))
-          (loop)))))
+  (define profile-serve
+    (case-lambda
+      ((commands) (profile-serve '#() '#() commands))
+      ((settings bindings commands)
+       (unless (profile-consumer) (error 'profile "No active profile loader"))
+       ((profile-consumer) settings bindings commands))))
 
   ;; Each request is #(view operation argument ...). One operation per
   ;; slot, with results in request order. The editor validates edits.

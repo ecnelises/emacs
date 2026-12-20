@@ -22,7 +22,7 @@
   (define (buffer-line-range view line)
     (apply values (vector->list (editor-query view 'line-range line))))
 
-  ;; Match the chunk interface of (cf snapshot) without moving point.
+  ;; Visit fixed-size text chunks without moving point.
   (define (buffer-fold-chunks view step seed)
     (let ((size (peer-size view)))
       (let loop ((start 0) (state seed))

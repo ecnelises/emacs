@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Imported from lisp/international/characters.el via cmake/VTWidths.cmake.
+// Generated from admin/unidata/terminal-widths.txt via cmake/VTWidths.cmake.
 constexpr Range widths0[] = {
   {0x0300, 0x036F},
   {0x0483, 0x0489},

@@ -8,8 +8,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-        "EMACS_BUILD_CHEZ": "OFF",
-        "EMACS_BUILD_EDITOR": "OFF"
+        "EMACS_BUILD_CHEZ": "OFF"
       }
     },
     {
@@ -24,36 +23,18 @@
       "inherits": "daily",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
       "cacheVariables": { "EMACS_DEFAULT_COCOA": "ON" }
-    },
-    {
-      "name": "elisp-terminal",
-      "inherits": "core",
-      "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" },
-      "cacheVariables": { "EMACS_BUILD_EDITOR": "ON" }
-    },
-    {
-      "name": "elisp-cocoa",
-      "inherits": "elisp-terminal",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
-      "cacheVariables": {
-        "EMACS_CONFIGURE_ARGS": "--with-ns;--without-x;--without-native-compilation"
-      }
     }
   ],
   "buildPresets": [
     { "name": "daily", "configurePreset": "daily" },
     { "name": "core", "configurePreset": "core" },
     { "name": "terminal", "configurePreset": "terminal" },
-    { "name": "cocoa", "configurePreset": "cocoa" },
-    { "name": "elisp-terminal", "configurePreset": "elisp-terminal" },
-    { "name": "elisp-cocoa", "configurePreset": "elisp-cocoa" }
+    { "name": "cocoa", "configurePreset": "cocoa" }
   ],
   "testPresets": [
     { "name": "daily", "configurePreset": "daily", "output": { "outputOnFailure": true } },
     { "name": "core", "configurePreset": "core", "output": { "outputOnFailure": true } },
     { "name": "terminal", "configurePreset": "terminal", "output": { "outputOnFailure": true } },
-    { "name": "cocoa", "configurePreset": "cocoa", "output": { "outputOnFailure": true } },
-    { "name": "elisp-terminal", "configurePreset": "elisp-terminal", "output": { "outputOnFailure": true } },
-    { "name": "elisp-cocoa", "configurePreset": "elisp-cocoa", "output": { "outputOnFailure": true } }
+    { "name": "cocoa", "configurePreset": "cocoa", "output": { "outputOnFailure": true } }
   ]
 }

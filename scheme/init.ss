@@ -50,19 +50,6 @@
 (editor-server! 'rust "rust-analyzer")
 
 (define prefix "C-c ,")
-(define settings
-  '#(#("use-dialog-box" 0) #("use-short-answers" 1)
-     #("mouse-yank-at-point" 1) #("save-interprogram-paste-before-kill" 1)
-     #("set-mark-command-repeat-pop" 1) #("inhibit-startup-screen" 1)
-     #("indent-tabs-mode" 0) #("scroll-conservatively" 8)))
-
-(define bindings
-  (vector-append
-   (daily-bindings prefix)
-   '#(#("s-s" "save") #("s-o" "open") #("s-z" "undo") #("s-Z" "redo")
-      #("s-x" "cut") #("s-c" "copy") #("s-v" "paste") #("s-a" "select-all")
-      #("C-x C-b" "buffers") #("C-x C-j" "directory"))))
-
 (define (insert-text views args)
   (let* ((view (vector-ref views 0)) (point (peer-cursor view))
          (mark (or (vector-ref args 0) point)) (text (vector-ref args 1))
@@ -70,10 +57,8 @@
     (editor-request view 'submit (vector (vector start (max point mark) text)))
     (vector (+ start (string-length text)) '#() 0)))
 
-(profile-serve settings bindings
+(profile-serve
   (cons (command "insert-text" "Insert text or replace the selection."
                  '#("C-c , i") '#(#("string" "Insert: ")) insert-text)
         (append (daily-commands prefix)
-                (if (standalone-profile?)
-                    (append (org-commands) (consult-commands) (workbench-commands))
-                    '()))))
+                (append (org-commands) (consult-commands) (workbench-commands)))))

@@ -102,12 +102,12 @@ if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
   endif()
 endif()
 if(BUILD_TESTING)
-  if(EXISTS "${PROJECT_SOURCE_DIR}/lisp/international/characters.el")
-    add_test(NAME core.vt-width-parity COMMAND "${CMAKE_COMMAND}"
-      "-DINPUT=${PROJECT_SOURCE_DIR}/lisp/international/characters.el"
-      "-DCHECK=${PROJECT_SOURCE_DIR}/src/core/vt-widths.inc"
-      -P "${PROJECT_SOURCE_DIR}/cmake/VTWidths.cmake")
-  endif()
+  add_test(NAME core.vt-width-parity COMMAND "${CMAKE_COMMAND}"
+    "-DINPUT=${PROJECT_SOURCE_DIR}/admin/unidata/terminal-widths.txt"
+    "-DCHECK=${PROJECT_SOURCE_DIR}/src/core/vt-widths.inc"
+    -P "${PROJECT_SOURCE_DIR}/cmake/VTWidths.cmake")
+  add_test(NAME core.chez-boundary COMMAND "${CMAKE_COMMAND}"
+    "-DROOT=${PROJECT_SOURCE_DIR}" -P "${PROJECT_SOURCE_DIR}/test/core/chez-boundary.cmake")
   if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
     add_test(NAME core.chez-source COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-source.ss" "${PROJECT_SOURCE_DIR}/scheme")
@@ -236,14 +236,4 @@ if(BUILD_TESTING)
   add_executable(newline_test test/core/newline.c)
   target_link_libraries(newline_test PRIVATE emacs_core)
   add_test(NAME core.newline COMMAND newline_test)
-endif()
-
-option(EMACS_BUILD_EDITOR "Build the native editor with host configure and Lisp bootstrap" OFF)
-if(EMACS_BUILD_EDITOR)
-  include(cmake/Editor.cmake)
-endif()
-
-option(EMACS_GC_AUDIT "Build the optional Clang GC audit plugin" OFF)
-if(EMACS_GC_AUDIT)
-  add_subdirectory(tools/gc-audit)
 endif()

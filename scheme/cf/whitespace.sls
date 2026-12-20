@@ -1,13 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf whitespace)
-  (export fold-trailing-whitespace fold-trailing-ranges)
-  (import (chezscheme) (cf snapshot))
+  (export fold-trailing-ranges)
+  (import (chezscheme))
 
-  ;; Report half-open ranges.  Unlike snapshot line numbers, the checker's
-  ;; diagnostics count CR, LF and CRLF as single breaks and start at one.
-  (define (fold-trailing-whitespace step seed)
-    (fold-trailing-ranges fold-snapshot-chunks step seed))
-
+  ;; Half-open ranges. Count CR, LF and CRLF as single breaks.
   (define (fold-trailing-ranges chunks step seed)
     (let ((line 1) (start #f) (cr? #f) (end 0))
       (define (finish state pos)
