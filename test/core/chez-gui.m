@@ -65,7 +65,7 @@ cf_gui_test (const char *scratch)
       [NSRunLoop.mainRunLoop addTimer:modal forMode:NSModalPanelRunLoopMode];
       [NSTimer scheduledTimerWithTimeInterval:0.16 repeats:YES block:^(NSTimer *timer) {
         static int step, attempts;
-        static NSTextView *first;
+        static NSTextView *first, *second;
         static NSMenuItem *oldCommand;
         NSWindow *w = NSApp.keyWindow;
         // A background test process may own a visible window without
@@ -195,6 +195,36 @@ cf_gui_test (const char *scratch)
           case 26:
             CHECK (prompts == 7 && [v.string isEqualToString:@"😀x你中\n😀x你中"]);
             CHECK (!w.documentEdited);
+            first = v;
+            v.selectedRange = NSMakeRange (2, 1);
+            key (w, @"2", 19, cmd); break;
+          case 27:
+            CHECK (first.enclosingScrollView.superview.subviews.count == 2);
+            v.selectedRange = NSMakeRange (0, 0);
+            break;
+          case 28: key (w, @"a", 0, 0); break;
+          case 29: key (w, @"0", 29, cmd); break;
+          case 30:
+            second = v;
+            CHECK (v != first && v.editable && [v.string isEqualToString:first.string]);
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (3, 1)));
+            key (w, @"b", 11, 0); break;
+          case 31:
+            CHECK ([first.string hasPrefix:@"a😀b你"] && first.selectedRange.location == 1);
+            key (w, @"0", 29, cmd); break;
+          case 32:
+            CHECK (v == first && v.selectedRange.location == 1);
+            key (w, @"z", 6, cmd); break;
+          case 33:
+            CHECK ([v.string hasPrefix:@"a😀x你"] && [v.string isEqualToString:second.string]);
+            CHECK (NSEqualRanges (second.selectedRange, NSMakeRange (3, 1)));
+            key (w, @"z", 6, cmd); break;
+          case 34:
+            CHECK (!w.documentEdited && [v.string isEqualToString:second.string]);
+            CHECK (NSEqualRanges (second.selectedRange, NSMakeRange (2, 1)));
+            key (w, @"1", 18, cmd); break;
+          case 35:
+            CHECK (v.enclosingScrollView.superview.subviews.count == 1);
             key (w, @"q", 12, cmd); break;
           }
       }];

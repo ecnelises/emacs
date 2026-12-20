@@ -243,8 +243,8 @@ The independent Cocoa editor (`tools/chez/run gui FILE`) uses AppKit
 for input and display. It sends completed edits to the same Scheme
 workspace and applies scalar-aligned rope differences to NSTextStorage.
 `core.chez-native`, `core.chez-tty` and the opt-in macOS `check-chez-gui`
-target run with `EMACS_BUILD_EDITOR=OFF`. Both hosts support two distinct
-buffers in a split view and [recoverable drafts](tools/chez/DAILY.md#recovering-standalone-sessions).
+target run with `EMACS_BUILD_EDITOR=OFF`. Both hosts support independent selections in
+two views of one buffer, splits between different buffers and [recoverable drafts](tools/chez/DAILY.md#recovering-standalone-sessions).
 Open, select and close files during a session. New buffers join existing
 history without dropping redo. Closing removes only the closed document
 from each undo group. Both hosts can reload command declarations in place.
@@ -256,7 +256,7 @@ Keep the runtime available until all of these have a working replacement.
    path. Compare equivalent keyboard and undo traces across front ends.
    The full Emacs builds still invoke `command-execute` and evaluate
    `Vtop_level` in `src/keyboard.c`.
-2. Add same-buffer splits, narrowing, hooks and cross-file recovery
+2. Add narrowing, hooks and cross-file recovery
    transactions to the independent host. Extend the current single-file save checks to
    cover metadata, concurrent writers and interrupted saves.
 3. Port or explicitly replace required major modes and Workbench services.

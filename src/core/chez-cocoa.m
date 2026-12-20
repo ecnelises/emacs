@@ -134,18 +134,6 @@ cf_gui_layout (int action)
     }
 }
 
-void
-cf_gui_peer (const void *bytes, size_t length, NSUInteger a, NSUInteger b)
-{
-  @autoreleasepool
-    {
-      NSTextView *v = host.peer;
-      v.string = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-      v.selectedRange = NSMakeRange (a, b - a);
-      [v scrollRangeToVisible:v.selectedRange];
-    }
-}
-
 int
 cf_gui_open (void)
 {
@@ -257,13 +245,16 @@ cf_gui_status (const char *path, const char *status, int dirty)
 // Replace only the changed span, preserving layout outside it. Full
 // reconciliation is reserved for initial display and error recovery.
 int
-cf_gui_show (const void *bytes, size_t length, int full, NSUInteger start,
+cf_gui_show_pane (const void *bytes, size_t length, int peer, int full, NSUInteger start,
              NSUInteger end, NSUInteger a, NSUInteger b)
 {
   @autoreleasepool
     {
       NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-      NSUInteger n = host.view.string.length;
+      NSTextView *v = peer ? host.peer : host.view;
+      if (!v)
+        return 0;
+      NSUInteger n = v.string.length;
       if (full)
         {
           start = 0;
@@ -275,18 +266,20 @@ cf_gui_show (const void *bytes, size_t length, int full, NSUInteger start,
       @try
         {
           if (full)
-            host.view.string = s;
+            v.string = s;
           else if (end != start || s.length)
-            [host.view.textStorage replaceCharactersInRange:NSMakeRange (start, end - start)
+            [v.textStorage replaceCharactersInRange:NSMakeRange (start, end - start)
                                                 withString:s];
-          host.view.selectedRange = NSMakeRange (a, b - a);
-          [host.view scrollRangeToVisible:host.view.selectedRange];
+          v.selectedRange = NSMakeRange (a, b - a);
+          if (!peer || full)
+            [v scrollRangeToVisible:v.selectedRange];
         }
       @finally
         {
           host.syncing = NO;
         }
-      [host acknowledge];
+      if (!peer)
+        [host acknowledge];
       return 1;
     }
 }

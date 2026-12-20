@@ -117,8 +117,9 @@ becomes a single workspace edit. AppKit's own undo manager is disabled.
 The core translates UTF-16 ranges to scalar positions and rejects split
 surrogates. Commands and undo compare snapshots, then send
 the span between their unchanged prefix and suffix. Initial display, cycling to an unseen buffer,
-peer updates and error recovery synchronize the whole buffer. NSTextView still maintains
-a full copy of the visible document.
+updates to a different document in the second pane and error recovery
+synchronize the whole buffer. Two views of one file receive the same
+incremental splice. Each NSTextView maintains a full copy for layout.
 
 Run the opt-in test from a logged-in macOS desktop.
 
@@ -176,9 +177,18 @@ new buffers. Open up to sixteen buffers. A pending draft still requires
 an explicit restart with --recover. Cocoa users migrating from the first
 split implementation should use ⌘0 for the other pane. ⌘O now opens files.
 
-Both front ends split between two distinct buffers. Open at least
-two paths. Cycling skips the other visible buffer when a third is available.
-With two buffers it changes focus. Closing a pane keeps the buffer open.
+With one file, C-x 2 or ⌘2 shows the same buffer in both panes. With
+multiple files, split once for the next buffer, then repeat to show the
+focused file twice. Return to one pane before splitting to another file.
+Each pane has its own point, mark and scroll position. Edits move the other
+pane’s markers with the text. Both views count as one buffer during
+replacement, save, recovery and undo. Undo keeps focus in the current pane.
+Crossing back into history from before a split initializes both selections
+from the single recorded cursor.
+
+When the panes show different buffers, cycling skips the other visible
+buffer when a third is available.
+With two distinct visible buffers it changes focus. Closing a pane keeps the buffer open.
 Closing a buffer releases its lock and asks before discarding unsaved
 edits. In a split this leaves the companion as the only pane. History
 retains edits to other buffers, including the surviving part of grouped
@@ -222,6 +232,8 @@ appends gave these p50 / p95 timings in milliseconds.
 | Draft checkpoints | 0.031 / 0.038 | 0.033 / 0.047 |
 | Profile reload | 0.025 / 0.035 | 0.026 / 0.036 |
 | Live buffer management | 0.032 / 0.043 | 0.028 / 0.030 |
+| Shared pane support, single view | 0.032 / 0.047 | 0.031 / 0.036 |
+| Shared pane support, two views | unmeasured | 0.037 / 0.042 |
 
 Runs vary with system load. This measures the PTY write
 through receipt of the final cursor-show sequence at 90 by 12 cells.

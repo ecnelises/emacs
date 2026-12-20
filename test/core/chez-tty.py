@@ -166,6 +166,25 @@ with tempfile.TemporaryDirectory() as tmp:
     assert a.read_bytes() == b"left  right"
     assert b.read_bytes() == "中中!".encode()
 
+    shared = Path(tmp, "shared")
+    shared.write_text("😀 cat\n" + "line\n" * 20 + "end")
+    with editor(shared) as tty:
+        tty.send(b"\x13cat\r\x182")
+        tty.expect(b"C-x o other pane")
+        # Move only the top point, then edit before the bottom selection.
+        tty.send(b"\x07\x01A\x18oB\x18o\x1f\x18r")
+        tty.expect("A😀 B".encode())
+        tty.send(prefix + b"g22\r\x05!\x18o?" + save + quit_keys)
+    assert shared.read_text() == "A😀 B?\n" + "line\n" * 20 + "end!"
+
+    # Repeating split mirrors the current file with other files open.
+    with editor(a, b) as tty:
+        tty.send(b"\x182\x182\x05\x18oX\x18b")
+        tty.expect(b"Chez - 2/2")
+        tty.send(b"\x18oY\x181" + save + quit_keys)
+    assert a.read_bytes() == b"Xleft  rightY"
+    a.write_bytes(b"left  right")
+
     open_key = b"\x18\x06"
     late = Path(tmp, "later 中.txt")
     late.write_bytes(b"\xff")
@@ -288,10 +307,14 @@ with tempfile.TemporaryDirectory() as tmp:
     del os.environ["CHEZ_EDITOR_PROFILE"]
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
-        for length in (16, 1000000):
+        for length, split in ((16, False), (1000000, False), (1000000, True)):
             a.write_bytes(b"x" * length)
             with editor(a) as tty:
                 tty.expect(b"\x1b[?25h")
+                if split:
+                    tty.send(b"\x182")
+                    tty.expect(b"C-x o other pane")
+                    tty.expect(b"\x1b[?25h")
                 tty.send(b"\x05")
                 tty.expect(b"\x1b[?25h")
                 samples = []
@@ -302,6 +325,6 @@ with tempfile.TemporaryDirectory() as tmp:
                     if i >= 10:
                         samples.append((time.perf_counter_ns() - start) / 1e6)
                 samples.sort()
-                print(f"TTY {length} chars, n=100, p50 {samples[49]:.3f} ms,"
+                print(f"TTY {length} chars, split={split}, n=100, p50 {samples[49]:.3f} ms,"
                       f" p95 {samples[94]:.3f} ms")
                 tty.send(quit_keys + b"yes\r")
