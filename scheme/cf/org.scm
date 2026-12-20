@@ -240,6 +240,9 @@
                          '#("C-c , m") mark-subtree)
         (session-command "org-archive-subtree-by-month" "Archive this subtree by year and month."
                          '#("C-c $" "C-c C-x C-s" "s-A") (lambda (ctx) (archive ctx file)))
+        (session-command "org-capture-today" "Capture a new TODO scheduled for today."
+                         '#("C-c C-x t")
+                         (lambda (ctx) (capture ctx path '(("Today" . "* TODO %?\nSCHEDULED: %t")))))
         (session-command "org-capture" "Append an entry to the configured or current Org file."
                          '#("C-c o" "s-N") (lambda (ctx) (capture ctx path templates))))))
 )

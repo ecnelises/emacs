@@ -70,3 +70,18 @@ Return jumps to the original heading, even for a future occurrence.
 Completing a repeated task there always advances the date stored in the
 file. Projections do not create extra tasks. Each agenda scan reads open
 buffers and configured files again, so edits appear before saving.
+
+## Capture and refile
+
+`C-c o` uses the capture templates from your profile. To put a task
+straight on today's agenda, use `C-c C-x t` (`org-capture-today`) and
+enter its title. The shortcut uses the same configured destination with
+a fixed scheduled task template. With no configured destination, run it
+from an Org buffer. The new entry stays editable until you save.
+
+To move a task out of your inbox, place point in its subtree, press
+`C-c C-w` (`org-refile`), and select a heading in the current buffer by
+title or line number. The subtree becomes its last child. The list omits
+the subtree itself and all of its descendants. Heading depths adjust
+together. Code blocks, metadata and internal line endings stay intact.
+Refile does not write any files. Use `C-x u` to undo the move in one step.

@@ -3,7 +3,7 @@
 ;; offsets, including for a backwards region or an unterminated last line.
 (library (cf org-edit)
   (export org-edit-commands)
-  (import (chezscheme) (cf org-outline) (cf org-planning) (cf interactive))
+  (import (chezscheme) (cf org-outline) (cf org-planning) (cf interactive) (cf orderless))
 
   (define (metadata ctx rows head p m key)
     (define tags? (equal? key "tags"))
@@ -43,16 +43,42 @@
     (define end (org-end rows head))
     (define start (org-pos rows head))
     (define stop (org-pos rows end))
-    (define delta (case op ((promote) -1) ((demote) 1) (else 0)))
+    ;; A refile moves the whole subtree under another heading in this
+    ;; buffer. A heading inside the source cannot be its new parent.
+    (define parent
+      (and (eq? op 'refile)
+           (let loop ((i 0) (out '()))
+             (cond ((= i (vector-length rows))
+                    (when (null? out) (error 'org "No other Org heading"))
+                    (ctx 'pick "Refile under" (orderless-filter (reverse out))))
+                   ((= i head) (loop end out))
+                   ((zero? (row-level (vector-ref rows i))) (loop (+ 1 i) out))
+                   (else
+                    (let ((label (format "~a  ~a" (+ 1 i) (row-body (vector-ref rows i)))))
+                      (loop (+ 1 i) (cons (cons label i) out))))))))
+    (define destination (and parent (org-pos rows (org-end rows parent))))
+    (define delta
+      (case op
+        ((promote) -1)
+        ((demote) 1)
+        ((refile) (+ 1 (- (row-level (vector-ref rows parent)) depth)))
+        (else 0)))
     (define (previous)
       (let loop ((i (- head 1)))
         (cond ((or (< i 0) (< 0 (row-level (vector-ref rows i)) depth))
                (error 'org "No previous sibling"))
               ((= depth (row-level (vector-ref rows i))) i)
               (else (loop (- i 1))))))
-    (define from (if (eq? op 'up) (org-pos rows (previous)) start))
+    (define from
+      (cond (destination (min start destination))
+            ((eq? op 'up) (org-pos rows (previous)))
+            (else start)))
     (define to
       (case op
+        ((refile)
+         (when (and (= stop destination) (zero? delta))
+           (error 'org "Already the last child"))
+         (max stop destination))
         ((down)
          (unless (and (< end (vector-length rows)) (= depth (row-level (vector-ref rows end))))
            (error 'org "No next sibling"))
@@ -67,13 +93,14 @@
     (define (shift out row)
       (let ((s (row-body row)))
         (cond ((zero? (row-level row)) (display s out))
-              ((positive? delta) (display "*" out) (display s out))
-              (else (display (substring s 1 (string-length s)) out)))
+              ((positive? delta) (display (make-string delta #\*) out) (display s out))
+              (else (display (substring s (- delta) (string-length s)) out)))
         (display (row-eol row) out)))
     (define moved
       (if (zero? delta) (ctx 'view 'read start stop)
           (let ((out (open-output-string)))
             (do ((i head (+ i 1))) ((= i end) (get-output-string out))
+              (when (> (port-position out) 4194304) (error 'org "Subtree exceeds 4M characters"))
               (shift out (vector-ref rows i))))))
     (define-values (replacement offset)
       (cond ((< from start) (transpose (ctx 'view 'read from start) moved))
@@ -87,8 +114,10 @@
             (else
              (let loop ((i head) (out (+ first (- x start))))
                (cond ((or (zero? delta) (= i end) (>= (org-pos rows i) x)) (min last out))
-                     (else (loop (+ i 1) (if (zero? (row-level (vector-ref rows i))) out
-                                            (+ out delta)))))))))
+                     ((zero? (row-level (vector-ref rows i))) (loop (+ i 1) out))
+                     ;; If point was in the deleted stars, clamp it to
+                     ;; this heading instead of the previous line.
+                     (else (loop (+ i 1) (+ out (max delta (- (org-pos rows i) x))))))))))
     (ctx 'apply (vector (vector from to replacement)) (map-point p) (map-point m))
     "Subtree updated")
 
@@ -124,6 +153,7 @@
       (command "org-schedule" "Set or clear the schedule." '#("C-c C-s") "SCHEDULED:")
       (command "org-deadline" "Set or clear the deadline." '#("C-c C-d") "DEADLINE:")
       (command "org-set-tags" "Replace the heading's tags." '#("C-c C-q") "tags")
+      (command "org-refile" "Move this subtree under another heading here." '#("C-c C-w") 'refile)
       (command "org-move-subtree-up" "Move before the previous sibling." '#("C-c C-x u") 'up)
       (command "org-move-subtree-down" "Move after the next sibling." '#("C-c C-x d") 'down)
       (command "org-promote-subtree" "Promote after the remaining siblings." '#("C-c C-x l") 'promote)

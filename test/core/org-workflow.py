@@ -26,19 +26,24 @@ schedule, deadline, tags = b"\x03\x13", b"\x03\x04", b"\x03\x11"
 today, agenda = b"\x03A", b"\x03a"
 todo = b"\x03\x14"
 week = b"\x03\x01"
+refile = b"\x03\x17"
 
 
 @contextmanager
-def editor(path, initial, extra=None):
+def editor(path, initial, extra=None, capture=None):
     path.write_bytes(initial.encode())
     master, slave = pty.openpty()
     pending = b""
     env = dict(HOME=str(path.parent), CHEZ_EDITOR_STATE="off", XDG_CONFIG_HOME=str(path.parent),
                PATH="/usr/bin:/bin", TERM="xterm-256color", LC_ALL="en_US.UTF-8")
-    if extra:
+    if extra or capture:
         profile = path.parent / "test.scm"
-        profile.write_text((scheme / "init.scm").read_text().replace(
-            "(consult-commands)", f"(consult-commands {json.dumps(str(extra))})"))
+        source = (scheme / "init.scm").read_text()
+        if extra:
+            source = source.replace("(consult-commands)", f"(consult-commands {json.dumps(str(extra))})")
+        if capture:
+            source = source.replace("(org-commands)", f'(org-commands "archive.org" {json.dumps(str(capture))})')
+        profile.write_text(source)
         env["CHEZ_EDITOR_PROFILE"] = str(profile)
 
     def send(keys, marker):
@@ -112,6 +117,26 @@ with TemporaryDirectory() as folder:
         send(mark + b"\x18nn" + outline + b"d", b"Widen the Org buffer first")
         send(b"\x18nw", b"Widened")
         send(b"\x18h" + outline + b"u", b"Select only one Org subtree")
+
+    # Refile moves a complete subtree, protects descendants from being
+    # chosen as targets, and keeps point and mark attached to the move.
+    tail = "* Target\r\n** Inbox\r\n*** Work"
+    before = left + "\r\n" + tail
+    after = tail + "\r\n*** TODO" + left[len("* TODO"):].replace("** 子树", "**** 子树")
+    with editor(path, before) as (send, check):
+        send(refile, b"Refile under 1/3")
+        send(cancel, b"Cancelled")
+        check(mark + refile + b"inbox\r", after)
+        check(b"!", tail + "\r\n!")
+        check(undo + undo, before)
+
+    before = "* Inbox\n* Project\n** Work\n**** Task\nbody"
+    after = "* Inbox\n** Task\nbody\n* Project\n** Work"
+    with editor(path, before) as (send, check):
+        check(b"\x0e\x0e\x0e\x06" + refile + b"inbox\r", after)
+        send(refile + b"inbox\r", b"Already the last child")
+        check(b"!", after.replace("** Task", "!** Task"))
+        check(undo + undo, before)
 
     # Edits touch only the selected date or tag field. Time and repeaters,
     # the other planning terms, the property drawer and body stay verbatim.
@@ -270,5 +295,16 @@ with TemporaryDirectory() as folder:
         send(week + b"birthday", b"Agenda 7 days 1/1")
         expected = extra.read_text().replace("Birthday", "TODO Birthday")
         check(b"\r" + todo, expected, extra)
+
+    # Capture from a non-Org buffer goes into the configured destination.
+    # The new task is visible before saving and its entry undoes together.
+    inbox = "* Existing\r\nBody"
+    extra.write_bytes(inbox.encode())
+    with editor(base / "notes.txt", "untouched", extra, extra) as (send, check):
+        send(outline + b"t" + "买菜\r".encode(), b"Task added")
+        send(today, b"Agenda today 1/1")
+        assert extra.read_bytes() == inbox.encode()
+        check(b"\r", inbox + "\r\n* TODO 买菜\r\nSCHEDULED: <" + stamp(now) + ">\r\n", extra)
+        check(undo, inbox, extra)
 
 print("Org planning, recurrences, tables, outline edits, undo and agenda passed")
