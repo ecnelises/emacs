@@ -14,6 +14,8 @@ Press `TAB` on a heading to fold it, show its direct children and then
 expand it. `S-TAB` cycles the document through a top-level overview, all
 headings and all text. `M-x org-show-all` reveals everything directly.
 Inside a table, `TAB` and `S-TAB` move forward and backward by field.
+Editing a heading reveals its folded body. Saving as a file with a
+different major mode also clears folds. Neither operation discards text.
 
 ## Links
 

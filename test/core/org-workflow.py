@@ -303,8 +303,9 @@ with TemporaryDirectory() as folder:
     inbox = "* Existing\r\nBody"
     extra.write_bytes(inbox.encode())
     with editor(base / "notes.txt", "untouched", extra, extra) as (send, check):
-        send(outline + b"t" + "买菜\r".encode(), b"Task added")
-        send(today, b"Agenda today 1/1")
+        send(b"\x03WC" + "买菜\r".encode(), b"Task added")
+        send(b"\x03Ww", b"Agenda 7 days 1/1")
+        send(cancel + b"A", b"Agenda today 1/1")
         assert extra.read_bytes() == inbox.encode()
         check(b"\r", inbox + "\r\n* TODO 买菜\r\nSCHEDULED: <" + stamp(now) + ">\r\n", extra)
         check(undo, inbox, extra)

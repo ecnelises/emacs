@@ -98,10 +98,11 @@
                               (loop (+ i 1)))))))
           (member name '("reload-profile" "find-file" "dired" "dired-jump" "workbench-open-workbench" "workbench-find-file"
                          "workbench-scratch" "consult-buffer" "consult-recent-file" "workbench-open-notes"
-                         "workbench-project-find-file" "consult-org-agenda"))
+                         "workbench-project-find-file" "consult-org-agenda" "org-agenda-today" "org-agenda-week"
+                         "renderer-status" "metal-mode"))
           (and (eq? (active) 'home)
                (member name '("workbench-search" "workbench-project-terminal" "workbench-git-status"
-                              "org-capture" "workbench-github-dispatch" "workbench-freshrss"
+                              "org-capture" "org-capture-today" "workbench-github-dispatch" "workbench-freshrss"
                               "workbench-project-search" "workbench-project-compile"
                               "workbench-project-test")))))
     (define (invoke-visible entry count)
@@ -232,6 +233,11 @@
         (#\p "Project file" "workbench-project-find-file") (#\t "Terminal" "workbench-project-terminal")
         (#\m "Git" "workbench-git-status") (#\s "Scratch" "workbench-scratch")
         (#\b "Buffers" "consult-buffer") (#\d "Dired" "dired")))
+    ;; Extra shortcuts share the Agenda and Capture rows so Recent Files
+    ;; and Projects stay visible even in a short terminal.
+    (define agenda-actions
+      '((#\A "Today" "org-agenda-today") (#\w "Next seven days" "org-agenda-week")
+        (#\C "Capture for today" "org-capture-today")))
     (define (history)
       (define recent (guard (e (else '())) (workspace 'recent)))
       (define-values (legacy roots)
@@ -253,16 +259,29 @@
       (define overrides (filter (lambda (a) (action-entry (caddr a))) (runtime-ref 'workbench)))
       (define available (filter (lambda (a) (and (not (assv (car a) overrides))
                                                 (action-entry (caddr a)))) actions))
+      (define shortcuts
+        (filter (lambda (a) (and (not (assv (car a) overrides))
+                                 (action-entry (caddr a)))) agenda-actions))
       (define hints (apply string-append
                       (map (lambda (a) (format "~a ~a   " (car a) (string-downcase (cadr a))))
-                           (append overrides available))))
+                           (append overrides available shortcuts))))
       (build! 'home "Workbench" (string-append "g refresh   " hints "/ search   q return")
               (and (eq? (active) 'home) (target))
         (lambda (add)
           (define (emit row) (emit-row! add row #t))
           (emit (page-heading "Actions"))
           (for-each (lambda (a) (emit-row! add (page-action (cadr a) (caddr a)) #f)) overrides)
-          (for-each (lambda (a) (emit (page-action (cadr a) (caddr a)))) available)
+          (for-each
+            (lambda (a)
+              (let* ((extra (filter (lambda (s)
+                                      (case (car a)
+                                        ((#\a) (memv (car s) '(#\A #\w)))
+                                        ((#\c) (eqv? (car s) #\C))
+                                        (else #f))) shortcuts))
+                     (title (fold-left (lambda (s e) (format "~a    ~a ~a" s (car e) (cadr e)))
+                                       (cadr a) extra)))
+                (emit (page-action title (caddr a)))))
+            available)
           (emit (page-heading "Recent Files"))
           (when (null? files) (emit (page-text "No recent files yet.")))
           (for-each (lambda (p) (add 2 (path-last p) (short (path-parent p)) (cons 'recent p))) files)
@@ -404,7 +423,7 @@
                          (else (vector-ref page 2))))
                   ((eqv? key #\/) (call "workbench-search"))
                   ((assv key home-overrides) => (lambda (a) (run-action! (require-action (caddr a)) 1)))
-                  ((assv key actions) => (lambda (a) (call (caddr a))))
+                  ((or (assv key actions) (assv key agenda-actions)) => (lambda (a) (call (caddr a))))
                   (else "Workbench is read-only. Press / to search or q to return"))))
           (when (and saved (equal? (car saved) (dir))) (set-cdr! saved (target)))
           result)))

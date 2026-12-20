@@ -187,14 +187,20 @@ The agenda scans visible text in open Org buffers, including unsaved
 edits. It also reads existing configured UTF-8 files up to 2 MiB each,
 with a combined limit of 4M characters. Missing files are skipped.
 A disk result opens only on acceptance and a changed revision requires
-a fresh search. This is a TODO list with searchable planning metadata.
-It does not expand recurring schedules.
+a fresh search. Set the capture destination and its agenda entry to the
+same file. A captured task in an unlisted file can disappear from the
+agenda when you close that buffer.
+
+On Workbench use a for open TODOs, A for today, w for the next seven days,
+c for capture and C to schedule a new task for today. See [Org](ORG.md)
+for folding, repeaters, table editing, links and moving a subtree.
 
 ## Planning and outline editing
 
 | Key | Action |
 | --- | --- |
 | `C-c A` | Review overdue items, today's deadlines and scheduled tasks due by today |
+| `C-c C-a` | Show the next seven days and jump to the source heading |
 | `C-c C-s` / `C-c C-d` | Set the schedule / deadline |
 | `C-c C-q` | Replace heading tags |
 | `C-c C-x n` / `C-c C-x c` | Insert a sibling TODO / a child TODO |
