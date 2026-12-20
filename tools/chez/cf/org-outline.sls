@@ -4,7 +4,7 @@
   (export org-scan row-body row-level row-literal? row-eol row-start
           org-row-at org-end org-parents org-pos org-title org-index org-newline org-task-state
           starts? find-string trim-left trim-right skip-space)
-  (import (chezscheme))
+  (import (chezscheme) (only (cf source) find-string))
 
   (define (space? c) (memv c '(#\space #\tab)))
   (define (skip-space s start)
@@ -17,13 +17,6 @@
   (define (starts? s prefix)
     (let ((len (string-length prefix)))
       (and (<= len (string-length s)) (string=? prefix (substring s 0 len)))))
-  (define (find-string s part from)
-    (let ((n (string-length part)))
-      (let loop ((i from))
-        (and (<= (+ i n) (string-length s))
-             (if (and (char=? (string-ref s i) (string-ref part 0))
-                      (string=? part (substring s i (+ i n))))
-                 i (loop (+ i 1)))))))
   (define-record-type row (fields start body eol level literal?))
   (define (depth s)
     (let loop ((i 0))

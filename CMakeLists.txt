@@ -24,9 +24,25 @@ set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPEND
 target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(UNIX)
-  set(chez_native_sources src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-job.cpp src/core/chez-terminal.cpp)
+  set(chez_native_sources src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-job.cpp
+                          src/core/chez-terminal.cpp src/core/chez-syntax.cpp)
+  # Keep standalone packages relocatable. Grammars are loaded only from
+  # an explicitly configured directory, never from a visited project.
+  option(EMACS_CHEZ_TREESITTER "Use an installed static Tree-sitter runtime" ON)
+  if(EMACS_CHEZ_TREESITTER)
+    find_path(CHEZ_TS_INCLUDE tree_sitter/api.h HINTS /opt/homebrew/include)
+    find_library(CHEZ_TS_LIBRARY NAMES libtree-sitter.a HINTS /opt/homebrew/lib)
+  endif()
+  function(chez_syntax target)
+    if(EMACS_CHEZ_TREESITTER AND CHEZ_TS_INCLUDE AND CHEZ_TS_LIBRARY)
+      target_compile_definitions(${target} PRIVATE CHEZ_TREESITTER)
+      target_include_directories(${target} PRIVATE "${CHEZ_TS_INCLUDE}")
+      target_link_libraries(${target} PRIVATE "${CHEZ_TS_LIBRARY}" ${CMAKE_DL_LIBS})
+    endif()
+  endfunction()
   add_library(chez_text MODULE ${chez_native_sources})
   target_link_libraries(chez_text PRIVATE emacs_core)
+  chez_syntax(chez_text)
   if(APPLE)
     enable_language(OBJC)
     add_library(chez_cocoa MODULE src/core/chez-cocoa.m)
@@ -117,7 +133,7 @@ if(BUILD_TESTING)
       add_test(NAME core.chez-tty COMMAND "${CHEZ_TEST_PYTHON}"
         "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" "${EMACS_CHEZ_EXECUTABLE}"
         --script "${PROJECT_SOURCE_DIR}/tools/chez/tty.ss" "$<TARGET_FILE:chez_text>")
-      set_tests_properties(core.chez-tty PROPERTIES TIMEOUT 45)
+      set_tests_properties(core.chez-tty PROPERTIES TIMEOUT 90)
     endif()
   endif()
   if(TARGET emacs-remote)

@@ -180,6 +180,33 @@ with tempfile.TemporaryDirectory() as tmp:
     assert (roots[0] / "first").read_bytes() != (roots[1] / "second").read_bytes()
     print("Concurrent project builds and independent terminal sessions passed")
 
+    example = roots[0] / "main.py"
+    api = roots[0] / "api.py"
+    example.write_text("squar")
+    api.write_text("# 😀 def square_no\n\ndef square(n):\n    return n * n\n")
+    with editor(example) as tty:
+        tty.send(b"\x05\x1b/\x1b.")
+        tty.expect(b"definition  1")
+        tty.send(b"\x1bgi")
+        tty.expect(b"square")
+        tty.send(b"\x07\x1b,")
+        tty.expect(b"Previous location")
+        tty.send(save + quit_keys)
+    assert example.read_text() == "square"
+    grammar_dir = os.environ.get("EMACS_TEST_GRAMMAR_DIR")
+    if grammar_dir and list(Path(grammar_dir).glob("libtree-sitter-python.*")):
+        os.environ["CHEZ_EDITOR_GRAMMARS"] = grammar_dir
+        with editor(api) as tty:
+            tty.send(b"\x03li")
+            tty.expect(b"Tree-sitter python   1 definitions")
+            tty.send(b"\x01)\x03li")
+            tty.expect(b"Syntax error")
+            tty.send(b"\x1f\x03li")
+            tty.expect(b"No syntax issues")
+            tty.send(quit_keys)
+        del os.environ["CHEZ_EDITOR_GRAMMARS"]
+        print("Incremental Tree-sitter Python parse, diagnostic and undo passed")
+
     # Workbench vertical integration. Include duplicate names, a target
     # beyond the display limit and a directory unrelated to the launch cwd.
     tree = Path(tmp, "project 中文")

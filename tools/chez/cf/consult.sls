@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf consult)
   (export consult-commands)
-  (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf source))
+  (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf syntax))
 
   (define (jump ctx title entries)
     (when (null? entries) (error 'consult "No candidates"))
@@ -53,9 +53,7 @@
            (entries
              (case (ctx 'mode)
                ((org) (org-index s))
-               ((scheme)
-                (let-values (((defs refs issue) (scheme-index s #f))) defs))
-               (else (error 'consult "Select a Scheme or Org buffer")))))
+               (else (let-values (((defs refs issue) (language-index (ctx 'mode) s #f))) defs)))))
       (jump ctx "Imenu"
         (map (lambda (entry)
                (let ((row (vector-ref (ctx 'view 'line-at (car entry)) 0)))

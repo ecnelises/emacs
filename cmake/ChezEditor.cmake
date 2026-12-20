@@ -16,6 +16,7 @@ foreach(input scheme.h libkernel.a libz.a liblz4.a petite.boot chez.boot)
 endforeach()
 
 add_executable(emacs src/core/chez-main.cpp ${chez_native_sources})
+chez_syntax(emacs)
 target_include_directories(emacs PRIVATE "${machine}")
 set_target_properties(emacs PROPERTIES ENABLE_EXPORTS ON CXX_EXTENSIONS OFF)
 target_link_libraries(emacs PRIVATE emacs_core "${machine}/libkernel.a"
@@ -57,7 +58,7 @@ if(BUILD_TESTING)
   if(CHEZ_TEST_PYTHON)
     add_test(NAME core.emacs COMMAND "${CHEZ_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}")
-    set_tests_properties(core.emacs PROPERTIES TIMEOUT 45)
+    set_tests_properties(core.emacs PROPERTIES TIMEOUT 90)
   endif()
 endif()
 

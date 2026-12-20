@@ -1,7 +1,15 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf source)
-  (export scan-source scheme-index source-name-at)
+  (export find-string scan-source scheme-index source-name-at)
   (import (chezscheme))
+
+  (define (find-string s part from)
+    (let ((n (string-length part)))
+      (let loop ((i from))
+        (and (<= (+ i n) (string-length s))
+             (if (and (char=? (string-ref s i) (string-ref part 0))
+                      (string=? part (substring s i (+ i n))))
+                 i (loop (+ i 1)))))))
 
   ;; All positions are Unicode scalars, including error locations. Fetch
   ;; pages lazily so enclosing-form selection can stop at its closing token.

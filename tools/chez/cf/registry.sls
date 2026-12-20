@@ -3,7 +3,7 @@
 ;; consume the same (name, title, keys, arguments, group) descriptors.
 (library (cf registry)
   (export define-command command-group register-editor-commands read-binding binding-picker)
-  (import (chezscheme) (cf interactive) (cf orderless))
+  (import (chezscheme) (cf interactive) (cf orderless) (cf syntax))
 
   (define-syntax define-command
     (lambda (stx)
@@ -19,6 +19,15 @@
     (cons (vector-append (car h) (vector group)) (cdr h)))
   (define (command-group spec)
     (if (> (vector-length spec) 4) (vector-ref spec 4) "Scheme"))
+
+  (define-command syntax-info
+    (title "Syntax Information") (keys "C-c l i") (group "Code")
+    (run (ctx)
+      (when (> (ctx 'view 'size) 524288) (error 'syntax-info "Narrow to 512K characters first"))
+      (let* ((data (analyze-source (ctx 'mode) (ctx 'view 'visible)))
+             (issue (syntax-issue data)))
+        (format "~a ~a   ~a definitions   ~a" (syntax-backend data) (ctx 'mode)
+                (length (syntax-definitions data)) (if issue (cdr issue) "No syntax issues")))))
 
   (define windows
     '(("split-window" "Split and Show Next Buffer" split "C-x 2" "s-2")
@@ -129,7 +138,7 @@
         (cons spec (cdr h))))
     (define handlers
       (append (map add-keys entries) (map project-entry projects) (map window-entry windows)
-        (list (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
+        (list syntax-info (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
                  (lambda (ctx) 'reload))
               (session-command "group-undo" "Undo last command" '#("C-c , z")
                  (lambda (ctx) 'undo))
