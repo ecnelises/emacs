@@ -120,6 +120,70 @@ with tempfile.TemporaryDirectory() as tmp:
                                  .replace(b"TODO child [0%]", b"DONE child [100%]")
                                  .replace(b"[ ] nested", b"[X] nested") + "* TODO 整理算法\r\n".encode())
 
+    source = Path(tmp, "work.org")
+    archive = Path(tmp, "archive.org")
+    original = ("* 工作\n** Backend\n*** DONE Port\nCLOSED: [2026-03-09]\n"
+                ":PROPERTIES:\n:ID: abc\n:PATH: stale\n:END:\n"
+                "**** 子项\n#+begin_src text\n* example\n#+end_src\n** Keep\n").encode()
+    source.write_bytes(original)
+    previous = b"* 2026\n** 2026 March\n*** earlier\n** 2026 May\n* 2027\n"
+    archive.write_bytes(previous)
+    with editor(source, archive) as tty:
+        tty.send(b"\x13Port\r\x03$")
+        tty.expect(b"Destination is already open")
+        tty.send(quit_keys)
+    with editor(source) as tty:
+        tty.send(b"\x13Port\r\x03$no\r")
+        tty.expect(b"Cancelled")
+        assert archive.read_bytes() == previous
+        tty.send(b"\x03\x18\x13")
+        tty.expect(b"2026 March? Type yes")
+        archive.write_bytes(b"other writer")
+        tty.send(b"yes\r")
+        tty.expect(b"file changed on disk")
+        tty.send(save)
+        tty.expect(b"Saved")
+        assert source.read_bytes() == original and archive.read_bytes() == b"other writer"
+        archive.write_bytes(previous)
+        tty.send(b"\x03$yes\r")
+        tty.expect(b"Archived to 2026 March")
+        assert source.read_bytes() == original
+        archived = ("*** DONE Port\nCLOSED: [2026-03-09]\n:PROPERTIES:\n:ID: abc\n"
+                    ":PATH: 工作/Backend\n:END:\n**** 子项\n#+begin_src text\n* example\n#+end_src\n").encode()
+        assert archive.read_bytes() == previous.replace(b"** 2026 May", archived + b"** 2026 May")
+        tty.send(b"\x1f\x03$")
+        tty.expect(b"Identical subtree already archived")
+        tty.send(b"\x18r" + save + quit_keys)
+    assert source.read_bytes() == "* 工作\n** Backend\n** Keep\n".encode()
+    # After-command vetoes run before the archive is published. Changing a
+    # package on reload replaces its keys without touching the open document.
+    opts = Path(tmp, "packages.ss")
+    base = (scheme / "init.ss").read_text()
+    profile_with_archive = base.replace('(org-commands)', '(org-commands "log.org")')
+    opts.write_text(profile_with_archive + """
+(command-hook! 'after-command
+  (lambda (name path point)
+    (when (equal? name "org-archive-subtree-by-month") (error 'test "Reject archive"))))
+""")
+    os.environ["CHEZ_EDITOR_PROFILE"] = str(opts)
+    source.write_bytes(b"* First\nDEADLINE: <2024-12-11>\n** Child\n* Next")
+    with editor(source) as tty:
+        tty.send(b"\x01\x03$yes\r")
+        tty.expect(b"Reject archive")
+        assert not Path(tmp, "log.org").exists()
+        opts.write_text(base.replace('(org-commands)', "'()"))
+        tty.send(prefix + b"R\x03$")
+        tty.expect(b"Unbound key C-c $")
+        opts.write_text(profile_with_archive)
+        tty.send(prefix + b"R\x03$yes\r")
+        tty.expect(b"Archived to 2024 December")
+        tty.send(save + quit_keys)
+    del os.environ["CHEZ_EDITOR_PROFILE"]
+    assert source.read_bytes() == b"* Next"
+    assert Path(tmp, "log.org").read_bytes() == (
+        b"* 2024\n** 2024 December\n*** First\nDEADLINE: <2024-12-11>\n"
+        b":PROPERTIES:\n:PATH: \n:END:\n**** Child\n")
+
     a, b = Path(tmp, "a.txt"), Path(tmp, "b.txt")
     a.write_bytes(b"red  \r\nend")
     a.chmod(0o640)

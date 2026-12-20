@@ -1,0 +1,135 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Workbench monthly archive. Build the complete result before any write.
+(library (cf org-archive)
+  (export org-archive-plan)
+  (import (chezscheme) (cf org-outline))
+
+  (define months '#("January" "February" "March" "April" "May" "June"
+                    "July" "August" "September" "October" "November" "December"))
+
+  (define (decimal s a b)
+    (let loop ((i a) (n 0))
+      (if (= i b) n
+          (let ((c (string-ref s i)))
+            (and (char<=? #\0 c #\9)
+                 (loop (+ i 1) (+ (* 10 n) (- (char->integer c) 48))))))))
+
+  (define (month-at s i)
+    (and (<= (+ i 12) (string-length s))
+         (memv (string-ref s i) '(#\[ #\<))
+         (char=? (string-ref s (+ i 5)) #\-) (char=? (string-ref s (+ i 8)) #\-)
+         (memv (string-ref s (+ i 11)) '(#\space #\tab #\] #\>))
+         (find-string s (if (char=? (string-ref s i) #\[) "]" ">") (+ i 11))
+         (let ((y (decimal s (+ i 1) (+ i 5))) (m (decimal s (+ i 6) (+ i 8)))
+               (d (decimal s (+ i 9) (+ i 11))))
+           (and y m d (> y 0) (<= 1 m 12)
+                (<= 1 d (case m
+                          ((4 6 9 11) 30)
+                          ((2) (if (or (zero? (modulo y 400))
+                                       (and (zero? (modulo y 4)) (not (zero? (modulo y 100))))) 29 28))
+                          (else 31)))
+                (cons (substring s (+ i 1) (+ i 5)) m)))))
+
+  (define (timestamp s)
+    (let loop ((i 0))
+      (and (< i (string-length s)) (or (month-at s i) (loop (+ i 1))))))
+
+  (define (property row)
+    (let* ((s (trim-left (row-body row))) (end (and (starts? s ":") (find-string s ":" 1))))
+      (and end (cons (string-upcase (substring s 1 end))
+                     (trim-left (substring s (+ end 1) (string-length s)))))))
+
+  ;; Only read metadata belonging to the root entry. A child or a code
+  ;; example containing a date must never choose the archive month.
+  (define (metadata rows first end now)
+    (define dates '())
+    (define path #f)
+    (define (remember key value)
+      (when (and value (not (equal? key "SCHEDULED")))
+        (set! dates (cons (cons key value) dates))))
+    (define (planning s)
+      (let ((line (string-upcase (trim-left s))))
+        (and (exists (lambda (key) (starts? line key)) '("CLOSED:" "DEADLINE:" "SCHEDULED:"))
+             (begin
+               (for-each
+                 (lambda (key)
+                   (let* ((tag (string-append key ":")) (i (find-string line tag 0)))
+                     (when i (remember key (month-at line (skip-space line (+ i (string-length tag))))))))
+                 '("CLOSED" "DEADLINE"))
+               #t))))
+    (let* ((at (let loop ((j (+ first 1)))
+                 (if (and (< j end) (planning (row-body (vector-ref rows j))))
+                     (loop (+ j 1)) j)))
+           (drawer? (and (< at end) (equal? (property (vector-ref rows at)) '("PROPERTIES" . "")))))
+      (when drawer?
+        (let loop ((j (+ at 1)))
+          (when (>= j end) (error 'archive "Unclosed property drawer"))
+          (let ((pair (property (vector-ref rows j))))
+            (unless (and pair (equal? (car pair) "END"))
+              (when pair
+                (if (equal? (car pair) "PATH")
+                    (begin (when path (error 'archive "Duplicate PATH property")) (set! path j))
+                    (remember (car pair) (timestamp (cdr pair)))))
+              (loop (+ j 1))))))
+      (let ((date (or (assoc "CLOSED" dates) (assoc "DEADLINE" dates)
+                      (and (pair? dates) (car (last-pair dates))))))
+        (values (if date (cdr date) (cons (number->string (date-year now)) (date-month now)))
+                at drawer? path))))
+
+  (define (parent-name row)
+    (let ((s (org-title row)))
+      (if (or (starts? s "TODO ") (starts? s "DONE ")) (trim-left (substring s 5 (string-length s))) s)))
+  (define (parent-path rows parents)
+    (let loop ((names (reverse (cdr parents))) (path ""))
+      (if (null? names) path
+          (loop (cdr names)
+                (string-append path (if (equal? path "") "" "/")
+                               (parent-name (vector-ref rows (car names))))))))
+
+  (define (subtree rows first end at drawer? path parents eol)
+    (define delta (- 3 (row-level (vector-ref rows first))))
+    (define entry (string-append ":PATH: " (parent-path rows parents) eol))
+    (with-output-to-string
+      (lambda ()
+        (do ((i first (+ i 1))) ((= i end))
+          (let* ((row (vector-ref rows i)) (body (row-body row)) (level (row-level row)))
+            (unless (and (equal? body "") (equal? (row-eol row) ""))
+              (cond ((eqv? i path) (display entry))
+                    (else
+                     (when (> level 0) (display (make-string (+ level delta) #\*)))
+                     (display (substring body level (string-length body)))
+                     (display eol))))
+            (when (and drawer? (not path) (= i at)) (display entry))
+            (when (and (not drawer?) (= (+ i 1) at))
+              (display ":PROPERTIES:") (display eol) (display entry) (display ":END:") (display eol)))))))
+
+  (define (locate rows from end level title)
+    (let loop ((i from) (match #f))
+      (if (= i end) match
+          (let ((row (vector-ref rows i)))
+            (if (and (= level (row-level row)) (string=? (org-title row) title))
+                (if match (error 'archive "Ambiguous year or month in archive") (loop (+ i 1) i))
+                (loop (+ i 1) match))))))
+
+  (define (org-archive-plan source point old now)
+    (define rows (org-scan source))
+    (define parents (org-parents rows (org-row-at rows point)))
+    (when (null? parents) (error 'archive "No Org heading at point"))
+    (let*-values (((first) (car parents)) ((end) (org-end rows first))
+                  ((date at drawer? path) (metadata rows first end now)))
+      (let* ((year (car date)) (month (string-append year " " (vector-ref months (- (cdr date) 1))))
+             (dest (org-scan old)) (n (vector-length dest))
+             (eol (org-newline (if (find-string old "\n" 0) dest rows)))
+             (y (locate dest 0 n 1 year)) (stop (if y (org-end dest y) n))
+             (m (and y (locate dest (+ y 1) stop 2 month)))
+             (pos (org-pos dest (if m (org-end dest m) stop)))
+             (piece (subtree rows first end at drawer? path parents eol)))
+        (when (and m (find-string old piece (org-pos dest m)))
+          (error 'archive "Identical subtree already archived. Check the destination"))
+        (values (org-pos rows first) (org-pos rows end) month
+                (string-append (substring old 0 pos)
+                               (if (or (zero? pos) (char=? (string-ref old (- pos 1)) #\newline)) "" eol)
+                               (if y "" (string-append "* " year eol))
+                               (if m "" (string-append "** " month eol))
+                               piece (substring old pos (string-length old)))))))
+)

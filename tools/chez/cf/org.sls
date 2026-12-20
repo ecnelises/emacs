@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf org)
   (export org-commands)
-  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline))
+  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-archive))
 
   (define (require-org ctx)
     (unless (eq? (ctx 'mode) 'org) (error 'org "Select an Org buffer"))
@@ -131,7 +131,24 @@
         (ctx 'apply (vector (vector n n s)) (- (+ n (string-length s)) (string-length eol)) #f)
         "Task added")))
 
-  (define (org-commands)
+  (define (archive ctx file)
+    (require-org ctx)
+    (let-values (((p m) (ctx 'selection)))
+      (let* ((source (ctx 'view 'visible))
+             (target (if (or (path-absolute? file) (starts? file "~/")) file
+                         (path-build (path-parent (ctx 'path)) file))))
+        (ctx 'with-output target
+          (lambda (old write!)
+            (let-values (((a b month next) (org-archive-plan source p (or old "") (current-date))))
+              (unless (ctx 'confirm (format "Archive to ~a / ~a?" target month))
+                (error 'archive "Cancelled"))
+              (ctx 'apply (vector (vector a b "")) a #f (lambda () (write! next)))
+              (format "Archived to ~a. Save the source to finish" month)))))))
+
+  (define (org-commands . files)
+    (define file (if (null? files) "archive.org" (car files)))
+    (unless (and (<= (length files) 1) (string? file) (positive? (string-length file)))
+      (error 'org "Expected one archive file name"))
     (editor-mode! 'org '(".org" ".org_archive") "#" 0)
     (list
       (session-command "org-ctrl-c-ctrl-c" "Toggle this checkbox or task."
@@ -142,6 +159,8 @@
                        '#("C-c C-t" "s-T") (toggle 'todo))
       (session-command "org-mark-subtree" "Select the current heading and its children."
                        '#("C-c , m") mark-subtree)
+      (session-command "org-archive-subtree-by-month" "Archive this subtree by year and month."
+                       '#("C-c $" "C-c C-x C-s" "s-A") (lambda (ctx) (archive ctx file)))
       (session-command "org-capture" "Append a new TODO in this Org file."
                        '#("C-c o" "s-N") capture)))
 )
