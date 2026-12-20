@@ -61,8 +61,8 @@
 
   ;; Evaluate trusted profile top-level definitions in a fresh environment.
   ;; A failed load must not redefine globals used by the live handlers.
-  (define (load-editor-profile root)
-    (install-file-hooks! (lambda () (read-editor-profile root))))
+  (define (load-editor-profile root . activate)
+    (apply install-file-hooks! (lambda () (read-editor-profile root)) activate))
 
   (define (read-editor-profile root)
     (define (arg? a)

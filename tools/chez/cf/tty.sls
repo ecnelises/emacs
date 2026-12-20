@@ -52,6 +52,7 @@
   (define (escape)
     (let ((b (byte 50)))
       (cond ((eqv? b 119) 'copy)
+            ((eqv? b 120) 'execute)
             ((eqv? b 46) 'definition)
             ((eqv? b 44) 'back)
             ((eqv? b 63) 'references)

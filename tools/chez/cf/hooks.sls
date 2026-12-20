@@ -11,11 +11,14 @@
   (define staged (make-parameter #f))
   (define live (make-registry '() #f '()))
   (define (standalone-profile?) (and (staged) #t))
-  (define (install-file-hooks! load!)
+  (define (install-file-hooks! load! . activate)
     (let ((next (make-registry '() #f '())))
       (let ((handlers (parameterize ((staged next)) (load!))))
-        (set! live next)
-        handlers)))
+        (let ((old live))
+          (guard (c (else (set! live old) (raise c)))
+            (set! live next)
+            (for-each (lambda (hook) (hook)) activate)
+            handlers)))))
 
   (define-record-type mode (fields name comment indent))
   (define plain (make-mode 'text #f 0))
@@ -53,7 +56,7 @@
         (append (registry-hooks (staged)) (list (cons event callback))))))
 
   (define (file-hook! event callback)
-    (unless (memq event '(visit before-save after-save before-close))
+    (unless (memq event '(visit mode-activated before-save after-save before-close))
       (error 'file-hook! "Unknown file event"))
     (register! event callback 2))
 

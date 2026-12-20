@@ -247,6 +247,97 @@ with tempfile.TemporaryDirectory() as tmp:
         r = subprocess.run([*command, *args], capture_output=True, timeout=3)
         assert r.returncode and marker in r.stderr, r.stderr
 
+    # Scratch is never backed by a similarly named file in the cwd.
+    first = Path(tmp, "scratch.ss")
+    second = Path(tmp, "scratch two.txt")
+    third = Path(tmp, "copy.ss")
+    old = a.read_bytes()
+    with editor(crash=True) as tty:
+        tty.send("中".encode())
+        wait_for_drafts(["中".encode()])
+    with editor() as blank:
+        blank.expect(b"C-x C-f open")
+        blank.send(quit_keys)
+    with editor("--recover") as tty:
+        tty.send(save + bytes(a) + b"\r")
+        tty.expect(b"Destination exists")
+        tty.send(save + bytes(first) + b"\r")
+        tty.expect(b"Saved")
+        tty.send(b"\x1f\x18r\x18Ntwo\x18s")
+        tty.expect(b"Save untitled buffers first")
+        tty.send(save + bytes(second) + b"\r")
+        tty.expect(b"Saved")
+        tty.send(b"2\x18b\x05!" + b"\x18s")
+        tty.expect(b"Saved 2 buffers")
+        tty.send(b"\x18\x17" + bytes(third) + b"\r")
+        tty.expect(b"Saved")
+        tty.send(b"x" + save + quit_keys)
+    assert a.read_bytes() == old
+    assert first.read_text() == "中!" and second.read_text() == "two2"
+    assert third.read_text() == "中!x" and not drafts()
+    with editor(first, second) as tty:
+        tty.send(b"1\x18b3")
+        second.write_text("changed")
+        tty.send(b"\x18s")
+        tty.expect(b"No files saved")
+        tty.send(quit_keys + b"yes\r")
+    assert first.read_text() == "中!" and second.read_text() == "changed"
+
+    table = Path(tmp, "palette.txt")
+    table.write_text("alpha")
+    with editor(table) as tty:
+        tty.send(b"\x1bxunknown-name\r")
+        tty.expect(b"No matching command")
+        tty.send(b"\x1bx\r")
+        tty.expect(b"Commands")
+        tty.send(b"\x07\x1bx2 dupli\r")
+        tty.expect(b"duplicate")
+        tty.send(b"\x18h\x1bxupcase\r" + save)
+        tty.expect(b"Saved")
+        tty.send(quit_keys)
+    assert table.read_text() == "ALPHA\nALPHA\nALPHA"
+    with editor(table) as tty:
+        tty.send(b"\x01\x00\x05\x1bxreplace\r\rresult\ryes\r")
+        tty.expect(b"3 matches")
+        tty.send(save + quit_keys)
+    assert table.read_text() == "result\nresult\nresult"
+
+    if embedded:
+        config = Path(tmp, "settings", "emacs")
+        config.mkdir(parents=True)
+        os.environ["XDG_CONFIG_HOME"] = str(config.parent)
+        init = config / "init.ss"
+        body = (scheme / "init.ss").read_text()
+        table.write_text("")
+        init.write_text(body.replace("(text (vector-ref args 1))",
+                                     "(text (string-upcase (vector-ref args 1)))"))
+        with editor(table) as tty:
+            tty.send(b"a")
+            tty.expect(b"Chez *")
+            init.write_text(body + """
+(file-hook! 'mode-activated (lambda (path why)
+  (when (eq? why 'reload) (error 'profile "Mode activation failed"))))
+""")
+            tty.send(prefix + b"R")
+            tty.expect(b"Mode activation failed")
+            tty.send(b"b" + save + quit_keys)
+        assert table.read_text() == "AB"
+        with editor("-Q", table) as tty:
+            tty.send(b"\x05c" + save + quit_keys)
+        assert table.read_text() == "ABc"
+        init.write_text(body + """
+(file-hook! 'mode-activated (lambda (path why)
+  (when (and (eq? why 'save-as) (eq? 'scheme (mode-name (current-edit-mode))))
+    (error 'profile "Mode rejected destination"))))
+""")
+        with editor("--scheme-init=" + str(init), table) as tty:
+            target = Path(tmp, "denied.ss")
+            tty.send(b"\x18\x17" + bytes(target) + b"\r")
+            tty.expect(b"Mode rejected destination")
+            tty.send(quit_keys)
+        assert not target.exists()
+        os.environ["XDG_CONFIG_HOME"] = "/nonexistent"
+
     scope = Path(tmp, "scope")
     scope.write_text("xx 😀xx xx")
     with editor(scope, crash=True) as tty:

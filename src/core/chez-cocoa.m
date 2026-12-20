@@ -11,6 +11,7 @@
 @property NSSplitView *split;
 @property NSTextField *status;
 @property NSMenu *commands;
+@property NSMutableArray<NSString *> *files;
 @property NSPopUpButton *buffers;
 @property int action;
 @property BOOL syncing, coding;
@@ -46,6 +47,22 @@ static CFEditingWindow *host;
 void cf_gui_coding (int enabled) { host.coding = enabled != 0; }
 
 @implementation CFEditingWindow
+- (void)application:(NSApplication *)sender openFiles:(NSArray<NSString *> *)paths
+{
+  // During finishLaunching AppKit also replays argv as Open Documents.
+  // Scheme has already consumed those arguments, including support files.
+  NSMutableSet *startup = nil;
+  if (!self.window)
+    {
+      startup = [NSMutableSet set];
+      for (NSString *arg in NSProcessInfo.processInfo.arguments)
+        [startup addObject:[NSURL fileURLWithPath:arg].standardizedURL.path];
+    }
+  for (NSString *path in paths)
+    if (![startup containsObject:[NSURL fileURLWithPath:path].standardizedURL.path])
+      [self.files addObject:path];
+  [sender replyToOpenOrPrint:NSApplicationDelegateReplySuccess];
+}
 - (BOOL)windowShouldClose:(NSWindow *)sender
 {
   self.action = 1;
@@ -167,6 +184,7 @@ cf_gui_open (void)
         return 0;
       [NSApplication sharedApplication];
       host = [CFEditingWindow new];
+      host.files = [NSMutableArray new];
       NSApp.delegate = host;
       [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
       NSApp.mainMenu = [NSMenu new];
@@ -174,13 +192,20 @@ cf_gui_open (void)
       [app addItemWithTitle:@"Hide" action:@selector(hide:) keyEquivalent:@"h"];
       command (app, @"Quit", @"q", 1);
       NSMenu *file = submenu (@"File");
+      command (file, @"New Buffer", @"n", 34);
       command (file, @"Open Path…", @"o", 14);
       command (file, @"Save", @"s", 2);
+      command (file, @"Save As New File…", @"s", 35);
+      [file itemWithTag:35].keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+      command (file, @"Save All", @"s", 36);
+      [file itemWithTag:36].keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
       command (file, @"Switch Buffer…", @"b", 16);
       command (file, @"Next Buffer", @"]", 3);
       command (file, @"Reload Scheme Profile", @"R", 13);
       command (file, @"Close Buffer", @"w", 15);
       NSMenu *edit = submenu (@"Edit");
+      command (edit, @"Execute Scheme Command…", @"p", 37);
+      [edit itemWithTag:37].keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
       command (edit, @"Undo", @"z", 4);
       command (edit, @"Redo", @"z", 5);
       [edit itemWithTag:5].keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
@@ -364,6 +389,14 @@ cf_gui_next (unsigned char *result)
                 memcpy (result, fields, sizeof fields);
                 return 11;
               }
+            if (host.files.count && !host.action)
+              {
+                host.payload = [host.files.firstObject dataUsingEncoding:NSUTF8StringEncoding];
+                [host.files removeObjectAtIndex:0];
+                uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+                memcpy (result, fields, sizeof fields);
+                return 38;
+              }
             if (host.action)
               {
                 int action = host.action;
@@ -387,6 +420,9 @@ cf_gui_next (unsigned char *result)
         if (editorCommand && [key isEqualToString:@"a"]
             && !(event.modifierFlags & NSEventModifierFlagShift))
           [v selectAll:nil];
+        else if (editorCommand && (event.modifierFlags & NSEventModifierFlagShift)
+                 && ([key isEqualToString:@"p"] || [key isEqualToString:@"s"]))
+          host.action = [key isEqualToString:@"p"] ? 37 : 35;
         else if (editorCommand && ([key isEqualToString:@"z"]
                 || ([key isEqualToString:@"r"] && (event.modifierFlags & NSEventModifierFlagShift))))
           host.action = [key isEqualToString:@"r"] ? 13

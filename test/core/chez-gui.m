@@ -49,17 +49,18 @@ cf_gui_test (const char *scratch)
           }
         // Open, find, replace from, replace to, approve, cancel close, discard buffer.
         int n = (int)prompts++ - 1;
-        if (n < 3 || n == 6 || n == 7)
+        if (n < 3 || (n >= 6 && n <= 9))
           {
             NSTextView *editor = (NSTextView *)panel.firstResponder;
             if (![editor isKindOfClass:NSTextView.class] || !editor.isFieldEditor)
               exit (4);
-            NSString *input = n == 7 ? @"yes" : n == 6 ? @"sleep 0.3; echo lib.sls:1:10: error >&2; exit 1"
+            NSString *input = n == 9 ? [path stringByAppendingString:@".new.ss"]
+              : n == 8 ? @"2 duplicate" : n == 7 ? @"yes" : n == 6 ? @"sleep 0.3; echo lib.sls:1:10: error >&2; exit 1"
               : n < 0 ? path : (n == 2 ? @"λ" : @"x");
             [editor insertText:input replacementRange:NSMakeRange (0, 0)];
             [panel makeFirstResponder:nil];
           }
-        if (n > 7)
+        if (n > 9)
           exit (5);
         [NSApp stopModalWithCode:(n == 3 || n == 5)
           ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn];
@@ -80,7 +81,7 @@ cf_gui_test (const char *scratch)
                 break;
               }
         NSTextView *v = (NSTextView *)w.firstResponder;
-        if (++attempts > 95)
+        if (++attempts > 110)
           {
             NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
             exit (3);
@@ -331,6 +332,22 @@ cf_gui_test (const char *scratch)
                 break;
               }
             CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (7, 0)));
+            key (w, @"n", 45, cmd); break;
+          case 69:
+            CHECK (!v.string.length && !w.documentEdited);
+            [v insertText:@"test" replacementRange:v.selectedRange];
+            break;
+          case 70:
+            key (w, @"P", 35, cmd | NSEventModifierFlagShift); break;
+          case 71:
+            CHECK (prompts == 10 && [v.string isEqualToString:@"test\ntest\ntest"]);
+            key (w, @"s", 1, cmd); break;
+          case 72:
+            CHECK (prompts == 11 && !w.documentEdited && [w.title hasSuffix:@".new.ss"]);
+            [NSApp.delegate application:NSApp openFiles:@[path]];
+            break;
+          case 73:
+            CHECK ([v.string isEqualToString:@"external"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

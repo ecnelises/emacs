@@ -69,7 +69,7 @@
                      (values defs refs issue)))))))
     (define (position)
       (let*-values (((i) (focused)) ((p m) (selection)) ((start len) (view 'bounds i)))
-        (vector (workspace 'path i) (+ start p) (and m (+ start m)) (view 'stamp i))))
+        (vector (workspace 'id i) (+ start p) (and m (+ start m)) (view 'stamp i))))
     (define (jump! i p m)
       (let-values (((start len) (view 'bounds i)))
         (unless (and (<= start p (+ start len)) (or (not m) (<= start m (+ start len))))
@@ -114,11 +114,14 @@
             path))))
     (define (back!)
       (when (null? history) (error 'project "No previous location"))
-      (let* ((prev (car history)) (i (workspace 'open (vector-ref prev 0)))
-             (same? (= (vector-ref prev 3) (view 'stamp i))))
-        (jump! i (vector-ref prev 1) (and same? (vector-ref prev 2)))
-        (set! history (cdr history))
-        "Previous location"))
+      (let* ((prev (car history)) (i (workspace 'lookup (vector-ref prev 0))))
+        (if i
+            (begin
+              (jump! i (vector-ref prev 1)
+                     (and (= (vector-ref prev 3) (view 'stamp i)) (vector-ref prev 2)))
+              (set! history (cdr history))
+              "Previous location")
+            (begin (set! history (cdr history)) (back!)))))
     (define (query op)
       (case op
         ((file) (prompt "Part of file path"))
@@ -206,7 +209,7 @@
                 (when (and (prefix? prefix p)
                            (or recursive? (equal? root (path-parent p))))
                   (inspect p i add!))))
-            (iota (workspace 'count)))
+            (filter (lambda (i) (not (workspace 'untitled? i))) (iota (workspace 'count))))
           (walk root recursive?
                 (lambda (p) (unless (hashtable-contains? open p) (inspect p #f add!))) skip! check!)))
       (let* ((results (list->vector (reverse found)))

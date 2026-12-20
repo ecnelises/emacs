@@ -94,6 +94,13 @@ if(BUILD_TESTING)
       add_library(chez_gui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-gui.m)
       target_compile_options(chez_gui_probe PRIVATE -fobjc-arc)
       target_link_libraries(chez_gui_probe PRIVATE "-framework Cocoa")
+      if(TARGET emacs)
+        add_custom_target(check-emacs-gui
+          COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-gui.sh"
+            "$<TARGET_FILE:emacs>" "${PROJECT_SOURCE_DIR}"
+            "$<TARGET_FILE:chez_gui_probe>" "@embedded" "${chez_share}/gui.ss"
+          DEPENDS chez_gui_probe emacs USES_TERMINAL VERBATIM)
+      endif()
       add_custom_target(check-chez-gui
         COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-gui.sh"
           "${EMACS_CHEZ_EXECUTABLE}" "${PROJECT_SOURCE_DIR}"
@@ -104,7 +111,7 @@ if(BUILD_TESTING)
       add_test(NAME core.chez-tty COMMAND "${CHEZ_TEST_PYTHON}"
         "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" "${EMACS_CHEZ_EXECUTABLE}"
         --script "${PROJECT_SOURCE_DIR}/tools/chez/tty.ss" "$<TARGET_FILE:chez_text>")
-      set_tests_properties(core.chez-tty PROPERTIES TIMEOUT 20)
+      set_tests_properties(core.chez-tty PROPERTIES TIMEOUT 45)
     endif()
   endif()
   if(TARGET emacs-remote)
