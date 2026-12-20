@@ -4,14 +4,20 @@ The [README](README) gives the shortest path to a running editor.
 This guide covers the build stages, [extension changes](#extension-migration)
 and [remaining work](#remaining-stages) on `qcf/evolution-31`.
 
-## Current priority
+## Current editor
 
-Use the [roadmap](ROADMAP.md) for priorities and acceptance criteria.
-Measure interactive stalls before choosing the next optimization.
-Continue [Rope migration](BUFFER.md) and display work in parallel.
-Keep Terminal and default Cocoa usable, Metal opt-in and Chez external.
-The measurements below describe individual changes and their original
-test environments.
+The `daily` preset builds `emacs` with an embedded Chez heap and the
+C++ text core. `terminal` and `cocoa` also use this entry point.
+The [daily guide](tools/chez/DAILY.md) covers the new shortcuts, project
+terminal, file safety, `init.ss` and running existing Lisp configurations.
+See [measurements](tools/chez/EDITING-NOTES.md) for the embedded path.
+
+The sections below describe the optional Lisp host and historical work
+on shared engine components. Select `elisp-terminal` or `elisp-cocoa`
+to reproduce commands involving dumps, service libraries or ERT. The
+aggregate target for that editor is `emacs-elisp`. Reconfigure in a new
+build directory when switching editors. Historical timings retain the
+conditions of the original runs.
 
 ### Interactive editing defaults
 
@@ -59,7 +65,7 @@ requesting syntax state. A regexp opener still requires a full check.
 The following probe runs inside an interactive terminal.
 
 ```sh
-out/terminal/editor/src/emacs -Q -nw --no-splash \
+out/elisp-terminal/editor/src/emacs -Q -nw --no-splash \
   -l test/core/editing-defaults.el -f core-editing-defaults-benchmark
 ```
 
@@ -240,17 +246,17 @@ editor with its core. Do not reuse generated objects across builds.
 ## Build and test
 
 Use CMake 3.25 or later, Ninja, a C compiler and a C++23 compiler.
-Editor presets also need GNU Make and the platform dependencies in
+The Elisp presets also need GNU Make and the platform dependencies in
 INSTALL.REPO and INSTALL. The first editor configure in a Git checkout
 runs `./autogen.sh autoconf` if the generated configuration files are missing.
 It writes generated files in the checkout. Separate CMake editor presets
 coordinate shared generation as described below.
 
 ```sh
-cmake --preset terminal
-cmake --build --preset terminal
-ctest --preset terminal
-out/terminal/editor/src/emacs -Q -nw
+cmake --preset elisp-terminal
+cmake --build --preset elisp-terminal
+ctest --preset elisp-terminal
+out/elisp-terminal/editor/src/emacs -Q -nw
 ```
 
 On Alpine 3.22 the following packages were used in a disposable guest.
@@ -284,9 +290,9 @@ Then in the Emacs checkout select that executable explicitly. This
 also makes a missing runtime an error during the integration test.
 
 ```sh
-cmake --preset terminal -DEMACS_CHEZ_EXECUTABLE="$HOME/.local/chez/bin/chez"
-cmake --build --preset terminal
-ctest --preset terminal -R '^editor\.chez$'
+cmake --preset elisp-terminal -DEMACS_CHEZ_EXECUTABLE="$HOME/.local/chez/bin/chez"
+cmake --build --preset elisp-terminal
+ctest --preset elisp-terminal -R '^editor\.chez$'
 ```
 
 For the macOS GUI, use the application bundle so the Cocoa runtime can
@@ -294,11 +300,11 @@ locate the Lisp libraries, DOC and helper programs even when launched
 outside the checkout.
 
 ```sh
-cmake --preset cocoa
-cmake --build --preset cocoa
-ctest --preset cocoa
-cmake --build --preset cocoa --target check-cocoa-gui
-out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
+cmake --preset elisp-cocoa
+cmake --build --preset elisp-cocoa
+ctest --preset elisp-cocoa
+cmake --build --preset elisp-cocoa --target check-cocoa-gui
+out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
 ```
 
 The optional check-cocoa-gui target requires a graphical login. It starts
@@ -319,7 +325,7 @@ cmake --build --preset core
 ctest --preset core
 ```
 
-Use `cmake --build --preset terminal -j 8` for the native compile and
+Use `cmake --build --preset elisp-terminal -j 8` for the native compile and
 `-DEMACS_MAKE_JOBS=8` at configure time for nested Make parallelism.
 For the C and Objective-C editor objects the host flags come after the
 CMake build-type flags. To disable optimization for debugging, configure
@@ -349,7 +355,7 @@ Keep each host configuration in its own directory.
 3. CMake links the undumped temacs executable with the C++ core and
    gnulib. For portable dumping it runs make-fingerprint and then ad hoc
    codesign where configured. Build just this stage with
-   `cmake --build --preset terminal --target temacs`.
+   `cmake --build --preset elisp-terminal --target temacs`.
 4. For the editor presets, editor_bootstrap copies the signed executable,
    runs loadup.el in pbootstrap mode and prepares the first compiler
    files. The editor_lisp target asks GNU Make to check the Unicode,
@@ -361,7 +367,7 @@ Keep each host configuration in its own directory.
    dump, build-files and variable and function documentation against the
    active build tree.
 6. The editor_services target uses the dumped editor to byte-compile
-   Eglot, the xterm driver family and the fork's Lisp services. The emacs target
+   Eglot, the xterm driver family and the fork's Lisp services. The emacs-elisp target
    includes the dump and services and assembles the macOS development
    bundle. The editor.bytecode test checks coverage of the cf-emacs
    sources and verifies that normal feature loading finds the generated
@@ -371,7 +377,7 @@ Keep each host configuration in its own directory.
 
 ### Building editor presets concurrently
 
-The terminal and Cocoa presets can be started together in one checkout.
+The elisp-terminal and elisp-cocoa presets can be started together in one checkout.
 Use separate binary directories and a local filesystem with advisory file
 locking. Each preset can compile its own native objects while the other
 is building. During host configuration, charset and preload generation,
@@ -403,12 +409,12 @@ use the GNU Make bootstrap path.
 To inspect the stages independently, build these targets in order.
 
 ```sh
-cmake --build --preset terminal --target editor_bootstrap
-cmake --build --preset terminal --target editor_lisp
-cmake --build --preset terminal --target editor_dump
-cmake --build --preset terminal --target editor_services
-cmake --build --preset terminal --target emacs
-ctest --preset terminal -R '^editor\.(data|bytecode)$'
+cmake --build --preset elisp-terminal --target editor_bootstrap
+cmake --build --preset elisp-terminal --target editor_lisp
+cmake --build --preset elisp-terminal --target editor_dump
+cmake --build --preset elisp-terminal --target editor_services
+cmake --build --preset elisp-terminal --target emacs-elisp
+ctest --preset elisp-terminal -R '^editor\.(data|bytecode)$'
 ```
 
 An unchanged rebuild still checks generated Lisp dependencies. A change
@@ -425,7 +431,7 @@ Use the library name as looked up on load-path. For example,
 root, while `editor_service(term/tmux term/xterm)` preserves the
 `term/` prefix used by terminal startup. The development editor
 searches that directory before the checkout's Lisp tree. Emacs.app
-uses a link in Contents/Resources to the Cocoa preset's directory. The
+uses a link in Contents/Resources to the elisp-cocoa preset's directory. The
 dump process keeps its original search path. Explicit EMACSLOADPATH
 entries still take precedence when placed before the default path.
 
@@ -444,8 +450,8 @@ and charset generation still write shared files in the checkout.
 In an incremental terminal build, updating the timestamp on
 `cf-emacs-check.el` rebuilt that file and seven dependents. Neither temacs
 nor the portable dump changed. The next build compiled no service files.
-Moving cf-emacs-eglot.elc out of the terminal preset and rebuilding
-regenerated just that library and cf-emacs-rename.elc. The Cocoa preset
+Moving cf-emacs-eglot.elc out of the elisp-terminal preset and rebuilding
+regenerated just that library and cf-emacs-rename.elc. The elisp-cocoa preset
 and existing bytecode in the checkout kept their inode numbers and
 modification times. The bytecode load test passed again.
 
@@ -456,7 +462,7 @@ files may be shared by builds of the same checkout.
 ## Host utilities
 
 Build the configured helpers with
-`cmake --build --preset terminal --target editor_tools`. On Unix this
+`cmake --build --preset elisp-terminal --target editor_tools`. On Unix this
 includes make-docfile, make-fingerprint, etags, ebrowse, emacsclient and
 hexl, plus movemail and update-game-score when configured. Other
 platform-specific tools remain with Make. The executables go directly
@@ -950,7 +956,7 @@ presentation timestamps on the target display.
 | 1 MiB line feeds | 10 | 18.988 | 2.911 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   -f core-benchmark-bidi-paragraphs
 ```
 
@@ -1241,10 +1247,10 @@ directory containing the JSON grammar and `EMACS_TEST_JSON_GRAMMAR`
 to the full path of its shared library for the native lifetime test.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch \
+out/elisp-terminal/editor/src/emacs -Q --batch \
   --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
   -l test/core/line-motion-benchmark.el --eval '(core-benchmark-parser-prefetch)'
-ctest --test-dir out/terminal -R editor.treesit-worker --output-on-failure
+ctest --test-dir out/elisp-terminal -R editor.treesit-worker --output-on-failure
 ```
 
 On macOS arm64 with Tree-sitter 0.26.9, a 4 MiB quoted JSON string took
@@ -1292,11 +1298,11 @@ benchmark source. Run the demand probe on the instrumented build.
 Set `GRAMMARS` to the JSON grammar directory as above.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch \
+out/elisp-terminal/editor/src/emacs -Q --batch \
   --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
   -l test/core/line-motion-benchmark.el \
   -f core-benchmark-parser-recording -f core-benchmark-parser-prefetch
-out/terminal/editor/src/emacs -Q --batch \
+out/elisp-terminal/editor/src/emacs -Q --batch \
   --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
   -l test/core/line-motion-benchmark.el -f core-benchmark-parser-demand
 ```
@@ -1361,7 +1367,7 @@ Use the JSON grammar directory and editor from the demand probe above.
 Run the same benchmark file against the old and rebuilt editor dumps.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch \
+out/elisp-terminal/editor/src/emacs -Q --batch \
   --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
   -l test/core/line-motion-benchmark.el -f core-benchmark-parser-redisplay
 ```
@@ -1393,7 +1399,7 @@ Use the JSON setup above and the same benchmark file on both builds,
 with each editor's own `treesit.el` or matching bytecode.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch \
+out/elisp-terminal/editor/src/emacs -Q --batch \
   --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
   -l test/core/line-motion-benchmark.el \
   --eval '(core-benchmark-parser-redisplay t)'
@@ -1425,8 +1431,8 @@ For the separate JSON lifetime and editor tests also export
 `EMACS_TEST_JSON_GRAMMAR` with the JSON library's full path.
 
 ```sh
-ctest --test-dir out/terminal -R 'editor.treesit|editor.newline' --output-on-failure
-ctest --test-dir out/cocoa -R 'editor.treesit|editor.newline' --output-on-failure
+ctest --test-dir out/elisp-terminal -R 'editor.treesit|editor.newline' --output-on-failure
+ctest --test-dir out/elisp-cocoa -R 'editor.treesit|editor.newline' --output-on-failure
 ```
 
 Each grammar undergoes twelve incremental edits of a multi-leaf token
@@ -1931,7 +1937,7 @@ update a current complete root. Raw writers are confined to the
 `core-snapshot-mixed-batches` checks 8,000 mixed edits against a separate
 flat-string implementation.
 
-Run `ctest --test-dir out/terminal -R '^editor[.]snapshot'` to include
+Run `ctest --test-dir out/elisp-terminal -R '^editor[.]snapshot'` to include
 all three snapshot groups. `editor.snapshot-edits` runs substitution,
 transposition and undo cases. `editor.snapshot-io` selects file, decode
 and encode tests. `editor.snapshot` runs the complement from the same
@@ -2024,7 +2030,7 @@ weak lifetimes.
 To compare sparse and full tables with the same 1,024 live cycles, run
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
   --eval '(core-benchmark-gc-hash 100)'
 ```
 
@@ -2125,7 +2131,7 @@ repository root with no other builds or tests running.
 
 ```sh
 for mode in nil t t nil nil t; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
     --eval "(core-benchmark-gc-incremental 50 $mode 300000)"
 done
 ```
@@ -2183,7 +2189,7 @@ that throw, signal or quit, and budgets as small as one. To stress
 the VM and heap tests together, run
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch --eval '(setq gc-mark-step-budget 1)' \
+out/elisp-terminal/editor/src/emacs -Q --batch --eval '(setq gc-mark-step-budget 1)' \
   -l test/core/vm-roots-tests.el -l test/core/gc-barrier-tests.el \
   -f ert-run-tests-batch-and-exit
 ```
@@ -2253,7 +2259,7 @@ then records 80 pauses. The table gives medians of three process
 percentiles per version in ABBAAB order on macOS arm64.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
   --eval '(core-benchmark-gc-vm 80)'
 ```
 
@@ -2302,11 +2308,11 @@ The plugin needs a matching Clang executable, LLVM and clang-cpp shared
 libraries, headers and CMake packages. Tested with LLVM 21 on macOS.
 
 ```sh
-cmake --preset terminal -DEMACS_GC_AUDIT=ON -DEMACS_AUDIT_STRICT=ON \
+cmake --preset elisp-terminal -DEMACS_GC_AUDIT=ON -DEMACS_AUDIT_STRICT=ON \
   -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/llvm@21
-cmake --build --preset terminal
-cmake --build --preset terminal --target audit-editor
-ctest --preset terminal
+cmake --build --preset elisp-terminal
+cmake --build --preset elisp-terminal --target audit-editor
+ctest --preset elisp-terminal
 ```
 
 Set EMACS_AUDIT_FILES to a semicolon-separated list of .c or .m files
@@ -2318,7 +2324,7 @@ It does not treat Objective-C message sends as safepoints. The scan
 excludes gnulib and helper programs.
 Strict mode promotes only GC diagnostics to errors. Unrelated compiler
 warnings stay visible. To reset a cached list use
-`cmake --preset terminal -UEMACS_AUDIT_FILES`.
+`cmake --preset elisp-terminal -UEMACS_AUDIT_FILES`.
 It does not modify source files. Disable EMACS_GC_AUDIT for ordinary
 builds without LLVM development packages.
 
@@ -2462,7 +2468,7 @@ The presenter releases retired items after reconciliation. The click
 handler ignores detached, disabled and out-of-range items.
 
 On `5033125732c` the Cocoa GUI suite aborted during the new duplicate
-button case. Run `cmake --build out/cocoa --target check-cocoa-gui` to
+button case. Run `cmake --build out/elisp-cocoa --target check-cocoa-gui` to
 exercise two identical buttons through SF Symbols and file images.
 The test switches the enabled command, changes help and dispatches
 the native action. It checks both the toolbar prefix and the command
@@ -2602,7 +2608,7 @@ Line lookup uses the editor's byte-based LF index through
 buffer. AppKit no longer needs to know the gap position or convert
 byte bounds to character positions before each scan.
 
-Run `cmake --build --preset cocoa --target check-cocoa-gui` with the
+Run `cmake --build --preset elisp-cocoa --target check-cocoa-gui` with the
 same probe against each editor. On ARM64 macOS the median of five
 batches of 4,096 AX line-to-range and index-to-line pairs dropped from
 14.791 ms at `c1f0a2573d0` to 11.237 ms. The narrowed fixture contains
@@ -2659,8 +2665,8 @@ argument-free mode call in an existing configuration can be removed.
 Code customizing the vertical wheel bindings should check the mode map.
 No Scheme API changes are required.
 
-Run `cmake --build out/cocoa --target check-cocoa-gui` and
-`MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+Run `cmake --build out/elisp-cocoa --target check-cocoa-gui` and
+`MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal`.
 The probe sends four half-pixel finger samples and four half-pixel
 momentum samples with separate end phases through an EmacsView.
 At c59d7b77d3f the first gesture produced zero wheel events and no
@@ -2746,7 +2752,7 @@ font shaping in that case because the character offsets belong to the
 current buffer. Pass a window displaying that buffer for font-specific
 shaping. No Elisp or Chez signature changes are required.
 
-Run `ctest --preset terminal -R editor.cjk` for locale and category
+Run `ctest --preset elisp-terminal -R editor.cjk` for locale and category
 checks. An interactive Emacs session can load `test/core/cjk-tests.el`
 and run `M-x ert RET core-cjk-visual-breaks RET` to check actual screen
 lines. The Cocoa GUI suite includes this check.
@@ -2931,8 +2937,8 @@ processes for each workload. Use the same commands on both revisions.
 
 ```sh
 for i in 1 2 3; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el
-  out/terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el
 done
 ```
 
@@ -3053,7 +3059,7 @@ callback takes 21 ms from input, including a 4 ms timer after the 8 ms
 display. The new phase ranking excludes that timer. No change to
 recording or existing Elisp or Scheme consumers is required.
 
-`cmake --build --preset cocoa --target bench-cocoa-input` dispatches 60
+`cmake --build --preset elisp-cocoa --target bench-cocoa-input` dispatches 60
 mixed-script synthetic keys at least 50 ms apart in a fresh atlas window.
 It checks the inserted text, incremental reads and deferred storage.
 On ARM64 macOS, 60 inputs matched 60 displays with P50/P95/P99 of
@@ -3098,8 +3104,8 @@ against each checkout's jank.cpp and jank.h.
 ```sh
 c++ -std=c++23 -O3 -Isrc/core src/core/jank.cpp test/core/jank-input-bench.cpp -o /tmp/jank-input-bench
 /tmp/jank-input-bench
-out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el
-cmake --build out/cocoa --target bench-cocoa-input bench-cocoa-replace
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el
+cmake --build out/elisp-cocoa --target bench-cocoa-input bench-cocoa-replace
 ```
 
 On macOS arm64, 200,000 simulated key and frame pairs per trial,
@@ -3176,8 +3182,8 @@ enumerate event names should accept `input-queue`.
 Run these CMake targets in an isolated graphical session.
 
 ```sh
-cmake --build --preset cocoa --target bench-cocoa-key-cost
-cmake --build --preset cocoa --target bench-cocoa-replace
+cmake --build --preset elisp-cocoa --target bench-cocoa-key-cost
+cmake --build --preset elisp-cocoa --target bench-cocoa-replace
 ```
 
 The first test posts 200 synthetic events per sample to the test
@@ -3335,12 +3341,12 @@ The test excludes transport, serialization and GC. Large bursts benefit
 from avoiding a list scan for each response. Recording overhead still
 exceeds 1% in this synthetic test. Daily overhead remains unverified.
 
-Run `out/terminal/editor/src/emacs -Q --batch -l test/lisp/jsonrpc-tests.el -f ert-run-tests-batch-and-exit`
+Run `out/elisp-terminal/editor/src/emacs -Q --batch -l test/lisp/jsonrpc-tests.el -f ert-run-tests-batch-and-exit`
 with Python 3 for process, timeout, disconnect and nested request tests.
 
 ##### Earlier JSON-RPC measurements
 
-Run `out/terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el`
+Run `out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el`
 to measure local overhead. For 21 alternating pairs of 10,000 requests
 on ARM64 macOS Terminal, medians were 4.434 µs disabled and 4.537 µs
 enabled. Median paired overhead was 2.61%, above the 1% goal for this
@@ -3375,7 +3381,7 @@ uses paired ratios, so it can differ from the ratio of the two medians.
 
 ```sh
 for i in 1 2 3; do
-  out/terminal/editor/src/emacs -Q --batch --eval '(execute-kbd-macro "a\177")' \
+  out/elisp-terminal/editor/src/emacs -Q --batch --eval '(execute-kbd-macro "a\177")' \
     -l test/core/jank-rpc-bench.el
 done
 ```
@@ -3386,7 +3392,7 @@ Both medians remain above 1%. The continuation still owns one cons per
 ticket. A trial with 64 reusable native slots needed cleanup on send
 failure and measured 4.425 µs enabled with the macro. It was discarded.
 
-Run `out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el`
+Run `out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el`
 on an idle machine. On this Mac, 20 alternating pairs of 20,000 commands
 showed 1.89% median paired overhead with separate clocks, then 0.34%
 after sharing command timestamps and an unwind slot. A subsequent run
@@ -4733,7 +4739,7 @@ ends when the save returns a process. Total time ends at callback delivery.
 The file creation and initial visit are outside the measurement.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/file-async-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/file-async-benchmark.el \
   -f core-benchmark-file-backup
 ```
 
@@ -4744,7 +4750,7 @@ To measure a 16 MiB mixed UTF-8 read from the checkout root:
   input=$(mktemp) || exit 1
   trap 'rm -f "$input"' EXIT
   python3 -c 'import sys; sys.stdout.buffer.write(("aaaaaaaa中😀\n".encode()) * 1048576)' > "$input"
-  out/terminal/editor/src/emacs -Q --batch -l test/core/file-async-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/file-async-benchmark.el \
     -f core-benchmark-file-read "$input"
 )
 ```
@@ -5266,7 +5272,7 @@ the same trim handler through both transports, run from the checkout
 root with Chez on PATH or set the executable as below.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/chez-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/chez-benchmark.el \
   --eval '(setq cf-emacs-chez-program (expand-file-name "out/local/chezscheme/10.4.1/bin/chez"))' \
   --eval '(cf-chez-benchmark 50)'
 ```
@@ -6009,8 +6015,8 @@ Run `ctest --preset core -R core.scene` for the bounds and tab arithmetic.
 For an interactive check with either editor build, run
 
 ```sh
-cmake --build --preset terminal --target check-tty-layout
-cmake --build --preset cocoa --target check-tty-layout
+cmake --build --preset elisp-terminal --target check-tty-layout
+cmake --build --preset elisp-cocoa --target check-tty-layout
 ```
 
 Each target launches its own editor with `-Q -nw` on an 80 by 24 PTY.
@@ -6075,7 +6081,7 @@ Elisp and Scheme callers need no changes.
 Run this command from each checkout with a PTY available.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/tty-damage-benchmark.el -f core-tty-damage-benchmark
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/tty-damage-benchmark.el -f core-tty-damage-benchmark
 ```
 
 On macOS with an 80 by 24 xterm-256color PTY, each frame edits 18
@@ -6122,7 +6128,7 @@ In macOS kitty both editors running with `-nw` passed
 `core-tty-scroll-output` in a fresh buffer. This checks output bytes,
 not display latency. No public Elisp or Scheme API changed.
 
-For timing use `cmake --build --preset terminal --target bench-tty-scroll`.
+For timing use `cmake --build --preset elisp-terminal --target bench-tty-scroll`.
 Use the same new test files for the old executable at 57886c0aedd
 with `-Q --batch -l test/core/tty-scroll-benchmark.el -f core-tty-scroll-benchmark`.
 Each 80-column xterm-256color PTY alternates direction over mixed
@@ -6165,7 +6171,7 @@ storage and permutation. Terminals without scroll regions and builds
 without the C++ core retain a general insert/delete fallback, which can
 still allocate a quadratic matrix. No Elisp or Scheme changes are needed.
 
-Run `cmake --build --preset terminal --target bench-tty-split-scroll`
+Run `cmake --build --preset elisp-terminal --target bench-tty-split-scroll`
 or run both executables with the same new test files and
 `-Q --batch -l test/core/tty-scroll-benchmark.el -f core-tty-split-benchmark`.
 The two vertically stacked windows show different portions of a shared
@@ -6253,7 +6259,7 @@ typing during the measurement because the test reads cursor reports.
 
 ```sh
 report=$(mktemp)
-EMACS_TTY_OUTPUT="$report" out/terminal/editor/src/emacs -Q -nw --no-splash \
+EMACS_TTY_OUTPUT="$report" out/elisp-terminal/editor/src/emacs -Q -nw --no-splash \
   -l test/core/tty-layout.el -f core-tty-live-layout
 head "$report"
 ```
@@ -6394,8 +6400,8 @@ on a 256-color terminal. Define aliases separately for each depth you use.
 No Scheme API changes.
 
 ```sh
-cmake --build --preset terminal --target check-tty-colors
-cmake --build --preset cocoa --target check-tty-colors
+cmake --build --preset elisp-terminal --target check-tty-colors
+cmake --build --preset elisp-cocoa --target check-tty-colors
 ```
 
 The PTY test captures foreground and background commands for RGB, ANSI
@@ -6410,8 +6416,8 @@ Indexed modes and other RGB expansions keep their original commands.
 With `tic` installed, run the boundary and mode-switch tests using
 
 ```sh
-cmake --build --preset terminal --target check-tty-rgb
-cmake --build --preset cocoa --target check-tty-rgb
+cmake --build --preset elisp-terminal --target check-tty-rgb
+cmake --build --preset elisp-cocoa --target check-tty-rgb
 ```
 
 ### Kitty keyboard disambiguation
@@ -6470,8 +6476,8 @@ mapping for media keys. A compositor or terminal can intercept shortcuts
 before Emacs sees them.
 
 Run `ctest --preset core -R core.ttykey` for parser boundaries, invalid
-inputs and all modifier values. Run `cmake --build --preset terminal
---target check-tty-keyboard` or use the `cocoa` preset for a PTY test
+inputs and all modifier values. Run `cmake --build --preset elisp-terminal
+--target check-tty-keyboard` or use the `elisp-cocoa` preset for a PTY test
 with synthetic input. Two fresh processes cover startup with and without
 a keyboard response. They also check split and malformed answers, opt-out,
 asynchronous input interleaving, explicit disable, distinct Tab and Control-i bindings,
@@ -6519,8 +6525,8 @@ resetting terminal modes closes an active pair. Direct writes such as
 `send-string-to-terminal` do not start an update.
 
 With PTY access and a `tic` that supports extended capabilities, run
-`cmake --build --preset terminal --target check-tty-sync` or use the
-`cocoa` preset. This builds a private terminfo database under the build
+`cmake --build --preset elisp-terminal --target check-tty-sync` or use the
+`elisp-cocoa` preset. This builds a private terminfo database under the build
 directory and checks valid, one-sided and absent capabilities. PTY
 startup tests replay split mode and keyboard replies, check that a valid
 Sync entry suppresses the query, and verify that the payload actually
@@ -6543,13 +6549,13 @@ a mixed-script redraw and checks the control sequence order in the
 editor's output. It does not measure pixels or physical keyboard events.
 
 After `check-tty-sync`, run this inside kitty from the repository root.
-Repeat for `out/cocoa`. To use kitty's own entry keep TERM and TERMINFO
+Repeat for `out/elisp-cocoa`. To use kitty's own entry keep TERM and TERMINFO
 as provided by the terminal instead of setting them here.
 
 ```sh
 report=$(mktemp)
-TERM=xterm-cf-absent TERMINFO="$PWD/out/terminal/test-terminfo" \
-  EMACS_TTY_OUTPUT="$report" out/terminal/editor/src/emacs -Q -nw --no-splash \
+TERM=xterm-cf-absent TERMINFO="$PWD/out/elisp-terminal/test-terminfo" \
+  EMACS_TTY_OUTPUT="$report" out/elisp-terminal/editor/src/emacs -Q -nw --no-splash \
   -l test/core/tty-keyboard.el -f core-keyboard-live
 cat "$report"
 ```
@@ -6737,7 +6743,7 @@ Launch the CMake Cocoa executable with the environment variable set
 for just that run. Leave it unset for the original CALayer path.
 
 ```sh
-EMACS_COCOA_METAL=1 out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
+EMACS_COCOA_METAL=1 out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
 ```
 
 Core Graphics rasterizes on the editor thread. After unlocking its
@@ -6769,8 +6775,8 @@ With module support, a graphical login and macOS 10.15.4 or later,
 run both paths on the same display with the same fonts.
 
 ```sh
-cmake --build --preset cocoa --target check-cocoa-gui
-MTL_DEBUG_LAYER=1 cmake --build --preset cocoa --target check-cocoa-metal
+cmake --build --preset elisp-cocoa --target check-cocoa-gui
+MTL_DEBUG_LAYER=1 cmake --build --preset elisp-cocoa --target check-cocoa-metal
 ```
 
 The second target uses `EMACS_COCOA_METAL=verify`. A burst of twelve
@@ -6790,7 +6796,7 @@ glyph draws as well as matching readback.
 
 ### Mixed-script scroll measurement
 
-Run `cmake --build --preset cocoa --target bench-cocoa-scroll` in a
+Run `cmake --build --preset elisp-cocoa --target bench-cocoa-scroll` in a
 visible desktop session. Two dedicated editors scroll a line at a time
 through Chinese, Japanese, Korean, supplementary Han, emoji and code.
 The benchmark pumps native events against an absolute schedule. It reads
@@ -6915,7 +6921,7 @@ observed. CPU scrolling still updates a complete reference image and
 verification adds a row comparison pass. Visible latency and the cost
 of maintaining the reference remain open.
 
-The split-window test in `cmake --build --preset cocoa --target check-cocoa-metal`
+The split-window test in `cmake --build --preset elisp-cocoa --target check-cocoa-metal`
 scrolls two panes in opposite directions for six updates, draining the
 renderer between steps. With the same workload on `be7a8891fa9` and this
 change, the previous surface supplied 3,465,216 pixels in six copies
@@ -6940,12 +6946,12 @@ with the latest CPU frame even when that frame awaits GPU submission.
 No extra pixel scan is needed. Verification saves a separate copy of
 the source before moving, then compares the destination row by row.
 
-Run `cmake --build --preset cocoa --target check-cocoa-metal` to exercise
+Run `cmake --build --preset elisp-cocoa --target check-cocoa-metal` to exercise
 both CPU and GPU comparisons. The six bidirectional moves wrote 7,303,680
 of 28,311,552 requested CPU bytes. The GPU still copied 6,856,704 pixels.
 No Elisp or Scheme changes are required.
 
-Run `cmake --build --preset cocoa --target bench-cocoa-scroll` to compare
+Run `cmake --build --preset elisp-cocoa --target bench-cocoa-scroll` to compare
 the mixed-script workload with `80fc8cc3814`, which moved every requested
 row. One macOS run at 597 × 508 logical pixels gave the following results.
 Both runs had zero visible samples, so these times measure synchronous
@@ -7062,7 +7068,7 @@ Run the offscreen renderer independently on a Mac with Metal support.
 The `check-cocoa-metal` target also runs this check before its window tests.
 
 ```sh
-MTL_DEBUG_LAYER=1 cmake --build --preset cocoa --target check-cocoa-atlas
+MTL_DEBUG_LAYER=1 cmake --build --preset elisp-cocoa --target check-cocoa-atlas
 ```
 
 `src/nsglyphatlas.m` rasterizes grayscale CoreText masks on demand and
@@ -7139,8 +7145,8 @@ Use the experimental atlas without GPU readback for one session or
 run its GUI regression suite.
 
 ```sh
-EMACS_COCOA_METAL=atlas out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
-EMACS_COCOA_METAL=atlas cmake --build --preset cocoa --target check-cocoa-gui
+EMACS_COCOA_METAL=atlas out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
+EMACS_COCOA_METAL=atlas cmake --build --preset elisp-cocoa --target check-cocoa-gui
 ```
 
 The mac-ct driver records up to 128 ordinary text runs per update.
@@ -7190,7 +7196,7 @@ run. No visible refresh rate can be inferred from it.
 
 ```sh
 ctest --preset core -R core.glyph-scene
-cmake --build --preset cocoa --target benchmark-cocoa-scene
+cmake --build --preset elisp-cocoa --target benchmark-cocoa-scene
 ```
 
 The standalone benchmark records and seals 80 lines of 80 glyphs, all
@@ -7228,12 +7234,12 @@ new test file and each build's matching probe. The old renderer prints
 its counters before failing the new coverage assertions.
 
 ```sh
-EMACS_COCOA_METAL=verify out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
-  -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+EMACS_COCOA_METAL=verify out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+  -Q --no-splash -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" \
   -l "$PWD/test/core/cocoa-smoke.el" \
   --eval "(let ((s (ert-run-tests-batch 'core-cocoa-metal-patterns))) (kill-emacs (ert-stats-completed-unexpected s)))"
-EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll
-MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+EMACS_BENCH_SCROLL_LINES=3 cmake --build out/elisp-cocoa --target bench-cocoa-scroll
+MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal
 ```
 
 Eleven forced redraws changed from zero accepted decorations and cursor
@@ -7280,7 +7286,7 @@ and presentation.
 Cocoa, atlas and verification passed 202, 212 and 214 tests. Metal
 API validation was enabled. Verification matched 254 frame readbacks.
 All 254 presentations were skipped. A separate run of
-`EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll`
+`EMACS_BENCH_SCROLL_LINES=3 cmake --build out/elisp-cocoa --target bench-cocoa-scroll`
 also reported zero visible frames on both builds. Atlas main-thread
 P95 changed from 2.525 to 2.810 ms at a requested 60 Hz and from
 3.290 to 2.316 ms at 120 Hz. Encoder P95 increased from 0.419 to
@@ -7292,10 +7298,10 @@ redundant CPU work, incremental layout and a shared terminal consumer
 remain open. Elisp and Scheme interfaces are unchanged.
 
 ```sh
-cmake --build --preset cocoa --target check-cocoa-gui
-EMACS_COCOA_METAL=atlas cmake --build --preset cocoa --target check-cocoa-gui
-MTL_DEBUG_LAYER=1 cmake --build --preset cocoa --target check-cocoa-metal
-cmake --build --preset cocoa --target benchmark-cocoa-scene
+cmake --build --preset elisp-cocoa --target check-cocoa-gui
+EMACS_COCOA_METAL=atlas cmake --build --preset elisp-cocoa --target check-cocoa-gui
+MTL_DEBUG_LAYER=1 cmake --build --preset elisp-cocoa --target check-cocoa-metal
+cmake --build --preset elisp-cocoa --target benchmark-cocoa-scene
 ```
 
 On ARM64 macOS the suites passed 192, 196 and 198 cases. An isolated
@@ -7424,7 +7430,7 @@ color changes, scrolling and cache reset on layer replacement.
 Run the following comparison from a graphical login with module support.
 
 ```sh
-cmake --build --preset cocoa --target bench-cocoa-repaint
+cmake --build --preset elisp-cocoa --target bench-cocoa-repaint
 ```
 
 The benchmark loads 40 identical or individually numbered lines in three
@@ -7465,12 +7471,12 @@ Build the current probe alongside the test because the status list now
 includes a separate wave replay counter.
 
 ```sh
-cmake --build out/cocoa --target emacs cocoa_input_probe
-EMACS_COCOA_METAL=atlas out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
-  -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+cmake --build out/elisp-cocoa --target emacs-elisp cocoa_input_probe
+EMACS_COCOA_METAL=atlas out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+  -Q --no-splash -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" \
   -l "$PWD/test/core/cocoa-smoke.el" \
   --eval '(progn (core-cocoa-measure-wave-replay) (kill-emacs 0))'
-MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal
 ```
 
 On macOS ARM64, two runs per build in old/new/new/old order measured
@@ -7499,12 +7505,12 @@ For the historical cursor comparison, use the probe from b6cc8d6e01d
 against both editors. The current probe also requires combined scrolling.
 
 ```sh
-cmake --build out/cocoa --target emacs cocoa_input_probe
+cmake --build out/elisp-cocoa --target emacs-elisp cocoa_input_probe
 env -u EMACS_COCOA_METAL -u EMACS_COCOA_VERIFY_REPAIR \
-  out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
-  -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+  out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+  -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" \
   --eval '(kill-emacs (if (core-cocoa-layer-repair) 0 1))'
-cmake --build out/cocoa --target check-cocoa-gui
+cmake --build out/elisp-cocoa --target check-cocoa-gui
 ```
 
 The offscreen fixture holds one surface in use at a time to produce
@@ -7774,8 +7780,8 @@ new build. Repeat the following three times for each build.
 ```sh
 for step in 3 -3; do
   EMACS_BENCH_SCROLL_LINES=$step EMACS_COCOA_METAL=atlas \
-    "$PWD/out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs" \
-    -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+    "$PWD/out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs" \
+    -Q --no-splash -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" \
     -l "$PWD/test/core/cocoa-scroll.el" -f core-cocoa-scroll-and-exit
 done
 ```
@@ -7897,7 +7903,7 @@ observed 13 partial repeats and six GPU scroll copies. The private
 Cocoa test probe adds `partial-repeats` before visibility. Elisp and
 Scheme applications need no migration.
 
-Run `cmake --build out/cocoa --target bench-cocoa-scroll` on 855f8fe9026
+Run `cmake --build out/elisp-cocoa --target bench-cocoa-scroll` on 855f8fe9026
 and twice with this change. Each Atlas trial requested 120 one-line
 scrolls at 597 × 508 points. All trials offered 120 frames, executed
 120 scroll blits and avoided buffer materialization. Repair bytes count
@@ -8147,12 +8153,12 @@ copy before modifying the spec. Freeing realized faces drops the cache.
 The helper does not apply when producing mutable attributes for Lisp.
 Elisp and Scheme interfaces are unchanged.
 
-Run `cmake --build out/cocoa --target bench-cocoa-face` three times. For
+Run `cmake --build out/elisp-cocoa --target bench-cocoa-face` three times. For
 the baseline on 3496d8e76ef, load this revision's driver directly on
 both builds using the following command.
 
 ```sh
-out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
   -l "$PWD/test/core/cocoa-face-bench.el" -f core-cocoa-face-and-exit
 ```
 
@@ -8204,9 +8210,9 @@ The table shows median wall time from three Terminal processes per
 version in ABBAAB order on macOS arm64 with recording on.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
   -f core-benchmark-composition
-out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
   --eval '(core-benchmark-composition-typing 5)'
 ```
 
@@ -8259,7 +8265,7 @@ checks all 400 commands, final point and text, and absence of whole
 Rope materialization during editing.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
   -f core-benchmark-composition
 ```
 
@@ -8288,9 +8294,9 @@ would use the native emoji table. Measure the two paths separately.
 The second command starts an 80 × 24 xterm-256color pseudo-terminal.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \\
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \\
   -f core-benchmark-composition -f core-benchmark-composition-tty
-cmake --build --preset terminal --target check-tty-layout
+cmake --build --preset elisp-terminal --target check-tty-layout
 ```
 
 The prefix scan records individual ASCII misses and checks non-ASCII
@@ -8351,7 +8357,7 @@ Use the updated driver with 917e348972d and this change. For Cocoa,
 run the same Lisp command in the development app without `--batch`.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
   -f core-benchmark-composition-queries
 ```
 
@@ -8392,7 +8398,7 @@ ABBAAB order. The callback counter wraps the dispatcher during warmup
 only. Timed queries use the original binding.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
   -f core-benchmark-composition-queries -f core-benchmark-composition
 ```
 
@@ -8614,7 +8620,7 @@ three process percentiles in ABBAAB order, with five warmups per graph.
 
 ```sh
 for probe in core-benchmark-gc core-benchmark-gc-blocks core-benchmark-gc-history; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
     --eval "($probe 100)"
 done
 ```
@@ -8656,7 +8662,7 @@ Each process runs both probes in order. These macOS arm64 Terminal
 measurements are medians of three process percentiles in ABBAAB order.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
   --eval '(progn (core-benchmark-gc-blocks 60) (core-benchmark-gc-churn 20))'
 ```
 
@@ -8688,7 +8694,7 @@ Use the same benchmark file with 4cff9186276 and the new build.
 
 ```sh
 for trial in 1 2 3; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
     --eval '(core-benchmark-gc 100)'
 done
 ```
@@ -8712,7 +8718,7 @@ Visible frame latency and everyday pause distributions remain open.
 
 ### Checking display feedback during scrolling
 
-Run `EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll`
+Run `EMACS_BENCH_SCROLL_LINES=3 cmake --build out/elisp-cocoa --target bench-cocoa-scroll`
 and repeat with −3 (ASCII `-3`). The probe samples window state before
 timing and reports visibility during the run. Screen maximum Hz is
 capacity only. An unknown sleep state is −1 and an unavailable maximum
@@ -8753,11 +8759,11 @@ For a paired drawable-count experiment, build the probe and run from
 the source root on an awake display. The override is test-only.
 
 ```sh
-cmake --build out/cocoa --target emacs cocoa_input_probe
+cmake --build out/elisp-cocoa --target emacs-elisp cocoa_input_probe
 for n in 3 2 2 3 3 2; do
   EMACS_BENCH_SCROLL_LINES=3 EMACS_BENCH_DRAWABLES=$n EMACS_COCOA_METAL=atlas \
-    out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
-    -l "$PWD/out/cocoa/libcocoa_input_probe.so" -l "$PWD/test/core/cocoa-scroll.el" \
+    out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+    -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" -l "$PWD/test/core/cocoa-scroll.el" \
     -f core-cocoa-scroll-and-exit
 done
 ```
@@ -8845,7 +8851,7 @@ driver brings the window forward and dispatches 60 mixed-script keys
 through keyboard macros. The native-key test is separate.
 
 ```sh
-cmake --build out/cocoa --target bench-cocoa-input
+cmake --build out/elisp-cocoa --target bench-cocoa-input
 ```
 
 ARM64 macOS, 597 × 508 active window, awake 120 Hz display. The table
@@ -8901,9 +8907,9 @@ The first command exercises 60 and 120 requests per second. The second
 overloads the display at 240 requests per second.
 
 ```sh
-EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll
+EMACS_BENCH_SCROLL_LINES=3 cmake --build out/elisp-cocoa --target bench-cocoa-scroll
 EMACS_BENCH_SCROLL_LINES=3 EMACS_BENCH_SCROLL_HZ=240 \
-  cmake --build out/cocoa --target bench-cocoa-scroll
+  cmake --build out/elisp-cocoa --target bench-cocoa-scroll
 ```
 
 Atlas on ARM64 macOS, active 597 × 508 window on an awake 120 Hz
@@ -8971,7 +8977,7 @@ the native rule, alternate fresh processes on one build.
 ```sh
 for trial in 1 2 3; do
   for mode in legacy native; do
-    EMACS_BENCH_SIP=$mode out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+    EMACS_BENCH_SIP=$mode out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
       -Q --no-splash -l "$PWD/test/core/cocoa-scroll.el" -f core-cocoa-sip-and-exit
   done
 done
@@ -8999,7 +9005,7 @@ U+D7A3 and retains generic fallback. Jamo composition is unchanged.
 To select another family, use the same Elisp example with the target
 range `'(#xac00 . #xd7a3)` and the preferred installed family.
 
-Run `cmake --build out/cocoa --target bench-cocoa-input` in three fresh
+Run `cmake --build out/elisp-cocoa --target bench-cocoa-input` in three fresh
 processes per configuration. To repeat the generic comparison, restore
 the default fontset rules from `e5ced0f534a` in `ns-win.el` and rebuild.
 The intermediate case keeps the new plane 2 rule alone. Each run sends
@@ -9035,10 +9041,10 @@ later overlapping writes. Elisp and Scheme callers need no changes.
 Run this fixture at cd1bf975e36 and with the new planner on macOS.
 
 ```sh
-cmake --build out/cocoa --target emacs cocoa_input_probe
+cmake --build out/elisp-cocoa --target emacs-elisp cocoa_input_probe
 MTL_DEBUG_LAYER=1 EMACS_COCOA_METAL=verify \
-  out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
-  -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+  out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+  -Q --no-splash -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" \
   -l "$PWD/test/core/cocoa-smoke.el" \
   --eval '(unwind-protect (core-cocoa-measure-decorations) (kill-emacs 0))'
 ```
@@ -9070,10 +9076,10 @@ For the comparison at fbc36071859 use the same updated probe and Lisp
 fixture on both builds. Run on macOS with Metal validation enabled.
 
 ```sh
-cmake --build out/cocoa --target emacs cocoa_input_probe
+cmake --build out/elisp-cocoa --target emacs-elisp cocoa_input_probe
 MTL_DEBUG_LAYER=1 EMACS_COCOA_METAL=verify \
-  out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
-  -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+  out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+  -Q --no-splash -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" \
   -l "$PWD/test/core/cocoa-smoke.el" \
   --eval '(let ((stats (ert-run-tests-batch "core-cocoa-metal-scroll-blit")))
             (kill-emacs (ert-stats-completed-unexpected stats)))'
@@ -9088,7 +9094,7 @@ reads, new surfaces and GPU traffic. They do not measure display
 latency. Initializing an untracked writer still requires a full base.
 No Elisp or Scheme migration is needed.
 
-With `EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll`,
+With `EMACS_BENCH_SCROLL_LINES=3 cmake --build out/elisp-cocoa --target bench-cocoa-scroll`,
 the 597 × 508 mixed-script window issued 120 requests per rate.
 Main-thread P95 in milliseconds at 60 and 120 requests per second
 was 3.188 and 2.103 for Cocoa, 2.274 and 1.898 for Metal. Both Metal
@@ -9170,11 +9176,11 @@ Build the Cocoa editor and probe at 29dd7b49031 (A) and this revision
 Run the following workload in B A A B B A order.
 
 ```sh
-cmake --build out/cocoa --target emacs cocoa_input_probe
+cmake --build out/elisp-cocoa --target emacs-elisp cocoa_input_probe
 for n in 1 -1 3 -3; do
   EMACS_BENCH_SCROLL_LINES=$n EMACS_BENCH_SCROLL_HZ=120 EMACS_COCOA_METAL=atlas \
-    out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
-    -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+    out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+    -Q --no-splash -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" \
     -l "$PWD/test/core/cocoa-scroll.el" -f core-cocoa-scroll-and-exit
 done
 ```
@@ -9264,7 +9270,7 @@ costs up to one extra surface and a full GPU copy per generation. Resize
 churn can waste that work. Early startup, rapid input before completion
 and allocation failures can still require a CPU copy.
 
-Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+Run `MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal`.
 For an isolated comparison load the same probe and cocoa-smoke.el in
 verify mode and run only `core-cocoa-metal-local-input`. For the control
 use 4d60cb37072 with the status counters and logging fixture alone,
@@ -9305,7 +9311,7 @@ previous surface is still locked. Verification still compares against
 the independent pixel reference. A raw context continues to require
 full coverage, even if it leaves the pixels unchanged.
 
-Run `cmake --build --preset cocoa --target check-cocoa-metal` to rebuild
+Run `cmake --build --preset elisp-cocoa --target check-cocoa-metal` to rebuild
 the private probe. The new `core-cocoa-metal-empty-focus` check
 acquires and displays five empty tracked contexts, followed by one
 raw context. It checks the unchanged count, offers, covered tiles
@@ -9325,7 +9331,7 @@ writer can be repaired independently. Detach, failure or loss of the
 source mask discards the copy. This keeps the one-spare limit. A burst
 that exhausts all writers can still require CPU initialization.
 
-Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+Run `MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal`.
 The new burst test checks for a ready or consumed spare after two offers
 at each width and validates the subsequent drawable readbacks. The private
 probe adds a spare-ready flag before visibility. Public Elisp and Scheme
@@ -9335,8 +9341,8 @@ For the isolated comparison run from the repository root.
 
 ```sh
 MTL_DEBUG_LAYER=1 EMACS_COCOA_METAL=verify \
-  out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
-  -l "$PWD/out/cocoa/libcocoa_input_probe.so" -l "$PWD/test/core/cocoa-smoke.el" \
+  out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+  -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" -l "$PWD/test/core/cocoa-smoke.el" \
   --eval '(progn (core-cocoa-measure-burst) (kill-emacs 0))'
 ```
 
@@ -9407,11 +9413,11 @@ solids and the complete cycle for patterned fills. The private wave
 region API now takes the period after the rectangle. No public Elisp
 or Scheme changes are required.
 
-Run `out/cocoa/scene_record_bench --check`. On 0751e9369dc add the
+Run `out/elisp-cocoa/scene_record_bench --check`. On 0751e9369dc add the
 two new cropped line calls and print the candidate count before the
 old crop assertion. The same clip records two candidates on that
 revision and five now. The fully hidden line is excluded in both.
-Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+Run `MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal`.
 The atlas test checks all bytes of the GPU target including four
 synthetic crops and their untouched margins. The region test covers
 every partial wave height at both scales, stride padding and bad periods.
@@ -9437,7 +9443,7 @@ on a successful split. Consume every newly reserved rectangle with the
 original ink in that case. An opaque gap still identifies a single
 patterned rectangle. Public Elisp and Scheme interfaces are unchanged.
 
-Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-atlas`
+Run `MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-atlas`
 with the new glyph-atlas.m fixture at b773fc1db39 and here. The old
 renderer reported zero decorations and two rectangles before failing
 the added coverage check. The new renderer reports three decorations
@@ -9489,8 +9495,8 @@ checks a collision and a corrupted final pixel.
 
 ```sh
 ctest --test-dir out/core -R '^core\.regions$'
-MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-atlas
-MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-atlas
+MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal
 ```
 
 For the old atlas, compile the same fixture with the current core and
@@ -9504,7 +9510,7 @@ git show 1f9e7661e97:src/nsglyphatlas.m |
       ++stats.batches; stats.style_slots += patterns;
 ' > "$d/before.m"
 clang -O3 -DNDEBUG -Isrc -Isrc/core -fobjc-arc "$d/before.m" test/core/glyph-atlas.m \
-  out/cocoa/libemacs_core.a -lc++ -framework Cocoa -framework CoreText \
+  out/elisp-cocoa/libemacs_core.a -lc++ -framework Cocoa -framework CoreText \
   -framework Metal -o "$d/before"
 MTL_DEBUG_LAYER=1 "$d/before"
 ```
@@ -9545,9 +9551,9 @@ For a control at 9c28524eb3f use the same updated cocoa-metal.el,
 cocoa-scroll.el and cocoa-smoke.el. Run the following in both builds.
 
 ```sh
-cmake --build out/cocoa --target bench-cocoa-input
-cmake --build out/cocoa --target bench-cocoa-scroll
-MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+cmake --build out/elisp-cocoa --target bench-cocoa-input
+cmake --build out/elisp-cocoa --target bench-cocoa-scroll
+MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal
 ```
 
 The benchmarks report deltas for completed frames. A candidate is a
@@ -9590,8 +9596,8 @@ and Scheme interfaces are unchanged.
 
 For the control use 556a64ad423 plus the new counter and probe reader
 only, retaining the separate background draw in drawMatching. Run
-`cmake --build out/cocoa --target bench-cocoa-input` and
-`cmake --build out/cocoa --target bench-cocoa-scroll` on each build.
+`cmake --build out/elisp-cocoa --target bench-cocoa-input` and
+`cmake --build out/elisp-cocoa --target bench-cocoa-scroll` on each build.
 Use the atlas results for a 597 × 508 point window on macOS arm64.
 The two scroll samples each used 120 one-line steps.
 
@@ -9606,7 +9612,7 @@ encode P95 in ms changed from 0.424/0.277 to 0.380/0.305 and GPU P95
 from 0.237/0.240 to 0.225/0.249. The screen was asleep. These runs
 demonstrate a reduction in calls, with no consistent latency improvement.
 
-Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+Run `MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal`.
 The atlas fixture compares the whole GPU target against CoreText for
 one glyph, 255 glyphs, 256 glyphs and a full blank run. Each nonblank
 run places ink in the final instance. The four runs require five draws.
@@ -9640,9 +9646,9 @@ verification are separate. Public Elisp and Scheme APIs are unchanged.
 Run both paths in the same offscreen benchmark on macOS arm64.
 
 ```sh
-cmake --build out/cocoa --target glyph_atlas_test
-EMACS_METAL_SURFACE_BENCH=1 out/cocoa/glyph_atlas_test
-MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+cmake --build out/elisp-cocoa --target glyph_atlas_test
+EMACS_METAL_SURFACE_BENCH=1 out/elisp-cocoa/glyph_atlas_test
+MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal
 ```
 
 A 1200 by 1000 BGRA texture contains varying values in all four channels.
@@ -9699,7 +9705,7 @@ reference image with the following commands.
 
 ```sh
 ctest --test-dir out/core -R '^core.damage$'
-MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+MTL_DEBUG_LAYER=1 cmake --build out/elisp-cocoa --target check-cocoa-metal
 ```
 
 Compare `core-cocoa-metal-wave-replay` in isolation with the corresponding
@@ -9736,8 +9742,8 @@ The signed pixel step accepts 1 through 16 in either direction.
 ```sh
 for step in 4 -4; do
   EMACS_BENCH_SCROLL_PIXELS=$step EMACS_BENCH_SCROLL_HZ=120 EMACS_COCOA_METAL=atlas \
-    out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
-    -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+    out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+    -Q --no-splash -l "$PWD/out/elisp-cocoa/libcocoa_input_probe.so" \
     -l "$PWD/test/core/cocoa-scroll.el" -f core-cocoa-scroll-and-exit
 done
 ```
@@ -9783,7 +9789,7 @@ scroll commands into a temporary directory.
 ```sh
 tmp=$(mktemp -d)
 git show bc1db4e727a:lisp/pixel-scroll.el > "$tmp/old-scroll.el"
-out/terminal/editor/src/emacs -Q --batch -f batch-byte-compile "$tmp/old-scroll.el"
+out/elisp-terminal/editor/src/emacs -Q --batch -f batch-byte-compile "$tmp/old-scroll.el"
 ```
 
 Use the pixel benchmark above with steps −4 then +4. For the old

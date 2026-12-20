@@ -48,7 +48,7 @@ and publishing the initial root.
 
 ```sh
 for mib in 100 1024; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/raw-view-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/raw-view-benchmark.el \
     --eval "(core-benchmark-raw-views $mib)"
 done
 ```
@@ -140,7 +140,7 @@ This tests revision races under the Lisp runtime lock. Native parallel
 readers have separate core tests.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   -f core-benchmark-worker-delivery -f core-benchmark-snapshot-workers
 ```
 
@@ -158,9 +158,9 @@ without invalidating input staged in an empty buffer.
 Run the following with each Terminal executable on macOS arm64.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-direct-splice 100) (core-benchmark-transpose 100))'
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-direct-splice 1024)'
 ```
 
@@ -210,7 +210,7 @@ same benchmark sources on both revisions.
 ```sh
 cmake --build out/core --target buffer_bench
 for size in 1 16 100; do out/core/buffer_bench "$size" limit; done
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(dolist (branch (quote (nil t)))
             (core-benchmark-edit-vector 1 4194304 branch)
             (core-benchmark-edit-vector 1024 32 branch))'
@@ -273,7 +273,7 @@ in string data reported by `memory-use-counts`, excluding setup.
 Run the same benchmark file against each build with its matching Lisp.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(dolist (mouse (list nil t))
             (core-benchmark-selection-paste 16 mouse)
             (core-benchmark-selection-paste 100 mouse))'
@@ -311,7 +311,7 @@ with a flat-string tree including 327 branch selections. Run the probe
 below with the same benchmark file on each Terminal build.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-redo-branch 16)'
 ```
 
@@ -422,7 +422,7 @@ Each input has as many complete rows as fit in 100 MiB.
 ```sh
 cmake --build out/core --target buffer_bench
 out/core/buffer_bench 100 index
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(progn (core-benchmark-large-insert 100) (core-benchmark-raw-recovery 1024))"
 ```
 
@@ -448,7 +448,7 @@ borrow scalar-aligned runs through text-reader.h. None uses the physical
 split as a coordinate hint. Raw text still needs the compatibility layout
 inside the reader. Elisp and Scheme offsets are unchanged.
 
-Run `out/terminal/editor/src/emacs -Q --batch -l test/core/marker-benchmark.el`.
+Run `out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/marker-benchmark.el`.
 On this Mac, seven-run medians for 20,000 mixed-width byte/character
 pairs on the indexed path were 19.89 ms before and 20.16 ms after.
 For 2,000 raw fallback pairs they were 8.66 ms and 4.55 ms. Sample
@@ -555,7 +555,7 @@ Run the following from the checkout with a Terminal build. For a baseline,
 run the same benchmark file with the editor from `6c15cb9b28a`.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-narrow-snapshot '(1 16 100 500 1024))"
 ```
 
@@ -596,7 +596,7 @@ The table reports median milliseconds for 1,000 iterations in five
 batches on macOS. The timing includes widening and narrowing.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-alternating-snapshot '(1 16 100 500 1024))"
 ```
 
@@ -635,7 +635,7 @@ buffer. Results are median milliseconds for 1,000 iterations over five
 batches on macOS arm64, excluding initial indexing and explicit GC.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (width '(64 4096 65536 1048576)) (core-benchmark-sliding-snapshot 16 width))"
 ```
 
@@ -784,13 +784,13 @@ to 13,107,200 on undo. Previously it collapsed to 1.
 Run the same benchmark file with each executable.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(mapc #'core-benchmark-transpose-undo '(1 16 100))"
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(mapc #'core-benchmark-transpose-undo '(1 16 100))"
 ```
 
 Run the following for the fixed-marker benchmark.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   -f core-benchmark-transpose
 ```
 
@@ -806,7 +806,7 @@ These earlier trials started with the gap in the middle and captured
 the root after insertion. A full capture now releases that layout.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-transpose size))"
 ```
 
@@ -858,7 +858,7 @@ Run the same fixture on both binaries with this checkout's benchmark.
 
 ```sh
 for trial in 1 2 3; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
     --eval "(dolist (n '(1 100)) (dolist (op '(exchange fixed substitute miss))
               (core-benchmark-mixed-edit n op)))"
 done
@@ -909,7 +909,7 @@ exact bytes for mixed CJK, NUL, CRLF, UTF-16 and recursive input.
 
 ```sh
 for size in 1 16 100 500; do
-  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+  /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
     -l test/core/transaction-benchmark.el \
     --eval "(core-benchmark-process-region $size)"
 done
@@ -945,7 +945,7 @@ scheduling and exclude the final wait for the child.
 
 ```sh
 for c in utf-8-unix utf-8-dos utf-16le-with-signature-dos; do
-  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+  /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
     -l test/core/transaction-benchmark.el \
     --eval "(core-benchmark-process-region 16 '$c)"
 done
@@ -1004,7 +1004,7 @@ None of the new trials did. Scanning the interior remains linear.
 | 100 MiB | a | 393.982 | 45.034 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (n '(1 100)) (dolist (c '(?漢 ?a))
             (core-benchmark-mixed-translation n c)))"
 ```
@@ -1032,7 +1032,7 @@ earlier comparison allocated individual undo records.
 Use the same benchmark file with both editor builds.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-translate-width 4096 nil)
                  (core-benchmark-translate-width 4096 t)
                  (core-benchmark-translate-width 16384 nil))'
@@ -1065,7 +1065,7 @@ covers three fresh buffers with GC and verification outside the timers.
 Use the current benchmark file with both executables.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-translation-undo 4096)
                  (core-benchmark-translation-undo 16384))'
 ```
@@ -1082,7 +1082,7 @@ joins and marker repair. The benchmark excludes redisplay.
 
 Cocoa installs `ns-unselect-line` on `first-change-hook`. With the new
 fragment writer but the old hook guard, the same 16,384-pair test in
-`out/cocoa` still produced 65,536 records. Matching the actual hook
+`out/elisp-cocoa` still produced 65,536 records. Matching the actual hook
 condition reduced the count to one, with median edit time dropping
 from 173.642 to 0.292 ms and undo from 163.332 to 0.001 ms. To reproduce
 the control, replace `(SAVE_MODIFF < MODIFF || NILP (Vfirst_change_hook))`
@@ -1115,7 +1115,7 @@ between them. Each row summarizes three fresh buffers per build.
 | 128 × 128 | 65,536 → 128 | 1.513 → 0.458 | 173.008 → 0.925 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-translation-undo 16384)
                  (core-benchmark-translation-undo 8192 2 (make-string 100000 ?界))
                  (core-benchmark-translation-undo 128 128 " ")
@@ -1155,7 +1155,7 @@ sparse edits with an ASCII interior. Dense CJK text, multi-character
 mappings and per-character hooks have different costs.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-translate size))"
 ```
 
@@ -1203,7 +1203,7 @@ Across the same four runs, converting 12,000 copies of ß to SS took
 325.6 MiB including setup. This measurement shows no peak memory saving.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-case size))"
 ```
 
@@ -1253,9 +1253,9 @@ used Terminal in batch mode. These timings exclude redisplay.
 | Late expansion 100 MiB | 1196.721 | 5.678 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(progn (dolist (n '(1 16 100)) (core-benchmark-case-undo n t)) (core-benchmark-case-runs 4))"
-out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(core-benchmark-case-tail 100)"
 ```
 
@@ -1296,7 +1296,7 @@ The scan remains linear. These runs show slightly higher edit and
 replay costs. Use the updated benchmark with both executables.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (n '(1 16 100)) (core-benchmark-case-undo n t))"
 ```
 
@@ -1323,7 +1323,7 @@ undo. It now stays at its original position in all three sizes.
 Use the same benchmark file with each executable.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(mapc #'core-benchmark-case-undo '(1 16 100))"
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(mapc #'core-benchmark-case-undo '(1 16 100))"
 ```
 
 ### Case conversion with byte escapes
@@ -1347,7 +1347,7 @@ The table reports median command time excluding result validation.
 | Expansion | 0.336 | 0.174 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-mixed-case 16)'
 ```
 
@@ -1389,7 +1389,7 @@ including capture.
 | 31.1.186 | 27.544 | 27.544 | 13.726 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-json 16)'
 ```
 
@@ -1419,7 +1419,7 @@ logical ranges (31.1.213). These timings exclude editing and physical
 screen presentation.
 
 ```sh
-out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
   -l test/core/cocoa-smoke.el -f core-cocoa-logical-redisplay-and-exit
 ```
 
@@ -1478,7 +1478,7 @@ payload bytes into the successor. Search time still grows with range size.
 | 500 | 504.979 | 11.391 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-substitution size))"
 ```
 
@@ -1513,7 +1513,7 @@ current harness with both executables. Each time is the median of
 three fresh buffers, excluding setup, GC and result checks.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-substitution-undo 32768 ?a ?b)
                  (core-benchmark-substitution-undo 32768 ?漢 ?字))'
 ```
@@ -1563,10 +1563,10 @@ affected markers. Separated groups require separate replay. Use the
 new scattered harness with both binaries.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (pair '((?a ?b) (?字 ?語) (?𠀀 ?😀) (?a 10)))
             (apply #'core-benchmark-dense-fontified-substitution pair))"
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-scattered-substitution 20000)'
 ```
 
@@ -1803,7 +1803,7 @@ into the Rope. The new root reports zero payload bytes copied. This
 counter excludes property metadata, which scales with interval count.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(16 100 500)) (core-benchmark-deletion-undo m t))"
 ```
 
@@ -1862,7 +1862,7 @@ with strings and 325.3 MiB with fragments. In a Linux ARM64 VM, the
 (medians of three), with zero payload bytes copied into the Rope.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-deletion-undo size))"
 ```
 
@@ -1980,7 +1980,7 @@ direct UTF-8 validation or binary publication.
 Run the same benchmark file on db2d715402d and the rebuilt Terminal.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-probe-unwind 16) (core-benchmark-probe-unwind 100) (core-benchmark-direct-splice 100))'
 ```
 
@@ -2027,7 +2027,7 @@ each from five trials. The timings overlap across runs.
 | Switch to binary and insert three bytes | 15.583 | 15.942 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (action '(empty edit binary)) (core-benchmark-new-buffers 10000 action))"
 ```
 
@@ -2049,7 +2049,7 @@ boundaries, marker movement, undo, retained snapshots and materialization.
 Use the updated script for both Terminal executables on macOS arm64.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-large-insert 16) (core-benchmark-late-escape 16) (core-benchmark-direct-splice 100))'
 ```
 
@@ -2125,7 +2125,7 @@ median milliseconds over three macOS arm64 processes, each reporting
 the median of five batches of 1,000 shifts, captures and scalar checks.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (width '(64 4096 65536 1048576 12582912)) (core-benchmark-sliding-snapshot 16 width t))"
 ```
 
@@ -2167,7 +2167,7 @@ The other three commands process only the prefix. Use the current
 harness with both builds and libxml2 enabled.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-mixed-readers 100)'
 ```
 
@@ -2195,7 +2195,7 @@ Use the same benchmark file with both binaries.
 
 ```sh
 for trial in 1 2 3; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
     --eval "(mapc #'core-benchmark-escaped-edit '(100 500 1024))"
 done
 ```
@@ -2247,7 +2247,7 @@ before the change and all 20 after it.
 | 500 | 1.471 | 0.100 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-repair-region '(1 16 100 500))"
 ```
 
@@ -2274,9 +2274,9 @@ five trials after the first. Each cell gives milliseconds at
 `50fb8bd9de2` followed by milliseconds with recovery.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-raw-recovery '(100 500 1024))"
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(core-benchmark-large-insert 100)"
 ```
 
@@ -2297,7 +2297,7 @@ Run each size three times in separate Terminal processes per build.
 
 ```sh
 for size in 1 16 100 500; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
     --eval "(core-benchmark-shared-layout $size)"
 done
 ```
@@ -2339,7 +2339,7 @@ They exclude the peak during the earlier raw read. Each column gives
 the median of three runs compared with `86503e8e4d8`.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-rooted-splice 100 t)'
 ```
 
@@ -2423,7 +2423,7 @@ can obtain its own Unicode snapshot. Removing the last escape, including
 through undo, publishes a new full Unicode root.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-buffer-swap size))"
 ```
 
@@ -2449,7 +2449,7 @@ fallback to a writable layout. Using the updated harness with both
 Terminal builds on the same Mac gave these three-run medians.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(16 100 500)) (core-benchmark-buffer-swap size t))"
 ```
 
@@ -2486,7 +2486,7 @@ snapshot lookup and atomic change group. Times are medians in ms over
 three macOS arm64 trials, compared with the initial deferred view.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-deferred-growth size))"
 ```
 
@@ -2528,7 +2528,7 @@ benchmark raises `gc-cons-threshold` and disables `undo-outer-limit`.
 
 ```sh
 for size in 1 16 100 500; do
-  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+  /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
     -l test/core/transaction-benchmark.el --eval "(core-benchmark-batch-undo $size)"
 done
 ```
@@ -2613,9 +2613,9 @@ same benchmark file with both executables. The 1 GiB check ran separately
 on the updated editor.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(dolist (size (list 1 100)) (core-benchmark-mixed-transaction size))'
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-mixed-transaction 1024)'
 ```
 
@@ -2649,7 +2649,7 @@ recording. It excludes initial capture and the final text check.
 | 1 GiB | 121.398 | 1.833 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(dolist (size (list 1 100 1024)) (core-benchmark-mixed-batch size 1000))'
 ```
 
@@ -2727,10 +2727,10 @@ input creation, the editor and the retained versions.
 
 ### Local editor transaction benchmark
 
-Run the editor transaction benchmark after building the Terminal preset.
+Run the editor transaction benchmark after building the elisp-terminal preset.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el -f core-benchmark-transactions
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el -f core-benchmark-transactions
 ```
 
 Median elapsed milliseconds across three macOS trials, using the previous
@@ -2797,7 +2797,7 @@ calls recorded materialization. None of the 180 new calls did.
 ```sh
 for mib in 100 500 1024; do
   for trial in 1 2 3; do
-    out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
       --eval "(core-benchmark-mixed-copy $mib)" || exit 1
   done
 done
@@ -2824,7 +2824,7 @@ split is inside the selection. Each cell is the median of five calls.
 Document construction, verification and removal are outside the timer.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (n '(100 500 1024)) (core-benchmark-raw-source n) (core-benchmark-raw-source n t))"
 ```
 
@@ -2843,7 +2843,7 @@ destination gap. File preparation and verification are outside the timer.
 
 ```sh
 for mib in 1 16 100 500; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
     --eval "(core-benchmark-buffer-insert $mib)"
 done
 ```
@@ -2877,7 +2877,7 @@ as a single contiguous range.
 
 ```sh
 for mib in 1 16 100 500; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
     --eval "(core-benchmark-unibyte-copy $mib)"
 done
 ```
@@ -2921,7 +2921,7 @@ table, then reports the signed character index of the first mismatch.
 Run the Terminal benchmark with
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-literal-reads
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-literal-reads
 ```
 
 Two macOS runs of three trials each against `a5b0258d563`. Each buffer
@@ -2975,7 +2975,7 @@ processes per build on macOS arm64, 16 MiB. In the promotion case,
 reader released it in all nine. Forward scans were slightly slower.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el \
   --eval '(progn (core-benchmark-regexp-reads) (core-benchmark-regexp-reads 16 t) (core-benchmark-regexp-promotion))'
 ```
 
@@ -2995,7 +2995,7 @@ searches backward for the first line start, then captures the first
 half and matches the second by backreference.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-regexp-reads
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-regexp-reads
 ```
 
 Median milliseconds across three macOS Terminal trials compared with
@@ -3026,7 +3026,7 @@ and missing roots use a bounded run reader and a flat replacement
 string. Recording undo can still allocate the deleted text.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-replace-match
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-replace-match
 ```
 
 The benchmark swaps 8 MiB of supplementary Han characters with 8 MiB
@@ -3117,7 +3117,7 @@ about 516 MiB to 98 bytes. To compare, load the updated benchmark
 file with both Terminal executables.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-region-diff 16 nil t) (core-benchmark-region-diff 16 t t))'
 ```
 
@@ -3128,10 +3128,10 @@ command took 6.289 ms. Peak process RSS including setup and undo was
 It does not measure reading two independent GiB files from disk.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 100)) (dolist (mixed '(nil t))
             (core-benchmark-region-diff size mixed)))"
-/usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+/usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
   -l test/core/transaction-benchmark.el -f core-benchmark-shared-diff
 ```
 
@@ -3148,7 +3148,7 @@ record deleted text and the editor handles properties separately.
 Run both comparisons with the Terminal build.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/live-edit-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/live-edit-benchmark.el \
   --eval '(core-benchmark-buffer-replace nil t)' -f core-benchmark-buffer-replace
 ```
 
@@ -3226,9 +3226,9 @@ regexp search, partial snapshots and indirect restrictions.
 Run the following against the previous and current Terminal editors.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-temporary size))"
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   -f core-benchmark-append-lines
 ```
 
@@ -3287,7 +3287,7 @@ untracked in-place changes and direct gap writes still need fallback capture.
 The editor retains its Lisp undo list. The standalone
 C++ writer can restore a root directly, while editor undo replays changes.
 
-Run `out/terminal/editor/src/emacs -Q --batch -l test/core/live-edit-benchmark.el -f core-benchmark-live-edits`.
+Run `out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/live-edit-benchmark.el -f core-benchmark-live-edits`.
 The macOS Terminal benchmark starts with a full 16 MiB ASCII root, warms
 the gap, enables undo and defers automatic GC. Each trial inserts 1,000
 CJK characters at one cursor and backspaces over them. The reader case
@@ -3369,7 +3369,7 @@ logical line queries use the displayed buffer's root.
 The macOS Terminal load benchmark accepts a midpoint edit mode.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
   --eval "(core-benchmark-buffer-load 100 nil 'middle)"
 ```
 
@@ -3399,10 +3399,10 @@ capture. The region cache records only LF-free intervals. A reverse scan
 resumes before the last LF if more matches are needed, but returns the
 position after it when the requested count is reached.
 
-Run from the repository root after building the Terminal preset.
+Run from the repository root after building the elisp-terminal preset.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el -f core-benchmark-line-motion
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el -f core-benchmark-line-motion
 ```
 
 On macOS the median of three trials for 100 pairs of long jumps was
@@ -3500,7 +3500,7 @@ index construction and excludes the statistics calls.
 
 ```sh
 for mib in 1 16 100 500; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
     --eval "(core-benchmark-buffer-load $mib nil 'statistics)"
 done
 ```
@@ -3582,7 +3582,7 @@ copied iterators. Buffers without a full current root use the
 compatibility reader.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el -f core-benchmark-display-lines
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el -f core-benchmark-display-lines
 ```
 
 Median milliseconds across three trials in macOS Terminal on 16 MiB
@@ -3609,7 +3609,7 @@ any propertization callback. A backward scan uses the run containing
 the byte immediately before the cursor, even when point is at EOF.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-skip
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-skip
 ```
 
 Median milliseconds for three 16 MiB scans in macOS Terminal. Each
@@ -3650,7 +3650,7 @@ U+20000. Results are macOS arm64 Terminal medians over three buffers
 in ms. Scan time is per parse. The baseline is cbdea0bda75.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-syntax-read size))"
 ```
 
@@ -3685,7 +3685,7 @@ in leaf storage. Display tables, overlays, font selection and composition
 rules still belong to the editor.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-columns
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-columns
 ```
 
 Median milliseconds for three macOS Terminal trials on 1 MiB lines
@@ -3715,7 +3715,7 @@ to handle intervals and fontification. No leaf pointer crosses a hook.
 When the guard fails, the fallback splits the range at the current gap.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-substrings
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-substrings
 ```
 
 A macOS Terminal run measured 1,000 scattered 32-character reads from
@@ -3737,7 +3737,7 @@ root. Binary buffers and invalid Unicode cannot supply a Unicode root.
 Ordinary Unicode visits can release the writable layout.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el -f core-benchmark-buffer-load
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el -f core-benchmark-buffer-load
 ```
 
 The macOS Terminal benchmark visits a freshly written 16 MiB mixed
@@ -3792,7 +3792,7 @@ calls recorded materialization. None of the new calls did.
 ```sh
 for mib in 100 500 1024 8; do
   for trial in 1 2 3; do
-    out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
       --eval "(core-benchmark-mixed-output $mib)" || exit 1
   done
 done
@@ -3851,7 +3851,7 @@ versions.
 Run the following with a CMake Terminal build.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-buffer-save size))"
 ```
 
@@ -3901,7 +3901,7 @@ timer includes opening and closing the file but excludes setup, GC,
 fsync and the output size check. Results depend on filesystem caching.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
   --eval "(dolist (c '(utf-8-dos utf-8-with-signature-unix
                        utf-16le-unix utf-16be-with-signature-dos))
             (princ c) (terpri) (core-benchmark-buffer-save 16 c))"
@@ -3997,7 +3997,7 @@ fell from 18.410 to 3.845 ms with a current root, from 18.464 to
 decoding.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-detect size))" \
   --eval "(core-benchmark-detect-mixed)"
 ```
@@ -4022,7 +4022,7 @@ Returning a string without a buffer argument uses the existing converter.
 
 ```sh
 for mib in 1 16 100 500; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
     --eval "(core-benchmark-decode-string $mib)"
 done
 ```
@@ -4065,7 +4065,7 @@ a separate process. These macOS ARM64 Terminal medians compare three
 reads per binary with `d11bc11382f`. Peak RSS includes document setup.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-run-decode 100)'
 ```
 
@@ -4110,7 +4110,7 @@ for coding in undecided japanese-shift-jis chinese-big5 emacs-mule us-ascii kore
 do
   for trial in 1 2 3
   do
-    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
       -l test/core/transaction-benchmark.el \
       --eval "(core-benchmark-raw-region 16 '$coding)" || exit 1
   done
@@ -4163,7 +4163,7 @@ are trials with a `rope-materialize` event out of fifteen.
 ```sh
 for coding in emacs-mule core-snapshot-ccl; do
   for trial in 1 2 3; do
-    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
       -l test/core/transaction-benchmark.el \
       --eval "(core-benchmark-auto-decode 8 '$coding)"
   done
@@ -4201,7 +4201,7 @@ Use the new benchmark file with f9161683de6 and the current binary.
 ```sh
 for coding in utf-16 undecided raw-text; do
   for trial in 1 2 3; do
-    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
       -l test/core/transaction-benchmark.el \
       --eval "(core-benchmark-auto-decode 8 '$coding)"
   done
@@ -4249,7 +4249,7 @@ Run the same benchmark file on f165a59a626 and this build.
 ```sh
 for mixed in nil t; do
   for trial in 1 2 3; do
-    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
       -l test/core/transaction-benchmark.el \
       --eval "(core-benchmark-utf8-auto 8 $mixed)"
   done
@@ -4303,11 +4303,11 @@ Run the benchmark file from this change with 1fbf816bc08 and this build.
 ```sh
 for trial in 1 2 3; do
   for region in nil t; do
-    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
       -l test/core/transaction-benchmark.el \
       --eval "(core-benchmark-utf16-output 8 $region)"
   done
-  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+  /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
     -l test/core/transaction-benchmark.el \
     --eval "(core-benchmark-auto-decode 8 'utf-16)"
 done
@@ -4354,7 +4354,7 @@ macOS medians cover five calls per case. All new destinations stayed
 deferred. All destinations at `b266cae5a28` acquired a writable layout.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (n '(100 500 1024)) (core-benchmark-decode-target n) (core-benchmark-decode-target n t))"
 ```
 
@@ -4399,7 +4399,7 @@ Run the same benchmark file on 803c0cbb78e and this build.
 ```sh
 for replace in nil t; do
   for trial in 1 2 3; do
-    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
       -l test/core/transaction-benchmark.el \
       --eval "(core-benchmark-utf16-file 8 $replace)"
   done
@@ -4439,7 +4439,7 @@ deferred layout after returning, so the regression test also checks
 for materialization events during the call.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-file-decode '(100 500 1024))"
 ```
 
@@ -4509,7 +4509,7 @@ measure physical bytes copied.
 Use the current benchmark with both builds.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(100 500 1024)) (dolist (c '(no-conversion raw-text-dos emacs-mule-unix)) (core-benchmark-file-decode m nil c) (garbage-collect)))"
 ```
 
@@ -4540,7 +4540,7 @@ A nonlocal exit leaves any edits already made in place.
 Use the new benchmark with the Terminal binary from either revision.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(100 500 1024)) (core-benchmark-file-decode m nil t))"
 ```
 
@@ -4608,7 +4608,7 @@ revision. The table reports medians of three process medians in ms on
 macOS arm64 in ABBAAB order, seven trials per process.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-probe-edits 16)' \
   --eval '(core-benchmark-probe-read 16384)' \
   --eval '(core-benchmark-probe-read 64)'
@@ -4655,7 +4655,7 @@ read, callback when present and final publication. Verification follows
 the timer.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-probe-read 64 t)' \
   --eval '(core-benchmark-probe-read 16384 t)' \
   --eval '(core-benchmark-probe-read 16384)' \
@@ -4694,13 +4694,13 @@ Queue the remaining decoded characters ahead of existing unread events.
 Only the input sequence has the 16-byte limit on that path. Expanded
 output needs memory proportional to the number of events.
 
-Run `out/terminal/editor/src/emacs -Q --batch -l test/core/snapshot-tests.el
+Run `out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/snapshot-tests.el
 --eval '(ert-run-tests-batch-and-exit "post-read-target")'`. With the
 callback inserting `!` then selecting an empty buffer, e1ec0043704
 returned an empty string for 中😀 and a count of −2 when inserting into
 前後. The same inputs now give !中😀 and 3. ASCII input abc with NOCOPY
 changed from abc to !abc. The test also verifies undo and old snapshots.
-`cmake --build out/terminal --target check-tty-keyboard` exercises 33
+`cmake --build out/elisp-terminal --target check-tty-keyboard` exercises 33
 events from one byte, a discarded key and a split UTF-8 sequence.
 
 ### Pipe and device input
@@ -4722,7 +4722,7 @@ SIGINT followed by EOF. Callers catching `quit` should account for the
 inserted prefix before retrying. No Elisp or Scheme API changes.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(100 500 1024)) (core-benchmark-file-decode m 'device))"
 ```
 
@@ -4752,7 +4752,7 @@ noise matters for small documents. The test does not measure sustained
 filter throughput or time spent in custom Lisp filters.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (n '(1 100 500 1024)) (core-benchmark-file-decode n t))"
 ```
 
@@ -4791,7 +4791,7 @@ scheduling and exclude the cost of downstream Lisp processing.
 
 ```sh
 for trial in 1 2 3; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
     --eval "(dolist (coding '(utf-8-unix utf-16le-unix))
               (dolist (mode '(sync async filter))
                 (core-benchmark-process-unicode coding mode)))"
@@ -4829,7 +4829,7 @@ space proportional to the result.
 The separate `editor.encoding-ranges` CTest compares 4,000 seeded
 selections against encoding a flat substring. Half the selections are
 at most eight scalars long. Longer ranges can cross several leaves.
-Run it with `ctest --test-dir out/terminal -R editor.encoding-ranges`.
+Run it with `ctest --test-dir out/elisp-terminal -R editor.encoding-ranges`.
 
 On macOS ARM64 Terminal each fresh process times five conversions of
 the same 16 MiB range, with GC before each conversion. Each MiB contains
@@ -4844,7 +4844,7 @@ for coding in utf-8-unix utf-8-with-signature-dos utf-16le-unix utf-16be-with-si
 do
   for trial in 1 2 3
   do
-    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
       -l test/core/transaction-benchmark.el \
       --eval "(core-benchmark-encoded-string 16 '$coding)" || exit 1
   done
@@ -4957,7 +4957,7 @@ for kind in in-place unicode binary; do
   for coding in utf-8-unix utf-8-dos raw-text-mac utf-16le-with-signature-dos; do
     if test "$kind" != binary && test "$coding" = utf-16le-with-signature-dos; then continue; fi
     for trial in 1 2 3; do
-      /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+      /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
         -l test/core/transaction-benchmark.el \
         --eval "(core-benchmark-encoded-buffer 16 '$coding '$kind)" || exit 1
     done
@@ -5022,7 +5022,7 @@ full byte comparisons are checked separately by the editor tests.
 for kind in escaped-in-place escaped-target; do
   for coding in utf-8-dos utf-16le-with-signature-dos raw-text-mac; do
     for trial in 1 2 3; do
-      /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+      /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
         -l test/core/transaction-benchmark.el \
         --eval "(core-benchmark-encoded-buffer 8 '$coding '$kind)" || exit 1
     done
@@ -5054,7 +5054,7 @@ timed intervals recorded Rope materialization. None did after the change.
 ```sh
 for mib in 100 500 1024; do
   for trial in 1 2 3; do
-    out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
       --eval "(dolist (c '(utf-8-dos utf-16le-with-signature-dos))
                 (dolist (same '(nil t))
                   (core-benchmark-encoded-selection $mib c same)))" || exit 1
@@ -5108,7 +5108,7 @@ The former implementation populated the full target layout. The new
 one kept it deferred.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-encode-target '(1 100 500))"
 ```
 
@@ -5173,7 +5173,7 @@ Each median covers five trials. The old path populated a full layout
 on every trial. The new path stayed deferred.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(1 100 500)) (core-benchmark-region-read m t t))"
 ```
 
@@ -5227,7 +5227,7 @@ at `20fb2e305cb` and none after staging.
 | 500 | 38.963 / 0.279 | 33.548 / 0.264 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(1 100 500)) (dolist (separate '(nil t)) (garbage-collect) (core-benchmark-pre-write m separate)))"
 ```
 
@@ -5259,7 +5259,7 @@ five trials in milliseconds. These timings measure empty ranges only.
 | 500 | 0.413 / 0.002 | 0.385 / 0.002 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-empty-conversion '(1 100 500))"
 ```
 
@@ -5292,7 +5292,7 @@ show medians of three process medians in milliseconds, before → after.
 ```sh
 for mib in 100 500 1024; do
   for trial in 1 2 3; do
-    out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
       --eval "(dolist (c '(utf-8-dos utf-16le-with-signature-dos))
                 (dolist (keep '(nil t))
                   (core-benchmark-decoded-selection $mib c keep)))" || exit 1
@@ -5342,7 +5342,7 @@ five trials. The old implementation lost its root and materialized the
 source. The new implementation kept the source layout deferred.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(1 100 500)) (core-benchmark-region-read m t))"
 ```
 
@@ -5357,7 +5357,7 @@ ISO-2022-JP selection in place. The test checks the decoded text, the
 first untouched scalar and the final document length outside the timer.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-run-decode 100 t)'
 ```
 
@@ -5394,7 +5394,7 @@ of ASCII as raw text. The table gives medians of five trials. Only the
 previous binary created a writable view.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-region-read '(1 100 500))"
 ```
 
@@ -5412,7 +5412,7 @@ the input strings and setup. The old source acquired a full writable
 layout on every trial. The new source stayed deferred.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-short-decode 100)'
 ```
 
@@ -5458,7 +5458,7 @@ before at `ca641edd07e` and after sharing the slice.
 | 100 | 33.417 / 0.008 | 64.231 / 2.659 | 87.563 / 6.972 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(1 16 100)) (dolist (c '(raw-text-unix raw-text-dos raw-text)) (core-benchmark-raw-region m c)))"
 ```
 
@@ -5493,7 +5493,7 @@ fixture checks. The previous failure path left three undo entries.
 ```sh
 fixture=$(mktemp)
 python3 -c 'import gzip,sys; sys.stdout.buffer.write(gzip.compress(b"abcdefgh" * (4*1024*1024), mtime=0))' > "$fixture"
-ZFILE="$fixture" out/terminal/editor/src/emacs -Q --batch \
+ZFILE="$fixture" out/elisp-terminal/editor/src/emacs -Q --batch \
   -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-inflate (getenv "ZFILE"))'
 ```
@@ -5523,7 +5523,7 @@ or ASCII in an external byte string. These are sparse EOL workloads.
 | 100 | 92.460 / 2.300 | 140.659 / 17.649 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(mapc #'core-benchmark-mixed-raw-decode '(1 16 100))"
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(mapc #'core-benchmark-mixed-raw-decode '(1 16 100))"
 ```
 
 ### UTF-8 region decoding
@@ -5593,7 +5593,7 @@ escapes with undo disabled. Decoding alone increased from 25.590 to
 the combined time with snapshot capture from 45.274 to 28.197 ms.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-decode size))" \
   --eval "(core-benchmark-decode-bytes 16)"
 ```
@@ -5758,7 +5758,7 @@ block changed the interpretation of earlier blocks. See the mixed
 line ending results below for the current behavior.
 
 Run each case in a fresh macOS Terminal process with
-`/usr/bin/time -l out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(core-benchmark-reload-sharing 500 'utf-8)"`.
+`/usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(core-benchmark-reload-sharing 500 'utf-8)"`.
 The fixture writes one MiB at a time, loads with explicit DOS coding,
 then changes one ASCII byte before each of five reloads. Median time
 covers just the reload. Peak RSS includes the fixture and all trials.
@@ -5967,7 +5967,7 @@ visits and collection between visits. It includes both text stores.
 
 ```sh
 for mib in 1 16 100 500; do
-  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+  /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
     -l test/core/buffer-load-benchmark.el --eval "(core-benchmark-buffer-load $mib)"
 done
 ```
@@ -6061,7 +6061,7 @@ generation, GC before each trial and verification of text and coding.
 
 ```sh
 for mib in 1 16 100 500; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
     --eval "(core-benchmark-signature $mib)"
 done
 ```
@@ -6126,7 +6126,7 @@ over three visits per size and mode against 60ebce589e3.
 ```sh
 for mib in 1 16 100 500; do
   for detect in nil t; do
-    out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+    out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
       --eval "(core-benchmark-buffer-load $mib $detect 'middle)"
   done
 done
@@ -6194,7 +6194,7 @@ writable page.
 | 100 | 64.262 / 0.427 | 103.596 / 26.672 |
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-mode-switch '(1 16 100))"
 ```
 
@@ -6298,9 +6298,9 @@ Run the same benchmark file with both executables and load each reader
 source explicitly for the ar comparison.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(progn (core-benchmark-raw-capture 16) (core-benchmark-mixed-recapture 16) (mapc #'core-benchmark-byte-switch '(1024 16384)))"
-out/terminal/editor/src/emacs -Q --batch -l lisp/arc-mode.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l lisp/arc-mode.el \
   -l test/core/transaction-benchmark.el -f core-benchmark-ar-member
 ```
 
@@ -6326,7 +6326,7 @@ three trials. The table compares ARM64 macOS Terminal medians with
 zero in every row. Validation and indexing still scan the text.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-raw-capture 100)'
 ```
 
@@ -6419,7 +6419,7 @@ addresses, the editor can supply a single run. Raw edits and buffers
 lacking a full root still require
 writable storage. Their allocations can scale with document size.
 
-Use the following command with the Cocoa and Terminal presets. The
+Use the following command with the elisp-cocoa and elisp-terminal presets. The
 benchmark builds a Unicode buffer in 1 MiB chunks. It times 200 pairs
 of widely spaced insertions and deletions with undo disabled, rejects
 a full materialization and reports the median of seven samples.
@@ -6427,7 +6427,7 @@ These are batch measurements on macOS arm64. The change removes the
 reservation requirement. The timings show little difference.
 
 ```sh
-out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-direct-splice '(1 100 1024))"
 ```
 
@@ -6444,7 +6444,7 @@ the midpoint. Undo is disabled. Setup, positioning and checking the
 new length and adjacent characters are outside the timer.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-rooted-splice size))"
 ```
 
@@ -6487,7 +6487,7 @@ checks the entire result after each trial. Times in milliseconds are
 medians of three alternating process pairs with five trials per process.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-eol-benchmark
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-eol-benchmark
 ```
 
 | Encoding | 14cebfba339 | Batch conversion |
@@ -6526,7 +6526,7 @@ taking the median of five trials per process and the median across
 three alternating process pairs.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-charset-eol-benchmark
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-charset-eol-benchmark
 ```
 
 | Encoding | CRLF at 11f26c6ad47 | CRLF now | LF before | LF now |
@@ -6573,8 +6573,8 @@ mixed external bytes and translation tables.
 Run these commands on macOS with the Terminal build.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-staging-benchmark
-/usr/bin/time -l out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-staging-memory
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-staging-benchmark
+/usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-staging-memory
 ```
 
 The first fixture translates 20,000 lines to a string. The second
@@ -6620,7 +6620,7 @@ collection during the callback, marker bias and undo. A differential run
 matched text and property runs for 210 mixed inputs against e5e6538259e.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-splice-benchmark -f core-decoder-eol-benchmark -f core-charset-eol-benchmark
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-splice-benchmark -f core-decoder-eol-benchmark -f core-charset-eol-benchmark
 ```
 
 The first fixture inserts translated text in the middle of a 4 MiB
@@ -6669,7 +6669,7 @@ and collects garbage before stepping the statement.  On c46188e34e4 the
 query returned the modified text and blob.  The new test expects both
 originals, including the embedded zero.
 
-Run `make -C out/terminal/editor/test check-module-roots` to build the
+Run `make -C out/elisp-terminal/editor/test check-module-roots` to build the
 fixture, then run each Terminal binary with
 `-Q --batch -l test/core/utf8-boundary-benchmark.el -f core-utf8-boundary-benchmark`.
 On arm64 macOS, medians of three alternating runs with seven samples per
@@ -6932,7 +6932,7 @@ See EVOLUTION.md for grants and migration.
 From the checkout with Chez on PATH, run
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-chez-peer '(0 16 100))"
 ```
 
@@ -6973,7 +6973,7 @@ Run the same probe on the Terminal build at dec6c8b3c06 and the rebuilt
 editor with the new benchmark file.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   -f core-benchmark-unibyte-case
 ```
 
@@ -7009,7 +7009,7 @@ Run the following with Terminal builds from 237647e2149 and this revision
 using the same benchmark file. Repeat in reverse order.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   -f core-benchmark-unindexed-transpose -f core-benchmark-unindexed-fill \
   --eval '(core-benchmark-raw-capture 64)'
 ```
@@ -7056,7 +7056,7 @@ Use the same benchmark file with Terminal builds from 10f153b4620
 and this revision.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-indexed-local-splices 7)' \
   --eval '(core-benchmark-indexed-local-splices 10)' \
   --eval '(core-benchmark-overlapping-replacement 32)'
@@ -7135,7 +7135,7 @@ deferred storage. Timing includes 21 insert, replace and delete cycles
 with undo and snapshot capture. Moving point and redisplay are excluded.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(dolist (n (quote (1 2 4 8))) (core-benchmark-indexed-local-splices 10 n))'
 ```
 
@@ -7180,7 +7180,7 @@ median of three process medians in microseconds on macOS arm64. The
 clock rounds short samples to microseconds.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(dolist (n (quote (1 4096 24000))) (core-benchmark-deletion-history 32 n))'
 ```
 
@@ -7221,7 +7221,7 @@ on macOS arm64. Eight adjacent replacements retain eight detached slices
 and zero string bytes in both builds. Three trials in milliseconds follow.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-batch-undo 100)'
 ```
 
@@ -7267,7 +7267,7 @@ bytes. Their times are medians across nine trials. The distributed test
 keeps both versions live and reports the median of 31 cycles per process.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-batch-undo 100) (core-benchmark-retained-history 100 64))'
 ```
 
@@ -7311,7 +7311,7 @@ prior=$(mktemp)
   echo ';;; -*- lexical-binding: t; -*-'
   git show 337ad6884b9:lisp/simple.el | sed -n '/^(defun primitive-undo /,/^;; Deep copy/p'
 } > "$prior"
-PRIOR="$prior" out/terminal/editor/src/emacs -Q --batch \
+PRIOR="$prior" out/elisp-terminal/editor/src/emacs -Q --batch \
   -l test/core/transaction-benchmark.el --eval '
   (let ((current (symbol-function (quote primitive-undo))))
     (load (getenv "PRIOR") nil t t)
@@ -7356,7 +7356,7 @@ arm64. Each measures 31 cycles on 100 MiB. Mixed batches repeat one
 replacement, one insertion and one deletion. The timings overlap.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(progn (core-benchmark-retained-history 100 96 t) (core-benchmark-retained-history 100 96))'
 ```
 
@@ -7444,7 +7444,7 @@ explicit call to `materialize_buffer_view` can restore a discarded
 layout from the Rope. Converting back to a writable binary buffer can
 still require the entire byte sequence.
 
-Run `out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el -f core-benchmark-marker-promotion`.
+Run `out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el -f core-benchmark-marker-promotion`.
 For 4.5 MiB of mixed UTF-8 and 32,768 markers spaced 143 bytes apart,
 three fresh processes reported medians of 2.821, 2.947 and 2.897 ms
 at 384076f66f4 with the same driver, then 2.512, 2.587 and 2.597 ms.
@@ -7492,7 +7492,7 @@ and this revision. The order on macOS arm64 was ABBAAB. Each cell is
 the median of three process medians in milliseconds.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-sparse-switch 64)' \
   --eval '(core-benchmark-mixed-switch 131072 t)'
 ```
@@ -7570,10 +7570,10 @@ Each row reports the median of three process medians in ms, with five
 samples per process in ABBAAB build order.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-sparse-promote 16)' \
   --eval '(core-benchmark-mixed-promote 131072)'
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-sparse-promote 64)'
 ```
 
@@ -7649,8 +7649,8 @@ the Terminal build from 2891446186d and this test file.
 
 ```sh
 for rounds in 128 4096; do
-  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
-    -L out/terminal/editor/service-lisp -l test/core/newline-tests.el \
+  /usr/bin/time -l out/elisp-terminal/editor/src/emacs -Q --batch \
+    -L out/elisp-terminal/editor/service-lisp -l test/core/newline-tests.el \
     --eval "(core-treesit-edit-session $rounds 4194304)"
 done
 ```
@@ -7717,7 +7717,7 @@ to distinguish it from an exact-size allocation.
 Run the same benchmark script against both Terminal binaries.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-raw-capture 16)'
 ```
 
@@ -7745,7 +7745,7 @@ escapes. No Elisp or Scheme migration is needed.
 Run both Terminal builds with the same script from this revision.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/marker-benchmark.el
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/marker-benchmark.el
 ```
 
 The following times in milliseconds are medians of three process medians
@@ -7787,7 +7787,7 @@ Use the same benchmark file with Terminal editors from `737239fc411`
 and `0ebf8bbcb58`. Run each memory probe in a fresh process.
 
 ```sh
-editor=out/terminal/editor/src/emacs
+editor=out/elisp-terminal/editor/src/emacs
 driver=test/core/transaction-benchmark.el
 "$editor" -Q --batch -l "$driver" \
   --eval "(mapc #'core-benchmark-binary-inspection '(1 16 128))"
@@ -7838,7 +7838,7 @@ directly from source leaves. Elisp and Scheme interfaces are unchanged.
 For a comparison with `0ebf8bbcb58`, run this driver in both Terminal builds.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-binary-edits '(0 4 7 10))"
 ```
 
@@ -7886,7 +7886,7 @@ revision. The figures below are medians of three alternating runs on
 macOS arm64 in milliseconds.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-binary-append 20000)' \
   --eval '(core-benchmark-binary-edits 7 t)'
 ```
@@ -8050,7 +8050,7 @@ revision. The optional t selects the normal binary path. Omitting it
 still benchmarks the explicit raw fixture.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-unindexed-fill t)' \
   --eval '(core-benchmark-unindexed-transpose t)'
 ```
@@ -8099,7 +8099,7 @@ Run the current driver against the Terminal binaries at `618787460de`
 and this revision on macOS arm64.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-encoded-binary 64)' \
   --eval '(core-benchmark-binary-replace 64)'
 ```
@@ -8153,7 +8153,7 @@ arm64. The driver checks ten reads against the expected bytes after
 each write loop. Undo is disabled. The collection count includes reads.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-binary-append 20000)' \
   --eval '(core-benchmark-binary-append 200000)'
 ```
@@ -8193,7 +8193,7 @@ Compare the current driver on the Terminal builds at `c791f911fa1` and
 this revision, alternating three times on macOS arm64.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-binary-projection 64)' \
   --eval '(core-benchmark-binary-replace 64)'
 ```
@@ -8221,7 +8221,7 @@ gave P50/P95 of 1/2, 2/4 and 2/5 microseconds respectively. These short
 measurements are near timer resolution and exclude file loading.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-projection-scale '(0 7 10))"
 ```
 
@@ -8251,7 +8251,7 @@ new in ABBAAB order. Each process reports the median of nine fresh
 buffers per operation, excluding setup and verification.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   -f core-benchmark-binary-map
 ```
 

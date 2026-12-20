@@ -1,17 +1,148 @@
 # Scheme editing and migration
 
-## Start with a Scheme user profile
+## Daily editor
+
+From the checkout, build the native editor with CMake 3.25+, Ninja,
+C and C++23 compilers and a matching Chez development installation.
+The preset uses `out/local/chezscheme/10.4.1/bin/chez` if present,
+then looks for `chez` or `chezscheme` on PATH. To select another
+installation add `-DEMACS_CHEZ_EXECUTABLE=/path/to/chez`. Set
+`-DEMACS_CHEZ_MACHINE=/path/to/machine` if the resolved executable
+does not sit beside its `scheme.h`, `libkernel.a`, `liblz4.a`,
+`libz.a`, `petite.boot` and `chez.boot`. Use Python 3 for tests
+and packaging. No dependency download is part of this build.
+
+```sh
+cmake --preset daily
+cmake --build --preset daily
+ctest --preset daily
+out/daily/emacs -nw notes.txt second.txt
+out/daily/emacs --gui notes.txt second.txt
+```
+
+The executable embeds Chez, its native editor primitives and, on macOS,
+the Cocoa front end. It loads Scheme sources and two boot images from
+`share/chez-emacs`. No Lisp tree, dump, worker, native module or separate
+Chez executable is needed at runtime. Rebuild after editing the bundled
+Scheme files. `make` and `make check` in an unconfigured source tree
+use this preset. To install in a private prefix, run
+`cmake --install out/daily --prefix "$HOME/.local/chez-editor"`
+and keep `bin` and `share` together when moving it.
+
+`tools/chez/run terminal` and `tty` select `-nw`. `cocoa` and `gui`
+select `--gui`. `native` selects the [batch protocol](#line-oriented-host).
+They use `out/daily/emacs` when present and otherwise try the module build.
+The `terminal` and `cocoa` presets use the same embedded runtime in their
+own directories. The `cocoa` preset starts a window by default.
+Use `--` before a file name starting with a dash.
+
+### macOS application
+
+```sh
+cmake --build --preset daily --target package-emacs
+cmake --build --preset daily --target check-emacs-package
+cmake --build --preset daily --target check-emacs-gui
+open "out/daily/Chez Emacs.app"
+```
+
+`out/daily/ChezEmacs.zip` contains the complete application for the
+build architecture. It is locally ad hoc signed and unnotarized. Move the
+whole app and customize a separate profile to keep its signature valid.
+The package check rebuilds from a subset without `lisp/`, moves the
+source and build directories away, verifies the extracted signature,
+then runs the installed CLI and packaged editor with a fresh HOME.
+The GUI test requires a logged-in desktop.
+
+### Personal startup and migration
+
+The editor reads `$XDG_CONFIG_HOME/emacs/init.ss`, falling back to the
+configuration directory `$HOME/.config` when XDG is unset or relative.
+Use a copy of [init.ss](init.ss) for a first profile. Preserve an existing
+personal file. With no file it uses the bundled profile. Only load trusted
+Scheme. An explicit `--scheme-init=FILE` takes precedence over
+`CHEZ_EDITOR_PROFILE` and automatic discovery. `-Q` selects the bundled
+profile. An automatic profile load error at interactive startup displays
+a warning and uses the defaults so you can repair the file. Explicit
+profiles and `--batch` report load errors. If a hook rejects opening a file,
+restart with `-Q`. A failed [reload](#reloading-standalone-commands)
+preserves the previous profile.
+
+No `early-init.el`, `init.el` or `.elc` is read. Existing personal files
+are left in place. Port commands as declarations in `profile-serve`,
+file associations with `editor-mode!` and behavior with `command-hook!`
+and `file-hook!`. The embedded editor ignores the legacy settings and
+host bindings vectors. It uses the keys on each command and its own
+frontend shortcuts. Workbench line editing, comment prefixes, go to
+line, saved places, project lookup and project shell have direct
+equivalents. Org, Consult, Eglot, Magit, themes and arbitrary Elisp
+packages still need the [compatibility editor](#optional-elisp-compatibility-host).
+
+### One editing session
+
+Start without arguments for a recoverable untitled buffer. Open two
+UTF-8 files with `C-x C-f` or ⌘O. Select a word with `C-s` or ⌘F.
+Replace it throughout the open buffers with `C-c , r` or ⌘R, then
+confirm. Inspect both using `C-x b` or ⌘]. A single `C-x u` or ⌘Z
+undoes the group. Redo with `C-x r` or ⌘⇧Z and save all. The editor
+can hold up to 16 buffers and two panes.
+
+| Action | Terminal | Cocoa |
+| --- | --- | --- |
+| New untitled buffer | C-x N | ⌘N |
+| Save, prompting for an untitled path | C-x C-s | ⌘S |
+| Save as a new file | C-x C-w | ⌘⇧S |
+| Save all changed named files | C-x s | ⌘⌥S |
+| Run a registered command | ESC x | ⌘⇧P |
+| Complete a Scheme identifier | ESC / or ESC Tab | `⌘\` |
+| Project shell | C-x p s or C-c t or C-c T | ⌘4 |
+| Hide the shell | C-] | ⌘4 |
+| Reload personal Scheme | C-c , R | ⌘⇧R |
+
+In the command prompt press Return to list commands, type part of a name,
+or enter `2 duplicate` to pass a count. The names omit `chez-edit-`.
+For a `"selection"` argument an empty response uses the active region.
+Completion takes a prefix of up to 128 scalars at the end of an identifier
+in a Scheme buffer. It combines project definitions with Chez exports,
+deduplicates names and inserts the chosen suffix as one undoable edit.
+This is lexical completion. Imports and local scope are not resolved.
+
+Save As requires a new destination. It retains point, history and
+navigation identity. Save All checks for unnamed edits, changed disk
+content and failing before-save hooks before writing. Each file is then
+committed separately. A later failure reports how many files were saved.
+Retry Save All to write only outstanding changes. Launch `emacs --recover`
+without paths to recover an available untitled draft. See
+[draft storage](#recovering-standalone-sessions) for privacy and timing.
+
+The interactive shell starts in the current project using `$SHELL`
+or `/bin/sh`. The two front ends use a PTY and the native VT grid.
+Hide the session to resume editing and reopen it with the same shortcut.
+The existing shell keeps its directory across buffer switches. Type
+`exit` to end it before starting in another project. One session is
+available. There is no scrollback browser, mouse protocol or full EAT
+integration. Use the separate [build commands](#compile-test-and-run-without-compileel)
+for retained logs and jumping to errors.
+
+## Optional Elisp compatibility host
+
+The compatibility presets build `emacs-elisp`. From a fresh checkout
+choose `cmake --preset elisp-terminal` followed by
+`cmake --build --preset elisp-terminal`, or substitute `elisp-cocoa`.
+For normal Elisp startup run `out/elisp-terminal/editor/src/emacs` or
+`out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs` directly.
+Keep the development application in the build tree. The following
+launchers select Scheme initialization inside that host.
 
 From this checkout run one of the following commands. Substitute your own
 file. The launcher uses the local Chez 10.4.1 build, or Chez on PATH.
 Set `EMACS_CHEZ` to override the executable.
 
 ```sh
-tools/chez/run terminal notes.txt
-tools/chez/run cocoa notes.txt
+tools/chez/run elisp-terminal notes.txt
+tools/chez/run elisp-cocoa notes.txt
 ```
 
-These launch the Terminal and Release Cocoa builds with
+These launch the Elisp terminal and Cocoa builds with
 `--scheme-init=/absolute/path/to/tools/chez/init.ss`. Specify another
 trusted file directly with that option to use your own profile. The
 script has full user permissions. For a profile outside this directory
@@ -55,21 +186,23 @@ The latter requests the participants and takes a prefix for direct
 application. Host actions and settings have explicit allowlists in
 `lisp/cf-emacs-chez-edit.el`.
 
-## Run the C++ text core without Emacs Lisp
+## Using the Scheme runtime
+
+### Optional module build
 
 Build only the native Chez module and run the integration test. This
 path requires Chez, CMake and C++23. The build reads repository Unicode
 data. It does not bootstrap Emacs or load an Elisp evaluator or dump.
 
 ```sh
-cmake -S . -B out/chez-only -DEMACS_BUILD_EDITOR=OFF -DCMAKE_BUILD_TYPE=Release \
+cmake -S . -B out/chez-only -DEMACS_BUILD_EDITOR=OFF -DEMACS_BUILD_CHEZ=OFF -DCMAKE_BUILD_TYPE=Release \
   -DEMACS_CHEZ_EXECUTABLE="$PWD/out/local/chezscheme/10.4.1/bin/chez"
 cmake --build out/chez-only --target chez_text
 ctest --test-dir out/chez-only -R '^core.chez-'
-tools/chez/run tty notes.txt second.txt
+out/local/chezscheme/10.4.1/bin/chez --script tools/chez/tty.ss out/chez-only/libchez_text.so notes.txt
 ```
 
-### Run the relocatable macOS package
+### Module-based macOS archive
 
 With the repository's local Chez distribution configured as above, run
 
@@ -94,6 +227,8 @@ The package check builds a source subset with no Lisp tree, moves aside
 its source and build directories, then runs native and PTY tests under a
 fresh HOME with only system tools on PATH. The graphical workflow needs
 a window session and runs separately via the check-chez-gui target.
+
+## Editing in the terminal and Cocoa
 
 ### Navigate a project from Scheme
 
@@ -157,8 +292,8 @@ Review commands and run only trusted projects. A Makefile or test runner
 can execute arbitrary code.
 
 For a standalone .ss file, save and use Run Saved Scheme Script. Type
-`yes` to start a separate Chez process. The launcher sets EMACS_CHEZ to
-the packaged interpreter. This runs the whole file on disk, including its
+`yes` to run a separate process. The embedded editor invokes its own
+`--script` entry. This runs the whole file on disk, including its
 side effects. Changed or unsaved scripts must be reconciled first.
 Use Next Error, edit, save and run again. Go Back restores the previous
 position. Check Scheme Sources remains available for non-executing scans.
@@ -182,19 +317,12 @@ UTF-8 source limit as project search applies.
 
 ### Independent Cocoa editor on macOS
 
-Use the same editor-off build directory as above. Add the AppKit module
-and pass one to sixteen local UTF-8 paths. A missing file starts empty.
+Run `out/daily/emacs --gui` with zero to sixteen local UTF-8 paths.
+A missing file starts empty. For the module build, add `chez_cocoa` to
+the build targets and pass `gui.ss` in place of `tty.ss`.
 
-```sh
-cmake --build out/chez-only --target chez_text chez_cocoa
-tools/chez/run gui notes.txt second.txt
-```
-
-The **gui** entry starts Chez with two shared libraries. It uses one
-AppKit window, one or two scrolling plain-text views and a status line. There is
-no Emacs executable, Lisp evaluator or dump in this process. The **cocoa**
-entry still launches the full Emacs application with Scheme initialization.
-The independent window does not load Workbench, user Elisp or major modes.
+The editor uses one AppKit window, one or two scrolling plain-text views
+and a status line. It does not load Workbench, user Elisp or major modes.
 Open additional files from the File menu or with ⌘O.
 
 | Key | Action |
@@ -218,8 +346,8 @@ The **Scheme** menu is populated from the declarations in `init.ss`.
 It also exposes moving lines, changing case, selecting a line, trimming
 and inserting text. File → Reload Scheme Profile updates declarations.
 For a two-buffer check, open two files containing the same word, use ⌘R
-and confirm, inspect each with ⌘], then undo with ⌘Z. Save each changed
-buffer separately. The discard prompt never saves. The standalone editor has one window,
+and confirm, inspect each with ⌘], then undo with ⌘Z. Use ⌘⌥S to
+save all named changes. The discard prompt never saves. The standalone editor has one window,
 with no live preview or syntax-aware commenting.
 
 The Scheme loop receives completed AppKit edits and selection changes.
@@ -235,7 +363,7 @@ incremental splice. Each NSTextView maintains a full copy for layout.
 Run the opt-in test from a logged-in macOS desktop.
 
 ```sh
-cmake --build out/chez-only --target check-chez-gui
+cmake --build --preset daily --target check-emacs-gui
 ```
 
 This launches a temporary window and posts local AppKit key events.
@@ -243,7 +371,8 @@ It exercises input after emoji, simulated marked text and commit, grouped
 undo and redo, duplication, selection replacement, save, live opening,
 splitting, the buffer picker, profile reload, find, multi-buffer replacement,
 focus after prompts, external file conflict, cancelling and confirming
-a single-buffer close. Events can target the test process's visible
+a single-buffer close, completion, untitled Save As and a live shell.
+Events can target the test process's visible
 window even when the app has no system keyboard focus. The test injects marked text directly
 through NSTextInputClient. It does not operate a system IME candidate
 window or measure physical keyboard latency. A local run logged an
@@ -252,11 +381,8 @@ real input sources before relying on this for extended composition work.
 
 ### Full-screen terminal
 
-`tools/chez/run tty` starts the independent editor on a POSIX terminal.
-Give one to sixteen UTF-8 paths, including new files. It runs Chez with
-`libchez_text.so` and uses the editing handlers in `init.ss`. No personal
-Elisp, Emacs process or dump is involved. The separate `terminal` launcher
-still starts full Emacs with a Scheme user profile.
+`out/daily/emacs -nw` starts the editor on a POSIX terminal.
+Give zero to sixteen UTF-8 paths, including new files.
 
 | Keys | Operation |
 | --- | --- |
@@ -308,8 +434,7 @@ one buffer remains. Use ⌘Q to quit all buffers together.
 Below five terminal rows only the focused pane is visible.
 
 For example, search with C-s, type a word and press RET. Cut with C-w,
-switch buffers with C-x b and insert with C-y. Save each changed buffer
-separately. The asterisk marks a revision different from the last save.
+switch buffers with C-x b and insert with C-y. Save both with C-x s. The asterisk marks a revision different from the last save.
 Bracketed paste inserts one undoable edit, including literal control bytes.
 Regular printable bytes arriving in a single read may also share one undo
 step. Undo and redo retain at most 64 groups.
@@ -319,8 +444,7 @@ scroll horizontally at point. Widths use the core VT scalar tables and
 four-column tabs. Complex emoji clusters, bidi and terminal-specific
 widths can still disagree with cursor placement. Vertical movement uses
 scalar columns. The terminal supports common ANSI sequences and ESC w
-for M-w. It has no graphical IME, system clipboard, mode
-hooks or review screen.
+for M-w. It has no graphical IME, system clipboard or review screen.
 The Scheme prefix uses single-character suffixes. The terminal supplies
 one copy for duplicate and prompts for a missing comment prefix.
 
@@ -401,9 +525,8 @@ alignment or a language's complete grammar. Paste remains literal.
 
 ### Reloading standalone commands
 
-The independent tty and gui hosts default to tools/chez/init.ss. To use a
-personal profile, copy that file and set CHEZ_EDITOR_PROFILE to its path.
-For example, after creating the copy, run
+The embedded editor discovers a personal profile automatically. For the
+module build, or to select a particular copy, run
 
 ```sh
 CHEZ_EDITOR_PROFILE="$HOME/.config/emacs/init.ss" tools/chez/run tty notes.txt
@@ -481,6 +604,7 @@ how to reject a save without changing the buffer.
 | Event | Second argument after path | When it runs |
 | --- | --- | --- |
 | visit | Disk text or #f for a new file | Once before adding a buffer, before draft recovery |
+| mode-activated | `visit`, `reload` or `save-as` | Validate the destination mode using `(current-edit-mode)` before accepting it |
 | before-save | Proposed text | Before the guarded file write |
 | after-save | Saved text | After the file and saved revision are updated and draft cleanup succeeds |
 | before-close | Boolean indicating unsaved edits | After any discard confirmation, before removing a buffer |
@@ -520,7 +644,7 @@ edits, use the following command or substitute gui for tty.
 tools/chez/run tty --recover notes.txt second.txt
 ```
 
-Recovery adds one undo step per recovered buffer. Save each separately.
+Recovery adds one undo step per recovered buffer. Save recovered changes after review.
 A changed disk version blocks restoration. Move the reported .draft file
 to a separate path and open it alongside the disk file to compare.
 Saving, returning to the saved revision at a checkpoint, or explicitly
@@ -604,7 +728,7 @@ to toggle across buffers. Disabling restores the underlying bindings.
 `M-x chez-edit-stop` releases the worker. Explicit commands can start it
 again. To remove the setup, delete the load form and restart.
 
-## Keyboard workflow
+## Elisp host keyboard workflow
 
 | Both front ends | Cocoa | What happens |
 | --- | --- | --- |
@@ -634,7 +758,7 @@ invalidate the review. No file is saved. Try **C-c e z** before any
 further edits. Ordinary undo remains per buffer, and editing a member
 invalidates the shared inverse. Save normally with C-x C-s or ⌘S.
 
-## Migration and limits
+## Elisp host migration and limits
 
 Workbench's `duplicate-line`, `comment-line` and `workbench-goto-line`
 keep their original definitions. ⌘L jumps within narrowing without
@@ -669,9 +793,9 @@ and `#()` for an inactive mark, an empty vector for normal marker behavior,
 or `#(matches)` for replacement. Add a declaration in Scheme for a new shortcut.
 C-c e R reloads Scheme and resets its state.
 
-## Verification on Apple Silicon
+## Elisp host verification on Apple Silicon
 
-The Terminal and Release Cocoa builds each passed CTest groups
+The Elisp terminal and Cocoa builds each passed CTest groups
 `core.buffer`, `core.snapshot`, `core.vt`, `core.chez-native`, `core.chez-tty`,
 `editor.scheme-init`,
 `editor.bytecode`, `editor.snapshot`, `editor.snapshot-edits`,
@@ -695,10 +819,10 @@ and substitute C-c , for C-c e. Both builds passed with temporary
 early-init.el and init.el files that would exit immediately if loaded.
 These tests do not measure physical latency or subjective responsiveness.
 
-Run the following from the checkout, substituting terminal or cocoa.
+Run the following from the checkout, substituting elisp-terminal or elisp-cocoa.
 
 ```sh
-tools/chez/run terminal --batch \
+tools/chez/run elisp-terminal --batch \
   -l test/core/chez-daily-bench.el -f chez-daily-bench
 ```
 

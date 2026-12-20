@@ -1,5 +1,74 @@
 # Standalone editing experiments
 
+## Embedded editor on Apple Silicon
+
+Release, Chez 10.4.1, local filesystem. Reproduce with the same PTY
+driver as `core.emacs` from the checkout after building the daily preset.
+
+```sh
+EMACS_CHEZ_TTY_BENCH=1 python3 test/core/chez-tty.py --embedded \
+  "$PWD/out/daily/emacs" "$PWD/out/daily/share/chez-emacs"
+```
+
+Elapsed milliseconds from a one-byte append through the final cursor-show
+sequence on a 90 by 12 PTY. Each case drops 10 warmups and measures 100
+insertions. The million-character buffer starts as one long ASCII line.
+A hidden pane, disk checkpoint or real display can have different costs.
+
+| Starting length and layout | p50 | p95 |
+| --- | ---: | ---: |
+| 16, single | 0.025 | 0.030 |
+| 1,000,000, single | 0.024 | 0.028 |
+| 1,000,000, same buffer in both panes | 0.029 | 0.034 |
+| 1,000,000, narrowed to the last 32 characters | 0.024 | 0.028 |
+| 1,000,000, sleeping compile job | 0.021 | 0.036 |
+
+The same run scanned 128 files containing 918,144 bytes. The first
+structure check took 20.56 ms. The next 20 measured 7.61 / 8.27 ms
+p50 / p95. A literal miss took 7.89 ms first and 7.89 / 8.56 ms on
+repeat. The OS file cache stayed warm. Eleven separate launches of
+`out/daily/emacs -Q --batch` with `(quit)` on stdin measured 80.7 ms
+median from process start through exit. This includes loading Scheme
+code. It excludes terminal rendering, AppKit layout and display latency.
+
+### Integration observations
+
+The end-to-end PTY fixture starts with an incomplete caller and a second
+Scheme file. In one process it completes the identifier, follows the
+definition, goes back, renames both occurrences, reloads the profile,
+undoes and saves, then redoes and saves both buffers. The saved program
+must print `answer=49`. The project shell verifies the renamed definition
+on disk. The test then checks both files byte for byte and checks for
+leftover drafts. A separate after-save failure exercises a partial save
+and retries just the outstanding file.
+
+* `Sscheme_script` consumes the executable argument. Supply it explicitly
+  so the script receives the embedded entry marker and every file in
+  order. Register both boot files by absolute path before building the
+  heap. Resolving the executable also keeps the CLI usable after moving
+  an installation or invoking it from a symlink.
+* During `finishLaunching` AppKit can replay command line paths as
+  Open Documents events. Suppress matching launch arguments during that
+  phase only. Later opens must still focus existing buffers. The GUI
+  regression uses the production entry and installs a timer through an
+  explicit test profile. The shipped application contains no test module.
+* Darwin requires an open slave before the first PTY resize. Hold a slave
+  descriptor while setting the size. The child creates a session and
+  reopens the slave for a controlling terminal. Tests check a foreground
+  interrupt, sizes of 11 by 89 and 21 by 99, and the same shell PID
+  after hiding, editing and resuming.
+* AppKit can derive characters from the hardware key code. A synthetic
+  event with a string containing a whole shell command and key code zero
+  produced a single `a`. The test now posts separate P, W, D and Return
+  events and checks the grid for the project's directory. Marked text is
+  injected through NSTextInputClient. Physical keyboard and system input
+  source behavior still require separate verification.
+* The native command prompt and identifier picker only consume data.
+  Completion uses the same content-keyed index as definition lookup.
+  Tests cover a Unicode identifier, duplicates, cancellation, builtin
+  names, undo and a source file that would raise if evaluated.
+  Trusted profile side effects remain outside transaction rollback.
+
 ## Keep persistence independent of the visible range
 
 A document owns an immutable rope root. The writer's View tracks an

@@ -8,19 +8,42 @@ customizable, self-documenting real-time display editor.
 Emacs 31 development fork (qcf/evolution-31)
 --------------------------------------------
 
-This branch builds Emacs with CMake and a C++23 core.  The editor
-still runs Emacs Lisp and uses the conservative garbage collector.
-The optional Clang plugin checks selected pointer lifetimes across
-Lisp calls.  See ROADMAP.md for the current checkpoint, acceptance
-criteria and remaining work.  EVOLUTION.md covers the implementation,
-measurements and extension migration.
+The default editor embeds Chez Scheme and uses the C++23 text core.
+The terminal and Cocoa share the same Scheme commands and
+workspace without an Emacs Lisp evaluator, Lisp libraries or dump.
+See tools/chez/DAILY.md for key bindings, configuration and migration.
 
-Use tools/chez/run terminal or tools/chez/run cocoa for a Scheme
-user profile.  To edit without Emacs Lisp, use tools/chez/run tty FILE
-for the full-screen terminal or tools/chez/run gui FILE for AppKit.
-Both run the same Scheme handlers directly on the C++ text core.
-The tools/chez/run native entry accepts line commands.
-See tools/chez/DAILY.md for builds, migration and limitations.
+Use CMake 3.25+, Ninja, C/C++23 and a matching Chez installation.
+The daily preset looks for out/local/chezscheme/10.4.1/bin/chez or a
+Chez on PATH.  Set -DEMACS_CHEZ_EXECUTABLE=/path/to/chez and, for
+split installations, -DEMACS_CHEZ_MACHINE=/path/to/machine with
+scheme.h, libkernel.a, liblz4.a, libz.a, petite.boot and chez.boot.
+
+    cmake --preset daily
+    cmake --build --preset daily
+    ctest --preset daily
+    out/daily/emacs -nw notes.txt
+    out/daily/emacs --gui notes.txt
+
+On macOS, build the self-contained application with
+cmake --build --preset daily --target package-emacs and open
+"out/daily/Chez Emacs.app".  Omit file names for a blank buffer.
+In a fresh checkout, make builds the same daily executable.
+
+The personal startup file is $XDG_CONFIG_HOME/emacs/init.ss or
+~/.config/emacs/init.ss.  Start from tools/chez/init.ss and use
+-Q for built-in defaults.  Existing init.el files are left alone.
+Use M-x (ESC x) or Command-Shift-P to list Scheme commands.
+Read the draft storage and recovery notes in tools/chez/DAILY.md
+before opening sensitive data.
+
+Optional Emacs Lisp compatibility editor
+----------------------------------------
+
+The remaining editor notes and the compatibility build instructions
+below apply to elisp-terminal and elisp-cocoa.  Choose these for
+existing Lisp packages and init.el.  See EVOLUTION.md and ROADMAP.md
+for changes to the Lisp host and the remaining migration work.
 
 This fork has retired the DJGPP MS-DOS port.  Rebuild the editor,
 Lisp bytecode and dump when upgrading.  Windows support and DOS
@@ -649,57 +672,57 @@ Use ns-effective-appearance to include a frame's override.  The
 ns-toggle-toolbar command now affects one frame.  Use tool-bar-mode
 to change all graphical frames.
 
-Quick start from the checkout root
-----------------------------------
+Building the Emacs Lisp compatibility editor
+--------------------------------------------
 
 Use CMake 3.25 or newer, Ninja, C and C++23 compilers, GNU Make and
 the build dependencies listed in INSTALL.REPO and INSTALL.  The
-terminal and cocoa presets can build concurrently in separate output
+elisp-terminal and elisp-cocoa presets can build concurrently in separate output
 directories.  CMake serializes access to shared generated files.
 Keep direct Make and Autotools builds separate from these runs.
 
-The terminal preset has been tested on macOS and ARM64 Alpine Linux.
+The elisp-terminal preset has been tested on macOS and ARM64 Alpine Linux.
 On Alpine include linux-headers for gnulib.  See EVOLUTION.md for the
 build packages and the checks that require optional runtimes.
 
 For a terminal editor on a Unix host, run
 
-    cmake --preset terminal
-    cmake --build --preset terminal
-    ctest --preset terminal
-    out/terminal/editor/src/emacs -Q -nw
+    cmake --preset elisp-terminal
+    cmake --build --preset elisp-terminal
+    ctest --preset elisp-terminal
+    out/elisp-terminal/editor/src/emacs -Q -nw
 
 Each preset compiles Eglot, the fork's cf-emacs libraries and the xterm
 driver family into its own editor/service-lisp directory.  After editing
 these sources, rebuild the target for the editor you use.  Restart the
 editor to pick up changes to libraries already loaded.
 
-    cmake --build --preset terminal --target editor_services
-    ctest --preset terminal -R '^editor\.bytecode$'
+    cmake --build --preset elisp-terminal --target editor_services
+    ctest --preset elisp-terminal -R '^editor\.bytecode$'
 
 To check cursor positions, wrapping and split-window margins, run this
 on a host with a UTF-8 locale, xterm-256color and PTY access. The test
 starts an isolated 80-column editor and leaves your session alone.
 
-    cmake --build --preset terminal --target check-tty-layout
+    cmake --build --preset elisp-terminal --target check-tty-layout
 
 With tic installed, check which driver files the editor actually loads
 at startup for xterm, fbterm, konsole, rxvt, screen, st and tmux.  The
 test uses a private terminfo database and a fresh PTY for each name.
 
-    cmake --build --preset terminal --target check-tty-drivers
+    cmake --build --preset elisp-terminal --target check-tty-drivers
 
 Unix terminfo builds recognize COLORTERM=truecolor and COLORTERM=24bit.
 Use --color=8bit or --color=24bit only if the terminal and any multiplexer
 support the requested escape sequences. To check actual output and
 palette isolation between two terminals in one editor, run
 
-    cmake --build --preset terminal --target check-tty-colors
+    cmake --build --preset elisp-terminal --target check-tty-colors
 
 With tic installed, also check dark RGB colors on terminals that
 reserve the first eight values for ANSI palette entries.
 
-    cmake --build --preset terminal --target check-tty-rgb
+    cmake --build --preset elisp-terminal --target check-tty-rgb
 
 On Unix, Emacs uses synchronized output for full terminal updates when
 the terminfo Sync capability supplies both DEC mode 2026 sequences.
@@ -707,24 +730,24 @@ If your terminal supports this mode but its entry lacks Sync, evaluate
 (set-terminal-parameter nil 'tty-synchronized-output t) on that terminal.
 Use nil in place of t to disable it. With tic, test detection using
 
-    cmake --build --preset terminal --target check-tty-sync
+    cmake --build --preset elisp-terminal --target check-tty-sync
 
 For a terminal and multiplexer supporting Kitty keyboard flag 1, use
 M-x tty-kitty-keyboard-mode in the Unix CMake build. This is opt-in.
 Bind <tab> separately from C-i. See EVOLUTION.md for more examples.
 To test with a simulated terminal, run
 
-    cmake --build --preset terminal --target check-tty-keyboard
+    cmake --build --preset elisp-terminal --target check-tty-keyboard
 
 For a macOS Cocoa editor, run
 
-    cmake --preset cocoa
-    cmake --build --preset cocoa
-    ctest --preset cocoa
-    out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
+    cmake --preset elisp-cocoa
+    cmake --build --preset elisp-cocoa
+    ctest --preset elisp-cocoa
+    out/elisp-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
 
 With a graphical login and a Metal device, run the optional GPU test
-with cmake --build --preset cocoa --target check-cocoa-metal.
+with cmake --build --preset elisp-cocoa --target check-cocoa-metal.
 See EVOLUTION.md for readback and window visibility checks.
 
 Keep the development app in place.  It links to resources in the

@@ -1,15 +1,11 @@
 # Emacs 31 fork roadmap
 
-Checkpoint at `28dd16d1501` on `qcf/evolution-31`. Use Terminal or
-default Cocoa for daily trials. Leave `EMACS_COCOA_METAL` unset for
-Cocoa. Keep the [development bundle](EVOLUTION.md#build-and-test) in
-its build tree. Rebuild both editors and their dumps when upgrading.
-Read the [Elisp migration notes](EVOLUTION.md#extension-migration)
+The default `emacs` binary on this branch embeds Chez. Start with the
+[daily guide](tools/chez/DAILY.md) and the [runtime migration](#scheme-profiles-and-elisp-retirement).
+The shared text and display work below also covers the optional Lisp
+editor. For ERT, Metal, dump or legacy package tests use `elisp-terminal`
+or `elisp-cocoa`. Read the [Elisp migration notes](EVOLUTION.md#extension-migration)
 before opening legacy data.
-
-Start with Goal 0. Use the results to prioritize independent storage
-and display changes. Rank Goals 3 and 4 by observed editing delays.
-The sections below describe work still required for acceptance.
 
 ## 0 · P0 · Measure interactive latency
 
@@ -63,8 +59,8 @@ work and network latency.
 
 ```sh
 for run in 1 2 3; do
-  out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el
-  out/terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el
+  out/elisp-terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el
 done
 ```
 
@@ -232,51 +228,26 @@ renames. Scheme declarations can publish interactive editing commands.
 
 ### Scheme profiles and Elisp retirement
 
-[Scheme profiles](tools/chez/DAILY.md) now own daily command declarations,
-interactive argument specifications, key choices and selected preferences.
-`--scheme-init` skips personal Lisp startup. The regular editor still
-needs its Lisp dump. The independent `chez_text` module supports direct
-Scheme command execution, shared rope branches and grouped history.
-The independent full-screen terminal (`tools/chez/run tty FILE`) now
-owns keyboard input, selection, viewport updates, save and quit.
-The independent Cocoa editor (`tools/chez/run gui FILE`) uses AppKit
-for input and display. It sends completed edits to the same Scheme
-workspace and applies scalar-aligned rope differences to NSTextStorage.
-`core.chez-native`, `core.chez-tty` and the opt-in macOS `check-chez-gui`
-target run with `EMACS_BUILD_EDITOR=OFF`. Both hosts support independent selections in
-two views of one buffer, splits between different buffers and [recoverable drafts](tools/chez/DAILY.md#recovering-standalone-sessions).
-Open, select and close files during a session. New buffers join existing
-history without dropping redo. Closing removes only the closed document
-from each undo group. Both hosts reload commands, mode rules, command and
-file hooks in place and remember point for matching file contents.
-[Restricted editing and Scheme forms](tools/chez/DAILY.md#editing-code-without-elisp)
-work across the standalone hosts. [Experiments](tools/chez/EDITING-NOTES.md)
-cover coordinate handling, failure recovery and range costs.
-[Project navigation](tools/chez/DAILY.md#navigate-a-project-from-scheme)
-covers file lookup, literal search, Scheme definitions, identifier occurrences
-and structural diagnostics. [Background builds](tools/chez/DAILY.md#compile-test-and-run-without-compileel)
-support project compile and test, running saved Scheme scripts, output
-selection, cancellation and jumping from Chez and compiler errors.
-The macOS package includes Chez and both front
-ends. `check-chez-package` rebuilds from a subset without the Lisp tree and
-exercises the relocated editor.
+The `daily`, `terminal` and `cocoa` presets build the editor without an
+Elisp bootstrap. The embedded Chez heap runs the commands, prompts,
+mode activation, hooks, history, workspace and recovery. Both front ends
+share the C++ text engine, job runner and PTY. The macOS package test
+rebuilds a source subset without `lisp/`, relocates the application and
+CLI, and exercises batch and terminal editing with system tools on PATH.
+[Keyboard tests and limits](tools/chez/DAILY.md) cover the two front
+ends. [Experiments](tools/chez/EDITING-NOTES.md) record timings.
 
-Keep the runtime available until all of these have a working replacement.
+Keep the optional Lisp host for packages and services outside that workflow.
 
-1. Verify real system IME composition and cancellation, keyboard
-   layouts, accessibility and long-session behavior on the new Cocoa
-   path. Compare equivalent keyboard and undo traces across front ends.
-   The full Emacs builds still invoke `command-execute` and evaluate
-   `Vtop_level` in `src/keyboard.c`.
-2. Add mode activation events and cross-file recovery transactions
-   to the independent host. Extend the current single-file save checks to
-   cover metadata, concurrent writers and interrupted saves.
-3. Extend suffix-based code editing with incremental syntax state,
-   semantic diagnostics and binding-aware navigation. Port remaining Workbench services.
-   The profile skips package activation, Org, Consult, Eglot, EAT and
-   other personal integrations.
-4. Check distribution on another Mac, process failures, memory for
-   large buffers and input-to-display latency before changing defaults.
+1. Verify physical keyboard layouts, real system IME composition and
+   cancellation, accessibility, long sessions and distribution on another Mac.
+2. Extend the per-document save and draft protocols to recover interrupted
+   multi-file writes. Measure concurrent writers and large-file memory use.
+3. Extend lexical Scheme tools with binding-aware navigation and incremental
+   syntax. Org, Consult, Eglot, Magit, themes and arbitrary Elisp packages
+   still require the optional editor.
+4. Compare the project terminal against full terminal workflows, including
+   scrollback, mouse input and application-specific escape sequences.
 
 ## 6 · P2 · Agent editing
 
@@ -300,8 +271,8 @@ for preset in core terminal cocoa; do
     cmake --build --preset "$preset" &&
     ctest --preset "$preset" || exit 1
 done
-cmake --build --preset cocoa --target check-cocoa-gui
-cmake --build --preset cocoa --target check-cocoa-metal
+cmake --build --preset elisp-cocoa --target check-cocoa-gui
+cmake --build --preset elisp-cocoa --target check-cocoa-metal
 ```
 
 | Check | Result |

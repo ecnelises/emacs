@@ -6,7 +6,7 @@ and C++ core. The bootstrap and tests use the native stack for conservative
 GC scanning, so ASan's optional fake stack is disabled.
 
 ```sh
-cmake --preset terminal -B out/terminal-asan \
+cmake --preset elisp-terminal -B out/terminal-asan \
   '-DEMACS_CONFIGURE_ARGS=--without-x;--without-ns;--without-native-compilation;--enable-checking=yes' \
   '-DCMAKE_C_FLAGS=-fsanitize=address -fno-omit-frame-pointer' \
   '-DCMAKE_CXX_FLAGS=-fsanitize=address -fno-omit-frame-pointer'
