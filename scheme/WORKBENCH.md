@@ -7,6 +7,10 @@ and `user-lisp/workbench`. The command implementations live in [cf/](cf/).
 Use `C-c W` for the dashboard, `M-x` to find a command, `C-c , R` to
 reload the profile and `-Q` at startup to load the bundled profile.
 
+Try [review.scm](review.scm) with M-x load-file to add an Unsaved
+button and a navigable buffer list. The [extension guide](EXTENSIONS.md)
+covers local maps, live evaluation and Help.
+
 ## Moving a personal configuration
 
 This fork can edit `.el` files as text. It has no Elisp evaluator, autoloads,

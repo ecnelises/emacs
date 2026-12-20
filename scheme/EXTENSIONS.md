@@ -1,0 +1,206 @@
+# Extending Chez Emacs while it runs
+
+Open a document, or press q to leave Workbench. Press M-: (Option-Shift-; on
+a US Mac keyboard) or C-c z : and enter this single line.
+
+~~~scheme
+(begin (define-interactive (stamp ctx) "Insert lambda" (insert! "λ")) (local-set-key! "C-c j" 'stamp) (set-local! 'display-line-numbers 'relative))
+~~~
+
+Try C-c j, then C-x u. Press C-h k and **press** C-c j to inspect the
+binding without executing it. Type q to leave Help. Open another file.
+The command still works through M-x stamp. The local key and line number
+override stayed in the first document.
+
+## From experiment to profile
+
+The live evaluator starts with the active profile plus (cf extensions).
+To keep a definition, put it in your trusted init.scm or in a file that
+it loads. Keep the existing profile-serve call. The personal Workbench
+profile also loads custom.scm. A minimal addition to either file follows.
+
+~~~scheme
+(import (cf extensions))
+
+(define-interactive (quote-selection ctx) "Wrap selection in angle quotes"
+  (insert! "«" (region-string) "»"))
+
+(define-minor-mode! 'review-mode "Toggle review keys" #f)
+(minor-mode-set-key! 'review-mode "C-c j" 'quote-selection)
+(mode-default! 'markdown 'review-mode #t)
+(mode-default! 'scheme 'display-line-numbers 'relative)
+(mode-hook! 'scheme
+  (lambda (path) (set-local! 'display-line-numbers-width 4)))
+~~~
+
+Save and press C-c , R. Open a Markdown file, select a phrase and press
+C-c j. Undo restores both the text and the selection. M-x review-mode
+toggles its bindings for the current document. C-h m lists active modes,
+settings and custom maps. A Scheme file inherits relative numbers with
+at least four digits of space.
+
+Use [review.scm](review.scm) for a complete, optional Workbench extension.
+Load it once with M-x load-file or C-c z L. In the application bundle
+the example lives under Contents/Resources/review.scm. Make an edit, open
+another buffer, press C-c U and use Return or v to jump to an unsaved
+document. C-c W then u opens the same list. The example never saves files.
+To customize it, copy the file next to your profile and load the copy
+from init.scm.
+
+~~~scheme
+(load (path-build (path-parent (car (command-line))) "review.scm"))
+~~~
+
+## Inspect, evaluate and reload
+
+| Key | Effect |
+| --- | --- |
+| C-h k | Press a chord or type a key name to inspect its command and scope |
+| C-h f / C-h w | Search registered commands and list their effective keys |
+| C-h v | Inspect an editor variable, its value and source |
+| C-h m | See the current document's modes, variables and custom keys |
+| C-h B | Search bindings and **run** a selection |
+| M-: / C-c z : | Evaluate trusted Scheme directly in this editor |
+| C-x C-e | Read accessible text up to point and run only the final top-level datum |
+| C-c z R / C-c z B | Run the region or the accessible buffer in this editor |
+| C-c z L | Load a local UTF-8 Scheme source file into the session |
+| C-c z e / C-c z i | Run Scheme in a separate process, display the result or insert output comments |
+| C-c , R | Rebuild the session from the trusted startup profile |
+
+C-x C-e requires a readable sequence of complete top-level forms up to
+point. Select a region for a nested form. Live source input is limited to
+262,144 characters. File, last-form, region and buffer execution require
+confirmation. Use only trusted code. Live evaluation runs synchronously
+with the editor's permissions. A long loop can block the UI. The separate
+process also has your account's permissions.
+
+Definitions persist across evaluations. Re-registering an interactive
+command updates all keys that refer to its name. Previously created
+procedures can retain their earlier lexical bindings. Re-evaluate dependent
+definitions together when changing a helper. Profile reload starts from a
+fresh environment, clears transient commands, pages, keys and variables,
+then reapplies mode hooks to open documents. Documents, selections, pane
+layout and undo history survive. Imported compiled libraries require a
+rebuild and restart.
+
+A failed evaluation or failed reload leaves the previous registry active.
+Pending insertions are submitted as one edit after validation. An exception
+in a native edit hook discards the proposed edit and its staged settings.
+Undo covers document edits. It does not undo configuration, filesystem
+writes, process launches, arbitrary Scheme mutation or an operation already
+submitted through the low-level context. Keep effects at the end of a
+command and keep mode hooks small.
+
+## Commands and keymaps
+
+- Define an interactive procedure with define-interactive or call
+  (editor-command! 'name "Title" (lambda (ctx) ...)). It appears in M-x,
+  Help and the Cocoa Scheme menu. Use distinct names for new commands.
+  Existing profile and editor command names are reserved. Rebind their keys
+  to change behavior.
+- Bindings resolve in the order local-set-key!, active minor-mode-set-key!
+  maps (most recently declared first), mode-set-key!, global-set-key! and
+  profile defaults. All take a key string and a symbol or command name.
+  Mode maps also take the mode symbol first. Pass #f to remove an override.
+  A higher-priority key can shadow a prefix or turn a key into a prefix.
+  The latest assignment wins within a map. Unknown targets fail validation.
+- Use C-c followed by a letter for a portable key. Control and Option
+  prefixes can override native Cocoa editing while a map is active.
+  Unclaimed text, marked IME input, native Command shortcuts, terminal
+  escape handling and minibuffer input follow host-specific rules.
+  C-g and M-x are reserved. Some terminals send Backspace for C-h.
+  Use M-x describe-key or an explicit CSI-u Control-h on those terminals.
+- Help covers the registered editor command maps. A native widget shortcut
+  or a private page key can be absent from that list. C-h f describes
+  registered commands, not arbitrary Scheme procedures.
+- Use (point), (mark), (buffer-substring a b), (region-string),
+  (insert! text ...) and (replace-region! text) during interactive calls.
+  Positions count Unicode scalars from zero relative to accessible text.
+  Insertions accumulate at the original point or replace the original
+  selection. Queries read the original text until the command returns.
+  replace-region! requires an active region.
+- The ctx procedure is valid only during the call. Query (ctx 'path),
+  (ctx 'mode), (ctx 'selection) for two values, (ctx 'commands) for
+  descriptors or (ctx 'prompt "Label") for text. Use (ctx 'read-file
+  "Label") for path completion. See [interactive.scm](cf/interactive.scm)
+  for the single-submission interface and [DAILY.md](DAILY.md) for
+  asynchronous work and file hooks. Never store a live ctx for later.
+
+## Local variables and display
+
+Resolution follows buffer, major mode, default, profile. Use set-local!,
+mode-default!, set-default!, buffer-value, local-variable? and
+kill-local-variable! with a symbol. Values can include your own names.
+Mode hooks receive the path on open, Save As and reload. A local override
+belongs to the document identity across renames, splits and tab changes.
+Closing the document releases its local map.
+
+| Variable | Supported values |
+| --- | --- |
+| display-line-numbers | #f, #t, 'absolute, 'relative or 'code |
+| display-line-numbers-width | Minimum digit width, 1 through 12 |
+| syntax-highlighting | #t or #f, subject to language and size limits |
+| A declared minor mode | #t or #f, also controlled with set-mode! |
+
+C-c ; n toggles display-line-numbers-mode for one buffer. C-c ; R
+switches between relative and absolute numbers. The current line stays
+absolute. Each pane computes offsets from its own point. M-x
+reset-line-numbers restores inheritance. C-c ; s toggles syntax colors
+locally. Cocoa draws an NSRulerView and the terminal draws its own gutter.
+The Scheme display policy selects the style and width for both.
+
+## Read-only buffers and Workbench
+
+Use show-page! with a *Name* and a renderer that accepts a fresh query
+context. Return a list of page-heading, page-text, page-action and page-link
+rows. Each button carries a registered session command name and optional
+detail and payload. Payloads are strings or fixnums, available through
+(ctx 'page-value). Actions can query, prompt, navigate and open pages.
+The restricted page context rejects edits to the covered document.
+A page never participates in save-all, undo, language servers or replacement.
+
+Pass optional character bindings and a hint to show-page!. Use arrows,
+n/p, Tab, g to refresh, b to switch, q to hide or C-x k to forget the page.
+Use (workbench-action! #\u "Unsaved" 'review-unsaved) to add a button
+and a shortcut together. Pass #f instead of the command to restore the
+default. Workbench reserves g, q, b and /. Failed reload preserves old
+renderers. Successful reload drops them.
+
+## Porting a personal setup
+
+| Older Elisp idiom | Chez equivalent in this fork |
+| --- | --- |
+| defun with interactive | define-interactive and ctx queries |
+| global-set-key / local-set-key | global-set-key! / local-set-key! |
+| define-key on a mode map | mode-set-key! or minor-mode-set-key! |
+| setq-default / setq-local | set-default! / set-local! |
+| add-hook for a major mode | mode-hook! with a path argument |
+| define-minor-mode | define-minor-mode! with a boolean default and scoped map |
+| special-mode report with buttons | show-page! with a renderer and page-link |
+| eval-expression / load-file | M-: / C-c z L with trusted Scheme |
+
+There is no Elisp runtime or package ABI. This interface covers commands,
+scoped settings, modes, hooks and navigable pages. It has no general
+equivalent of arbitrary text properties, overlays, advice, recursive
+editing or an Elisp debugger. Existing .el files remain editable as text.
+
+## Local performance record
+
+Release preset on Apple Silicon, December 21, 2026. Run
+EMACS_CHEZ_TTY_BENCH=1 ctest --preset daily -V -R '^core.emacs$'.
+Input timing measures a PTY write through the cursor-show escape sequence
+after ten warmups. Each row has 100 samples in milliseconds. Timings
+exclude physical display latency and Cocoa rendering.
+
+| Input workload | p50 | p95 |
+| --- | ---: | ---: |
+| 24 documents | 0.031 | 0.048 |
+| 1,000,000 characters, single pane | 0.040 | 0.052 |
+| 1,000,000 characters, split | 0.051 | 0.070 |
+| 1,000,000 characters, narrowed | 0.033 | 0.035 |
+| Scheme syntax, 1,536 forms | 2.814 | 4.162 |
+| Three panes with syntax | 2.828 | 4.103 |
+
+Warm filtering over 4,096 filenames took 1.20 ms median and 1.38 ms p95
+over 20 samples. Four-term filtering over 20,000 lines took 4.00 ms median
+and 4.55 ms p95. These are measurements of this build on one machine.

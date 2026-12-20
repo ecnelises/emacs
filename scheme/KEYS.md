@@ -32,6 +32,18 @@ quotes. Sentence and paragraph selection share the focus highlighter's
 scan budget of 96 lines and 4,096 characters in each direction. On a
 blank line or oversized block, use Shift + Meta + arrow to extend manually.
 
+## [Live Scheme and Help](EXTENSIONS.md)
+
+| Action | Terminal and Cocoa |
+| --- | --- |
+| Inspect a key without executing it | C-h k followed by the key |
+| Inspect modes, command, variable or command keys | C-h m / f / v / w |
+| Evaluate trusted Scheme in this editor | M-: or C-c z : |
+| Last top-level form, region, accessible buffer | C-x C-e / C-c z R / C-c z B |
+| Load an extension or reload the profile | C-c z L / C-c , R |
+| Local line numbers, relative numbers, syntax | C-c ; n / R / s |
+| Close document or quit | C-x k / C-x C-c |
+
 ## Navigation pages
 
 | Action | Terminal | Cocoa |

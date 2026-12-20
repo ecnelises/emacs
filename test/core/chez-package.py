@@ -18,7 +18,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
-                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EDITING-NOTES.md", "scheme/ssh-file.py", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm",
+                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EXTENSIONS.md", "scheme/review.scm", "scheme/EDITING-NOTES.md", "scheme/ssh-file.py", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm",
                  "scheme/gui.scm", "scheme/tty.scm"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
@@ -50,7 +50,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         binary = bundle / "Contents/MacOS/emacs"
         expected = {p.name for p in (root / "scheme/cf").glob("*.scm")}
         for location in (bundle / "Contents/Resources", home / "moved prefix/share/chez-emacs"):
-            for name in ("WORKBENCH.md", "KEYS.md", "ssh-file.py", "evaluate.scm", "native.scm", "tty.scm", "gui.scm", "init.scm"):
+            for name in ("WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "review.scm", "ssh-file.py", "evaluate.scm", "native.scm", "tty.scm", "gui.scm", "init.scm"):
                 assert (location / name).is_file()
             assert not any(p.suffix in (".sls", ".ss") for p in location.rglob("*"))
             assert {p.name for p in (location / "cf").glob("*.scm")} == expected
@@ -71,5 +71,9 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     result = run(host, env=env, cwd=home, check=True,
                  input=b'(insert-text "relocated")\n(show)\n(quit)\n', capture_output=True)
     assert b'"relocated"' in result.stdout, result
+    if embedded:
+        for name in ("extensions", "special", "navigation"):
+            run([sys.executable, root / f"test/core/{name}-workflow.py", *tty],
+                cwd=home, env=env, check=True)
     run([sys.executable, root / "test/core/chez-tty.py", *tty],
         cwd=home, env=env, check=True)

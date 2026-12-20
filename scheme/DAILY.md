@@ -1,5 +1,8 @@
 # Scheme editing and migration
 
+Start with [live Scheme extensions](EXTENSIONS.md) for M-:, C-h k,
+buffer-local settings, minor modes and custom Workbench pages.
+
 ## Daily editor
 
 From the checkout, build the native editor with CMake 3.25+, Ninja,
@@ -376,7 +379,8 @@ covers accessible source buffers up to 65,536 scalars. Narrow larger
 files to highlight a region. Plain text and larger files remain editable.
 
 Use `C-c ; t` for palette selection, `C-c ; T` to toggle, `C-c ; n` for
-numbers and `C-c ; s` for syntax. Terminals sending CSI-u or modifyOtherKeys
+buffer-local numbers, C-c ; R for relative numbers and C-c ; s for
+buffer-local syntax colors. Terminals sending CSI-u or modifyOtherKeys
 for Control-semicolon can use `C-;` as the prefix. Cocoa exposes View
 menu actions and ⌘⇧L. Interactive preferences reset on profile reload.
 

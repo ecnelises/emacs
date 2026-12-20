@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Edit via trusted, live Scheme definitions in an isolated embedded editor."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from editor_pty import editor, scheme, undo
+
+
+key, switch = b"\x03j", b"\x18b"
+toggle = b"\x1bxtry-mode\r"
+
+
+def evaluate(forms, marker):
+    send(b"\x03z:", b"Eval Scheme")
+    send(forms.replace("\n", " ").strip().encode() + b"\r", marker)
+
+
+def lines(expected, forms=""):
+    # Build the marker in Scheme so that echoing the expression cannot match.
+    evaluate(f"""(begin {forms}
+        (format "[lines=~a]" (buffer-value 'display-line-numbers)))""",
+             f"[lines={expected}]".encode())
+
+
+def help_page(suffix, detail, prompt=None, query=None):
+    keys = b"\x08" + suffix
+    if prompt:
+        send(keys, prompt)
+        keys = query + b"\r"
+    page = send(keys, b"*Help*") + send(b"q", b"Cancelled")
+    assert detail in page, (suffix, detail, page[-1000:])
+
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    source, other = root / "source.scm", root / "other.txt"
+    other.write_text("other")
+    with editor(source, "seed") as (send, check):
+        lines("relative", """
+            (define-interactive (stamp ctx) "Stamp text" (insert! "λ"))
+            (local-set-key! "C-c j" 'stamp)
+            (set-default! 'display-line-numbers 'absolute)
+            (mode-default! 'scheme 'display-line-numbers #f)
+            (set-local! 'display-line-numbers 'relative)""")
+        check(key, "λseed")
+        check(undo, "seed")
+        check(b"\x1bxstamp\r", "λseed")
+        check(undo, "seed")
+
+        # Physical C-h k consumes the whole sequence without executing it.
+        send(b"\x08k", b"Describe key")
+        page = send(b"\x18\x06", b"*Help*") + send(b"q", b"Cancelled")
+        assert b"find-file" in page and b"C-x C-f" in page
+        send(b"\x08k\x03j", b"*Help*")
+        send(b"q", b"Cancelled")
+        check(b"", "seed")
+        send(b"\x08k\x18\x07", b"Cancelled")
+        help_page(b"m", b"scheme")
+        help_page(b"k", b"stamp", b"Describe key", b"C-c j")
+        help_page(b"v", b"relative", b"Describe variable", b"display-line-numbers")
+        help_page(b"f", b"Stamp text", b"Describe command", b"stamp")
+
+        # Failed evaluation must publish neither text nor settings nor key changes.
+        evaluate("""(begin
+            (insert! "discard")
+            (local-set-key! "C-c j" #f)
+            (set-local! 'display-line-numbers #f)
+            (error 'test (string-append "Deliberate " "failure")))""",
+                 b"Deliberate failure")
+        lines("relative")
+        check(key, "λseed")
+        check(undo, "seed")
+        # Validation happens after the last form. Even then the edit can roll back.
+        evaluate("""(begin (insert! "discard")
+            (local-set-key! "C-c j" 'no-such-command))""", b"Unknown command no-such-command")
+        evaluate("(exit)", b"Cannot exit from an editor command")
+        check(key, "λseed")
+        check(undo, "seed")
+
+        send(b"\x18\x06other.txt\r", b"Opened file")
+        send(key, b"Unbound key C-c j")
+        lines("absolute", """
+            (define-minor-mode! 'try-mode "Try" #f)
+            (minor-mode-set-key! 'try-mode "C-c j" 'stamp)""")
+        send(key, b"Unbound key C-c j")
+        check(toggle + key, "λother", other)
+        check(undo, "other", other)
+        send(toggle + key, b"Unbound key C-c j")
+
+        # A local key shadows a major-mode key. Removing it reveals the latter.
+        lines("absolute", """
+            (define-interactive (ink ctx) "Mode text" (insert! "M"))
+            (mode-set-key! 'scheme "C-c j" 'ink)""")
+        send(key, b"Unbound key C-c j")
+        # Leave try-mode active here. Switching buffers must not carry it over.
+        check(toggle + key, "λother", other)
+        check(undo, "other", other)
+        # Redefinition updates existing bindings in the inactive buffer too.
+        lines("absolute", """
+            (define-interactive (stamp ctx) "Stamp again"
+              (insert! "[") (insert! "λ" "]"))""")
+        check(switch + key, "[λ]seed")
+        check(undo, "seed")
+        lines("relative")
+        lines("#f", """
+            (local-set-key! "C-c j" #f)
+            (kill-local-variable! 'display-line-numbers)""")
+        check(key, "Mseed")
+        check(undo, "seed")
+        check(toggle + key, "[λ]seed")
+        check(undo, "seed")
+
+        # A successful profile reload must also reset live state in other buffers.
+        send(b"\x03,R", b"Reloaded Scheme profile")
+        send(key, b"Unbound key C-c j")
+        lines("code")
+        send(switch + key, b"Unbound key C-c j")
+        lines("code")
+    assert source.read_text() == "seed" and other.read_text() == "other"
+
+    # Evaluating saved source requires explicit consent. A region replaces only
+    # itself, and evaluating two forms in the buffer still takes one undo step.
+    forms = '(insert! "α")\n(insert! "β" "γ")'
+    with editor(source, forms) as (send, check):
+        send(b"\x03zB", b"Run trusted visible buffer")
+        send(b"no\r", b"Cancelled")
+        check(b"\x03zByes\r", "αβγ" + forms)
+        check(undo, forms)
+        send(b"\x01\x00\x05\x03zR", b"Run trusted selection")
+        check(b"yes\r", 'α\n(insert! "β" "γ")')
+        check(undo, forms)
+
+    # Only the last datum runs, even with a quoted delimiter and comments.
+    forms = '(error "ignore me")\n(+ 12 30) ; )'
+    with editor(source, forms) as (send, check):
+        send(b"\x1b>\x18\x05", b"Run trusted last form")
+        send(b"yes\r", b"=> 42")
+        evaluate("missing-value", b"missing-value is not bound")
+        snippet = root / "my extension.scm"
+        snippet.write_text("""(define-interactive (loaded ctx) "From file" (insert! "L"))
+            (global-set-key! "C-c j" 'loaded)""")
+        send(b"\x03zL", b"Load Scheme")
+        send(b"my extension.scm\r", b"Run trusted Scheme")
+        send(b"yes\r", b"Evaluated Scheme")
+        check(key, forms + "L")
+        check(undo, forms)
+
+    # A profile can override native C-a and introduce a new Meta prefix.
+    extra = """
+        (import (cf extensions))
+        (mode-hook! 'scheme (lambda (path) (set-local! 'display-line-numbers 'relative)))
+        (define-interactive (at-start ctx) "Custom C-a" (insert! "A"))
+        (define-interactive (nested ctx) "Nested command" (insert! "J"))
+        (global-set-key! "C-a" 'at-start)
+        (global-set-key! "M-j f" 'nested)"""
+    direct, nested, reload_keys = b"\x01", b"\x1bjf", b"\x03,R"
+    with editor(source, "seed", extra=extra) as (send, check):
+        lines("relative")
+        check(direct + nested, "AJseed")
+        check(undo, "Aseed")
+        check(undo, "seed")
+        send(b"\x1b:", b"Eval Scheme")
+        send(b'(begin (define-interactive (hot ctx) "Live command" (insert! "H")) '
+             b'(local-set-key! "M-j f" \'hot) (+ 40 2))\r', b"=> 42")
+        check(nested, "Hseed")
+        check(undo, "seed")
+
+        send(b"\x18\x06other.txt\r", b"Opened file")
+        lines("code")
+        check(direct + nested, "AJother", other)
+        check(undo + undo, "other", other)
+        check(switch + nested, "Hseed")
+        check(undo, "seed")
+
+        # Neither validation failure nor a late hook error may publish changes.
+        profile = root / "test-init.scm"
+        updated = profile.read_text().replace('(insert! "A")', '(insert! "B")').replace(
+            "display-line-numbers 'relative", "display-line-numbers 'absolute")
+        for broken, marker in [
+            ("""(global-set-key! "C-a" 'invalid-target)""", b"Unknown command invalid-target"),
+            ("""(mode-hook! 'scheme (lambda (path) (error 'test "Hook failed")))""", b"Hook failed"),
+        ]:
+            profile.write_text(updated + "\n" + broken + "\n")
+            send(reload_keys, marker)
+            lines("relative")
+            check(direct + nested, "AHseed")
+            check(undo + undo, "seed")
+
+        profile.write_text(updated)
+        send(reload_keys, b"Reloaded Scheme profile")
+        lines("absolute")
+        check(direct + nested, "BJseed")
+        check(undo + undo, "seed")
+        check(switch + nested, "Jother", other)
+        check(undo, "other", other)
+        lines("code")
+
+    # Native typing and save hooks see the same locals as live Scheme.
+    # The after hook runs before publication. Rejecting an edit restores both.
+    hooks = """
+        (import (cf extensions))
+        (mode-hook! 'scheme (lambda (path) (set-local! 'attempts 0)))
+        (command-hook! 'before-command
+          (lambda (name path p)
+            (when (equal? name "insert-text")
+              (set-local! 'attempts (+ 1 (buffer-value 'attempts))))))
+        (command-hook! 'after-command
+          (lambda (name path p)
+            (when (and (equal? name "insert-text") (= p 2))
+              (error 'test "Rejected second char"))))
+        (file-hook! 'before-save
+          (lambda (path text)
+            (unless (= (buffer-value 'attempts) 1) (error 'test "Lost counter"))))"""
+    with editor(source, "", extra=hooks) as (send, check):
+        check(b"x", "x")
+        send(b"y", b"Rejected second char")
+        evaluate("(buffer-value 'attempts)", b"=> 1")
+        check(b"", "x")
+
+    # Exercise the exact extension shipped in the bundle with no private imports.
+    (root / "review.scm").write_bytes((scheme / "review.scm").read_bytes())
+    other.write_text("other")
+    with editor(source, "seed") as (send, check):
+        send(b"\x03zLreview.scm\r", b"Run trusted Scheme")
+        send(b"yes\r", b"Evaluated Scheme")
+        send(b"X\x18\x06other.txt\r", b"Opened file")
+        send(b"\x03Wu", b"*Unsaved*")
+        send(b"v", b"Review buffer")
+        check(b"", "Xseed")
+        send(b"\x03U", b"All buffers saved.")
+        send(b"q", b"Cancelled")
+        check(undo, "seed")
+
+print("Live Scheme commands, help pages, scoped keymaps, rollback and reload passed")
