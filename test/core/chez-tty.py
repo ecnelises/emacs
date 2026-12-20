@@ -92,6 +92,70 @@ prefix = b"\x03,"
 with tempfile.TemporaryDirectory() as tmp:
     os.environ.pop("CHEZ_EDITOR_PROFILE", None)
     os.environ["CHEZ_EDITOR_STATE"] = str(Path(tmp, "state"))
+    # Workbench vertical integration. Include duplicate names, a target
+    # beyond the display limit and a directory unrelated to the launch cwd.
+    tree = Path(tmp, "project 中文")
+    source_dir = tree / "z-source"
+    source_dir.mkdir(parents=True)
+    (tree / ".chez-project").touch()
+    (tree / "foo").mkdir()
+    for j in range(208):
+        (tree / "foo" / f"junk{j}.txt").touch()
+    home = tree / "start.txt"
+    home.write_text("needle outside\n")
+    dest = source_dir / "蓝色Widget.scm"
+    dest.write_text("needle inside\n")
+    hidden = source_dir / ".hidden.txt"
+    hidden.write_text("hidden\n")
+    (tree / "foo" / dest.name).write_text("wrong\n")
+    (source_dir / "alias").symlink_to(home)
+    os.mkfifo(source_dir / "pipe")
+    with editor(home) as tty:
+        tty.send(b"\x03f")
+        tty.expect(b"Files 1/211")
+        tty.send("蓝wdgt !foo".encode())
+        tty.expect(b"Files 1/1")
+        tty.send(b"\r")
+        tty.expect(("Opened " + dest.name).encode())
+        tty.send(b"\x18pGneedle\r")
+        tty.expect(b"directory-search  1")
+        tty.send(b"EDIT" + save)
+        tty.expect(b"Saved")
+        tty.send(b"\x18\x0a@ options\rdetails\r")
+        tty.expect(b" B  ")
+        tty.send(b"@ options\rlargest\r")
+        tty.expect(b"@ Options  largest")
+        tty.send(b"@ options\rhidden\r.hidden")
+        tty.expect(b"0/0")
+        tty.send(b"\x15@ options\rhidden\r.hidden\r")
+        tty.expect(b"Opened .hidden.txt")
+        tty.send(b"\x18\x0a../\rstart.txt\r")
+        tty.expect(b"Opened start.txt")
+        tty.send(b"\x1b,")
+        tty.expect(b"Previous location")
+        tty.send(b"\x03Waction project file\r")
+        tty.expect(b"Files 1/")
+        tty.send(b"junk207\r")
+        tty.expect(b"Opened junk207.txt")
+        tty.send(b"\x03Wbuffer hidden\r")
+        tty.expect(b"Buffer")
+        tty.send(b"!" + save + quit_keys)
+    assert hidden.read_text() == "!hidden\n" and dest.read_text() == "EDIT inside\n"
+    assert (tree / "foo" / dest.name).read_text() == "wrong\n"
+    with editor(home) as tty:
+        tty.send(b"\x18pfjunk133")
+        tty.expect(b"Files 1/1 ")
+        (tree / "foo" / "junk133.txt").rename(tree / "moved")
+        tty.send(b"\r")
+        tty.expect(b"File unavailable")
+        tty.send(b"\x03Wrecent hidden\r")
+        tty.expect(b"Opened recent file")
+        tty.send(b"\x03Wproject ")
+        tty.expect(b"Workbench 1/")
+        tty.send(b"\x07" + quit_keys)
+    assert not (tree / "foo" / "junk133.txt").exists()
+    print("Workbench file picker, directory, recent history and project search passed")
+    # End Workbench
     # Org operations must preserve the original newlines and ignore examples.
     note = Path(tmp, "tasks.org")
     note.write_bytes(("* 工作 [1/2]\r\n- [x] first\r\n2) [@start:3] [-] second\r\n"
@@ -783,7 +847,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x04)" + save + proj + b"d")
         tty.expect(b"diagnostics  0")
         tty.send(proj + b"fmain.ss\r")
-        tty.expect(b"file  1")
+        tty.expect(b"Opened main.ss")
         tty.send(proj + b"g* n n\r")
         tty.expect(b"search  1")
         tty.send(b"+ n n" + save + quit_keys)

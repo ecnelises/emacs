@@ -183,6 +183,26 @@ cf_tty_read (unsigned char *buf, int capacity, int timeout)
   return n < 0 && errno == EINTR ? 0 : n > 0 ? n : -1;
 }
 
+// One metadata lookup per entry. Directory listings never open the file,
+// follow a link, or read from a FIFO to determine its size.
+int
+cf_path_info (const char *path, unsigned char *out)
+{
+  struct stat st;
+  if (lstat (path, &st) < 0)
+    return -1;
+  if (!S_ISREG (st.st_mode) && !S_ISDIR (st.st_mode))
+    return 0;
+#ifdef __APPLE__
+  const timespec mtime = st.st_mtimespec;
+#else
+  const timespec mtime = st.st_mtim;
+#endif
+  int64_t info[] = {st.st_size, mtime.tv_sec, mtime.tv_nsec};
+  memcpy (out, info, sizeof info);
+  return S_ISDIR (st.st_mode) ? 2 : 1;
+}
+
 // Write a sibling temporary file. Check the expected bytes immediately
 // before publication. A new file uses link for exclusive creation.
 int

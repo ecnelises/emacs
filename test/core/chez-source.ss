@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (import (chezscheme))
 (library-directories (cons (cadr (command-line)) (library-directories)))
-(import (cf source) (cf org-archive) (cf org-outline))
+(import (cf source) (cf org-archive) (cf org-outline) (cf orderless))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
 (let ((s "😀 '(define hello 1) (quote (hello)) ; (define (fake) hello)\n(define-syntax hello (syntax-rules ()))\n(define (世界 x) (hello #\\) x))\n#| #| (define hidden 0) |# |#\n\"(hello)\""))
   (let-values (((defs refs issue) (scheme-index s "hello")))
@@ -59,4 +59,13 @@
   (let ((example (string-append header "#+begin_src org\n" entry "#+end_src\n")))
     (check (string=? (archive-entry example) (string-append example entry))))
   (check (rejects? (lambda () (org-scan "* Task\n:LOGBOOK:\n* Other task\n:END:\n")))))
-(display "Scheme and Org source checks passed\n")
+(let ((pick (path-filter
+              (append (map (lambda (n) (cons (format "misc/a-b-c-~a" n) n)) (iota 250))
+                      '(("abc/notes.ss" . fragment) ("lib/abc.ss" . prefix) ("xyz/ABC" . exact))))))
+  (let-values (((labels targets total) (pick "aBc")))
+    (check (and (= total 253) (= (vector-length labels) 200)
+                (equal? (vector-ref targets 0) 'exact) (equal? (vector-ref targets 1) 'prefix)
+                (equal? (vector-ref targets 2) 'fragment))))
+  (let-values (((labels targets total) (pick "abc !misc !lib")))
+    (check (and (= total 2) (equal? targets '#(exact fragment))))))
+(display "Scheme, Org and Workbench source checks passed\n")

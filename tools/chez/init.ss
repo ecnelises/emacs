@@ -2,7 +2,7 @@
 ;; Standalone user profile. Keep C-c e available for Workbench's terminal.
 (import (chezscheme))
 (library-directories (cons (path-parent (car (command-line))) (library-directories)))
-(import (cf peer) (cf daily) (cf editor) (cf hooks) (cf org) (cf consult))
+(import (cf peer) (cf daily) (cf editor) (cf hooks) (cf org) (cf consult) (cf workbench))
 
 ;; Restore point only when the saved file contents still match.
 (remember-positions! #t)
@@ -43,5 +43,5 @@
                  '#("C-c , i") '#(#("string" "Insert: ")) insert-text)
         (append (daily-commands prefix)
                 (if (standalone-profile?)
-                    (append (org-commands) (consult-commands))
+                    (append (org-commands) (consult-commands) (workbench-commands))
                     '()))))

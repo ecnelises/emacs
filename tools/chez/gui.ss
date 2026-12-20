@@ -141,7 +141,7 @@
                     (else (vector-ref targets i)))))))
       picker-close))
   (define project
-    (make-project workspace view text selection (lambda () slot) panes prompt choose))
+    (make-project workspace view text selection (lambda () slot) panes prompt choose pick))
   (define console-size #f)
   (define (hide-terminal)
     (grid-show 0)
@@ -230,7 +230,8 @@
          (report message)))))
   (define-values (invoke search)
     (make-invoker run workspace view selection (lambda () slot) prompt
-                  (lambda (title) (zero? (ask title 1))) choose pick project))
+                  (lambda (title) (zero? (ask title 1))) choose pick project
+                  (lambda () handlers)))
   (define (perform action)
     (case action
       ((17) (view 'narrow) "Narrowed to selection")

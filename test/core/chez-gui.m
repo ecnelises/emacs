@@ -90,6 +90,22 @@ cf_gui_test (const char *scratch)
                 key (panel, @"\r", 36, 0);
                 break;
               case 5: key (panel, @"\033", 53, 0); break;
+              case 6:
+                if (![panel.title hasPrefix:@"Workbench"]) exit (17);
+                [editor insertText:@"action project file" replacementRange:NSMakeRange (0, 0)];
+                break;
+              case 8:
+                if (![panel.title hasPrefix:@"Files"]) exit (18);
+                [editor insertText:@"lbsl" replacementRange:NSMakeRange (0, 0)];
+                break;
+              case 10:
+                if (![panel.title hasPrefix:@"Directory"]) exit (19);
+                [editor insertText:@"two.org" replacementRange:NSMakeRange (0, 0)];
+                break;
+              case 7: case 9: case 11:
+                if (![panel.title containsString:@"1 matches"]) exit (20);
+                key (panel, @"\r", 36, 0);
+                break;
               default: exit (14);
               }
             return;
@@ -496,6 +512,15 @@ cf_gui_test (const char *scratch)
             click_character (v, [v.string rangeOfString:@"[X]" options:NSBackwardsSearch].location); break;
           case 96:
             CHECK (!w.documentEdited && [v.string containsString:@"[1/1]\n- [X]"]);
+            key (w, @"W", 13, cmd | NSEventModifierFlagShift); break;
+          case 97:
+            CHECK (filtering == 10 && [v.string hasPrefix:@"(define (answer"]);
+            key (w, @"J", 38, cmd | NSEventModifierFlagShift); break;
+          case 98:
+            CHECK (filtering == 12 && [v.string hasPrefix:@"* DONE"]);
+            key (w, @"y", 16, cmd); break;
+          case 99:
+            CHECK ([v.string hasPrefix:@"(define (answer"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

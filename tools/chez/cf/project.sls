@@ -1,47 +1,13 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf project)
   (export make-project)
-  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf recovery) (cf files) (cf daily))
-
-  ;; Resolve only the parent, like the guarded file writer. current-directory
-  ;; is dynamically restored before any command, prompt or file hook.
-  (define (absolute path)
-    (let ((parent (path-parent path)))
-      (path-build (parameterize ((current-directory (if (equal? parent "") "." parent)))
-                    (current-directory))
-                  (path-last path))))
-
-  (define (project-root dir)
-    (let loop ((d dir))
-      (cond ((or (file-exists? (path-build d ".chez-project"))
-                 (file-exists? (path-build d ".git"))) (values d #t))
-            ((equal? (path-parent d) d) (values dir #f))
-            (else (loop (path-parent d))))))
-
-  (define (prefix? prefix s)
-    (let ((n (string-length prefix)))
-      (and (<= n (string-length s)) (equal? prefix (substring s 0 n)))))
+  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf recovery) (cf files) (cf daily)
+          (cf navigator) (rename (cf recentf) (recent-path absolute)))
 
   (define builtins
     (delay (map symbol->string (environment-symbols (environment '(chezscheme))))))
 
-  (define (walk root recursive? visit skip! check!)
-    (define (walk-dir d)
-      (let ((files (guard (c (else (skip!) '())) (directory-list d))))
-        (for-each
-          (lambda (name)
-            (check!)
-            (let ((p (path-build d name)))
-              (unless (or (prefix? "." name) (file-symbolic-link? p))
-                (cond ((file-regular? p) (visit p))
-                      ((and recursive? (file-directory? p)
-                            (not (member name '("out" "build" "target" "node_modules" "vendor")))
-                            (not (file-exists? (path-build p ".git"))))
-                       (walk-dir p))))))
-          (list-sort string<? files))))
-    (walk-dir root))
-
-  (define (make-project workspace view text selection focused navigate prompt choose)
+  (define (make-project workspace view text selection focused navigate prompt choose pick)
     (define history '())
     ;; Index by actual source content, including unsaved edits. Re-read disk
     ;; files even when their size and timestamp appear unchanged.
@@ -136,7 +102,7 @@
     (define (query op)
       (case op
         ((complete) (completion-prefix))
-        ((file) (prompt "Part of file path"))
+        ((directory-search) (prompt "Directory literal"))
         ((search) (prompt "Project literal"))
         ((definition references)
          (let-values (((p m) (selection)))
@@ -146,11 +112,11 @@
         (else #f)))
     (define (search op)
       (define needle (query op))
-      (define scan (and (eq? op 'search) (literal-scanner needle)))
-      (define file-filter
-        (and (eq? op 'file) (not (string=? needle "")) (literal-scanner (string-foldcase needle))))
+      (define scan (and (memq op '(search directory-search)) (literal-scanner needle)))
       (define here (absolute (workspace 'path (focused))))
-      (define-values (root recursive?) (project-root (path-parent here)))
+      (define-values (root recursive?)
+        (if (eq? op 'directory-search) (values (path-parent here) #t)
+            (project-root (path-parent here))))
       (define prefix (if (equal? root "/") "/" (string-append root "/")))
       (define open (make-hashtable string-hash string=?))
       (define candidates (and (eq? op 'complete) (make-hashtable string-hash string=?)))
@@ -162,13 +128,6 @@
       (define deadline (+ (milliseconds) 1500))
       (define found '()) (define skipped 0) (define count 0) (define incomplete? #f)
       (define (skip!) (set! skipped (+ skipped 1)))
-      (define (matches? name)
-        (or (not file-filter)
-            (call/cc
-              (lambda (return)
-                (let ((s (string-foldcase name)))
-                  (file-filter s 0 (string-length s) (lambda (a b) (return #t))))
-                #f))))
       (define (inspect path i add!)
         (define name (substring path (string-length prefix) (string-length path)))
         (define (inspect-text s)
@@ -204,13 +163,11 @@
                          (when (or (not needle) (equal? (cdr d) needle))
                            (hit (car d) (+ (car d) (string-length (cdr d))) (cdr d))))
                        defs)))))))
-        (cond ((eq? op 'file)
-               (when (matches? name) (add! (vector path i #f #f #f name))))
-              ((or scan (eq? 'scheme (mode-name (mode-for-file path))))
+        (when (or scan (eq? 'scheme (mode-name (mode-for-file path))))
                (inspect-text
                  (if i (text i)
-                     (guard (c (else (skip!) #f)) (load-source path)))))))
-      (when (and needle (not (eq? op 'file)) (string=? needle ""))
+                     (guard (c (else (skip!) #f)) (load-source path))))))
+      (when (and needle (string=? needle ""))
         (error 'project "Enter a nonempty query"))
       (call/cc
         (lambda (stop)
@@ -252,8 +209,24 @@
               (if a (jump! i b (and (< a b) a)) (navigate 'select i))
               (remember-position! old)
               (if (eq? op 'diagnostics) (vector-ref h 5) summary))))))
+    (define (current-dir) (path-parent (absolute (workspace 'path (focused)))))
+    (define (visit-file target)
+      (let ((old (position)))
+        (navigate 'select (if (integer? target) target (workspace 'open-existing target)))
+        (remember-position! old)
+        (string-append "Opened " (path-last (workspace 'path (focused))))))
     (lambda (op . args)
       (case op
+        ((directory) (visit-file (browse-directory pick (current-dir))))
+        ((file)
+         (let-values (((root recursive?) (if (pair? args) (values (car args) #t)
+                                             (project-root (current-dir)))))
+           (visit-file (project-file workspace pick root recursive?))))
+        ((known)
+         (known-projects
+           (append (map (lambda (i) (absolute (workspace 'path i)))
+                        (filter (lambda (i) (not (workspace 'untitled? i))) (iota (workspace 'count))))
+                   (car args))))
         ((visit)
          (let ((old (position)) (i (car args)) (at (cadr args)))
            (if at

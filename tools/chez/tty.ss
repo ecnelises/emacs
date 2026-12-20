@@ -232,7 +232,7 @@
                                           (iota (workspace 'count)))) slot)))
   (define project
     (make-project workspace view text selection (lambda () slot) navigate
-                  (lambda (title) (ask (string-append title ": "))) choose))
+                  (lambda (title) (ask (string-append title ": "))) choose pick))
   (define (terminal!)
     (define (width) (max 2 (- (modulo dimensions 65536) 1)))
     (define (height) (max 1 (- (quotient dimensions 65536) 1)))
@@ -274,12 +274,13 @@
               (case key
                 ((#\c) 'compile) ((#\t) 'test) ((#\k) 'stop) ((#\e) 'script)
                 ((#\o) 'output) ((#\n) 'next-error)
-                ((#\f) 'file) ((#\g) 'search) ((#\d) 'diagnostics)
+                ((#\f) 'file) ((#\g) 'search) ((#\G) 'directory-search) ((#\d) 'diagnostics)
                 ((#\.) 'definition) ((#\,) 'back) ((#\r) 'references) ((#\i) 'index)
                 (else (error 'project "s shell c compile t test e script k stop o log n error f file g search d check i index . def , back r refs"))))))))
   (define-values (dispatch search)
     (make-invoker run workspace view selection (lambda () slot) ask
-      (lambda (title) (equal? "yes" (ask (string-append title " Type yes: ")))) choose pick project))
+      (lambda (title) (equal? "yes" (ask (string-append title " Type yes: ")))) choose pick project
+      (lambda () handlers)))
   (define (invoke entry count) (set! message (dispatch entry count)))
   (define (bound key) (invoke (binding handlers key) 1))
   (define (profile-key)
@@ -371,19 +372,17 @@
                           ((#\g) (bound "C-c , g"))
                           ((#\e) (set! message (project 'diagnostics)))
                           (else (error 'tty "M-g i index, g line, e diagnostics"))))
-           ((3) (case (suffix)
+           ((3) (let ((ch (suffix)))
+                 (case ch
                   ((#\,) (profile-key))
                   ((3) (bound "C-c C-c"))
                   ((20) (bound "C-c C-t"))
-                  ((#\o) (bound "C-c o"))
-                  ((#\b) (bound "C-c b"))
-                  ((#\a) (bound "C-c a"))
-                  ((#\$) (bound "C-c $"))
                   ((24) (if (eqv? (suffix) 19) (bound "C-c C-x C-s")
                             (error 'tty "C-c C-x C-s archives an Org subtree")))
                   ((#\d) (bound "C-c , d"))
-                  ((#\t #\T) (terminal!))
-                  (else (error 'tty "C-c t terminal, C-c , Scheme"))))
+                  ((#\e #\t #\T) (terminal!))
+                  (else (if (char? ch) (bound (string-append "C-c " (string ch)))
+                            (error 'tty "C-c W workbench, C-c t terminal, C-c , Scheme"))))))
            ((24)
             (let ((file-key (suffix)))
              (case file-key
@@ -405,6 +404,7 @@
                    (vector-set! tops (workspace 'count) 0)
                    (set! message "Buffer closed"))))
               ((2) (choose-buffer))
+              ((10) (bound "C-x C-j"))
               ((18) (bound "C-x C-r"))
               ((6) (navigate 'open (ask "Open file: ")))
               ((#\N) (navigate 'select (workspace 'new)))
