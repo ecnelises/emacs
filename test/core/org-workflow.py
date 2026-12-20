@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise Org structural edits and a live/disk agenda on an isolated PTY."""
+from contextlib import contextmanager
+from datetime import date, timedelta
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import termios
+import time
+
+embedded = sys.argv[1] == "--embedded"
+command = [Path(sys.argv[2]).resolve(), "-nw"] if embedded else [Path(sys.argv[1]).resolve(), *sys.argv[2:]]
+scheme = Path(sys.argv[3]).resolve() if embedded else Path(sys.argv[-2]).resolve().parent
+save, undo, redo, cancel = b"\x18\x13", b"\x18u", b"\x18r", b"\x07"
+outline = b"\x03\x18"
+mark = b"\x03,m"
+schedule, deadline, tags = b"\x03\x13", b"\x03\x04", b"\x03\x11"
+today, agenda = b"\x03A", b"\x03a"
+
+
+@contextmanager
+def editor(path, initial, extra=None):
+    path.write_bytes(initial.encode())
+    master, slave = pty.openpty()
+    pending = b""
+    env = dict(HOME=str(path.parent), CHEZ_EDITOR_STATE="off", XDG_CONFIG_HOME=str(path.parent),
+               PATH="/usr/bin:/bin", TERM="xterm-256color", LC_ALL="en_US.UTF-8")
+    if extra:
+        profile = path.parent / "test.scm"
+        profile.write_text((scheme / "init.scm").read_text().replace(
+            "(consult-commands)", f"(consult-commands {json.dumps(str(extra))})"))
+        env["CHEZ_EDITOR_PROFILE"] = str(profile)
+
+    def send(keys, marker):
+        nonlocal pending
+        data = keys
+        while data:
+            data = data[os.write(master, data):]
+        end = time.monotonic() + 6
+        while marker not in pending:
+            if not select.select([master], [], [], max(0, end - time.monotonic()))[0]:
+                raise AssertionError((keys, marker, pending[-700:]))
+            data = os.read(master, 65536)
+            assert data, pending[-700:]
+            pending += data
+        pending = pending.split(marker, 1)[1]
+
+    def check(keys, expected, file=path):
+        send(keys + save, b"Saved")
+        assert file.read_bytes() == expected.encode(), (keys, file.read_bytes(), expected)
+
+    try:
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 130, 0, 0))
+        with subprocess.Popen([*command, path], stdin=slave, stdout=slave, stderr=slave,
+                              cwd=path.parent, env=env) as child:
+            try:
+                send(b"", b"C-x C-s save")
+                yield send, check
+                send(b"\x18\x03", b"\x1b[?1049l")
+                assert child.wait(timeout=2) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def stamp(day):
+    return day.isoformat() + " " + "Sun Mon Tue Wed Thu Fri Sat".split()[(day.weekday() + 1) % 7]
+
+
+with TemporaryDirectory() as folder:
+    base = Path(folder).resolve()
+    path = base / "tasks.org"
+    # One subtree transaction includes nested headings and opaque metadata.
+    # Transfer the separator at the join when the last node ends without LF.
+    left = ("* TODO 前端 😀\r\n:PROPERTIES:\r\n:ID: 锚点\r\n:END:\r\n"
+            "** 子树\r\n#+begin_src text\r\n* TODO literal\r\n#+end_src")
+    right = "* TODO 后端"
+    original = left + "\r\n" + right
+    changed = right + "\r\n" + left
+    with editor(path, original) as (send, check):
+        send(outline + b"u", b"No previous sibling")
+        send(outline + b"l", b"Already a top-level heading")
+        check(mark + outline + b"d", changed)
+        check(undo, original)
+        check(redo, changed)
+        check(b"X", right + "\r\nX")  # The moved region remains selected.
+        check(undo + b"\x18\x18" + outline + b"u", original)
+        check(b"Y", "Y" + right)  # Reverse direction stays selected too.
+
+    original = "* Project\n** A\n*** Work\n** B\nbody\n* Last\n"
+    promoted = "* Project\n** B\nbody\n* A\n** Work\n* Last\n"
+    with editor(path, original) as (send, check):
+        check(b"\x0e\x05" + outline + b"l" + b"!", promoted.replace("* A\n", "* A!\n"))
+        check(undo, promoted)
+        check(outline + b"r", "* Project\n** B\nbody\n** A\n*** Work\n* Last\n")
+        check(outline + b"u", original)
+        check(outline + b"c" + "新增".encode(), original.replace("** B", "*** TODO 新增\n** B"))
+        check(outline + b"nNext", original.replace("** B", "*** TODO 新增\n*** TODO Next\n** B"))
+        send(mark + b"\x18nn" + outline + b"d", b"Widen the Org buffer first")
+        send(b"\x18nw", b"Widened")
+        send(b"\x18h" + outline + b"u", b"Select only one Org subtree")
+
+    # Edits touch only the selected date or tag field. Time and repeaters,
+    # the other planning terms, the property drawer and body stay verbatim.
+    original = ("* TODO 数据    :old: \r\n  CLOSED: [2023-12-01 Fri]  SCHEDULED: <2026-01-02 Fri 15:00 +1w>\r\n"
+                "DEADLINE: <2026-02-01>\r\n:PROPERTIES:\r\n:ID: Sample\r\n:END:\r\nbody\r\n")
+    with editor(path, original) as (send, check):
+        send(schedule + b"2026-02-29\r", b"Expected YYYY-MM-DD")
+        send(deadline + cancel, b"cancelled")
+        scheduled = original.replace("2026-01-02 Fri", "2028-02-29 Tue")
+        check(b"\x13body\r" + schedule + b"2028-02-29\r", scheduled)
+        check(undo, original)
+        check(redo, scheduled)
+        assigned = scheduled.replace(":old:", ":dev:中文:@home:")
+        check(tags + "dev:中文 dev @home\r".encode(), assigned)
+        check(b"!", assigned.replace("body", "!"))  # Search selection followed metadata changes.
+        check(undo + tags + b"-\r", scheduled.replace("    :old:", ""))
+        final = scheduled.replace("    :old:", "").replace("DEADLINE: <2026-02-01>\r\n", "")
+        check(deadline + b"-\r", final)
+        check(schedule + b"-\r", final.replace("  SCHEDULED: <2028-02-29 Tue 15:00 +1w>", ""))
+
+    with editor(path, "* TODO Solo") as (send, check):
+        original = "* TODO Solo"
+        now = date.today()
+        plan = original + "\nSCHEDULED: <" + stamp(now + timedelta(days=2)) + ">"
+        check(schedule + b"+2\r", plan)
+        check(deadline + b"-1\r", plan + " DEADLINE: <" + stamp(now - timedelta(days=1)) + ">")
+        check(schedule + b"-\r", original + "\nDEADLINE: <" + stamp(now - timedelta(days=1)) + ">")
+        check(deadline + b"-\r", original)
+        check(outline + b"nB", original + "\n* TODO B")
+
+    malformed = "* TODO A\nDEADLINE: <2026-04-30> DEADLINE: <2026-05-30>\n"
+    with editor(path, malformed) as (send, check):
+        send(deadline + b"-\r", b"Ambiguous")
+        send(tags + b"bad!\r", b"Invalid character")
+        check(b"", malformed)
+
+    missing = "* TODO A\nSCHEDULED: <2026-04-30 Thu DEADLINE: <2026-05-30>\n"
+    with editor(path, missing) as (send, check):
+        send(schedule + b"-\r", b"Ambiguous")
+        send(agenda + b"invalid", b"Open TODOs 1/1")
+        send(cancel + today, b"No candidates")
+        check(b"", missing)
+
+    # An open example block may hide real headings. No partial rewrite.
+    broken = "* Root\n#+begin_src text\n* TODO Fake\n"
+    with editor(path, broken) as (send, check):
+        send(outline + b"d", b"Unclosed Org block")
+        check(b"", broken)
+
+    # The day view includes pending schedules and overdue deadlines.
+    # Unopened files remain on disk until a result is accepted.
+    extra = base / "other.org"
+    future = "* TODO Future\nDEADLINE: <2099-01-01>\n"
+    disk = ("* TODO Past :ops:\nDEADLINE: <2000-01-01>\n* TODO Pending\nSCHEDULED: <2001-01-01>\n"
+            "* DONE Skip\nDEADLINE: <1999-01-01>\n#+begin_example\n* TODO Fake\n"
+            "DEADLINE: <1999-01-01>\n#+end_example\n")
+    extra.write_text(disk)
+    source = "* TODO Live\n* TODO Floating\n" + future
+    with editor(path, source, extra) as (send, check):
+        send(schedule + b"today\r", b"SCHEDULED: updated")
+        send(today, b"Agenda today 1/3")
+        send(b"overdue :ops:", b"Agenda today 1/1")
+        extra.write_text(disk + "\n")
+        send(b"\r", b"changed")
+        send(agenda, b"Open TODOs 1/5")
+        send(b"undated", b"Open TODOs 1/1")
+        send(cancel + agenda + b"upcoming", b"Open TODOs 1/1")
+        send(cancel + today + b"live today", b"Agenda today 1/1")
+        check(b"\r\x03\x14", source.replace("TODO Live", "DONE Live\nSCHEDULED: <" + stamp(date.today()) + ">"))
+        send(today, b"Agenda today 1/2")
+        check(b"\r\x03\x14", disk.replace("TODO Past", "DONE Past") + "\n", extra)
+
+print("Org planning, tags, outline edits, scoped undo and today agenda passed")

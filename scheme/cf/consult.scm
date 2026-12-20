@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf consult)
   (export consult-commands)
-  (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf syntax)
+  (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf org-planning) (cf syntax)
           (cf files) (cf recovery))
 
   ;; Only inspect a chosen match, never move point or create a buffer
@@ -104,15 +104,8 @@
                  (cons (format "~a  ~a" (+ 1 row) (cdr entry)) (cons (ctx 'slot) (car entry)))))
              entries) preview?)))
 
-  ;; Include planning metadata in the searchable label without interpreting
-  ;; dates in source blocks, drawers or unrelated child headings.
-  (define (planning rows index)
-    (let* ((next (and (< (+ index 1) (vector-length rows)) (vector-ref rows (+ index 1))))
-           (line (and next (not (row-literal? next)) (trim-left (row-body next)))))
-      (if (and line (or (starts? line "DEADLINE:") (starts? line "SCHEDULED:")))
-          (string-append "  " line) "")))
-
-  (define (tasks ctx files preview?)
+  (define (tasks ctx files preview? today?)
+    (define day (org-day (current-date)))
     (define entries '())
     (define seen (make-hashtable string-hash string=?))
     (define size 0)
@@ -124,8 +117,10 @@
         (do ((j 0 (+ j 1))) ((= j (vector-length rows)))
           (let ((row (vector-ref rows j)))
             (when (and (> (row-level row) 0) (equal? (org-task-state (org-title row)) "TODO"))
-              (let ((label (string-append (path-last file) "  " (row-body row) (planning rows j))))
-                (set! entries (cons (cons label (target (row-start row))) entries))))))))
+              (let-values (((rank plan) (org-planning-label rows j day)))
+                (when (or rank (not today?))
+                  (let ((label (string-append (path-last file) "  " (row-body row) plan)))
+                    (set! entries (cons (cons rank (cons label (target (row-start row)))) entries))))))))))
     ;; Prefer the live view, including narrowing and unsaved edits. Keep
     ;; unopened files off the buffer list until a result is accepted.
     (for-each
@@ -151,7 +146,9 @@
                   (reserve! (string-length s))
                   (scan name s (lambda (pos) (vector name revision pos)))))))))
       files)
-    (jump ctx "Open TODOs" (reverse entries) preview?))
+    (let* ((all (reverse entries))
+           (sorted (if today? (list-sort (lambda (a b) (string<? (car a) (car b))) all) all)))
+      (jump ctx (if today? "Agenda today" "Open TODOs") (map cdr sorted) preview?)))
 
   (define (consult-commands . options)
     (define toggle? (and (pair? options) (boolean? (car options))))
@@ -184,5 +181,7 @@
                               (ctx 'clear-recent)
                               "History cleared"))
       (session-command "consult-org-agenda" "Jump to a TODO in an open or configured Org file."
-                       '#("C-c a" "s-Y") (lambda (ctx) (tasks ctx files preview?)))))
+                       '#("C-c a" "s-Y") (lambda (ctx) (tasks ctx files preview? #f)))
+      (session-command "org-agenda-today" "Open overdue tasks, deadlines and scheduled TODOs through today."
+                       '#("C-c A") (lambda (ctx) (tasks ctx files preview? #t)))))
 )

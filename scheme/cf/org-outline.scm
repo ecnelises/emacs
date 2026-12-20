@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Structural edits use scalar offsets into the original document.
 (library (cf org-outline)
-  (export org-scan row-body row-level row-literal? row-eol row-start
+  (export org-scan row-body row-level row-literal? row-source? row-eol row-start
           org-row-at org-end org-parents org-pos org-title org-index org-newline org-task-state
           starts? find-string trim-left trim-right skip-space)
   (import (chezscheme) (only (cf source) find-string))
@@ -17,7 +17,7 @@
   (define (starts? s prefix)
     (let ((len (string-length prefix)))
       (and (<= len (string-length s)) (string=? prefix (substring s 0 len)))))
-  (define-record-type row (fields start body eol level literal?))
+  (define-record-type row (fields start body eol level literal? source?))
   (define (depth s)
     (let loop ((i 0))
       (cond ((= i (string-length s)) i)
@@ -46,7 +46,8 @@
                         (token (block-end token)) (else #f)))
              (literal? (and (or stop end) #t))
              (item (make-row a body (if lf (substring s b (+ lf 1)) "")
-                             (if literal? 0 (depth body)) literal?)))
+                             (if literal? 0 (depth body)) literal?
+                             (and (not stop) (equal? end "#+end_src")))))
         (when (and (equal? stop ":end:") (> (depth body) 0))
           (error 'org "Heading inside an unclosed Org drawer"))
         (cond (lf (loop (+ lf 1) end (cons item rows)))
@@ -72,8 +73,8 @@
             (if (< 0 depth limit)
                 (loop (- j 1) depth (cons j out))
                 (loop (- j 1) limit out))))))
-  (define (org-end rows i)
-    (let ((level (row-level (vector-ref rows i))))
+  (define (org-end rows i . depth)
+    (let ((level (if (pair? depth) (car depth) (row-level (vector-ref rows i)))))
       (let loop ((j (+ i 1)))
         (if (or (= j (vector-length rows)) (<= 1 (row-level (vector-ref rows j)) level))
             j (loop (+ j 1))))))

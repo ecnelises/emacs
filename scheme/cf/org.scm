@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf org)
   (export org-commands)
-  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-archive)
+  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-archive) (cf org-edit)
           (cf orderless))
 
   (define (require-org ctx)
@@ -212,17 +212,18 @@
             (error 'org "Start a capture template with a top-level heading"))))
       templates)
     (editor-mode! 'org '(".org" ".org_archive") "#" 0)
-    (list
-      (session-command "org-ctrl-c-ctrl-c" "Toggle this checkbox or task."
-                       '#("C-c C-c" "s-RET") (toggle 'auto))
-      (session-command "org-toggle-checkbox" "Toggle a list checkbox and refresh its count."
-                       '#("mouse-1") (toggle 'box))
-      (session-command "org-todo" "Toggle TODO and DONE on the enclosing heading."
-                       '#("C-c C-t" "s-T") (toggle 'todo))
-      (session-command "org-mark-subtree" "Select the current heading and its children."
-                       '#("C-c , m") mark-subtree)
-      (session-command "org-archive-subtree-by-month" "Archive this subtree by year and month."
-                       '#("C-c $" "C-c C-x C-s" "s-A") (lambda (ctx) (archive ctx file)))
-      (session-command "org-capture" "Append an entry to the configured or current Org file."
-                       '#("C-c o" "s-N") (lambda (ctx) (capture ctx path templates)))))
+    (append (org-edit-commands require-org)
+      (list
+        (session-command "org-ctrl-c-ctrl-c" "Toggle this checkbox or task."
+                         '#("C-c C-c" "s-RET") (toggle 'auto))
+        (session-command "org-toggle-checkbox" "Toggle a list checkbox and refresh its count."
+                         '#("mouse-1") (toggle 'box))
+        (session-command "org-todo" "Toggle TODO and DONE on the enclosing heading."
+                         '#("C-c C-t" "s-T") (toggle 'todo))
+        (session-command "org-mark-subtree" "Select the current heading and its children."
+                         '#("C-c , m") mark-subtree)
+        (session-command "org-archive-subtree-by-month" "Archive this subtree by year and month."
+                         '#("C-c $" "C-c C-x C-s" "s-A") (lambda (ctx) (archive ctx file)))
+        (session-command "org-capture" "Append an entry to the configured or current Org file."
+                         '#("C-c o" "s-N") (lambda (ctx) (capture ctx path templates))))))
 )
