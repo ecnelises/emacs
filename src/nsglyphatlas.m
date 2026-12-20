@@ -12,6 +12,8 @@ struct quad
   unsigned short width, height;
 };
 
+#import "nsglyphmasks.inc"
+
 static NSString *const shader =
   @"#include <metal_stdlib>\n"
   "using namespace metal;\n"
@@ -82,6 +84,7 @@ enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
   id<MTLRenderPipelineState> surfacePipeline;
   id colorSpace;
   NSMutableArray<EmacsGlyphPage *> *pool;
+  EmacsMaskCache *direct;
   EmacsGlyphPage *current;
   NSUInteger allocations;
   size_t marginBudget, fillBudget;
@@ -98,10 +101,91 @@ enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
 
 - (void)beginFrame
 {
+  [direct beginFrame];
+  _outlineGlyphs = _bitmapGlyphs = _rasterizedMasks = 0;
   allocations = waveAllocations = 0;
   _glyphDraws = _backdropPixels = _colorGlyphs = 0;
   marginBudget = fillBudget = 256 * 1024;
   lastWave[0].period = lastWave[1].period = 0;
+}
+
+- (instancetype)initForDirectRenderingWithDevice:(id<MTLDevice>)device
+                                      colorSpace:(CGColorSpaceRef)space
+{
+  if (!(self = [super init])) return nil;
+  direct = [[EmacsMaskCache alloc] initWithDevice:device space:space];
+  return direct ? self : nil;
+}
+
+- (BOOL)stageGlyphs:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
+               font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic
+{
+  if (!direct)
+    direct = [[EmacsMaskCache alloc] initWithDevice:pipeline.device space:(__bridge CGColorSpaceRef)colorSpace];
+  if (!direct) return NO;
+  NSUInteger hits = direct->hits, misses = direct->misses;
+  BOOL ok = [direct stage:glyphs count:count font:font scale:scale italic:italic];
+  _hits += direct->hits - hits;
+  _misses += direct->misses - misses;
+  return ok;
+}
+
+- (BOOL)encodeMasks:(id<MTLCommandBuffer>)command
+{
+  if (!command) return NO;
+  if (!direct) return YES;
+  if (![direct encode:command]) return NO;
+  _rasterizedMasks = direct->rasterized;
+  return YES;
+}
+
+- (BOOL)drawGlyphs:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
+              font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic
+             color:(vector_float4)color size:(MTLSize)size
+           encoder:(id<MTLRenderCommandEncoder>)encoder
+{
+  if (!direct || !direct->encoded || !encoder || !size.width || !size.height
+      || !count || count > 65536 || !glyphs)
+    return NO;
+  EmacsMaskFace *face = [direct face:font scale:scale italic:italic];
+  if (!face) return NO;
+  const struct quad *entries = face->quads.bytes;
+  vector_float2 extent = {size.width, size.height};
+  float weight = bold ? MIN (1., CTFontGetSize (font)*scale*.021) : 0;
+  struct quad batch[capacity];
+  NSUInteger n = 0;
+  for (NSUInteger i = 0; i < count; ++i)
+    {
+      struct emacs_scene_glyph g = glyphs[i];
+      NSNumber *slot = face->slots[@(EMACS_GLYPH_PHASES * g.glyph + g.phase)];
+      if (!slot || g.phase >= EMACS_GLYPH_PHASES) return NO;
+      struct quad q = entries[slot.unsignedIntValue];
+      if (q.width)
+        {
+          if (__builtin_add_overflow (q.x, g.x, &q.x)
+              || __builtin_add_overflow (q.y, g.baseline, &q.y))
+            return NO;
+          if (q.offset & colorMask) ++_colorGlyphs;
+          if (q.offset & (colorMask | bitmapMask)) ++_bitmapGlyphs;
+          else ++_outlineGlyphs;
+          q.offset &= ~bitmapMask;
+          batch[n++] = q;
+        }
+      if (n && (n == capacity || i + 1 == count))
+        {
+          [encoder setRenderPipelineState:direct->render];
+          [encoder setVertexBytes:batch length:n * sizeof *batch atIndex:0];
+          [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];
+          [encoder setFragmentBuffer:direct->masks offset:0 atIndex:0];
+          [encoder setFragmentBytes:&color length:sizeof color atIndex:1];
+          [encoder setFragmentBytes:&weight length:sizeof weight atIndex:2];
+          [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0
+                      vertexCount:4 instanceCount:n];
+          ++_glyphDraws;
+          n = 0;
+        }
+    }
+  return YES;
 }
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device colorSpace:(CGColorSpaceRef)space

@@ -18,8 +18,24 @@ struct emacs_fill_stats
 @interface EmacsGlyphAtlas : NSObject
 /* One immutable target space per layer.  NULL uses device RGB.  */
 - (instancetype)initWithDevice:(id<MTLDevice>)device colorSpace:(CGColorSpaceRef)space;
+/* Use only the direct API below. Skip the legacy verification pipelines. */
+- (instancetype)initForDirectRenderingWithDevice:(id<MTLDevice>)device
+                                      colorSpace:(CGColorSpaceRef)space;
 /* Reset the page allocation budget once per command buffer.  */
 - (void)beginFrame;
+/* Direct Metal path. Stage visible runs after beginFrame, encode cache
+   misses once before opening the render pass, then draw those same runs.
+   One serial command queue per atlas. A NO abandons the entire frame. */
+- (BOOL)stageGlyphs:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
+               font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic;
+- (BOOL)encodeMasks:(id<MTLCommandBuffer>)command;
+- (BOOL)drawGlyphs:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
+              font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic
+             color:(vector_float4)color size:(MTLSize)size
+           encoder:(id<MTLRenderCommandEncoder>)encoder;
+@property (readonly) NSUInteger outlineGlyphs;
+@property (readonly) NSUInteger bitmapGlyphs;
+@property (readonly) NSUInteger rasterizedMasks;
 /* Encode one ordered run into a BGRA8Unorm render pass.  On failure
    nothing has been drawn and the caller can use the original run.
    Color fonts retain premultiplied CoreText colors and ignore tint.  */
