@@ -82,8 +82,9 @@
         (when (null? options) (error 'window "No other open project"))
         (let ((i (pick "Switch project" (orderless-filter (reverse options)))))
           (navigate 'switch-project from (root-at i) i))))
-    (define build
-      (make-build root-of prompt choose visit-output
+    (define builds (make-hashtable string-hash string=?))
+    (define (new-build dir)
+      (make-build (lambda () dir) prompt choose visit-output
         (lambda ()
           (let* ((i (focused)) (path (absolute-path (workspace 'path i))))
             (unless (eq? (mode-name (workspace 'mode i)) 'scheme)
@@ -91,6 +92,29 @@
             (when (or (workspace 'dirty? i) (not (equal? (text i) (load-text path))))
               (error 'script "Save or reconcile changes before running"))
             path))))
+    (define (build op)
+      (case op
+        ((stop-all running? poll)
+         (let ((answer #f))
+           (vector-for-each
+             (lambda (dir)
+               (let ((job (hashtable-ref builds dir #f)))
+                 (when (job 'running?)
+                   (case op
+                     ((stop-all) (job 'stop))
+                     ((running?) (set! answer #t))
+                     (else (let ((done (job 'poll)))
+                             (when done
+                               (set! answer (if (= (hashtable-size builds) 1) done
+                                                (format "~a  ~a" (path-last dir) done))))))))))
+             (hashtable-keys builds))
+           answer))
+        (else
+         (let* ((dir (root-of))
+                (job (or (hashtable-ref builds dir #f)
+                         (let ((job (new-build dir)))
+                           (hashtable-set! builds dir job) job))))
+           (job op)))))
     (define (back!)
       (when (null? history) (error 'project "No previous location"))
       (let* ((prev (car history)) (i (workspace 'lookup (vector-ref prev 0))))
@@ -247,7 +271,7 @@
                  (jump! i (+ start at) #f))
                (navigate 'select i))
            (remember-position! old)))
-        ((compile test script output next-error stop running? poll) (build op))
+        ((compile test script output next-error stop stop-all running? poll) (build op))
         ((root) (root-of))
         ((back) (back!))
         (else (search op))))))

@@ -3,6 +3,8 @@
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
+#include <map>
+#include <string>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -35,7 +37,8 @@ struct Job {
   }
 
   ~Job () { cancel (); }
-} build, git;
+} git;
+std::map<std::string, Job, std::less<>> builds;
 
 int
 launch (Job &job, const char *program, const char *const *args, bool merge_errors)
@@ -115,15 +118,33 @@ read_output (Job &job, unsigned char *bytes, int capacity)
 }
 
 extern "C" int
-cf_job_start (const char *dir, const char *command)
+cf_job_start (const char *dir, const char *command) noexcept
+try
 {
   const char *args[] = {"sh", "-c", "unset CDPATH; cd \"$1\" && exec /bin/sh -c \"$2\"",
                         "chez-editor", dir, command, nullptr};
-  return launch (build, "/bin/sh", args, true);
+  return launch (builds[dir], "/bin/sh", args, true);
+}
+catch (...) { return 0; }
+
+extern "C" int
+cf_job_poll (const char *dir, unsigned char *bytes, int n)
+{
+  auto it = builds.find (dir);
+  if (it == builds.end ())
+    return -256;
+  int result = read_output (it->second, bytes, n);
+  if (result < 0)
+    builds.erase (it);
+  return result;
 }
 
-extern "C" int cf_job_poll (unsigned char *bytes, int n) { return read_output (build, bytes, n); }
-extern "C" void cf_job_cancel () { build.cancel (); }
+extern "C" void
+cf_job_cancel (const char *dir)
+{
+  if (auto it = builds.find (dir); it != builds.end ())
+    builds.erase (it);
+}
 
 // Fixed read-only operations. Keep project paths out of the shell, use
 // literal pathspecs and keep diagnostics out of the NUL-delimited stream.

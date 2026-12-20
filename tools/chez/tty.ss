@@ -242,6 +242,7 @@
           (terminal-input! (string->utf8 pending))
           (set! pending ""))
         (let loop ((full? #t))
+          (project 'poll)
           (let ((status (terminal-poll)))
             (cond ((eq? status 'exit)
                    (terminal-close!)
@@ -419,7 +420,7 @@
                        ((idle) (workspace 'idle) (or done (not (= dimensions (tty-size)))))
                        (else (step key) (when running (workspace 'tick)) #t))))))
             (loop again)))))
-    (lambda () (terminal-close!) (project 'stop))))
+    (lambda () (terminal-close-all!) (project 'stop-all))))
 
 (with-terminal
   (lambda ()

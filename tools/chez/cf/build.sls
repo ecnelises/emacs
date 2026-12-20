@@ -4,8 +4,8 @@
   (import (chezscheme))
 
   (define launch (foreign-procedure "cf_job_start" (string string) int))
-  (define job-read (foreign-procedure "cf_job_poll" (u8* int) int))
-  (define cancel (foreign-procedure "cf_job_cancel" () void))
+  (define job-read (foreign-procedure "cf_job_poll" (string u8* int) int))
+  (define cancel (foreign-procedure "cf_job_cancel" (string) void))
 
   (define (suggest root kind)
     (let ((entry
@@ -135,7 +135,7 @@
     (define (poll)
       (and active
            (let loop ((budget 8))
-             (let ((n (job-read chunk (bytevector-length chunk))))
+             (let ((n (job-read root chunk (bytevector-length chunk))))
                (cond ((negative? n) (finish (format "~a exited ~a" active (- -1 n))))
                      ((zero? n) #f)
                      (else
@@ -156,7 +156,7 @@
         ((compile test script) (start op))
         ((poll) (poll))
         ((running?) active)
-        ((stop) (if active (begin (cancel) (finish "Job stopped")) status))
+        ((stop) (if active (begin (cancel root) (finish "Job stopped")) status))
         ((output)
          (when active (snapshot!))
          (if (zero? (vector-length log)) status

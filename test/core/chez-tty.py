@@ -154,6 +154,32 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(quit_keys)
     print("Large workspace, recursive splits, layout history and project switching passed")
 
+    os.environ["SHELL"] = "/bin/sh"
+    with editor(many[0], many[-1]) as tty:
+        tty.send(b"\x18pcsleep 4; echo FIRST\r")
+        tty.expect(b"compile running on disk")
+        tty.send(b"\x03t")
+        tty.expect(b"Terminal   C-] editor")
+        tty.send(b"v=Alpha; echo $$ > first; printf 'first-%s\\n' ready\r")
+        tty.expect(b"first-ready")
+        tty.send(b"\x1d\x18b\x18pcecho SECOND\r")
+        tty.expect(b"compile exited 0")
+        tty.send(b"\x18po")
+        tty.expect(b"SECOND")
+        tty.send(b"\x07\x03t")
+        tty.expect(b"Terminal   C-] editor")
+        tty.send(b"echo $$ > second; printf 'second-%s\\n' ready\r")
+        tty.expect(b"second-ready")
+        tty.send(b"\x1d\x18b\x18pk")
+        tty.expect(b"Job stopped")
+        tty.send(b"\x03t")
+        tty.expect(b"Terminal   C-] editor")
+        tty.send(b'printf "resumed-%s\\n" "$v"\r')
+        tty.expect(b"resumed-Alpha")
+        tty.send(b"\x1d" + quit_keys)
+    assert (roots[0] / "first").read_bytes() != (roots[1] / "second").read_bytes()
+    print("Concurrent project builds and independent terminal sessions passed")
+
     # Workbench vertical integration. Include duplicate names, a target
     # beyond the display limit and a directory unrelated to the launch cwd.
     tree = Path(tmp, "project 中文")

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Project shell for the standalone editor. A single PTY and VT survive
-// switching between the editor and terminal. No child output is eval'd.
+// One PTY and VT per project. Drain hidden grids without evaluating output.
 #include "vt.h"
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
 #include <fcntl.h>
+#include <map>
 #include <memory>
 #include <spawn.h>
 #include <string>
@@ -158,7 +158,8 @@ struct Terminal {
   }
 };
 
-std::unique_ptr<Terminal> shell;
+std::map<std::string, std::unique_ptr<Terminal>> shells;
+Terminal *shell = nullptr;
 
 // Only emit escape sequences constructed here. Filter control scalars even
 // if a malformed child stream is recovered into a printable VT cell.
@@ -199,22 +200,48 @@ int
 cf_term_start (const char *dir, int w, int h) noexcept
 try
   {
+    if (auto it = shells.find (dir); it != shells.end ())
+      {
+        if (!it->second->resize (w, h))
+          return 0;
+        shell = it->second.get ();
+        return 1;
+      }
     auto t = std::make_unique<Terminal> ();
-    if (shell || !t->start (dir, w, h))
+    if (!t->start (dir, w, h))
       return 0;
-    shell = std::move (t);
+    shell = shells.emplace (dir, std::move (t)).first->second.get ();
     return 1;
   }
 catch (...) { return 0; }
 
 int cf_term_size (int w, int h) { return shell && shell->resize (w, h); }
-void cf_term_close () { shell.reset (); }
+int cf_term_live () { return !shells.empty (); }
+void cf_term_close_all () { shell = nullptr; shells.clear (); }
+void cf_term_close ()
+{
+  for (auto it = shells.begin (); it != shells.end (); ++it)
+    if (it->second.get () == shell)
+      {
+        shell = nullptr;
+        shells.erase (it);
+        return;
+      }
+}
 emacs_vt *cf_term_grid () { return shell ? shell->grid.get () : nullptr; }
 int cf_term_send (const char *p, size_t n) noexcept
 try { return shell && shell->enqueue (p, n); }
 catch (...) { return 0; }
 int cf_term_pump () noexcept
-try { return shell ? shell->pump () : -1; }
+try
+  {
+    for (auto it = shells.begin (); it != shells.end (); )
+      if (it->second.get () != shell && it->second->pump () < 0)
+        it = shells.erase (it);
+      else
+        ++it;
+    return shell ? shell->pump () : 0;
+  }
 catch (...) { return -1; }
 
 int

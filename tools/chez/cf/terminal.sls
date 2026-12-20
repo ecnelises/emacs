@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf terminal)
-  (export terminal-open! terminal-live? terminal-resize! terminal-close!
+  (export terminal-open! terminal-live? terminal-resize! terminal-close! terminal-close-all!
           terminal-grid terminal-input! terminal-poll terminal-draw!)
   (import (chezscheme))
   (define start (foreign-procedure "cf_term_start" (string int int) int))
@@ -10,12 +10,13 @@
   (define pump (foreign-procedure "cf_term_pump" () int))
   (define draw (foreign-procedure "cf_term_draw" (int) int))
   (define terminal-grid (foreign-procedure "cf_term_grid" () void*))
-  (define (terminal-live?) (not (zero? (terminal-grid))))
+  (define live (foreign-procedure "cf_term_live" () int))
+  (define terminal-close-all! (foreign-procedure "cf_term_close_all" () void))
+  (define (terminal-live?) (not (zero? (live))))
   (define (terminal-resize! w h)
     (when (zero? (resize w h)) (error 'terminal "Cannot resize PTY")))
   (define (terminal-open! dir w h)
-    (if (terminal-live?) (terminal-resize! w h)
-        (when (zero? (start dir w h)) (error 'terminal "Cannot open project PTY"))))
+    (when (zero? (start dir w h)) (error 'terminal "Cannot open project PTY")))
   (define (terminal-close!) (close))
   (define (terminal-input! bytes)
     (when (zero? (send bytes (bytevector-length bytes)))

@@ -291,7 +291,7 @@
                  (if (and (exists dirty? (iota (workspace 'count)))
                           (not (zero? (ask "Discard all unsaved edits?" 1))))
                      #t
-                     (begin (workspace 'discard) (project 'stop) #f)))
+                     (begin (workspace 'discard) (project 'stop-all) #f)))
                 (else (dispatch action) (poll-terminal) (workspace 'tick)
                       (let ((done (project 'poll))) (when done (report done))) #t)))
         (loop)))))
@@ -301,4 +301,4 @@
   (lambda ()
     (call-with-editor-view (cons edit handlers)
                            initial session))
-  (lambda () (close-gui) (terminal-close!)))
+  (lambda () (close-gui) (terminal-close-all!)))
