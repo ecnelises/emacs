@@ -416,12 +416,41 @@ with tempfile.TemporaryDirectory() as tmp:
     assert v.read_text() == "!! // a\n   "
     del os.environ["CHEZ_EDITOR_PROFILE"]
 
+    # Edit a real copy of a library that drives this editor, and load
+    # the resulting file in a fresh Chez process using only the fixture.
+    lib = Path(tmp, "cf")
+    lib.mkdir()
+    module = lib / "hooks.sls"
+    original = (Path(sys.argv[-2]).parent / "cf" / module.name).read_bytes()
+    form = b"(registry-places? live)"
+    assert original.count(form) == 1
+    module.write_bytes(original)
+    with editor(module) as tty:
+        tty.send(b"\x13registry-places? live\r" + prefix + b"e\x18nn")
+        tty.expect(b"C-x n w to widen")
+        tty.send(b"\x18h" + prefix + b"w\x07\x01\x06not ")
+        tty.expect(b"(not (registry-places? live))")
+        tty.send(b"\x1f\x18r" + save)
+        tty.expect(b"Saved")
+        tty.send(b"\x18nw" + quit_keys)
+    assert module.read_bytes() == original.replace(form, b"(not " + form + b")")
+    check = Path(tmp, "check.ss")
+    check.write_text("(import (chezscheme) (cf hooks))\n"
+                     "(unless (eq? #t (remember-positions?)) (exit 1))\n")
+    subprocess.run([sys.argv[1], "--libdirs", tmp, "--script", check],
+                   cwd=tmp, check=True, timeout=4)
+
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
-        for length, split in ((16, False), (1000000, False), (1000000, True)):
+        for length, layout in ((16, "single"), (1000000, "single"),
+                               (1000000, "split"), (1000000, "narrow")):
             a.write_bytes(b"x" * length)
             with editor(a) as tty:
                 tty.expect(b"\x1b[?25h")
-                if split:
+                if layout == "narrow":
+                    tty.send(b"\x05\x00" + b"\x02" * 32 + b"\x18nn")
+                    tty.expect(b"C-x n w to widen")
+                    tty.expect(b"\x1b[?25h")
+                if layout == "split":
                     tty.send(b"\x182")
                     tty.expect(b"C-x o other pane")
                     tty.expect(b"\x1b[?25h")
@@ -435,6 +464,6 @@ with tempfile.TemporaryDirectory() as tmp:
                     if i >= 10:
                         samples.append((time.perf_counter_ns() - start) / 1e6)
                 samples.sort()
-                print(f"TTY {length} chars, split={split}, n=100, p50 {samples[49]:.3f} ms,"
+                print(f"TTY {length} chars, layout={layout}, n=100, p50 {samples[49]:.3f} ms,"
                       f" p95 {samples[94]:.3f} ms")
                 tty.send(quit_keys + b"yes\r")

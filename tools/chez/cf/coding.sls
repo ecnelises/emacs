@@ -10,8 +10,7 @@
   (define (space? c) (memv c '(#\space #\tab)))
   (define (unit) (max 1 (mode-indent (current-edit-mode))))
 
-  ;; Do not scan an entire long line for TAB or RET. Only copy its
-  ;; leading whitespace. Look at the last character for a block opener.
+  ;; Find leading whitespace in bounded reads, including on long lines.
   (define (leading v a b)
     (let loop ((i a))
       (let* ((end (min b (+ i 256))) (s (editor-query v 'read i end)))
@@ -26,16 +25,20 @@
                   ((row n start end) (buffer-line-at v a))
                   ((head) (leading v start a))
                   ((prev) (and (> a head) (string-ref (editor-query v 'read (- a 1) a) 0)))
-                  ((extra?) (and prev
-                                 (or (memv prev '(#\( #\[ #\{))
-                                     (and (eq? (mode-name (current-edit-mode)) 'python)
-                                          (char=? prev #\:)))))
+                  ((name) (mode-name (current-edit-mode)))
+                  ((change)
+                   (cond ((not prev) 0)
+                         ((eq? name 'scheme) (scheme-depth v head a))
+                         ((memv prev '(#\( #\[ #\{)) 1)
+                         ((and (eq? name 'python) (char=? prev #\:)) 1)
+                         (else 0)))
                   ((edge) (if (< (+ row 1) n) end start))
                   ((eol) (if (and (>= edge 2)
                                   (equal? (editor-query v 'read (- edge 2) edge) "\r\n"))
                              "\r\n" "\n")))
-      (insert! v a b (string-append eol (editor-query v 'read start head)
-                                  (make-string (if extra? (unit) 0) #\space)))))
+      (let ((keep (max start (+ head (* (min 0 change) (unit))))))
+        (insert! v a b (string-append eol (editor-query v 'read start keep)
+                                     (make-string (if (> change 0) (unit) 0) #\space))))))
 
   ;; Compute every edit against the original line table. Map both ends
   ;; of a reversed selection and exclude a final line ending at column 0.
@@ -77,12 +80,10 @@
         (let-values (((row n a b) (buffer-line-at v p)))
           (insert! v p p (make-string (- (unit) (modulo (- p a) (unit))) #\space)))))
 
-  ;; Lexical selection for Scheme source. Never call read or eval on
-  ;; buffer contents. Keep a sliding page with one lookahead character.
-  (define (select-form v p m)
-    (define n (peer-size v))
+  ;; Lex delimiters without invoking the Scheme reader. An explicit
+  ;; structural command scans the accessible prefix, RET only one line.
+  (define (scan v from n visit)
     (define page "") (define start 0)
-    (define lo (min p (or m p))) (define hi (max p (or m p)))
     (define (at i)
       (if (>= i n) #f
           (begin
@@ -90,36 +91,82 @@
               (set! start i)
               (set! page (editor-query v 'read i (min n (+ i 8192)))))
             (string-ref page (- i start)))))
-    (unless (eq? (mode-name (current-edit-mode)) 'scheme)
-      (error 'select-form "Select form requires Scheme mode"))
-    (let loop ((i 0) (stack '()) (quote-end #f) (depth 0))
+    (let loop ((i from) (quote-end #f) (depth 0))
       (let ((c (at i)) (j (+ i 1)))
         (cond
-          ((not c) (error 'select-form "No enclosing complete Scheme form"))
+          ((not c) #t)
           ((positive? depth)
-           (cond ((and (eqv? c #\#) (eqv? (at j) #\|)) (loop (+ j 1) stack #f (+ depth 1)))
-                 ((and (eqv? c #\|) (eqv? (at j) #\#)) (loop (+ j 1) stack #f (- depth 1)))
-                 (else (loop j stack #f depth))))
+           (cond ((and (eqv? c #\#) (eqv? (at j) #\|)) (loop (+ j 1) #f (+ depth 1)))
+                 ((and (eqv? c #\|) (eqv? (at j) #\#)) (loop (+ j 1) #f (- depth 1)))
+                 (else (loop j #f depth))))
           (quote-end
-           (cond ((eqv? c quote-end) (loop j stack #f 0))
+           (cond ((eqv? c quote-end) (loop j #f 0))
                  ((and (eqv? c #\\) (not (eqv? quote-end #\newline)))
-                  (loop (+ j 1) stack quote-end 0))
-                 (else (loop j stack quote-end 0))))
-          ((eqv? c #\;) (loop j stack #\newline 0))
-          ((memv c '(#\" #\|)) (loop j stack c 0))
-          ((and (eqv? c #\#) (eqv? (at j) #\|)) (loop (+ j 1) stack #f 1))
-          ((and (eqv? c #\#) (eqv? (at j) #\\)) (loop (+ j 2) stack #f 0))
+                  (loop (+ j 1) quote-end 0))
+                 (else (loop j quote-end 0))))
+          ((eqv? c #\;) (loop j #\newline 0))
+          ((memv c '(#\" #\|)) (loop j c 0))
+          ((and (eqv? c #\#) (eqv? (at j) #\|)) (loop (+ j 1) #f 1))
+          ((and (eqv? c #\#) (eqv? (at j) #\\)) (loop (+ j 2) #f 0))
           ((and (eqv? c #\#) (eqv? (at j) #\;))
-           (error 'select-form "Datum comments require the Scheme reader"))
-          ((memv c '(#\( #\[)) (loop j (cons (cons c i) stack) #f 0))
-          ((memv c '(#\) #\]))
-           (unless (and (pair? stack) (eqv? (caar stack) (if (eqv? c #\)) #\( #\[)))
-             (error 'select-form "Mismatched Scheme delimiter" i c stack))
-           (let ((a (cdar stack)))
-             (if (and (<= a lo hi j) (not (and (= a lo) (= j hi))))
-                 (begin (editor-request v 'submit) (vector j a 0))
-                 (loop j (cdr stack) #f 0))))
-          (else (loop j stack #f 0))))))
+           #f)
+          (else
+           (when (memv c '(#\( #\[ #\) #\])) (visit i c))
+           (loop j #f 0))))))
+
+  (define (opening? c) (memv c '(#\( #\[)))
+
+  (define (scheme-depth v start end)
+    (let ((depth 0))
+      (if (scan v start end
+                (lambda (i c) (set! depth (+ depth (if (opening? c) 1 -1)))))
+          depth 0)))
+
+  (define (enclosing v p m expand?)
+    (define lo (min p (or m p))) (define hi (max p (or m p)))
+    (define stack '())
+    (unless (eq? (mode-name (current-edit-mode)) 'scheme)
+      (error 'form "Requires Scheme mode"))
+    (call/cc
+      (lambda (found)
+        (unless
+          (scan v 0 (peer-size v)
+            (lambda (i c)
+              (if (opening? c)
+                  (set! stack (cons (cons c i) stack))
+                  (begin
+                    (unless (and (pair? stack) (eqv? (caar stack) (if (eqv? c #\)) #\( #\[)))
+                      (error 'form "Mismatched Scheme delimiter" i))
+                    (let ((a (cdar stack)) (b (+ i 1)))
+                      (when (and (<= a lo hi b)
+                                 (not (and expand? (= a lo) (= b hi))))
+                        (found a b)))
+                    (set! stack (cdr stack))))))
+          (error 'form "Datum comments require the Scheme reader"))
+        (error 'form "No enclosing complete Scheme form"))))
+
+  (define (select-form v p m)
+    (let-values (((a b) (enclosing v p m #t)))
+      (editor-request v 'submit)
+      (vector b a 0)))
+
+  ;; Keep the body as a rope slice. A pair of boundary edits shares one
+  ;; transaction, even when the region spans thousands of lines.
+  (define (wrap-form v p m)
+    (let ((a (min p (or m p))) (b (max p (or m p))))
+      (if (= a b)
+          (begin
+            (editor-request v 'submit (vector (vector a a "()")))
+            (vector (+ a 1) '#() 0))
+          (begin
+            (editor-request v 'submit (vector (vector a a "(") (vector b b ")")))
+            (vector (+ b 2) a 0)))))
+
+  (define (splice-form v p m)
+    (let-values (((a b) (enclosing v p m #f)))
+      (editor-request v 'submit
+                      (vector (vector a (+ a 1) "") (vector (- b 1) b "")))
+      (vector (- b 2) (if (= (+ a 2) b) '#() a) 0)))
 
   (define (coding-commands prefix)
     (define (entry name doc keys fn)
@@ -134,5 +181,9 @@
              (lambda (v p m) (shift v p m #t)))
       (entry "shift-left" "Unindent lines." (vector (string-append prefix " <"))
              (lambda (v p m) (shift v p m #f)))
+      (entry "wrap-form" "Wrap the region or insert a pair of parentheses."
+             (vector (string-append prefix " w")) wrap-form)
+      (entry "splice-form" "Remove the enclosing Scheme delimiters."
+             (vector (string-append prefix " S")) splice-form)
       (entry "select-form" "Select or expand an enclosing Scheme form."
              (vector (string-append prefix " e") "s-e") select-form))))

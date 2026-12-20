@@ -87,8 +87,10 @@
              (load-profile path))))
       (unless (and (list? entries) (for-all valid? entries))
         (error 'profile "Malformed Scheme command"))
-      (let loop ((rest entries) (seen '("gui-edit" "tty-erase" "newline-indent" "indent-tab"
-                                       "shift-left" "shift-right" "select-form")))
+      (let loop ((rest entries)
+                 (seen (append '("gui-edit" "tty-erase")
+                               (map (lambda (entry) (vector-ref (car entry) 0))
+                                    (coding-commands "C-c ,")))))
         (if (null? rest)
             (unless (and (member "insert-text" seen) (member "find-next" seen))
               (error 'profile "Profile needs insert-text and find-next"))
