@@ -1,0 +1,482 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import "chez-canvas.h"
+#import "../nsglyphatlas.h"
+#import <QuartzCore/CAMetalLayer.h>
+#include <stdatomic.h>
+
+@protocol CFCanvasBackground
+@property (readonly) NSColor *backgroundColor;
+@end
+
+// These arrays are populated on the main thread. No AppKit colors,
+// ranges, text, layout managers or references to the view cross queues.
+struct TextRun
+{
+  vector_float4 ink;
+  unsigned first, count;
+  BOOL bold, italic;
+};
+struct TextRect
+{
+  vector_float4 bounds, rgba;
+};
+
+static vector_float4
+rgba (NSColor *color)
+{
+  NSColor *c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  return (vector_float4){c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent};
+}
+
+@implementation CFTextFrame
+{
+@public
+  NSMutableArray *fonts;
+  NSMutableData *geometry, *runs, *behind, *aboveText;
+  vector_float4 paper;
+  NSRect viewport;
+  CGFloat scale;
+  CFTimeInterval start;
+}
+
+- (instancetype)initWithView:(NSView *)view visible:(NSRect)visible scale:(CGFloat)s
+{
+  if ((self = [super init]))
+    {
+      fonts = [NSMutableArray array];
+      geometry = [NSMutableData data];
+      runs = [NSMutableData data];
+      behind = [NSMutableData data];
+      aboveText = [NSMutableData data];
+      paper = rgba ([(id<CFCanvasBackground>)view backgroundColor]);
+      viewport = visible;
+      scale = s;
+    }
+  return self;
+}
+
+- (void)glyphs:(const CGGlyph *)glyphs positions:(const CGPoint *)positions
+         count:(NSInteger)n font:(NSFont *)font ink:(NSColor *)ink
+          bold:(BOOL)bold italic:(BOOL)italic
+{
+  struct emacs_scene_glyph batch[64];
+  vector_float4 color = rgba (ink);
+  for (NSInteger i = 0; i < n;)
+    {
+      unsigned count = 0;
+      while (i < n && count < 64)
+        {
+          CGPoint p = positions[i];
+          CGGlyph g = glyphs[i++];
+          CGFloat x = (p.x - NSMinX (viewport)) * scale;
+          CGFloat y = (p.y - NSMinY (viewport)) * scale;
+          if (g == NSNullGlyph || !isfinite (x) || !isfinite (y)
+              || x < -512 || y < -512 || x > 65536 || y > 65536) continue;
+          long exact = lround (x * EMACS_GLYPH_PHASES);
+          int left = floor ((double)exact / EMACS_GLYPH_PHASES);
+          batch[count++] = (struct emacs_scene_glyph){
+            g, exact - left * EMACS_GLYPH_PHASES, left, lround (y)};
+        }
+      if (!count) continue;
+      struct TextRun run = { color, (unsigned)(geometry.length / sizeof batch[0]), count, bold, italic };
+      [geometry appendBytes:batch length:count * sizeof batch[0]];
+      [fonts addObject:font];
+      [runs appendBytes:&run length:sizeof run];
+    }
+}
+
+- (void)fill:(NSRect)rect color:(NSColor *)color above:(BOOL)above
+{
+  NSRect r = NSIntersectionRect (rect, viewport);
+  if (!color || NSIsEmptyRect (r)) return;
+  float x = round ((NSMinX (r) - NSMinX (viewport)) * scale);
+  float y = round ((NSMinY (r) - NSMinY (viewport)) * scale);
+  struct TextRect item = {{x, y,
+      MAX (1, round ((NSMaxX (r) - NSMinX (viewport)) * scale) - x),
+      MAX (1, round ((NSMaxY (r) - NSMinY (viewport)) * scale) - y)}, rgba (color)};
+  [(above ? aboveText : behind) appendBytes:&item length:sizeof item];
+}
+@end
+
+static NSString *const paint =
+  @"#include <metal_stdlib>\n"
+  "using namespace metal;\n"
+  "struct Rect { float4 bounds, rgba; };"
+  "struct V { float4 position [[position]]; float4 rgba [[flat]]; };"
+  "vertex V rectVertex(uint i [[vertex_id]], uint j [[instance_id]],"
+  "  constant Rect *rs [[buffer(0)]], constant float2 &size [[buffer(1)]]) {"
+  "  Rect r=rs[j]; float2 p=(r.bounds.xy + r.bounds.zw * float2(i&1,i>>1)) / size;"
+  "  return {float4(p.x*2-1,1-p.y*2,0,1), r.rgba}; }"
+  "fragment float4 rectFragment(V v [[stage_in]]) {"
+  "  return float4(v.rgba.rgb*v.rgba.a,v.rgba.a); }";
+
+// One queue, cache and pipeline set for all panes and viewport sizes.
+// All access to the atlas is serialized, including the order of commits.
+@interface CFTextDevice : NSObject
+{
+@public
+  id<MTLDevice> device;
+  dispatch_queue_t worker;
+  id<MTLCommandQueue> queue;
+  EmacsGlyphAtlas *atlas;
+  id<MTLRenderPipelineState> boxes;
+  atomic_ulong failures;
+}
+@end
+
+@implementation CFTextDevice
++ (instancetype)shared
+{
+  static CFTextDevice *engine;
+  static dispatch_once_t once;
+  dispatch_once (&once, ^{
+    CFTextDevice *instance = [CFTextDevice new];
+    atomic_init (&instance->failures, 0);
+    instance->device = MTLCreateSystemDefaultDevice ();
+    instance->queue = [instance->device newCommandQueue];
+    instance->worker = dispatch_queue_create ("org.chez-emacs.gpu", DISPATCH_QUEUE_SERIAL);
+    if (instance->queue) engine = instance;
+  });
+  return engine;
+}
+
+- (BOOL)prepare
+{
+  if (boxes && atlas) return YES;
+  NSError *error = nil;
+  id<MTLLibrary> library = [device newLibraryWithSource:paint options:nil error:&error];
+  if (!library) { NSLog (@"Metal rectangle shader: %@", error); return NO; }
+  MTLRenderPipelineDescriptor *desc = [MTLRenderPipelineDescriptor new];
+  desc.vertexFunction = [library newFunctionWithName:@"rectVertex"];
+  desc.fragmentFunction = [library newFunctionWithName:@"rectFragment"];
+  MTLRenderPipelineColorAttachmentDescriptor *target = desc.colorAttachments[0];
+  target.pixelFormat = MTLPixelFormatBGRA8Unorm;
+  target.blendingEnabled = YES;
+  target.sourceRGBBlendFactor = target.sourceAlphaBlendFactor = MTLBlendFactorOne;
+  target.destinationRGBBlendFactor = target.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+  boxes = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+  if (!boxes) { NSLog (@"Metal rectangle pipeline: %@", error); return NO; }
+  CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
+  atlas = [[EmacsGlyphAtlas alloc] initForDirectRenderingWithDevice:device colorSpace:space];
+  CGColorSpaceRelease (space);
+  return atlas != nil;
+}
+
+- (void)rectangles:(NSData *)data size:(MTLSize)size encoder:(id<MTLRenderCommandEncoder>)encoder
+{
+  if (!data.length) return;
+  NSUInteger count = data.length / sizeof (struct TextRect);
+  const struct TextRect *p = data.bytes;
+  vector_float2 extent = {size.width, size.height};
+  [encoder setRenderPipelineState:boxes];
+  [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];
+  while (count)
+    {
+      NSUInteger n = MIN (count, 120UL);
+      [encoder setVertexBytes:p length:n * sizeof *p atIndex:0];
+      [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:n];
+      count -= n;
+      p += n;
+    }
+}
+
+- (BOOL)encode:(CFTextFrame *)frame command:(id<MTLCommandBuffer>)command
+        target:(id<MTLTexture>)target detached:(const atomic_bool *)detached
+{
+  [atlas beginFrame];
+  const struct TextRun *runs = frame->runs.bytes;
+  const struct emacs_scene_glyph *glyphs = frame->geometry.bytes;
+  NSUInteger n = frame->fonts.count;
+  for (NSUInteger i = 0; i < n; ++i)
+    {
+      if (atomic_load (detached)) return NO;
+      struct TextRun run = runs[i];
+      if (![atlas stageGlyphs:glyphs + run.first count:run.count
+                         font:(__bridge CTFontRef)frame->fonts[i] scale:frame->scale
+                         bold:run.bold italic:run.italic]) return NO;
+    }
+  if (atomic_load (detached) || ![atlas encodeMasks:command]) return NO;
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  MTLRenderPassColorAttachmentDescriptor *color = pass.colorAttachments[0];
+  color.texture = target;
+  color.loadAction = MTLLoadActionClear;
+  color.storeAction = MTLStoreActionStore;
+  vector_float4 paper = frame->paper;
+  color.clearColor = MTLClearColorMake (paper.r, paper.g, paper.b, 1);
+  MTLSize size = MTLSizeMake (target.width, target.height, 1);
+  id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+  if (!encoder) return NO;
+  [self rectangles:frame->behind size:size encoder:encoder];
+  BOOL ok = YES;
+  for (NSUInteger i = 0; i < n; ++i)
+    {
+      struct TextRun run = runs[i];
+      if (atomic_load (detached) || ![atlas drawGlyphs:glyphs + run.first count:run.count
+                        font:(__bridge CTFontRef)frame->fonts[i] scale:frame->scale
+                        bold:run.bold italic:run.italic color:run.ink size:size encoder:encoder])
+        { ok = NO; break; }
+    }
+  if (ok) [self rectangles:frame->aboveText size:size encoder:encoder];
+  [encoder endEncoding];
+  return ok;
+}
+@end
+
+static NSNumber *
+p95 (const double *samples, NSUInteger count)
+{
+  NSUInteger n = MIN (count, 128UL);
+  NSMutableArray *sorted = [NSMutableArray arrayWithCapacity:n];
+  for (NSUInteger i = 0; i < n; i++) [sorted addObject:@(samples[i])];
+  [sorted sortUsingSelector:@selector(compare:)];
+  return n ? sorted[(95 * n - 1) / 100] : @0;
+}
+
+@implementation CFMetalCanvas
+{
+  __weak NSView *owner;
+  CFTextDevice *engine;
+  CAMetalLayer *layer;
+  CFTextFrame *next;
+  atomic_bool detached;
+  BOOL copying, busy;
+  NSUInteger misses, timeouts;
+  NSUInteger offered, coalesced, completed, feedback, gpuSamples, skipped;
+  NSUInteger outlines, bitmaps, rasterized, glyphs, backgrounds, decorations;
+  double prepare[128], gpu[128], display[128];
+}
+
+- (instancetype)initWithView:(NSView *)view visible:(NSRect)visible scale:(CGFloat)scale
+{
+  if ((self = [super init]))
+    {
+      atomic_init (&detached, false);
+      CGFloat width = round (NSWidth (visible) * scale);
+      CGFloat height = round (NSHeight (visible) * scale);
+      if (!(scale > 0 && width >= 1 && height >= 1 && width <= 16384 && height <= 16384
+            && width * height <= 40000000)) return nil;
+      engine = [CFTextDevice shared];
+      if (!engine) return nil;
+      owner = view;
+      layer = [CAMetalLayer layer];
+      layer.device = engine->device;
+      layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+      copying = getenv ("CHEZ_TEST_GPU_READBACK") != NULL;
+      layer.framebufferOnly = !copying;
+      layer.opaque = YES;
+      layer.contentsScale = scale;
+      layer.frame = visible;
+      layer.drawableSize = CGSizeMake (width, height);
+      CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
+      layer.colorspace = space;
+      CGColorSpaceRelease (space);
+      layer.backgroundColor = [(id<CFCanvasBackground>)view backgroundColor].CGColor;
+      [view.layer insertSublayer:layer atIndex:0];
+    }
+  return self;
+}
+
+- (BOOL)matches:(NSView *)view visible:(NSRect)visible scale:(CGFloat)scale
+{
+  return !atomic_load (&detached) && layer.superlayer == view.layer && scale == layer.contentsScale
+    && NSEqualSizes (layer.bounds.size, visible.size);
+}
+
+- (void)detach
+{
+  atomic_store (&detached, true);
+  owner = nil;
+  @synchronized (self) { next = nil; }
+  [layer removeFromSuperlayer];
+}
+
+- (NSDictionary *)metrics
+{
+  return @{@"direct": @YES, @"failed": @(_failed), @"offered": @(offered),
+           @"completed": @(completed), @"coalesced": @(coalesced),
+           @"drawableTimeouts": @(timeouts),
+           @"checked": @0, @"errors": @(_failed ? 1 : 0),
+           @"atlasGlyphs": @(glyphs), @"outlineGlyphs": @(outlines), @"bitmapGlyphs": @(bitmaps),
+           @"rasterizedMasks": @(rasterized), @"backgrounds": @(backgrounds),
+           @"decorations": @(decorations), @"readbacks": @(copying ? completed : 0),
+           @"width": @(layer.drawableSize.width), @"height": @(layer.drawableSize.height),
+           @"presented": @(feedback), @"skipped": @(skipped), @"gpuSamples": @(gpuSamples),
+           @"prepareP95ms": p95 (prepare, offered), @"gpuP95ms": p95 (gpu, gpuSamples),
+           @"offerToDisplayP95ms": p95 (display, feedback)};
+}
+
+// One in flight and one latest frame per pane. Wait for drawable
+// availability only on the render queue. Never accumulate views or retain
+// a stale display list on the main thread during rapid scrolling.
+- (void)submit:(CFTextFrame *)frame visible:(NSRect)visible start:(CFTimeInterval)start
+{
+  if (_failed || atomic_load (&detached)) return;
+  layer.frame = visible;
+  frame->start = CACurrentMediaTime ();
+  prepare[offered++ % 128] = (frame->start - start) * 1000.;
+  @synchronized (self)
+    {
+      if (next) coalesced++;
+      next = frame;
+    }
+  if (!busy) [self enqueue];
+}
+
+- (void)finish:(BOOL)ok
+{
+  busy = NO;
+  misses = 0;
+  if (!owner) return;
+  if (!ok)
+    {
+      _failed = YES;
+      next = nil;
+      [owner setNeedsDisplay:YES];
+    }
+  else if (next) [self enqueue];
+}
+
+// Leave the latest frame in the slot and keep busy set during backoff.
+// New submissions replace it without starting more drawable requests.
+- (void)drawableUnavailable
+{
+  if (!owner) return;
+  ++timeouts;
+  if (++misses >= 3) { [self finish:NO]; return; }
+  __weak CFMetalCanvas *weak = self;
+  dispatch_after (dispatch_time (DISPATCH_TIME_NOW, misses * 50 * NSEC_PER_MSEC),
+                  dispatch_get_main_queue (), ^{ [weak enqueue]; });
+}
+
+- (void)enqueue
+{
+  if (!owner) return;
+  busy = YES;
+  __weak CFMetalCanvas *weak = self;
+  dispatch_async (engine->worker, ^{
+    @autoreleasepool
+      {
+        CFMetalCanvas *canvas = weak;
+        if (canvas && ![canvas render] && !atomic_load (&canvas->detached))
+          dispatch_async (dispatch_get_main_queue (), ^{ [canvas finish:NO]; });
+      }
+  });
+}
+
+- (id<CAMetalDrawable>)acquireDrawable
+{
+  return [layer nextDrawable];
+}
+
+- (BOOL)render
+{
+  if (atomic_load (&detached) || ![engine prepare] || atomic_load (&detached)) return NO;
+  id<CAMetalDrawable> drawable = [self acquireDrawable];
+  if (atomic_load (&detached)) return NO;
+  if (!drawable)
+    {
+      dispatch_async (dispatch_get_main_queue (), ^{ [self drawableUnavailable]; });
+      return YES;
+    }
+  // Claim the newest geometry only after nextDrawable returns. Never
+  // hold the slot lock across a drawable wait, encoding or presentation.
+  CFTextFrame *frame;
+  @synchronized (self) { frame = next; next = nil; }
+  if (!frame) return NO;
+  unsigned long generation = atomic_load (&engine->failures);
+  id<MTLCommandBuffer> command = [engine->queue commandBuffer];
+  if (!command) return NO;
+  // Tests may inspect real GPU output. Production drawables never need
+  // a CPU-visible texture, GPU blit to RAM or readback synchronization.
+  id<MTLBuffer> result = nil;
+  NSUInteger w = drawable.texture.width, h = drawable.texture.height;
+  NSUInteger stride = (4 * w + 255) & ~(NSUInteger)255;
+  if (copying)
+    {
+      result = [engine->device newBufferWithLength:h * stride options:MTLResourceStorageModeShared];
+      if (!result) return NO;
+    }
+  // beginFrame detects partial staging and uncommitted mask writers.
+  // Roll back now so even an idle queue releases the abandoned drawable.
+  if (![engine encode:frame command:command target:drawable.texture detached:&detached]
+      || atomic_load (&detached))
+    {
+      [engine->atlas beginFrame];
+      return NO;
+    }
+  if (copying)
+    {
+      id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+      if (!blit) { [engine->atlas beginFrame]; return NO; }
+      [blit copyFromTexture:drawable.texture sourceSlice:0 sourceLevel:0
+               sourceOrigin:MTLOriginMake (0, 0, 0) sourceSize:MTLSizeMake (w, h, 1)
+                   toBuffer:result destinationOffset:0 destinationBytesPerRow:stride
+          destinationBytesPerImage:h * stride];
+      [blit endEncoding];
+    }
+  CFTimeInterval start = frame->start;
+  if (@available (macOS 10.15.4, *))
+    {
+      __weak CFMetalCanvas *weak = self;
+      [drawable addPresentedHandler:^(id<MTLDrawable> shown){
+        CFTimeInterval when = shown.presentedTime;
+        dispatch_async (dispatch_get_main_queue (), ^{
+          CFMetalCanvas *canvas = weak;
+          if (!canvas) return;
+          if (when < start) canvas->skipped++;
+          else canvas->display[canvas->feedback++ % 128] = (when - start) * 1000;
+        });
+      }];
+    }
+  NSUInteger paths = engine->atlas.outlineGlyphs, colors = engine->atlas.bitmapGlyphs;
+  NSUInteger created = engine->atlas.rasterizedMasks;
+  NSUInteger count = frame->geometry.length / sizeof (struct emacs_scene_glyph);
+  NSUInteger back = frame->behind.length / sizeof (struct TextRect);
+  NSUInteger front = frame->aboveText.length / sizeof (struct TextRect);
+  [command presentDrawable:drawable];
+  [command addCompletedHandler:^(id<MTLCommandBuffer> done){
+    BOOL success = done.status == MTLCommandBufferStatusCompleted;
+    if (!success)
+      {
+        atomic_fetch_add (&self->engine->failures, 1);
+        CFTextDevice *device = self->engine;
+        dispatch_async (device->worker, ^{ [device->atlas beginFrame]; });
+      }
+    if (atomic_load (&self->detached)) return;
+    double elapsed = done.GPUStartTime > 0 ? (done.GPUEndTime - done.GPUStartTime) * 1000 : 0;
+    NSMutableData *bytes = nil;
+    if (result && success)
+      {
+        bytes = [NSMutableData dataWithLength:w * h * 4];
+        for (NSUInteger y = 0; y < h; y++)
+          memcpy ((char *)bytes.mutableBytes + y * w * 4, (char *)result.contents + y * stride, w * 4);
+      }
+    dispatch_async (dispatch_get_main_queue (), ^{
+      if (!self->owner) return;
+      // A preceding failed command may have produced masks for another
+      // pane already in flight. Repaint that pane from the rebuilt cache.
+      if (success && generation != atomic_load (&self->engine->failures))
+        {
+          [self->owner setNeedsDisplay:YES];
+          [self finish:YES];
+          return;
+        }
+      if (success)
+        {
+          self->completed++;
+          self->outlines += paths;
+          self->bitmaps += colors;
+          self->glyphs += count;
+          self->backgrounds += back;
+          self->decorations += front;
+          self->rasterized += created;
+          self->_readback = bytes;
+          if (elapsed > 0) self->gpu[self->gpuSamples++ % 128] = elapsed;
+        }
+      [self finish:success];
+    });
+  }];
+  [command commit];
+  return YES;
+}
+@end

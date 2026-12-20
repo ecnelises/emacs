@@ -16,6 +16,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     build = home / "build"
     for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
                  "src/nsmetal.m", "src/nsmetal.h", "src/nsglyphatlas.m", "src/nsglyphatlas.h",
+                 "src/nsglyphmasks.inc",
                  "src/nsframescene.mm", "scheme/METAL.md", "scheme/REMOTE.md", "scheme/REMOTE-BENCH.md", "scheme/ORG.md",
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",

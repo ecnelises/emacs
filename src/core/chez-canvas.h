@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import <Cocoa/Cocoa.h>
+
+// The layout thread owns a frame until submission. The renderer takes
+// only positioned glyph IDs, retained fonts, colors and backing pixels.
+@interface CFTextFrame : NSObject
+- (instancetype)initWithView:(NSView *)view visible:(NSRect)visible scale:(CGFloat)scale;
+- (void)glyphs:(const CGGlyph *)glyphs positions:(const CGPoint *)positions
+         count:(NSInteger)count font:(NSFont *)font ink:(NSColor *)ink
+          bold:(BOOL)bold italic:(BOOL)italic;
+- (void)fill:(NSRect)rect color:(NSColor *)color above:(BOOL)above;
+@end
+
+@interface CFMetalCanvas : NSObject
+- (instancetype)initWithView:(NSView *)view visible:(NSRect)visible scale:(CGFloat)scale;
+- (BOOL)matches:(NSView *)view visible:(NSRect)visible scale:(CGFloat)scale;
+- (void)submit:(CFTextFrame *)frame visible:(NSRect)visible start:(CFTimeInterval)start;
+- (void)detach;
+@property (readonly) BOOL failed;
+@property (readonly) NSDictionary *metrics;
+@property (readonly) NSData *readback;
+@end

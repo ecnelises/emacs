@@ -1,23 +1,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "chez-metal.h"
+#import "chez-canvas.h"
 #import "../nsmetal.h"
 #include "jank.h"
 
 // TextKit knows the actual fallback font, shaped glyph IDs and positions.
-// Only copied geometry and retained CTFonts cross the queue boundary. An
-// invalid run or any mismatch with the final BGRA pixels uses those pixels.
+// Only copied geometry and retained CTFonts cross the queue boundary.
 @interface CFMetalLayoutManager : NSLayoutManager
+@property CFTextFrame *frame;
 @property EmacsMetalRecorder *scene;
 @property CGFloat scale;
 @property NSPoint origin;
 @end
 
 @implementation CFMetalLayoutManager
+// TextKit splits on temporary style boundaries, but the glyph callback
+// supplies the underlying storage attributes. Resolve each run against
+// the actual layout, including bidirectional runs and fallback fonts.
+- (NSDictionary *)temporaryAt:(CGPoint)p
+{
+  NSTextContainer *container = self.textContainers.firstObject;
+  NSPoint origin = container.textView.textContainerOrigin;
+  CGPoint pos = CGPointMake (p.x - origin.x + 0.125, p.y - origin.y - 1);
+  NSUInteger glyph = [self glyphIndexForPoint:pos inTextContainer:container];
+  if (![self isValidGlyphIndex:glyph]) return nil;
+  NSUInteger at = [self characterIndexForGlyphAtIndex:glyph];
+  if (at >= self.textStorage.length) return nil;
+  return [self temporaryAttributesAtCharacterIndex:at effectiveRange:NULL];
+}
+
 - (void)showCGGlyphs:(const CGGlyph *)glyphs positions:(const CGPoint *)positions
                count:(NSInteger)count font:(NSFont *)font textMatrix:(CGAffineTransform)matrix
           attributes:(NSDictionary<NSAttributedStringKey, id> *)attributes
            inContext:(CGContextRef)context
 {
+  if (_frame)
+    {
+      if (!font || count <= 0) return;
+      NSDictionary *temp = [self temporaryAt:positions[0]];
+      NSColor *ink = temp[NSForegroundColorAttributeName] ?: attributes[NSForegroundColorAttributeName]
+        ?: self.textContainers.firstObject.textView.textColor ?: NSColor.textColor;
+      CTFontSymbolicTraits traits = CTFontGetSymbolicTraits ((__bridge CTFontRef)font);
+      [_frame glyphs:glyphs positions:positions count:count font:font ink:ink
+               bold:[temp[NSStrokeWidthAttributeName] doubleValue] < 0 && !(traits & kCTFontBoldTrait)
+             italic:fabs (matrix.c) > 0.01 && !(traits & kCTFontItalicTrait)];
+      return;
+    }
   if (_scene)
     {
       CGContextSaveGState (context);
@@ -56,12 +84,54 @@
 - (void)fillBackgroundRectArray:(const NSRect *)rects count:(NSUInteger)count
               forCharacterRange:(NSRange)range color:(NSColor *)color
 {
+  if (_frame)
+    {
+      for (NSUInteger i = 0; i < count; i++) [_frame fill:rects[i] color:color above:NO];
+      return;
+    }
   [super fillBackgroundRectArray:rects count:count forCharacterRange:range color:color];
   if (!_scene) return;
   CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
   for (NSUInteger i = 0; i < count; ++i)
     [_scene fill:NSOffsetRect (rects[i], -_origin.x, -_origin.y) color:color.CGColor
              kind:EMACS_FILL_BACKGROUND scale:_scale context:ctx];
+}
+
+- (void)rule:(NSRange)glyphs line:(NSRect)line origin:(NSPoint)origin strike:(BOOL)strike
+{
+  if (!glyphs.length || ![self isValidGlyphIndex:glyphs.location]) return;
+  NSTextContainer *container = self.textContainers.firstObject;
+  NSUInteger at = [self characterIndexForGlyphAtIndex:glyphs.location];
+  if (at >= self.textStorage.length) return;
+  NSDictionary *temp = [self temporaryAttributesAtCharacterIndex:at effectiveRange:NULL];
+  NSDictionary *base = [self.textStorage attributesAtIndex:at effectiveRange:NULL];
+  NSString *attr = strike ? NSStrikethroughColorAttributeName : NSUnderlineColorAttributeName;
+  NSColor *ink = temp[attr] ?: base[attr] ?: temp[NSForegroundColorAttributeName]
+    ?: base[NSForegroundColorAttributeName] ?: container.textView.textColor;
+  NSFont *font = base[NSFontAttributeName] ?: container.textView.font;
+  CGFloat y = NSMinY (line) + origin.y + [self locationForGlyphAtIndex:glyphs.location].y;
+  y += strike ? -font.xHeight * 0.5 : MAX (1, -font.underlinePosition);
+  NSRect r = [self boundingRectForGlyphRange:glyphs inTextContainer:container];
+  [_frame fill:NSMakeRect (NSMinX (r) + origin.x, y, NSWidth (r), MAX (1, font.underlineThickness))
+          color:ink above:YES];
+}
+
+- (void)drawUnderlineForGlyphRange:(NSRange)r underlineType:(NSUnderlineStyle)kind
+                    baselineOffset:(CGFloat)b lineFragmentRect:(NSRect)line
+            lineFragmentGlyphRange:(NSRange)range containerOrigin:(NSPoint)origin
+{
+  if (_frame) [self rule:r line:line origin:origin strike:NO];
+  else [super drawUnderlineForGlyphRange:r underlineType:kind baselineOffset:b
+                        lineFragmentRect:line lineFragmentGlyphRange:range containerOrigin:origin];
+}
+
+- (void)drawStrikethroughForGlyphRange:(NSRange)r strikethroughType:(NSUnderlineStyle)kind
+                        baselineOffset:(CGFloat)b lineFragmentRect:(NSRect)line
+                lineFragmentGlyphRange:(NSRange)range containerOrigin:(NSPoint)origin
+{
+  if (_frame) [self rule:r line:line origin:origin strike:YES];
+  else [super drawStrikethroughForGlyphRange:r strikethroughType:kind baselineOffset:b
+                             lineFragmentRect:line lineFragmentGlyphRange:range containerOrigin:origin];
 }
 @end
 
@@ -224,8 +294,11 @@ static int requested = -1;
 @implementation CFMetalTextView
 {
   CFMetalViewport *metal;
+  CFMetalCanvas *canvas;
+  BOOL failed;
   BOOL enabled, verify;
   __weak NSClipView *clip;
+  NSMutableArray *cursorObservers;
 }
 
 + (int)rendererMode
@@ -233,7 +306,8 @@ static int requested = -1;
   if (requested < 0)
     {
       const char *option = getenv ("EMACS_COCOA_METAL");
-      requested = option && !strcmp (option, "verify") ? 2 : option && !strcmp (option, "1");
+      requested = option && !strcmp (option, "verify") ? 2 :
+        option && (!strcmp (option, "0") || !strcmp (option, "appkit")) ? 0 : 1;
     }
   return requested;
 }
@@ -245,6 +319,9 @@ static int requested = -1;
 
 - (void)applyRendererMode
 {
+  [canvas detach];
+  canvas = nil;
+  failed = NO;
   metal = nil;
   enabled = CFMetalTextView.rendererMode != 0;
   verify = CFMetalTextView.rendererMode == 2;
@@ -265,7 +342,12 @@ static int requested = -1;
   return self;
 }
 
-- (NSDictionary *)metalMetrics { return metal.presenter.metrics; }
+- (NSDictionary *)metalMetrics
+{
+  if (failed) return @{@"failed":@YES};
+  return canvas ? canvas.metrics : metal.presenter.metrics;
+}
+- (NSData *)metalReadback { return canvas.readback; }
 
 - (void)viewDidMoveToSuperview
 {
@@ -284,7 +366,7 @@ static int requested = -1;
 
 - (void)viewportMoved:(NSNotification *)note
 {
-  if (metal) [self setNeedsDisplayInRect:self.visibleRect];
+  if (metal || canvas) [self setNeedsDisplayInRect:self.visibleRect];
 }
 
 - (void)viewDidEndLiveResize
@@ -295,8 +377,139 @@ static int requested = -1;
 
 - (void)viewWillMoveToWindow:(NSWindow *)window
 {
-  if (window != self.window) metal = nil;
+  if (window != self.window)
+    {
+      metal = nil;
+      [canvas detach];
+      canvas = nil;
+      [self removeCursorObservers];
+      if (window)
+        {
+          cursorObservers = [NSMutableArray array];
+          __weak CFMetalTextView *weak = self;
+          for (NSString *name in @[NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
+                                   NSTextViewDidChangeSelectionNotification])
+            {
+              id source = [name isEqual:NSTextViewDidChangeSelectionNotification] ? (id)self : window;
+              [cursorObservers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name
+                object:source queue:nil usingBlock:^(NSNotification *note) { [weak refreshCursor:note]; }]];
+            }
+        }
+    }
   [super viewWillMoveToWindow:window];
+}
+
+- (void)removeCursorObservers
+{
+  for (id token in cursorObservers) [NSNotificationCenter.defaultCenter removeObserver:token];
+  cursorObservers = nil;
+}
+
+- (void)dealloc
+{
+  [self removeCursorObservers];
+}
+
+- (void)refreshCursor:(NSNotification *)notification
+{
+  if (canvas && self.editable) [self setNeedsDisplayInRect:self.visibleRect];
+}
+
+- (BOOL)becomeFirstResponder
+{
+  BOOL ok = [super becomeFirstResponder];
+  if (ok) [self refreshCursor:nil];
+  return ok;
+}
+
+- (BOOL)resignFirstResponder
+{
+  BOOL ok = [super resignFirstResponder];
+  if (ok) [self refreshCursor:nil];
+  return ok;
+}
+
+// A steady cursor belongs to the same GPU frame as the text and selection.
+// Use TextKit's insertion rectangle for bidi and composed-character input.
+- (void)addCursorTo:(CFTextFrame *)packet
+{
+  if (!self.editable || !self.window.isKeyWindow || self.window.firstResponder != self
+      || self.selectedRange.length) return;
+  NSRect r = [self firstRectForCharacterRange:self.selectedRange actualRange:NULL];
+  r = [self convertRect:[self.window convertRectFromScreen:r] fromView:nil];
+  CGFloat width = MAX (1, 2 / self.window.backingScaleFactor);
+  NSColor *ink = self.insertionPointColor;
+  if (!self.cursorStyle || self.hasMarkedText)
+    {
+      r.size.width = width;
+      [packet fill:r color:ink above:YES];
+      return;
+    }
+  NSUInteger at = self.selectedRange.location;
+  NSFont *font = self.typingAttributes[NSFontAttributeName] ?: self.font;
+  r.size.width = font ? [@"0" sizeWithAttributes:@{NSFontAttributeName:font}].width : 8;
+  if (at < self.string.length && ![NSCharacterSet.newlineCharacterSet characterIsMember:[self.string characterAtIndex:at]])
+    {
+      NSRange cluster = [self.string rangeOfComposedCharacterSequenceAtIndex:at];
+      NSRect glyph = [self firstRectForCharacterRange:cluster actualRange:NULL];
+      if (glyph.size.width > 0 && glyph.size.width < 3 * r.size.height)
+        r = [self convertRect:[self.window convertRectFromScreen:glyph] fromView:nil];
+    }
+  if (self.cursorStyle == 1)
+    {
+      [packet fill:NSMakeRect (r.origin.x, r.origin.y, width, r.size.height) color:ink above:YES];
+      [packet fill:NSMakeRect (NSMaxX (r) - width, r.origin.y, width, r.size.height) color:ink above:YES];
+      [packet fill:NSMakeRect (r.origin.x, r.origin.y, r.size.width, width) color:ink above:YES];
+    }
+  else width = 2;
+  [packet fill:NSMakeRect (r.origin.x, NSMaxY (r) - width, r.size.width, width) color:ink above:YES];
+}
+
+- (void)drawDirect:(NSRect)visible scale:(CGFloat)scale
+{
+  CFTimeInterval start = CACurrentMediaTime ();
+  if (canvas && ![canvas matches:self visible:visible scale:scale])
+    {
+      [canvas detach];
+      canvas = nil;
+    }
+  if (!canvas) canvas = [[CFMetalCanvas alloc] initWithView:self visible:visible scale:scale];
+  if (!canvas || canvas.failed)
+    {
+      [canvas detach];
+      canvas = nil;
+      enabled = NO;
+      failed = YES;
+      self.needsDisplay = YES;
+      return;
+    }
+  CFTextFrame *packet = [[CFTextFrame alloc] initWithView:self visible:visible scale:scale];
+  CFMetalLayoutManager *manager = (CFMetalLayoutManager *)self.layoutManager;
+  NSPoint origin = self.textContainerOrigin;
+  NSRange glyphs = [manager glyphRangeForBoundingRect:NSOffsetRect (visible, -origin.x, -origin.y)
+                                     inTextContainer:self.textContainer];
+  // TextKit calls the layout primitives above. They emit only geometry
+  // and colors. In particular there is no bitmap proportional to the view.
+  [NSGraphicsContext saveGraphicsState];
+  manager.frame = packet;
+  @try
+    {
+      [manager drawBackgroundForGlyphRange:glyphs atPoint:origin];
+      [manager drawGlyphsForGlyphRange:glyphs atPoint:origin];
+    }
+  @finally
+    {
+      manager.frame = nil;
+      [NSGraphicsContext restoreGraphicsState];
+    }
+  [self addCursorTo:packet];
+  [canvas submit:packet visible:visible start:start];
+}
+
+- (void)drawInsertionPointInRect:(NSRect)r color:(NSColor *)color turnedOn:(BOOL)on
+{
+  if (canvas) return;
+  [super drawInsertionPointInRect:r color:color turnedOn:on];
 }
 
 - (void)drawRect:(NSRect)dirty
@@ -307,7 +520,24 @@ static int requested = -1;
       return;
     }
   CGFloat scale = self.window.backingScaleFactor;
-  NSRect visible = [self convertRectFromBacking:NSIntegralRect ([self convertRectToBacking:self.visibleRect])];
+  NSRect clipped = NSIntersectionRect (self.bounds, self.visibleRect);
+  NSRect visible = [self convertRectFromBacking:NSIntegralRect ([self convertRectToBacking:clipped])];
+  if (!verify)
+    {
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      if (self.layer && self.drawsBackground && scale > 0 && !NSIsEmptyRect (visible)
+          && [self.layoutManager isKindOfClass:CFMetalLayoutManager.class])
+        [self drawDirect:visible scale:scale];
+      else
+        {
+          [canvas detach];
+          canvas = nil;
+        }
+      [CATransaction commit];
+      if (!canvas && !NSIsEmptyRect (visible)) [super drawRect:dirty];
+      return;
+    }
   BOOL ready = !self.inLiveResize && !self.hasMarkedText && !NSIsEmptyRect (visible)
     && self.layer && self.drawsBackground && (scale == 1 || scale == 2)
     && [self.layoutManager isKindOfClass:CFMetalLayoutManager.class];

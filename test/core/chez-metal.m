@@ -4,6 +4,29 @@
 
 #define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "Metal failure at %d: %s\n", __LINE__, #expr); return 1; } } while (0)
 
+// Deterministic focus events without activating the editor on the user's desktop.
+@interface ProbeWindow : NSWindow
+@property int focus;
+@end
+@implementation ProbeWindow
+- (BOOL)isKeyWindow { return self.focus ? self.focus > 0 : super.isKeyWindow; }
+@end
+
+static NSInteger
+cursorPixels (CFMetalTextView *v, NSInteger *first)
+{
+  NSData *data = v.metalReadback;
+  const unsigned char *p = data.bytes;
+  NSUInteger width = [v.metalMetrics[@"width"] unsignedIntegerValue];
+  NSInteger count = 0;
+  for (NSUInteger i = 0; i < data.length / 4; i++)
+    if (p[4*i] > 245 && p[4*i+1] < 10 && p[4*i+2] > 245)
+      {
+        if (!count++ && first) *first = i % width;
+      }
+  return count;
+}
+
 static void
 drain (NSWindow *window, double seconds)
 {
@@ -29,7 +52,7 @@ main (void)
       [NSApplication sharedApplication];
       [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
       [NSApp finishLaunching];
-      NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect (0, 0, 670, 385)
+      ProbeWindow *window = [[ProbeWindow alloc] initWithContentRect:NSMakeRect (0, 0, 670, 385)
                                                      styleMask:NSWindowStyleMaskTitled
                                                        backing:NSBackingStoreBuffered defer:NO];
       window.title = @"Chez TextKit and Metal test";
@@ -38,7 +61,9 @@ main (void)
       NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:window.contentView.bounds];
       scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
       window.contentView = scroll;
-      setenv ("EMACS_COCOA_METAL", "verify", 1);
+      unsetenv ("EMACS_COCOA_METAL");
+      CHECK (CFMetalTextView.rendererMode == 1);
+      CFMetalTextView.rendererMode = 2;
       CFMetalTextView *view = [[CFMetalTextView alloc] initWithFrame:window.contentView.bounds];
       view.richText = NO;
       view.font = [NSFont fontWithName:@"Menlo" size:16];
@@ -88,8 +113,9 @@ main (void)
       drain (window, 0.25);
       NSLog (@"Metal edit %@", view.metalMetrics);
       CHECK ([view.metalMetrics[@"checked"] integerValue] > 5);
-      if (CGDisplayIsAsleep (CGMainDisplayID ()))
-        fprintf (stderr, "Display asleep. Skipping presentation timing.\n");
+      if (CGDisplayIsAsleep (CGMainDisplayID ())
+          || !(window.occlusionState & NSWindowOcclusionStateVisible))
+        fprintf (stderr, "Display asleep or window occluded. Skipping presentation timing.\n");
       else
         CHECK ([view.metalMetrics[@"presented"] integerValue] > 0);
       CHECK ([view.metalMetrics[@"atlasGlyphs"] integerValue] > 0);
@@ -126,6 +152,47 @@ main (void)
       NSLog (@"Metal regular %@", view.metalMetrics);
       CHECK ([view.metalMetrics[@"completed"] unsignedIntegerValue] > 5);
       CHECK ([view.metalMetrics[@"prepareP95ms"] doubleValue] > 0);
+      CHECK (![view.metalMetrics[@"failed"] boolValue]);
+      CHECK ([view.metalMetrics[@"direct"] boolValue]);
+      CHECK ([view.metalMetrics[@"outlineGlyphs"] integerValue] > 100);
+      CHECK ([view.metalMetrics[@"bitmapGlyphs"] integerValue] > 0);
+      CHECK (![view.metalMetrics[@"readbacks"] integerValue]);
+      setenv ("CHEZ_TEST_GPU_READBACK", "1", 1);
+      [view applyRendererMode];
+      window.focus = 1;
+      view.insertionPointColor = [NSColor colorWithSRGBRed:1 green:0 blue:1 alpha:1];
+      [view scrollPoint:NSZeroPoint];
+      [view setSelectedRange:NSMakeRange (0, 0)];
+      drain (window, 0.25);
+      NSInteger first = -1, second = -1;
+      NSInteger bar = cursorPixels (view, &first);
+      CHECK (bar > 10 && first >= 0);
+      [view setSelectedRange:NSMakeRange (3, 0)];
+      drain (window, 0.15);
+      CHECK (cursorPixels (view, &second) > 10 && second > first);
+      window.focus = -1;
+      [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:window];
+      drain (window, 0.15);
+      CHECK (view.metalReadback.length && cursorPixels (view, NULL) == 0);
+      view.cursorStyle = 1;
+      window.focus = 1;
+      [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification object:window];
+      drain (window, 0.15);
+      CHECK (cursorPixels (view, NULL) > bar);
+      view.cursorStyle = 2;
+      [view setSelectedRange:NSMakeRange (0, 0)];
+      drain (window, 0.15);
+      CHECK (cursorPixels (view, NULL) > 4);
+      [view setMarkedText:@"输入" selectedRange:NSMakeRange (2, 0)
+         replacementRange:NSMakeRange (NSNotFound, 0)];
+      drain (window, 0.15);
+      CHECK (view.hasMarkedText && [view.metalMetrics[@"direct"] boolValue]);
+      CHECK ([view.metalMetrics[@"decorations"] integerValue] > 0);
+      [view unmarkText];
+      [view setSelectedRange:NSMakeRange (0, 2)];
+      drain (window, 0.15);
+      CHECK ([view.metalMetrics[@"backgrounds"] integerValue] > 0);
+      CHECK (view.metalReadback.length && cursorPixels (view, NULL) == 0);
       CHECK (![view.metalMetrics[@"failed"] boolValue]);
       [window close];
     }

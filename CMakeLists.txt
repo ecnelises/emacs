@@ -48,7 +48,7 @@ if(UNIX)
   chez_syntax(chez_text)
   if(APPLE)
     enable_language(OBJC OBJCXX)
-    add_library(chez_metal STATIC src/core/chez-metal.m src/nsmetal.m
+    add_library(chez_metal STATIC src/core/chez-metal.m src/core/chez-canvas.m src/nsmetal.m
                 src/nsglyphatlas.m src/nsframescene.mm)
     set_target_properties(chez_metal PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED YES)
     target_compile_options(chez_metal PRIVATE -fobjc-arc)
@@ -123,7 +123,7 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/scheme/init.scm")
     set_tests_properties(core.chez-native PROPERTIES TIMEOUT 15)
     if(TARGET chez_cocoa)
-      foreach(probe scene-record glyph-atlas chez-metal)
+      foreach(probe scene-record glyph-atlas chez-metal chez-grid chez-mini chez-canvas)
         add_executable(${probe}_test EXCLUDE_FROM_ALL test/core/${probe}.m)
         target_include_directories(${probe}_test PRIVATE src)
         target_compile_options(${probe}_test PRIVATE -fobjc-arc)
@@ -133,12 +133,24 @@ if(BUILD_TESTING)
         COMMAND scene-record_test --check
         COMMAND glyph-atlas_test
         COMMAND chez-metal_test
-        DEPENDS scene-record_test glyph-atlas_test chez-metal_test
+        COMMAND chez-grid_test
+        COMMAND chez-mini_test
+        COMMAND chez-canvas_test
+        DEPENDS scene-record_test glyph-atlas_test chez-metal_test chez-grid_test chez-mini_test chez-canvas_test
         USES_TERMINAL VERBATIM)
       add_library(chez_gui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-gui.m)
       target_compile_options(chez_gui_probe PRIVATE -fobjc-arc)
       target_link_libraries(chez_gui_probe PRIVATE "-framework Cocoa")
       if(TARGET emacs)
+        if(TARGET emacs-remote)
+          add_library(chez_remote_ui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-remote-ui.m)
+          target_compile_options(chez_remote_ui_probe PRIVATE -fobjc-arc)
+          target_link_libraries(chez_remote_ui_probe PRIVATE "-framework Cocoa")
+          add_custom_target(check-emacs-remote-ui
+            COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-remote-ui.sh"
+              "$<TARGET_FILE:emacs>" "$<TARGET_FILE:chez_remote_ui_probe>" "${chez_share}" "$<TARGET_FILE:emacs-remote>"
+            DEPENDS chez_remote_ui_probe emacs emacs-remote USES_TERMINAL VERBATIM)
+        endif()
         add_custom_target(check-emacs-metal
           COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=verify CHEZ_VERIFY_METAL=1
             /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-gui.sh"
