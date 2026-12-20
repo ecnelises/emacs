@@ -75,7 +75,10 @@ with tempfile.TemporaryDirectory() as tmp:
         send(b"\x1f" + mx + b"rename-file\rwork.txt\r", b"already open")
         assert current.read_text() == "hello\n" and link.is_symlink()
     with editor(current, repo / "open.txt") as send:
-        send(b"\x1b[59;5uwcontext actions\r", b"Actions ")
+        send(b"\x1b[59;5uw/context actions", b"0/0")
+        send(b"\x07", b"Cancelled")
+        send(mx + b"duplicate\r", b"Read-only")
+        send(b"q" + mx + b"workbench-search\rcontext actions\r", b"Actions ")
         send(b"\x07", b"Cancelled")
         send(b"\x1b[59;5ue", b"Line  Duplicate")
         send(b"\x07", b"Cancelled")
@@ -106,6 +109,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert not (repo / "cancel.bin").exists()
         assert (repo / "race.bin").read_bytes() == b"unchanged"
         assert current.read_bytes() == b"HELLO\n" and link.is_symlink()
+        # The mark is authoritative even after point advances to another row.
+        send(b"\x18\x0a/moved.bin\rmCmarked.bin\ryes\r", b"Copied to")
+        assert (repo / "marked.bin").read_bytes() == b"\x00\xff\x81"
+        send(b"/marked.bin\rRrenamed.bin\ryes\r", b"Renamed to")
+        assert (repo / "renamed.bin").read_bytes() == b"\x00\xff\x81"
+        assert not (repo / "marked.bin").exists()
+        send(b"/moved.bin\rm/renamed.bin\rmC", b"Select one file")
+        send(b"U+new folder\ryes\r", b"Created directory")
+        assert (repo / "new folder").is_dir()
+        send(b"q", b"Cancelled")
     print("Selection menu, copy, rename, directory and conflict protection passed")
 
     if shutil.which("git"):

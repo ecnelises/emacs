@@ -83,7 +83,10 @@
     (define files (if (and (pair? remaining) (equal? "--" (car remaining)))
                         (cdr remaining) remaining))
     (define remote (filter ssh-path? files))
-    (define initial (remp ssh-path? files))
+    (define directory
+      (and (not recover?) (pair? files) (null? (cdr files)) (null? remote)
+           (file-directory? (expand-path (car files))) (expand-path (car files))))
+    (define initial (if directory '() (remp ssh-path? files)))
     (define docs (make-vector (max 8 (length initial)) #f))
     (define indices '())
     (define (doc i) (vector-ref docs i))
@@ -327,6 +330,7 @@
       (lambda (op . args)
         (case op
           ((count) (length indices))
+          ((directory-start) directory)
           ((remote-start) (and (pair? remote) (car remote)))
           ((remote?) (ssh-path? (document-path (doc (car args)))))
           ((remote-slot) (find-key (car args)))

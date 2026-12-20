@@ -1,13 +1,13 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Contextual actions share the registered commands with M-x and the menu.
 (library (cf actions)
-  (export action-commands)
+  (export action-commands directory-action)
   (import (chezscheme) (cf interactive) (cf files) (cf git) (cf navigator)
           (cf orderless) (cf hooks))
 
   (define (here ctx) (path-parent (absolute-path (ctx 'path))))
 
-  (define (resolve ctx name)
+  (define (resolve base name)
     (when (or (equal? name "") (memv #\nul (string->list name))
               (member (path-last name) '("" "." "..")))
       (error 'file "Enter a file or directory name"))
@@ -15,25 +15,26 @@
                (cond ((prefix? "~/" name)
                       (string-append (getenv "HOME") (substring name 1 (string-length name))))
                      ((path-absolute? name) name)
-                     (else (path-build (here ctx) name))))))
+                     (else (path-build base name))))))
       (let loop ((q p))
         (when (string-ci=? ".git" (path-last q)) (error 'file "Refusing a Git metadata path"))
         (unless (equal? q (path-parent q)) (loop (path-parent q))))
       p))
 
-  (define (file-action ctx op)
+  (define (file-action ctx op base source)
     (define publish (foreign-procedure "cf_file_action" (int string string u8*) int))
     (define from
-      (case op
-        ((mkdir) #f)
-        ((copy)
+      (cond
+        ((eq? op 'mkdir) #f)
+        (source (resolve base source))
+        ((eq? op 'copy)
          (let ((name (ctx 'prompt "Copy from (RET current): ")))
-           (resolve ctx (if (equal? name "") (absolute-path (ctx 'path)) name))))
-        (else (resolve ctx (ctx 'prompt "Rename closed file: ")))))
+           (resolve base (if (equal? name "") (absolute-path (ctx 'path)) name))))
+        (else (resolve base (ctx 'prompt "Rename closed file: ")))))
     (define before (and from (or (regular-file-stamp from) (error 'file "Source file not found"))))
     (define (destination)
       (let* ((title (case op ((copy) "Copy to: ") ((rename) "Rename to: ") (else "New directory: ")))
-             (to (resolve ctx (ctx 'prompt title))))
+             (to (resolve base (ctx 'prompt title))))
         (check-buffer-path! ctx to #t #f)
         (when (file-exists? to) (error 'file "Destination already exists"))
         (ctx 'with-closed-path to
@@ -83,9 +84,13 @@
     (ctx 'call (ctx 'pick (if region? "Selection actions" "Actions")
                  (orderless-filter (filter (lambda (row) (ctx 'available? (cdr row))) rows)))))
 
+  (define (directory-action op base source)
+    (session-command "dired-file-action" "Apply directory action." '#()
+                     (lambda (ctx) (file-action ctx op base source))))
+
   (define (action-commands)
     (define (file name doc op)
-      (session-command name doc '#() (lambda (ctx) (file-action ctx op))))
+      (session-command name doc '#() (lambda (ctx) (file-action ctx op (here ctx) #f))))
     (define (git name doc op)
       (session-command name doc '#()
         (lambda (ctx) (git-write ctx op))))

@@ -109,6 +109,8 @@ if(BUILD_TESTING)
   add_test(NAME core.chez-boundary COMMAND "${CMAKE_COMMAND}"
     "-DROOT=${PROJECT_SOURCE_DIR}" -P "${PROJECT_SOURCE_DIR}/test/core/chez-boundary.cmake")
   if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
+    add_test(NAME core.minibuffer COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
+      "${PROJECT_SOURCE_DIR}/test/core/minibuffer.scm" "${PROJECT_SOURCE_DIR}/scheme")
     add_test(NAME core.chez-source COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-source.scm" "${PROJECT_SOURCE_DIR}/scheme")
     add_test(NAME core.chez-native COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script

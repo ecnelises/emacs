@@ -2,8 +2,8 @@
 ;; Shared local traversal for the file picker, directory browser and
 ;; project searches. The picker carries typed targets, never parsed labels.
 (library (cf navigator)
-  (export project-root walk-project prefix? project-file browse-directory known-projects make-sidebar
-          regular-file-stamp check-buffer-path!)
+  (export project-root walk-project prefix? project-file known-projects make-sidebar
+          regular-file-stamp check-buffer-path! directory-entries)
   (import (chezscheme) (cf orderless) (cf files) (cf recovery))
 
   (define info (foreign-procedure "cf_path_info" (string u8*) int))
@@ -166,39 +166,19 @@
          (if dir (begin (set! dir #f) (set! labels #f) (set! items '()) "Sidebar closed")
              (scan! (current-dir)))))))
 
-  (define (browse-directory pick start)
+  ;; Dired and the sidebar share one listing and sort order.
+  (define (directory-entries dir hidden? order details?)
     (define (modified node)
       (let ((d (time-utc->date (make-time 'time-utc 0 (div (node-time node) 1000000000)))))
         (format "~4,'0d-~2,'0d-~2,'0d ~2,'0d:~2,'0d"
                 (date-year d) (date-month d) (date-day d) (date-hour d) (date-minute d))))
-    (define (row node details?)
-      (let ((label (string-append (node-name node) (if (node-dir? node) "/" ""))))
-        (cons (if details?
-                  (format "~a    ~a   ~a" label
-                          (if (node-dir? node) "dir" (format "~a B" (node-size node)))
-                          (modified node))
-                  label) node)))
-    (let loop ((dir start) (hidden? #t) (details? #f) (order 'name))
-      (unless (and (file-directory? dir) (not (file-symbolic-link? dir)))
-        (error 'directory "Directory no longer available"))
-      (let* ((entries (list-sort (by order) (listing dir hidden?)))
-             (items (append (if (equal? dir (path-parent dir)) '() '(("../" . parent)))
-                            (list (cons (format "@ Options  ~a  ~a" order (if hidden? "all" "visible")) 'options))
-                            (map (lambda (item) (row item details?)) entries)))
-             (item (pick (string-append "Directory " dir) (orderless-filter items))))
-        (case item
-          ((parent) (loop (path-parent dir) hidden? details? order))
-          ((options)
-           (let ((action (pick "Directory options"
-                          (orderless-filter
-                            '(("Sort by name" . name) ("Newest first" . newest)
-                              ("Largest first" . largest) ("Sort by extension" . extension)
-                              ("Toggle details" . details) ("Toggle hidden" . hidden)
-                              ("Refresh" . refresh))))))
-             (loop dir (if (eq? action 'hidden) (not hidden?) hidden?)
-                       (if (eq? action 'details) (not details?) details?)
-                       (if (memq action '(name newest largest extension)) action order))))
-          (else (if (node-dir? item)
-                    (loop (node-path item) hidden? details? order)
-                    (node-path item)))))))
-)
+    (unless (and (file-directory? dir) (not (file-symbolic-link? dir)))
+      (error 'directory "Directory no longer available"))
+    (map (lambda (item)
+           (vector (node-path item) (node-dir? item)
+                   (string-append (node-name item) (if (node-dir? item) "/" ""))
+                   (if details?
+                       (format "~a   ~a" (if (node-dir? item) "dir" (format "~a B" (node-size item)))
+                               (modified item))
+                       "")))
+         (list-sort (by order) (listing dir hidden?)))))

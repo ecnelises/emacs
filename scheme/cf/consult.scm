@@ -48,7 +48,8 @@
           (if (eq? target 'back) (loop) target))))
     (when (null? entries) (error 'consult "No candidates"))
     (let ((target (select)))
-      (cond ((string? target) (ctx 'open-recent target))
+      (cond ((and (pair? target) (eq? (car target) 'page)) (ctx 'page 'visit (cdr target)))
+            ((string? target) (ctx 'open-recent target))
             ((vector? target)
              (ctx 'visit-file-at (vector-ref target 0) (vector-ref target 1) (vector-ref target 2)))
             (else (ctx 'jump (car target) (cdr target))))
@@ -65,6 +66,7 @@
                              (ctx 'buffer-mode i) (ctx 'buffer-path i))
                      (cons i #f)))
              (iota (ctx 'count)))
+        (ctx 'page-list)
         (guard (c (else '())) (recent ctx)))))
 
   (define (line-entries ctx slots)

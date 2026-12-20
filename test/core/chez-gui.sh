@@ -3,11 +3,13 @@
 set -eu
 dir=$(mktemp -d)
 unset CHEZ_EDITOR_PROFILE
+export CHEZ_EDITOR_TEST_BACKGROUND=1
 export EMACS_CHEZ="$1"
 export SHELL=/bin/sh
 unset ENV
 export CHEZ_EDITOR_STATE="$dir/state"
-trap 'rm -f "$dir"/state/*/*.draft "$dir"/state/*/point "$dir"/state/recent/paths; rmdir "$dir"/state/* "$dir/state"; rm -f "$dir/one.scm" "$dir/two" "$dir/lib.scm" "$dir/bad.scm" "$dir/two.new.scm" "$dir/.probe.scm" "$dir/two.org"; rmdir "$dir"' EXIT
+touch "$dir/.chez-project"
+trap 'rm -f "$dir"/state/*/*.draft "$dir"/state/*/point "$dir"/state/recent/paths; rmdir "$dir"/state/* "$dir/state"; rm -f "$dir/.chez-project" "$dir/one.scm" "$dir/two" "$dir/lib.scm" "$dir/bad.scm" "$dir/two.new.scm" "$dir/.probe.scm" "$dir/two.org"; rmdir "$dir"' EXIT
 printf '* TODO 计划🌟 [0/1]\n- [ ] 中文 😀 [X]\n' >"$dir/two.org"
 printf '😀中' >"$dir/one.scm"
 printf '(define (answer) 42)' >"$dir/lib.scm"

@@ -1,0 +1,106 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Read the old Workbench's two lists for display only. They stay separate
+;; from this editor's private history. Never load either file as code.
+(library (cf workbench-history)
+  (export workbench-history)
+  (import (chezscheme))
+
+  (define access
+    (delay (begin (load-shared-object #f) (foreign-procedure "access" (string int) int))))
+
+  (define (history-text path)
+    (and (file-regular? path #f)
+         (call-with-port (open-file-input-port path)
+           (lambda (port)
+             (let ((size (port-length port)))
+               (and (<= 1 size 262144)
+                    (let* ((bytes (get-bytevector-n port (+ size 1)))
+                           (s (utf8->string bytes)))
+                      (and (= size (bytevector-length bytes))
+                           (bytevector=? bytes (string->utf8 s)) s))))))))
+
+  ;; Reject TRAMP names, network prefixes, control characters and path
+  ;; components that could disguise the final file or directory.
+  (define (local-name? path)
+    (let ((n (string-length path)))
+      (and (<= 2 n 4096) (char=? #\/ (string-ref path 0))
+           (let loop ((i 1) (start 1))
+             (cond ((or (= i n) (char=? #\/ (string-ref path i)))
+                    (let ((part (substring path start i)))
+                      (and (not (member part '("" "." "..")))
+                           (not (and (= start 1) (member part '("dev" "proc" "sys" "net" "Network"))))
+                           (or (= i n) (loop (+ i 1) (+ i 1))))))
+                   ((or (and (= start 1) (char=? #\: (string-ref path i)))
+                        (memq (char-general-category (string-ref path i)) '(Cc Cf Zl Zp))) #f)
+                   (else (loop (+ i 1) start)))))))
+
+  (define (local-entry name home project?)
+    (guard (c (else #f))
+      (let* ((expanded (if (and home (>= (string-length name) 2)
+                                (string=? (substring name 0 2) "~/"))
+                           (path-build home (substring name 2 (string-length name))) name))
+             ;; A trailing slash makes lstat follow a directory link.
+             (path (if (and project? (equal? "" (path-last expanded)))
+                       (path-parent expanded) expanded)))
+        (and (local-name? path)
+             ((if project? file-directory? file-regular?) path #f)
+             (zero? ((force access) path (if project? 5 4)))
+             path))))
+
+  ;; The two generated forms are (setq recentf-list '("..." ...)) and
+  ;; ((".../") ...). Only recognize direct strings, never arbitrary forms,
+  ;; property lists or strings in comments and subsequent assignments.
+  (define (entries text home project?)
+    (define in (open-string-input-port text))
+    (define (skip)
+      (let ((c (lookahead-char in)))
+        (cond ((eof-object? c) c)
+              ((char-whitespace? c) (get-char in) (skip))
+              ((char=? c #\;) (get-line in) (skip))
+              (else c))))
+    (define (expect s)
+      (skip)
+      (unless (equal? s (get-string-n in (string-length s)))
+        (error 'workbench-history "Unexpected history format")))
+    (define (literal)
+      (expect "\"")
+      (let loop ((chars '()) (valid? #t))
+        (let ((c (get-char in)))
+          (case c
+            ((#\") (and valid? (list->string (reverse chars))))
+            ((#\\) (let ((escaped (get-char in)))
+                     (loop (cons escaped chars) (and valid? (memv escaped '(#\\ #\"))))))
+            (else (when (eof-object? c) (error 'workbench-history "Unclosed string"))
+                  (loop (cons c chars) valid?))))))
+    (expect "(")
+    (unless project?
+      (expect "setq")
+      (unless (char-whitespace? (lookahead-char in))
+        (error 'workbench-history "Expected a variable"))
+      (expect "recentf-list")
+      (expect "'")
+      (expect "("))
+    ;; Bound filesystem probes even if every entry names a missing file.
+    (let loop ((paths '()) (left 256))
+      (cond ((or (zero? left) (= 8 (length paths))) (reverse paths))
+            ((eqv? (skip) #\))
+             (expect ")")
+             (unless project? (expect ")"))
+             (reverse paths))
+            (else
+             (when project? (expect "("))
+             (let* ((s (literal)) (path (and s (local-entry s home project?))))
+               (when project? (expect ")"))
+               (loop (if (and path (not (member path paths))) (cons path paths) paths)
+                     (- left 1)))))))
+
+  (define (workbench-history)
+    (define (absolute-env name)
+      (let ((s (getenv name))) (and s (path-absolute? s) s)))
+    (define home (absolute-env "HOME"))
+    (define base (or (absolute-env "XDG_CONFIG_HOME") (and home (path-build home ".config"))))
+    (define (history file project?)
+      (guard (c (else '()))
+        (let ((s (and base (history-text (path-build (path-build base "emacs") file)))))
+          (if s (entries s home project?) '()))))
+    (values (history "recentf" #f) (history "projects.eld" #t))))

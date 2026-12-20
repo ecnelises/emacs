@@ -28,7 +28,7 @@
     (define entries
       (append
         (map (lambda (row) (cons (string-append "Action  " (car row)) (cons 'call (cdr row))))
-             (filter (lambda (row) (ctx 'available? (cdr row))) actions))
+             (filter (lambda (row) (ctx 'page-available? (cdr row))) actions))
         (map (lambda (i)
                (cons (format "Buffer ~a ~a" (if (ctx 'dirty? i) "*" " ") (ctx 'buffer-path i))
                      (cons 'buffer i))) slots)
@@ -36,7 +36,7 @@
         (map (lambda (s) (cons (string-append "Recent  " s) (cons 'recent s))) recent)))
     (let* ((picked (ctx 'pick "Workbench" (orderless-filter entries))) (target (cdr picked)))
       (case (car picked)
-        ((call) (ctx 'call target))
+        ((call) (ctx 'page 'call target))
         ((project) (ctx 'project 'file target))
         ((buffer) (ctx 'jump target #f) "Buffer")
         ((recent) (ctx 'open-recent target) "Opened recent file"))))
@@ -49,26 +49,22 @@
       (error 'workbench "Expected an optional notes file"))
     (append
       (list
-        (session-command "workbench-open-workbench" "Find actions, open buffers, projects and recent files."
-                         '#("C-c W" "s-W" "C-; w" "C-c ; w") dashboard)
+        (session-command "workbench-open-workbench" "Show the Workbench home buffer."
+                         '#("C-c W" "s-W" "C-; w" "C-c ; w") (lambda (ctx) (ctx 'page 'home)))
+        (session-command "workbench-search" "Search actions, buffers, projects and history."
+                         '#() dashboard)
         (session-command "workbench-find-file" "Open or create a file."
-                         '#() (lambda (ctx) (ctx 'open-path (ctx 'prompt "Open file: "))))
+                         '#() (lambda (ctx) (ctx 'page 'find)))
         (session-command "workbench-scratch" "Start an untitled buffer."
-                         '#() (lambda (ctx) (ctx 'new) "New buffer"))
+                         '#() (lambda (ctx) (ctx 'page 'scratch)))
         (session-command "consult-yank-pop" "Filter recent copies and replace the last yank."
                          '#("M-y" "C-c y" "s-V") (lambda (ctx) (ctx 'yank-pop)))
         (session-command "kill-ring-clear" "Forget all text in the session kill ring."
                          '#() (lambda (ctx) (ctx 'clear-kills)))
-        (session-command "dired" "Browse a directory by path." '#("C-x d")
-          (lambda (ctx)
-            (let* ((path (ctx 'prompt "Directory (RET here): "))
-                   (dir (cond ((equal? path "") (path-parent (absolute-path (ctx 'path))))
-                              ((equal? path "~") (getenv "HOME"))
-                              ((and (>= (string-length path) 2) (equal? (substring path 0 2) "~/"))
-                               (path-build (getenv "HOME") (substring path 2 (string-length path))))
-                              (else (absolute-path path)))))
-              (ctx 'project 'directory dir))))
-        (tool "dired-jump" "Browse, filter and sort the current directory." '#("C-x C-j" "s-J") 'directory)
+        (session-command "dired" "Visit a directory." '#("C-x d")
+                         (lambda (ctx) (ctx 'page 'directory)))
+        (session-command "dired-jump" "Visit the directory at this file." '#("C-x C-j" "s-J")
+                         (lambda (ctx) (ctx 'page 'jump)))
         (session-command "workbench-git-status" "Inspect changes and choose a Git action."
                          '#("C-c g" "s-M") (lambda (ctx) (ctx 'project 'git ctx))))
       (if (null? options) '()

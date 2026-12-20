@@ -79,6 +79,27 @@ with TemporaryDirectory() as tmp:
                        "(editor-options! 'keep-selection 'start-workbench 'executable-scripts)\n"
                        f"(terminal-clipboard! {json.dumps(str(copy))} {json.dumps(str(paste))})\n")
 
+    # Only literal local history rows are used. The files are never loaded as code.
+    old = root / "old note.org"
+    old.write_text("* Plan\n")
+    proj = root / "old project"
+    proj.mkdir()
+    history = profile.parent / "recentf"
+    projects = profile.parent / "projects.eld"
+    history.write_text(";; header\n(setq recentf-list '(\"/ssh:host:/x\" \"~/old note.org\"))\n"
+                       "(error \"should never execute\")\n")
+    projects.write_text(';; data\n(("~/old project/"))\n')
+    original = history.read_bytes(), projects.read_bytes()
+    with editor(start=b"Workbench") as send:
+        send(b"", b"old note.org")
+        send(b"", b"~/old project")
+        send(b"p", b"Find file: ~/")
+        send(b"\x07b", b"Buffers")
+        send(b"old note\r", b"* Plan")
+        send(b"\x03W\x1bxdired-jump\r", b"Dired   ~")
+        send(b"q", b"Cancelled")
+    assert original == (history.read_bytes(), projects.read_bytes())
+
     # Startup without a file opens the dashboard. Cancel to edit an untitled script.
     new = root / "new.sh"
     with editor(start=b"Workbench") as send:

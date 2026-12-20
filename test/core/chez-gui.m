@@ -12,17 +12,12 @@ key (NSWindow *w, NSString *s, int code, NSEventModifierFlags flags)
   [NSApp postEvent:e atStart:NO];
 }
 
-static NSPopUpButton *
-buffer_picker (NSView *root)
+static id
+child (NSView *container, NSString *identifier)
 {
-  if ([root isKindOfClass:NSPopUpButton.class])
-    return (NSPopUpButton *)root;
-  for (NSView *child in root.subviews)
-    {
-      NSPopUpButton *picker = buffer_picker (child);
-      if (picker)
-        return picker;
-    }
+  for (NSView *view in container.subviews)
+    if ([view.identifier isEqualToString:identifier])
+      return view;
   return nil;
 }
 
@@ -57,96 +52,15 @@ cf_gui_test (const char *scratch)
       NSString *path = [NSString stringWithUTF8String:scratch];
       __block unsigned prompts = 0;
       __block unsigned filtering = 0;
-      __block unsigned polling = 0;
       NSTimer *modal = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
         NSWindow *panel = NSApp.modalWindow;
         if (!panel)
           return;
-        if ([panel.identifier isEqualToString:@"ChezPicker"])
-          {
-            if (++polling > 45) exit (10);
-            NSTextView *editor = (NSTextView *)panel.firstResponder;
-            if (![editor isKindOfClass:NSTextView.class] || !editor.isFieldEditor)
-              exit (11);
-            switch (filtering++)
-              {
-              case 0:
-                [editor insertText:@"😀 " replacementRange:NSMakeRange (0, 0)];
-                break;
-              case 1:
-                if (![editor.string isEqualToString:@"😀 "]) exit (15);
-                [editor insertText:@"中文" replacementRange:editor.selectedRange];
-                break;
-              case 2:
-                if (![panel.title containsString:@"1 matches"]) exit (12);
-                key (panel, @"\r", 36, 0);
-                break;
-              case 3:
-                [editor insertText:@"TEST two.new.scm" replacementRange:NSMakeRange (0, 0)];
-                break;
-              case 4:
-                if (![panel.title containsString:@"3 matches"]) exit (13);
-                key (panel, @"\uf701", 125, NSEventModifierFlagFunction);
-                key (panel, @"\r", 36, 0);
-                break;
-              case 5: key (panel, @"\033", 53, 0); break;
-              case 6:
-                if (![panel.title hasPrefix:@"Workbench"]) exit (17);
-                [editor insertText:@"action project file" replacementRange:NSMakeRange (0, 0)];
-                break;
-              case 8:
-                if (![panel.title hasPrefix:@"Files"]) exit (18);
-                [editor insertText:@"lbsc" replacementRange:NSMakeRange (0, 0)];
-                break;
-              case 10:
-                if (![panel.title hasPrefix:@"Directory"]) exit (19);
-                [editor insertText:@"two.org" replacementRange:NSMakeRange (0, 0)];
-                break;
-              case 7: case 9: case 11:
-                if (![panel.title containsString:@"1 matches"])
-                  {
-                    NSLog (@"Picker %u query %@ returned %@", filtering, editor.string, panel.title);
-                    exit (20);
-                  }
-                key (panel, @"\r", 36, 0);
-                break;
-              case 12:
-                if (![panel.title hasPrefix:@"Kill ring"] || ![panel.title containsString:@"2 matches"])
-                  exit (21);
-                [editor insertText:@"answer" replacementRange:NSMakeRange (0, 0)];
-                break;
-              case 13: key (panel, @"\r", 36, 0); break;
-              default: exit (14);
-              }
-            return;
-          }
-        NSPopUpButton *picker = buffer_picker (panel.contentView);
-        if (picker)
-          {
-            if (picker.indexOfSelectedItem != 1 || picker.numberOfItems != 2
-                || ![picker.itemTitles.firstObject hasPrefix:@"1 * "])
-              exit (6);
-            [picker selectItemAtIndex:0];
-            [NSApp stopModalWithCode:NSAlertFirstButtonReturn];
-            return;
-          }
-        // Open, find, replace from, replace to, approve, cancel close, discard buffer.
-        int n = (int)prompts++ - 1;
-        if (n < 3 || (n >= 6 && n <= 9))
-          {
-            NSTextView *editor = (NSTextView *)panel.firstResponder;
-            if (![editor isKindOfClass:NSTextView.class] || !editor.isFieldEditor)
-              exit (4);
-            NSString *input = n == 9 ? [path stringByAppendingString:@".new.scm"]
-              : n == 8 ? @"2 duplicate" : n == 7 ? @"yes" : n == 6 ? @"sleep 0.3; echo lib.scm:1:10: error >&2; exit 1"
-              : n < 0 ? path : (n == 2 ? @"λ" : @"x");
-            [editor insertText:input replacementRange:NSMakeRange (0, 0)];
-            [panel makeFirstResponder:nil];
-          }
-        if (n > 9)
-          exit (5);
-        [NSApp stopModalWithCode:(n == 3 || n == 5)
-          ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn];
+        // Only confirmations may be modal.
+        // Approve replacement, cancel closing a dirty buffer, then discard it.
+        if (prompts < 4 || prompts > 6) exit (5);
+        [NSApp stopModalWithCode:prompts++ == 5
+          ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn];
       }];
       [NSRunLoop.mainRunLoop addTimer:modal forMode:NSModalPanelRunLoopMode];
       [NSTimer scheduledTimerWithTimeInterval:0.16 repeats:YES block:^(NSTimer *timer) {
@@ -165,7 +79,7 @@ cf_gui_test (const char *scratch)
                 break;
               }
         NSTextView *v = (NSTextView *)w.firstResponder;
-        if (++attempts > 184)
+        if (++attempts > 236)
           {
             NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
             exit (3);
@@ -176,6 +90,114 @@ cf_gui_test (const char *scratch)
         const NSEventModifierFlags cmd = NSEventModifierFlagCommand;
 #define CHECK(expr) do { if (!(expr)) { NSLog (@"Step %d prompts %u failed: %s, text=%@, selection=%@", \
   step - 1, prompts, #expr, v.string, NSStringFromRange (v.selectedRange)); exit (2); } } while (0)
+        if ([v isKindOfClass:NSTextView.class] && v.isFieldEditor)
+          {
+            // File names, command arguments and live search all use the
+            // same inline field. Deliver the events in the normal run loop.
+            NSView *bar = child (w.contentView, @"ChezMinibufferView");
+            NSTextField *field = child (bar, @"ChezMinibuffer");
+            NSTextField *count = child (bar, @"ChezMinibufferCount");
+            NSString *title = field.accessibilityLabel;
+            CHECK (bar && field && count && field.currentEditor == v && !NSApp.modalWindow);
+            CHECK (NSMinY (bar.frame) == 0 && NSHeight (bar.frame) < NSHeight (w.contentView.bounds));
+            if ([title isEqualToString:@"Switch buffer"])
+              {
+                CHECK ([count.stringValue isEqualToString:@"2"]);
+                NSButton *firstRow = child (bar, @"ChezCandidate");
+                CHECK ([firstRow.attributedTitle.string hasPrefix:@"1 * "]);
+                key (w, @"\uf700", 126, NSEventModifierFlagFunction);
+                key (w, @"\r", 36, 0);
+                return;
+              }
+            if (prompts < 11)
+              {
+                NSString *input;
+                switch (prompts++)
+                  {
+                  case 0:
+                    CHECK ([title hasPrefix:@"Find file"]);
+                    input = path;
+                    break;
+                  case 1: case 2: input = @"x"; break;
+                  case 3: input = @"λ"; break;
+                  case 7: input = @"sleep 0.3; echo lib.scm:1:10: error >&2; exit 1"; break;
+                  case 8: input = @"yes"; break;
+                  case 9: input = @"2 duplicate"; break;
+                  case 10:
+                    CHECK ([title hasPrefix:@"Save as new file"]);
+                    input = [path stringByAppendingString:@".new.scm"];
+                    break;
+                  default: exit (4);
+                  }
+                [v insertText:input replacementRange:NSMakeRange (0, v.string.length)];
+                key (w, @"\r", 36, 0);
+                return;
+              }
+            switch (filtering++)
+              {
+              case 0:
+                [v insertText:@"😀 " replacementRange:v.selectedRange];
+                break;
+              case 1:
+                CHECK ([v.string isEqualToString:@"😀 "]);
+                [v insertText:@"中文" replacementRange:v.selectedRange];
+                break;
+              case 2: case 9: case 11: case 13:
+                CHECK (count.integerValue == 1);
+                key (w, @"\r", 36, 0);
+                break;
+              case 3:
+                [v insertText:@"TEST two.new.scm" replacementRange:v.selectedRange];
+                break;
+              case 4:
+                CHECK (count.integerValue == 3);
+                key (w, @"\uf701", 125, NSEventModifierFlagFunction);
+                key (w, @"\r", 36, 0);
+                break;
+              case 5: key (w, @"\033", 53, 0); break;
+              case 6:
+                CHECK ([title hasPrefix:@"Workbench"]);
+                [v insertText:@"action project file" replacementRange:v.selectedRange];
+                break;
+              case 7:
+                CHECK (count.integerValue == 1);
+                key (w, @"\033", 53, 0);
+                break;
+              case 8:
+                CHECK ([title hasPrefix:@"Files"]);
+                [v insertText:@"lbsc" replacementRange:v.selectedRange];
+                break;
+              case 10:
+                CHECK ([title hasPrefix:@"Directory"]);
+                [v insertText:@"two.org" replacementRange:v.selectedRange];
+                break;
+              case 12:
+                CHECK ([title hasPrefix:@"Kill ring"] && count.integerValue == 2);
+                [v insertText:@"answer" replacementRange:v.selectedRange];
+                break;
+              case 14:
+                CHECK ([title hasPrefix:@"Find file"] && count.integerValue > 1);
+                [v insertText:@"two.o" replacementRange:v.selectedRange];
+                break;
+              case 15:
+                {
+                  NSButton *match = child (bar, @"ChezCandidate");
+                  CHECK (count.integerValue == 1 && !match.hidden && [match.title isEqualToString:@"two.org"]);
+                  key (w, @"\t", 48, 0);
+                  break;
+                }
+              case 16:
+                CHECK ([v.string isEqualToString:@"two.org"]);
+                key (w, @"g", 5, NSEventModifierFlagControl);
+                break;
+              case 17:
+                CHECK ([title hasPrefix:@"Find file"] && !v.string.length);
+                key (w, @"\r", 36, 0);
+                break;
+              default: exit (14);
+              }
+            return;
+          }
         switch (step++)
           {
           case 0:
@@ -524,12 +546,35 @@ cf_gui_test (const char *scratch)
             CHECK (!w.documentEdited && [v.string containsString:@"[1/1]\n- [X]"]);
             key (w, @"W", 13, cmd | NSEventModifierFlagShift); break;
           case 97:
+            CHECK ([v.identifier isEqualToString:@"ChezPage"] && !v.editable && !NSApp.modalWindow);
+            CHECK ([v.string hasPrefix:@"Workbench\n"] && [v.string containsString:@"Actions\n"]
+                   && [v.string containsString:@"Recent Files\n"] && [v.string containsString:@"Projects\n"]);
+            key (w, @"/", 44, 0); break;
+          case 98:
+            {
+              CHECK (filtering == 8 && [v.string hasPrefix:@"Workbench\n"] && !v.editable);
+              NSRange link = [v.string rangeOfString:@"Project file"];
+              CHECK (link.location != NSNotFound);
+              click_character (v, link.location);
+              break;
+            }
+          case 99:
             CHECK (filtering == 10 && [v.string hasPrefix:@"(define (answer"]);
             key (w, @"J", 38, cmd | NSEventModifierFlagShift); break;
-          case 98:
+          case 100:
+            CHECK ([v.identifier isEqualToString:@"ChezPage"] && !v.editable && [v.string hasPrefix:@"Dired"]);
+            CHECK ([v.string containsString:@"two.org"] && [v.string containsString:@"lib.scm"]);
+            key (w, @"/", 44, 0); break;
+          case 101:
+            CHECK (filtering == 12 && [v.string hasPrefix:@"Dired"] && !v.editable);
+            CHECK ([v.layoutManager temporaryAttribute:NSBackgroundColorAttributeName
+                                       atCharacterIndex:[v.string rangeOfString:@"two.org"].location
+                                         effectiveRange:NULL]);
+            key (w, @"\r", 36, 0); break;
+          case 102:
             CHECK (filtering == 12 && [v.string hasPrefix:@"* DONE"]);
             key (w, @"y", 16, cmd); break;
-          case 99:
+          case 103:
             {
               CHECK ([v.string hasPrefix:@"(define (answer"]);
               // Exercise AppKit's actual text transfer without touching
@@ -541,7 +586,7 @@ cf_gui_test (const char *scratch)
               [board releaseGlobally];
               break;
             }
-          case 100:
+          case 104:
             {
               NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
               [board clearContents];
@@ -551,50 +596,50 @@ cf_gui_test (const char *scratch)
               [board releaseGlobally];
               break;
             }
-          case 101:
+          case 105:
             CHECK ([v.string hasSuffix:@"粘贴😀"]);
             key (w, @"V", 9, cmd | NSEventModifierFlagShift); break;
-          case 102:
+          case 106:
             CHECK (filtering == 14 && [v.string isEqualToString:@"(define (answer) 42)answer"]);
             key (w, @"z", 6, cmd); break;
-          case 103:
+          case 107:
             CHECK ([v.string hasSuffix:@"粘贴😀"]);
             key (w, @"z", 6, cmd); break;
-          case 104:
+          case 108:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"(define (answer) 42)"]);
             first = v;
             key (w, @"3", 20, cmd); break;
-          case 105:
+          case 109:
             CHECK ([(NSSplitView *)v.enclosingScrollView.superview isVertical]);
             key (w, @"2", 19, cmd); break;
-          case 106:
+          case 110:
             CHECK (![(NSSplitView *)v.enclosingScrollView.superview isVertical]
                    && v.enclosingScrollView.superview.subviews.count == 2);
             key (w, @"E", 14, cmd | NSEventModifierFlagShift); break;
-          case 107:
+          case 111:
             CHECK (v != first && [v.string isEqual:first.string]);
             second = v;
             key (w, @"E", 14, cmd | NSEventModifierFlagShift); break;
-          case 108:
+          case 112:
             CHECK (v != first && v != second && [v.string isEqual:first.string]);
             [v insertText:@"字" replacementRange:NSMakeRange (0, 0)]; break;
-          case 109:
+          case 113:
             CHECK ([first.string hasPrefix:@"字"] && [second.string isEqual:v.string]);
             key (w, @"z", 6, cmd); break;
-          case 110:
+          case 114:
             CHECK (!w.documentEdited && [first.string isEqual:v.string]);
             key (w, @"1", 18, cmd); break;
-          case 111:
+          case 115:
             CHECK (v.enclosingScrollView.superview.subviews.count == 1);
             key (w, @"[", 33, cmd); break;
-          case 112:
+          case 116:
             CHECK (v.enclosingScrollView.superview.subviews.count == 2);
             CHECK (v.enclosingScrollView.rulersVisible && v.font.pointSize == 17);
             CHECK (fabs (v.insertionPointColor.blueComponent - 172 / 255.0) < 0.01);
             CHECK ([v.layoutManager temporaryAttribute:NSForegroundColorAttributeName
                                        atCharacterIndex:1 effectiveRange:NULL]);
             key (w, @"L", 37, cmd | NSEventModifierFlagShift); break;
-          case 113:
+          case 117:
             CHECK (!w.documentEdited && v.backgroundColor.redComponent < 0.2);
             CHECK (fabs (v.insertionPointColor.blueComponent - 194 / 255.0) < 0.01);
             CHECK (fabs ([v.selectedTextAttributes[NSBackgroundColorAttributeName] redComponent]
@@ -602,52 +647,52 @@ cf_gui_test (const char *scratch)
             [v setSelectedRange:NSMakeRange (0, 0)];
             [v setMarkedText:@"zhong" selectedRange:NSMakeRange (5, 0)
              replacementRange:NSMakeRange (NSNotFound, 0)]; break;
-          case 114:
+          case 118:
             CHECK (v.hasMarkedText && !w.documentEdited);
             [v insertText:@"中👩‍💻" replacementRange:NSMakeRange (NSNotFound, 0)]; break;
-          case 115:
+          case 119:
             CHECK (!v.hasMarkedText && w.documentEdited && [v.string hasPrefix:@"中👩‍💻("]);
             key (w, @"z", 6, cmd); break;
-          case 116:
+          case 120:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"(define (answer) 42)"]);
             key (w, @"=", 24, cmd); break;
-          case 117:
+          case 121:
             CHECK (v.font.pointSize == 18);
             key (w, @"+", 24, cmd | NSEventModifierFlagShift); break;
-          case 118:
+          case 122:
             CHECK (v.font.pointSize == 19);
             key (w, @"-", 27, cmd); break;
-          case 119:
+          case 123:
             CHECK (v.font.pointSize == 18);
             key (w, @"0", 29, cmd); break;
-          case 120:
+          case 124:
             CHECK (v.font.pointSize == 17);
             key (w, @"t", 17, cmd); break;
-          case 121:
+          case 125:
             CHECK (v.enclosingScrollView.superview.subviews.count == 1 && !w.documentEdited);
             key (w, @"w", 13, cmd); break;
-          case 122:
+          case 126:
             CHECK (v.enclosingScrollView.superview.subviews.count == 2 && !w.documentEdited);
             key (w, @";", 41, NSEventModifierFlagControl);
             key (w, @"f", 3, 0); break;
-          case 123:
+          case 127:
             CHECK (!w.documentEdited);
             v.selectedRange = NSMakeRange (v.string.length, 0);
             [v insertText:@"\nans" replacementRange:NSMakeRange (NSNotFound, 0)]; break;
-          case 124:
+          case 128:
             CHECK ([v.string hasSuffix:@"\nans"]);
             key (w, @"\t", 48, 0); break;
-          case 125:
+          case 129:
             CHECK ([v.string hasSuffix:@"\nanswer"]);
             key (w, @"z", 6, cmd); break;
-          case 126:
+          case 130:
             CHECK ([v.string hasSuffix:@"\nans"]);
             key (w, @"z", 6, cmd); break;
-          case 127:
+          case 131:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"(define (answer) 42)"]);
             key (w, @";", 41, NSEventModifierFlagControl);
             key (w, @"b", 11, 0); break;
-          case 128:
+          case 132:
             {
               NSButton *file = nil;
               for (NSView *panel in w.contentView.subviews)
@@ -659,56 +704,56 @@ cf_gui_test (const char *scratch)
               [file performClick:nil];
               break;
             }
-          case 129:
+          case 133:
             CHECK ([v.string isEqualToString:@"external"]);
             key (w, @";", 41, NSEventModifierFlagControl);
             key (w, @"b", 11, 0); break;
-          case 130:
+          case 134:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"external"]);
             v.selectedRange = NSMakeRange (0, 0);
             break;
-          case 131:
+          case 135:
             key (w, @"\uf703", 124, NSEventModifierFlagOption | NSEventModifierFlagFunction); break;
-          case 132:
+          case 136:
             CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (8, 0)));
             key (w, @"\uf702", 123, NSEventModifierFlagOption | NSEventModifierFlagFunction
                  | NSEventModifierFlagShift); break;
-          case 133:
+          case 137:
             CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (0, 8)));
             key (w, @"x", 7, 0); break;
-          case 134:
+          case 138:
             CHECK ([v.string isEqualToString:@"x"] && w.documentEdited);
             key (w, @"x", 7, NSEventModifierFlagControl);
             key (w, @"u", 32, 0); break;
-          case 135:
+          case 139:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"external"]);
             [NSApp.delegate application:NSApp openFiles:@[[path stringByAppendingString:@".org"]]];
             break;
-          case 136:
+          case 140:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"* DONE 计划🌟 [1/1]\n- [X] 中文 😀 [X]\n"]);
             v.selectedRange = [v.string rangeOfString:@"中文"];
             break;
-          case 137:
+          case 141:
             // The shared prefix reader must distinguish C-c C-x c from archive.
             key (w, @"c", 8, NSEventModifierFlagControl);
             key (w, @"x", 7, NSEventModifierFlagControl);
             key (w, @"c", 8, 0); break;
-          case 138:
+          case 142:
             CHECK (w.documentEdited && [v.string hasSuffix:@"\n** TODO \n"]);
             CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (v.string.length - 1, 0)));
             key (w, @"x", 7, NSEventModifierFlagControl);
             key (w, @"u", 32, 0); break;
-          case 139:
+          case 143:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"* DONE 计划🌟 [1/1]\n- [X] 中文 😀 [X]\n"]);
             CHECK (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
             key (w, @"c", 8, NSEventModifierFlagControl);
             key (w, @"z", 6, 0);
             key (w, @"z", 6, 0); break;
-          case 140:
+          case 144:
             if (![v isKindOfClass:NSClassFromString (@"CFGridView")]) exit (22);
             if (![[v accessibilityValue] containsString:@"chez>"])
               {
-                step = 140;
+                step = 144;
                 break;
               }
             key (w, @"(", 25, 0);
@@ -719,15 +764,30 @@ cf_gui_test (const char *scratch)
             key (w, @"7", 26, 0);
             key (w, @")", 29, 0);
             key (w, @"\r", 36, 0); break;
-          case 141:
+          case 145:
             if (![[v accessibilityValue] containsString:@"13"])
               {
-                step = 141;
+                step = 145;
                 break;
               }
             key (w, @"4", 21, cmd); break;
-          case 142:
+          case 146:
             CHECK (!w.documentEdited && [v.string hasPrefix:@"* DONE 计划"]);
+            v.selectedRange = [v.string rangeOfString:@"中文"];
+            key (w, @"x", 7, NSEventModifierFlagControl);
+            key (w, @"f", 3, NSEventModifierFlagControl); break;
+          case 147:
+            CHECK (filtering == 17 && !w.documentEdited && [v.string hasPrefix:@"* DONE 计划"]);
+            CHECK (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
+            key (w, @"x", 7, NSEventModifierFlagControl);
+            key (w, @"f", 3, NSEventModifierFlagControl); break;
+          case 148:
+            CHECK (filtering == 18 && !v.editable && [v.string hasPrefix:@"Dired"]);
+            CHECK ([v.string containsString:@"one.scm"] && [v.string containsString:@"two.org"]);
+            key (w, @"q", 12, 0); break;
+          case 149:
+            CHECK (!w.documentEdited && v.editable && [v.string hasPrefix:@"* DONE 计划"]);
+            CHECK (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
             key (w, @"q", 12, cmd); break;
           }
       }];

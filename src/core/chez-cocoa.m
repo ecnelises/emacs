@@ -2,7 +2,6 @@
 // Main-thread adapter. No Scheme callback or borrowed bytevector
 // survives an FFI call. Scheme pulls edits after AppKit dispatch.
 #import "chez-grid.h"
-#import "chez-picker.h"
 
 @interface CFEditingWindow : NSObject
   <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
@@ -18,8 +17,6 @@
 @property NSMenu *commands;
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
-@property NSPopUpButton *buffers;
-@property CFCommandPicker *picker;
 @property int action;
 @property BOOL syncing, coding, pendingKey, suggestion;
 @property NSUInteger prefix, suffix, baseLength;
@@ -31,6 +28,8 @@
 @end
 
 static CFEditingWindow *host;
+#import "chez-minibuffer.h"
+#import "chez-page.h"
 
 // Draw only visible logical lines. Wrapped fragments never receive
 // additional numbers. Keep a nearby line start as the scroll anchor.
@@ -334,7 +333,11 @@ cf_gui_open (void)
       host = [CFEditingWindow new];
       host.files = [NSMutableArray new];
       NSApp.delegate = host;
-      [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+      // The opt-in AppKit probe posts events to its own window. Do not
+      // pull unrelated desktop keystrokes into a test document on launch.
+      BOOL testing = getenv ("CHEZ_EDITOR_TEST_BACKGROUND") != NULL;
+      [NSApp setActivationPolicy:testing ? NSApplicationActivationPolicyAccessory
+                                       : NSApplicationActivationPolicyRegular];
       NSApp.mainMenu = [NSMenu new];
       NSMenu *app = submenu (@"Chez");
       [app addItemWithTitle:@"Hide" action:@selector(hide:) keyEquivalent:@"h"];
@@ -396,7 +399,8 @@ cf_gui_open (void)
       [host acknowledge];
       [window makeFirstResponder:v];
       [window makeKeyAndOrderFront:nil];
-      [NSApp activateIgnoringOtherApps:YES];
+      if (testing) [window orderBack:nil];
+      else [NSApp activateIgnoringOtherApps:YES];
       return 1;
     }
 }
@@ -517,6 +521,7 @@ cf_gui_close (void)
 {
   @autoreleasepool
     {
+      cf_gui_page_close ();
       host.window.delegate = nil;
       [host.window close];
       NSApp.delegate = nil;
@@ -761,7 +766,7 @@ cf_gui_next (unsigned char *result)
               {
                 int action = host.action;
                 host.action = 0;
-                if (action == 42 || action == 52)
+                if (action == 42 || action == 52 || action == 54)
                   {
                     uint64_t index = host.clickOffset;
                     memcpy (result, &index, sizeof index);
@@ -802,7 +807,7 @@ cf_gui_next (unsigned char *result)
                                        | NSEventModifierFlagOption)) == NSEventModifierFlagCommand;
         // Capture only explicit prefixes and active suggestions. AppKit
         // still owns composition, ordinary Tab, and unmodified editing.
-        if (key && event.window == host.window && host.window.firstResponder == v
+        if (key && event.window == host.window && (host.window.firstResponder == v || cf_page_focused ())
             && !v.hasMarkedText && !host.terminal)
           {
             BOOL ctrl = (event.modifierFlags & NSEventModifierFlagControl) != 0;
@@ -814,6 +819,47 @@ cf_gui_next (unsigned char *result)
             BOOL option = (event.modifierFlags & NSEventModifierFlagOption) != 0;
             BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
             BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
+            if (!host.pendingKey && !command)
+              {
+                if (option && !ctrl && [key isEqualToString:@"x"]) return 37;
+                if (ctrl && !option && [key isEqualToString:@"s"]) return 56;
+                if (option && !ctrl && ([key isEqualToString:@"s"] || [key isEqualToString:@"g"]))
+                  {
+                    host.payload = [[@"M-" stringByAppendingString:key] dataUsingEncoding:NSUTF8StringEncoding];
+                    uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+                    memcpy (result, fields, sizeof fields);
+                    return 45;
+                  }
+              }
+            if (cf_page_focused () && !command && !host.pendingKey
+                && !(ctrl && ([@[@";", @"x", @"c", @"h"] containsObject:key])))
+              {
+                NSString *token = nil;
+                switch (event.keyCode)
+                  {
+                  case 36: case 76: token = @"return"; break;
+                  case 48: token = shift ? @"backtab" : @"tab"; break;
+                  case 116: token = @"page-up"; break;
+                  case 121: token = @"page-down"; break;
+                  case 115: token = @"home"; break;
+                  case 119: token = @"end"; break;
+                  case 123: token = @"left"; break;
+                  case 124: token = @"right"; break;
+                  case 125: token = @"down"; break;
+                  case 126: token = @"up"; break;
+                  default:
+                    if (ctrl)
+                      token = [key isEqualToString:@"n"] ? @"down"
+                        : [key isEqualToString:@"p"] ? @"up" : @"unknown";
+                    else
+                      token = shift ? event.charactersIgnoringModifiers.uppercaseString
+                                    : event.charactersIgnoringModifiers;
+                  }
+                host.payload = [token dataUsingEncoding:NSUTF8StringEncoding];
+                uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+                memcpy (result, fields, sizeof fields);
+                return 55;
+              }
             if (ctrl && !command && !host.pendingKey
                 && ([key isEqualToString:@"/"] || [key isEqualToString:@"_"]))
               return option ? 5 : 4;
@@ -860,52 +906,6 @@ cf_gui_next (unsigned char *result)
 }
 
 void cf_gui_ack (void) { @autoreleasepool { [host acknowledge]; } }
-void
-cf_gui_picker_open (const char *title)
-{
-  @autoreleasepool
-    {
-      host.picker = [[CFCommandPicker alloc] initWithTitle:[NSString stringWithUTF8String:title]];
-    }
-}
-
-void
-cf_gui_picker_item (const char *label)
-{
-  @autoreleasepool { [host.picker.rows addObject:[NSString stringWithUTF8String:label]]; }
-}
-
-// Nonnegative results are row indices. -1 cancels. Other negative results
-// encode the length of a replacement query in the usual UTF-8 payload.
-int
-cf_gui_picker_read (int total)
-{
-  @autoreleasepool
-    {
-      CFCommandPicker *picker = host.picker;
-      NSInteger answer = [picker readSelection:total];
-      if (answer == 1)
-        return (int)picker.table.selectedRow;
-      if (answer != 2)
-        return -1;
-      host.payload = [picker.field.stringValue dataUsingEncoding:NSUTF8StringEncoding];
-      [picker.rows removeAllObjects];
-      return -2 - (int)host.payload.length;
-    }
-}
-
-void
-cf_gui_picker_close (void)
-{
-  @autoreleasepool
-    {
-      [host.picker.panel orderOut:nil];
-      host.picker = nil;
-      [host.window makeKeyAndOrderFront:nil];
-      [host.window makeFirstResponder:host.view];
-    }
-}
-
 int
 cf_gui_payload (unsigned char *out, size_t len)
 {
@@ -916,59 +916,21 @@ cf_gui_payload (unsigned char *out, size_t len)
   return 1;
 }
 
-void
-cf_gui_buffer_item (const char *label, int index)
-{
-  @autoreleasepool
-    {
-      if (!index)
-        host.buffers = [[NSPopUpButton alloc] initWithFrame:NSMakeRect (0, 0, 420, 28)
-                                                 pullsDown:NO];
-      // NSPopUpButton drops duplicate titles. Preserve every output row.
-      [host.buffers.menu addItemWithTitle:[NSString stringWithUTF8String:label]
-                                   action:nil keyEquivalent:@""];
-    }
-}
-
-// 0 prompts for text, 1 confirms, 2 + slot selects an open buffer.
+// Only explicit confirmations are modal. All navigation, command
+// arguments and filtered choices use the inline minibuffer.
 int
-cf_gui_ask (const char *title, int mode)
+cf_gui_confirm (const char *title)
 {
   @autoreleasepool
     {
       NSAlert *alert = [NSAlert new];
       alert.messageText = [NSString stringWithUTF8String:title];
-      NSTextField *field = nil;
-      BOOL confirm = mode == 1;
-      if (mode >= 2)
-        {
-          [host.buffers selectItemAtIndex:mode - 2];
-          alert.accessoryView = host.buffers;
-          alert.window.initialFirstResponder = host.buffers;
-        }
-      else if (!confirm)
-        {
-          field = [[NSTextField alloc] initWithFrame:NSMakeRect (0, 0, 320, 24)];
-          alert.accessoryView = field;
-          alert.window.initialFirstResponder = field;
-        }
-      [alert addButtonWithTitle:confirm ? @"Cancel" : @"OK"];
-      [alert addButtonWithTitle:confirm ? @"Continue" : @"Cancel"];
+      [alert addButtonWithTitle:@"Cancel"];
+      [alert addButtonWithTitle:@"Continue"];
       NSModalResponse answer = [alert runModal];
       [alert.window orderOut:nil];
       [host.window makeKeyAndOrderFront:nil];
-      [host.window makeFirstResponder:host.view];
-      if (mode >= 2)
-        {
-          int index = (int)host.buffers.indexOfSelectedItem;
-          host.buffers = nil;
-          return answer == NSAlertFirstButtonReturn ? index : -1;
-        }
-      if (confirm)
-        return answer == NSAlertSecondButtonReturn ? 0 : -1;
-      if (answer != NSAlertFirstButtonReturn)
-        return -1;
-      host.payload = [field.stringValue dataUsingEncoding:NSUTF8StringEncoding];
-      return (int)host.payload.length;
+      [host.window makeFirstResponder:page ?: host.view];
+      return answer == NSAlertSecondButtonReturn ? 0 : -1;
     }
 }
