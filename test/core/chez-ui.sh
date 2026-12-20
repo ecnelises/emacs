@@ -1,0 +1,44 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Dedicated production renderer test. No personal profile or notes.
+set -eu
+dir=$(mktemp -d)
+export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
+export CF_UI_PROBE="$2"
+unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE
+long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
+trap 'rm -f "$dir/daily.org" "$dir/.ui.scm" "$long"; rmdir "$dir/folder" "$dir"' EXIT
+mkdir "$dir/folder"
+touch "$long"
+cat >"$dir/daily.org" <<'ORG'
+#+TITLE: 一周计划 / Weekly notes
+#+AUTHOR: Editor
+* TODO Review 本周项目 :work:计划:
+SCHEDULED: <2026-12-21 Mon>
+:PROPERTIES:
+:CUSTOM_ID: weekly
+:END:
+** 第二级 / Notes :tag:
+*** 第三级 / Links
+    *bold* /italic/ _underlined_ +strike+ =literal= ~code~
+    [[file:daily.org][返回文档]]  ▸ ▾ … ⌘ ⌥ ⇧ → ✓ 😀 👩🏽‍💻
+**** Next
+***** Details
+****** Implementation
+******* Review
+******** Finish
+- [ ] 整理材料
+- [X] Write tests
+#+begin_src scheme
+(define (square x) (* x x))
+#+end_src
+ORG
+awk 'BEGIN { for (i=0; i<2200; i++) print "Line " i " in a long document." }' >>"$dir/daily.org"
+echo '** Remote end :far:' >>"$dir/daily.org"
+cat "$3/init.scm" >"$dir/.ui.scm"
+cat >>"$dir/.ui.scm" <<'SCM'
+(load-shared-object (getenv "CF_UI_PROBE"))
+((foreign-procedure "cf_ui_test" () void))
+SCM
+"$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"
+echo "Default GPU text, Org faces, mode line, file minibuffer and Dired passed"

@@ -142,6 +142,13 @@ if(BUILD_TESTING)
       target_compile_options(chez_gui_probe PRIVATE -fobjc-arc)
       target_link_libraries(chez_gui_probe PRIVATE "-framework Cocoa")
       if(TARGET emacs)
+        add_library(chez_ui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-ui.m)
+        target_compile_options(chez_ui_probe PRIVATE -fobjc-arc)
+        target_link_libraries(chez_ui_probe PRIVATE "-framework Cocoa")
+        add_custom_target(check-emacs-ui
+          COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-ui.sh"
+            "$<TARGET_FILE:emacs>" "$<TARGET_FILE:chez_ui_probe>" "${chez_share}"
+          DEPENDS chez_ui_probe emacs USES_TERMINAL VERBATIM)
         if(TARGET emacs-remote)
           add_library(chez_remote_ui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-remote-ui.m)
           target_compile_options(chez_remote_ui_probe PRIVATE -fobjc-arc)
