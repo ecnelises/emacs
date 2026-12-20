@@ -21,6 +21,7 @@ command = [Path(sys.argv[2]).resolve(), "-nw"] if embedded else [Path(sys.argv[1
 scheme = Path(sys.argv[3]).resolve() if embedded else Path(sys.argv[-2]).resolve().parent
 save, undo, redo, cancel = b"\x18\x13", b"\x18u", b"\x18r", b"\x07"
 outline = b"\x03\x18"
+prop, unprop, priority = (outline + key for key in (b"p", b"P", b"a"))
 mark = b"\x03,m"
 schedule, deadline, tags = b"\x03\x13", b"\x03\x04", b"\x03\x11"
 today, agenda = b"\x03A", b"\x03a"
@@ -169,6 +170,68 @@ with TemporaryDirectory() as folder:
         check(deadline + b"-\r", original)
         check(outline + b"nB", original + "\n* TODO B")
 
+    # Local drawers follow the complete planning section and retain an
+    # unterminated final line. A deleted last property takes the drawer
+    # with it. Failed input and declined confirmation never write text.
+    original = "* TODO 原样\r\n  CLOSED: [2024-04-01 Mon]\r\n  DEADLINE: <2030-02-21>"
+    added = original + "\r\n  :PROPERTIES:\r\n  :OWNER: 小明\r\n  :END:"
+    with editor(path, original) as (send, check):
+        send(unprop, b"No local properties")
+        send(prop + b"END\r", b"Invalid property name")
+        send(prop + b"own:er\r", b"Invalid property name")
+        send(prop + b"owner\r\r", b"nonempty single-line")
+        check(prop + "owner\r小明\r".encode(), added)
+        check(undo, original)
+        check(redo, added)
+        send(unprop + b"own\rno\r", b"Cancelled")
+        check(b"", added)
+        check(unprop + b"own\ryes\r", original)
+        check(undo, added)
+
+    original = ("* P\n** TODO\tTask :tag:\r\n  :properties:\r\n  :CUSTOM_ID: one\r\n"
+                "  :Owner:\t  Old   \r\n  :args+: x\r\n  :args+: y\r\n"
+                "  :header-args:python: :results silent\r\n  :end:\r\nBody\r\n"
+                "** Child\n:PROPERTIES:\n:OWNER: different\n:END:\n")
+    changed = original.replace("Old", "新 值")
+    assigned = changed.replace("  :end:", "  :ID: 123\r\n  :end:")
+    with editor(path, original) as (send, check):
+        send(b"\x13Body\r" + prop, b"Property 1/3")
+        send(b"own", b"Add OWN")
+        check(b"\x0e\r" + "新 值\r".encode(), changed)  # Partial completion.
+        check(prop + b"id\r123\r", assigned)  # Must not replace CUSTOM_ID.
+        check(b"!", assigned.replace("Body", "!"))
+        check(undo + unprop + b"owner\ryes\r", assigned.replace("  :Owner:\t  新 值   \r\n", ""))
+        check(undo + undo + undo, original)
+
+    for drawer, reason in [
+        (":PROPERTIES:\n:ID: old\n:id: two\n:END:", b"Duplicate ID"),
+        (":PROPERTIES:\n:ID:old\n:END:", b"Malformed property"),
+        (":PROPERTIES:\n:ID: old\n:END:\n:PROPERTIES:\n:END:", b"Misplaced"),
+        ("body\n:PROPERTIES:\n:ID: old\n:END:", b"Misplaced"),
+        ("SCHEDULED: tomorrow", b"Ambiguous"),
+    ]:
+        original = "* Task\n" + drawer
+        with editor(path, original) as (send, check):
+            send(prop, reason)
+            check(b"", original)
+    example = "\n#+begin_example\n:PROPERTIES:\n:BAD:\n:END:\n#+end_example\n"
+    with editor(path, "* Task" + example) as (send, check):
+        check(prop + b"id\r123\r", "* Task\n:PROPERTIES:\n:ID: 123\n:END:" + example)
+        check(unprop + b"\ryes\r", "* Task" + example)
+
+    original = "* DONE\tTask :home:\r\n:PROPERTIES:\r\n:ID: abc\r\n:END:\r\nbody"
+    with editor(path, original) as (send, check):
+        send(priority + b"a1\r", b"Choose A, B, C")
+        check(b"\x13body\r" + priority + b"b\r", original.replace("Task", "[#B] Task"))
+        check(priority + b"A\r", original.replace("Task", "[#A] Task"))
+        check(priority + b"-\r", original)
+        check(undo + b"!", original.replace("Task", "[#A] Task").replace("body", "!"))
+    with editor(path, "* TODO [#B] [#A] Oops\n") as (send, check):
+        send(priority, b"Malformed or duplicate Org priority")
+    with editor(path, "* Topic") as (send, check):
+        check(b"\x13Topic\r" + priority + b"c\r!", "* [#C] !")
+        check(undo + undo, "* Topic")
+
     # A supplied time or repeater changes that component only. Completing
     # the task advances both timestamps and writes one last-repeat stamp.
     old = ("* TODO 账单\r\n  SCHEDULED: <2028-01-31 Mon 09:00 +1m -1d> "
@@ -312,8 +375,8 @@ with TemporaryDirectory() as folder:
 
     # Empty description adopts the selected text. The heading can have
     # metadata that is absent from the link. Following it edits no bytes.
-    original = "中文 😀\r\n* TODO 目标 :work:\r\n"
-    linked = "[[*目标][中文 😀]]\r\n* TODO 目标 :work:\r\n"
+    original = "中文 😀\r\n* TODO [#A] 目标 :work:\r\n"
+    linked = "[[*目标][中文 😀]]\r\n* TODO [#A] 目标 :work:\r\n"
     with editor(path, original) as (send, check):
         check(b"\x13" + "中文 😀\r".encode() + insert_link + "*目标\r\r".encode(), linked)
         check(undo, original)

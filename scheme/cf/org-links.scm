@@ -67,10 +67,11 @@
           ((find-string target ":" 0) (error 'org "Unsupported Org link type"))
           (else 'internal)))
 
-  ;; Ignore TODO state and trailing tags when resolving a plain heading name.
+  ;; Editing metadata must not break links to the plain heading name.
   (define (heading-name row)
     (let* ((title (org-title row))
-           (s (if (org-task-state title) (trim-left (tail title 4)) title))
+           (after-state (if (org-task-state title) (trim-left (tail title 4)) title))
+           (s (if (org-priority? after-state) (trim-left (tail after-state 4)) after-state))
            (n (string-length s)))
       (let loop ((i n))
         (cond ((or (= 0 i) (not (char=? (string-ref s (- n 1)) #\:))) s)
@@ -95,8 +96,7 @@
                                 (or (and (starts? (string-upcase s) key)
                                          (equal? (trim (tail s (string-length key))) value))
                                     (loop (+ j 1) #t))))
-                          ((row-literal? row)
-                           (and (string-ci=? s ":PROPERTIES:") (loop (+ j 1) #t)))
+                          ((row-properties? row) (loop (+ j 1) #t))
                           (else (loop (+ j 1) #f))))))))
     (define matches
       (let loop ((i 0) (out '()))

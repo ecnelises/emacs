@@ -3,7 +3,43 @@
 ;; offsets, including for a backwards region or an unterminated last line.
 (library (cf org-edit)
   (export org-edit-commands)
-  (import (chezscheme) (cf org-outline) (cf org-planning) (cf interactive) (cf orderless))
+  (import (chezscheme) (cf org-outline) (cf org-planning) (cf org-properties)
+          (cf interactive) (cf orderless))
+
+  (define (priority-edit ctx row)
+    (define s (row-body row))
+    (define n (string-length s))
+    (define prefix (if (org-task-state (org-title row))
+                       (+ 4 (skip-space s (row-level row))) (row-level row)))
+    (define a (skip-space s prefix))
+    (define rest (substring s a n))
+    (define present? (org-priority? rest))
+    (define b (if present? (skip-space s (+ a 4)) a))
+    (define (edit from to text)
+      (vector (+ (row-start row) from) (+ (row-start row) to) text))
+    (when (and (starts? rest "[#")
+               (or (not present?) (starts? (substring s b n) "[#")))
+      (error 'org "Malformed or duplicate Org priority"))
+    (let ((input (string-upcase (trim-right (trim-left (ctx 'prompt "Priority A/B/C, - clears: "))))))
+      (cond ((equal? input "-") (edit (if (and present? (= b n)) prefix a) b ""))
+            ((not (member input '("A" "B" "C"))) (error 'org "Choose A, B, C or -"))
+            (present? (edit (+ a 2) (+ a 3) input))
+            (else (edit a a (string-append (if (= prefix a) " " "") "[#" input "]"
+                                             (if (= n a) "" " ")))))))
+
+  (define (apply-metadata ctx p m edit message before-title?)
+    (define a (vector-ref edit 0))
+    (define b (vector-ref edit 1))
+    (define text (vector-ref edit 2))
+    (define (map-point x)
+      (cond ((or (not x) (< x a)) x)
+            ((and (= x a) (not (and before-title? (= a b)))) x)
+            ((>= x b) (+ x (- a b) (string-length text)))
+            (else (min x (+ a (string-length text))))))
+    (if (string=? text (ctx 'view 'read a b)) "Org unchanged"
+        (begin
+          (ctx 'apply (vector edit) (map-point p) (map-point m))
+          message)))
 
   (define (metadata ctx rows head p m key)
     (define tags? (equal? key "tags"))
@@ -14,17 +50,7 @@
     (define edit
       (if tags? (org-tags-edit (vector-ref rows head) input)
           (org-plan-edit rows head key input (current-date))))
-    (define a (vector-ref edit 0))
-    (define b (vector-ref edit 1))
-    (define text (vector-ref edit 2))
-    (define (map-point x)
-      (cond ((or (not x) (<= x a)) x)
-            ((>= x b) (+ x (- a b) (string-length text)))
-            (else (min x (+ a (string-length text))))))
-    (if (string=? text (ctx 'view 'read a b)) "Org unchanged"
-        (begin
-          (ctx 'apply (vector edit) (map-point p) (map-point m))
-          (if tags? "Tags updated" (string-append key " updated")))))
+    (apply-metadata ctx p m edit (if tags? "Tags updated" (string-append key " updated")) #f))
 
   ;; For adjacent subtrees A B -> B A, keep the document's final newline
   ;; convention. If B ends at an unterminated EOF, transfer A's separator
@@ -147,12 +173,22 @@
               (when (> (max p (or m p)) (org-pos rows (org-end rows head)))
                 (error 'org "Select only one Org subtree"))
               (cond ((string? op) (metadata ctx rows head p m op))
+                    ((eq? op 'priority)
+                     (apply-metadata ctx p m (priority-edit ctx (vector-ref rows head)) "Priority updated" #t))
+                    ((memq op '(property delete-property))
+                     (let ((delete? (eq? op 'delete-property)))
+                       (apply-metadata ctx p m
+                         (org-property-edit ctx rows (org-planning-end rows head) delete?)
+                         (if delete? "Property deleted" "Property updated") #f)))
                     ((memq op '(sibling child)) (insert-task ctx rows head (eq? op 'child)))
                     (else (reorder ctx rows head p m op))))))))
     (list
       (command "org-schedule" "Set or clear the schedule." '#("C-c C-s") "SCHEDULED:")
       (command "org-deadline" "Set or clear the deadline." '#("C-c C-d") "DEADLINE:")
       (command "org-set-tags" "Replace the heading's tags." '#("C-c C-q") "tags")
+      (command "org-priority" "Set or clear the heading's priority." '#("C-c C-x a") 'priority)
+      (command "org-set-property" "Set a local heading property." '#("C-c C-x p") 'property)
+      (command "org-delete-property" "Remove a local heading property." '#("C-c C-x P") 'delete-property)
       (command "org-refile" "Move this subtree under another heading here." '#("C-c C-w") 'refile)
       (command "org-move-subtree-up" "Move before the previous sibling." '#("C-c C-x u") 'up)
       (command "org-move-subtree-down" "Move after the next sibling." '#("C-c C-x d") 'down)

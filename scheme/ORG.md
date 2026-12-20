@@ -107,6 +107,28 @@ rejected. Lines inside source blocks, examples or drawers are protected.
 Formulas, automatic number formatting and spreadsheet recalculation are
 outside this command set.
 
+## Properties and priority
+
+From a heading or its body, press `C-c C-x p` (`org-set-property`).
+Choose a local property or type a new name, press Return, then enter
+its value. For example, `owner RET Ada RET` sets `:OWNER: Ada`. The
+literal name appears first. If you type `ID`, use the down arrow to
+choose a partial match such as `CUSTOM_ID`. Values must be nonempty
+and fit on one line.
+
+`C-c C-x P` (`org-delete-property`) lists local properties and asks
+for confirmation. Removing the final property also removes its drawer.
+Each change takes one undo. Drawers belong immediately after the heading
+and its planning lines. Duplicate keys and malformed drawers stop the
+edit. Additive entries such as `:header-args+:` stay intact and are
+omitted from the picker. Property inheritance is unsupported.
+
+Use `C-c C-x a` (`org-priority`) with `A`, `B`, `C` or `-` to set or
+clear the priority. A heading such as `* TODO [#A] Read :work:` still
+matches the link `[[*Read]]`. These commands are included in the Scheme
+`(org-commands)` registry. Existing profiles already using it need no
+new bindings. `C-c C-x d` continues to move a subtree down.
+
 ## Planning and recurring tasks
 
 Use `C-c C-s` for a schedule and `C-c C-d` for a deadline. Enter a date,

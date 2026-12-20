@@ -1,8 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Work in civil days. Local timezone changes must not turn +1 into +0 or +2.
 (library (cf org-planning)
-  (export org-day org-planning-label org-plan-edit org-tags-edit org-repeat-edits org-calendar-days)
-  (import (chezscheme) (cf org-outline) (cf org-calendar))
+  (export org-day org-planning-label org-plan-edit org-tags-edit org-repeat-edits org-calendar-days
+          org-planning-end)
+  (import (chezscheme) (cf org-outline) (cf org-calendar) (cf org-properties))
 
   ;; Each member points into the unmodified planning line. The range for
   ;; replacing its date excludes optional time, repeater and warning fields.
@@ -96,29 +97,17 @@
             (lambda (x) (when x (display " ") (display x)))
             (cons time (cons (and rule (not (equal? rule "once")) rule) other)))))))
 
-  ;; Update the existing drawer, or create it just after the last planning
-  ;; line. Never scan child properties or rewrite unrelated metadata.
+  ;; Reject malformed planning lines before adding a property drawer.
+  (define (org-planning-end rows head)
+    (define fields (read-fields rows head (lambda (s) (error 'org s))))
+    (if (null? fields) head
+        (org-row-at rows (row-start (field-row (car (last-pair fields)))))))
+
   (define (last-repeat-edit rows fields now)
     (define last (field-row (car (last-pair fields))))
-    (define i (+ 1 (org-row-at rows (row-start last))))
-    (define eol (if (string=? (row-eol last) "") (org-newline rows) (row-eol last)))
-    (define stamp (format ":LAST_REPEAT: [~a ~2,'0d:~2,'0d]" (stamp-day now) (date-hour now) (date-minute now)))
-    (define (line j) (row-body (vector-ref rows j)))
-    (define (prefix s) (substring s 0 (skip-space s 0)))
-    (if (and (< i (vector-length rows)) (string-ci=? (trim-left (trim-right (line i))) ":PROPERTIES:"))
-        (let loop ((j (+ i 1)) (change #f))
-          (when (= j (vector-length rows)) (error 'org "Unclosed properties drawer"))
-          (let* ((s (line j)) (token (string-upcase (trim-left (trim-right s)))) (at (org-pos rows j)))
-            (cond ((equal? token ":END:")
-                   (or change (vector at at (string-append (prefix (line i)) stamp eol))))
-                  ((starts? token ":LAST_REPEAT:")
-                   (when change (error 'org "Duplicate LAST_REPEAT property"))
-                   (loop (+ j 1)
-                         (vector (+ at (skip-space s 0)) (+ at (string-length s)) stamp)))
-                  (else (loop (+ j 1) change)))))
-        (let* ((at (+ (row-start last) (string-length (row-body last))))
-               (line-break (string-append eol (prefix (row-body last)))))
-          (vector at at (string-append line-break ":PROPERTIES:" line-break stamp line-break ":END:")))))
+    (define stamp (format "[~a ~2,'0d:~2,'0d]" (stamp-day now) (date-hour now) (date-minute now)))
+    (org-drawer-edit rows (org-row-at rows (row-start last))
+      (lambda (_) (values "LAST_REPEAT" stamp))))
 
   (define (org-repeat-edits rows head now)
     (define fields (read-fields rows head (lambda (s) (error 'org s))))

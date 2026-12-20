@@ -1,9 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Structural edits use scalar offsets into the original document.
 (library (cf org-outline)
-  (export org-scan row-body row-level row-literal? row-source? row-eol row-start
+  (export org-scan row-body row-level row-literal? row-source? row-properties? row-eol row-start
           org-row-at org-end org-parents org-pos org-title org-index org-newline org-task-state
-          org-fold-ranges org-table-line?
+          org-fold-ranges org-table-line? org-priority?
           starts? find-string trim-left trim-right skip-space)
   (import (chezscheme) (only (cf source) find-string))
 
@@ -18,7 +18,7 @@
   (define (starts? s prefix)
     (let ((len (string-length prefix)))
       (and (<= len (string-length s)) (string=? prefix (substring s 0 len)))))
-  (define-record-type row (fields start body eol level literal? source?))
+  (define-record-type row (fields start body eol level literal? source? properties?))
   (define (depth s)
     (let loop ((i 0))
       (cond ((= i (string-length s)) i)
@@ -48,7 +48,8 @@
              (literal? (and (or stop end) #t))
              (item (make-row a body (if lf (substring s b (+ lf 1)) "")
                              (if literal? 0 (depth body)) literal?
-                             (and (not stop) (equal? end "#+end_src")))))
+                             (and (not stop) (equal? end "#+end_src"))
+                             (and (not stop) (equal? token ":properties:")))))
         (when (and (equal? stop ":end:") (> (depth body) 0))
           (error 'org "Heading inside an unclosed Org drawer"))
         (cond (lf (loop (+ lf 1) end (cons item rows)))
@@ -110,6 +111,11 @@
            (cond ((starts? title "TODO") "TODO")
                  ((starts? title "DONE") "DONE")
                  (else #f)))))
+  (define (org-priority? s)
+    (and (>= (string-length s) 4) (starts? s "[#")
+         (or (char<=? #\A (string-ref s 2) #\Z) (char<=? #\0 (string-ref s 2) #\9))
+         (char=? (string-ref s 3) #\])
+         (or (= 4 (string-length s)) (> (skip-space s 4) 4))))
   (define (org-index s)
     (let ((rows (org-scan s)))
       (let loop ((i 0) (out '()))
