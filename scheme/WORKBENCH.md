@@ -323,22 +323,39 @@ never extracted or opened.
 
 ## Files and Git
 
-In Dired use `n`/`p` to move and Return or `f` to visit a file or enter
-a directory. `^` or the `../` row goes up. Tab expands or collapses a
-subdirectory inline. Press `/` and type words to filter visible paths.
-The first Return selects a row and the second opens it.
+In local Dired use `n`/`p` to move and Return or `f` to visit a file
+or enter a directory. `^` or the `../` row goes up. Tab expands or
+collapses a subdirectory inline. Use `?` for actions.
 
-Directories come first. `.` toggles dotfiles, initially visible. `(`
-toggles sizes and modification times. `s` chooses name, newest, largest
-or extension order. `g` refreshes the listing. Dired skips symlinks and
-special files. Use `?` for actions.
+| Key | Action |
+| --- | --- |
+| `/` | Jump to a visible path by terms. Return selects it, then Return opens it. |
+| `l` / `L` | Limit this listing to matching paths / clear the filter. Use `.cpp !test` to exclude test files. |
+| `.` | Toggle dotfiles, initially visible. |
+| `(` | Switch between compact size and exact bytes with Unix permissions. Both views show local modification time. |
+| `s` | Sort by name, time or size in either direction, or by extension. Directories come first. |
+| `g` | Refresh from disk. A changed mark displays `* !`. Check the change, unmark and mark again. |
+| `m` / `u` | Toggle a file mark / remove it, then advance. |
+| `M` / `t` | Mark all visible regular files / invert their marks. |
+| `U` | Clear all marks in this Dired root, including hidden marks. |
+| `C` / `R` | Copy / rename a single file, or copy / move several marked files into an existing directory. |
+| `+` | Create a directory. |
 
-`m` toggles a file mark and advances. `u` removes a mark and advances.
-`U` clears all marks. `C` copies and `R` renames the one visible marked
-file, or the current file if no marks are visible. Multiple visible
-marks block these operations. `+` creates a directory. Relative
-destinations resolve from the Dired root, even on an expanded row.
-There is no bulk rename or delete command.
+Filters and marks persist for each visited directory during the session.
+Operations use visible marks. If all marks are hidden, reveal or clear
+them first. With no marks, `C` and `R` use the current file. The target
+path is relative to the Dired root even on an expanded row. Symlinks
+are listed with `@`. Use Find file to follow a link explicitly. Dired
+omits special files and never deletes files.
+
+To copy a set of files, type `l`, enter terms, then press `M C`.
+Choose a local directory with Tab completion and confirm with `yes`.
+Each file keeps its basename. Duplicate names, existing destinations
+and changed sources stop the batch before publication if detected
+during review. The editor checks again after confirmation. Each file
+publishes separately. If a later operation fails, completed files stay
+in place and the remaining files stay marked. Check the destination
+before retrying. Editor undo does not reverse file operations.
 
 `C-c ; e` lists context actions. `copy-file` copies saved bytes,
 `rename-file` moves a closed, owned, single-link file on the same

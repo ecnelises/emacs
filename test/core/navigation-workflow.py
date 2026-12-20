@@ -81,3 +81,89 @@ with TemporaryDirectory() as tmp:
         send(b"q", b"Cancelled")
 
 print("Workbench, file completion, Dired navigation and unsaved buffer round trip passed")
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    source = root / "origin.txt"
+    folder = root / "batch"
+    folder.mkdir()
+    copies = folder / "copies"
+    moves = folder / "moved"
+    copies.mkdir()
+    moves.mkdir()
+    a = folder / "a.bin"
+    b = folder / "b 中文.bin"
+    skipped = folder / "skip.bin"
+    a.write_bytes(b"\x00\xff")
+    a.chmod(0o700)
+    b.write_bytes(b"second")
+    skipped.write_bytes(b"unchanged")
+    link = folder / "linked"
+    link.symlink_to(a)
+    into = b"copies\r"
+    marks = b"l.bin !skip\rM"
+    with editor(source, "origin", CHEZ_EDITOR_STATE=str(root / "state")) as (send, check):
+        send(dired + b"batch\r", b"Dired   ~/batch")
+        listing = send(b"", b"linked@   link")
+        assert b"a.bin   2B   " in listing
+        send(b"(", b"-rwx------  2 B")
+        send(b"soldest\r", b"s oldest")
+        send(b"ssmallest\r", b"s smallest")
+        send(b"/linked\r\r", b"Symbolic link")
+        send(marks, b"2 visible marked, 0 hidden")
+        send(b"lskip\r", b"0 visible marked, 2 hidden")
+        send(b"C", b"All marks hidden")
+        send(b"l.bin !skip\r", b"2 visible marked")
+        send(b"C" + into, b"Type yes")
+        send(b"no\r", b"Cancelled")
+        assert not list(copies.iterdir())
+        # A late conflict on the second file must stop both writes.
+        send(b"C" + into, b"Type yes")
+        conflict = copies / b.name
+        conflict.write_bytes(b"another writer")
+        send(b"yes\r", b"Destination already exists")
+        assert conflict.read_bytes() == b"another writer" and not (copies / a.name).exists()
+        conflict.unlink()
+        send(b"C" + into, b"Type yes")
+        b.write_bytes(b"changed")
+        send(b"yes\r", b"Source file changed")
+        assert not list(copies.iterdir())
+        # Refresh does not silently transfer the old mark to a new version.
+        send(b"g", b"* ! b ")
+        send(b"C" + into, b"Source file changed")
+        send(b"UM", b"2 visible marked")
+        send(b"C" + into + b"yes\r", b"Copied 2 files")
+        assert (copies / a.name).read_bytes() == b"\x00\xff"
+        assert (copies / a.name).stat().st_mode & 0o777 == 0o700
+        assert (copies / b.name).read_bytes() == b"changed"
+        assert not (copies / skipped.name).exists()
+        send(b"t", b"2 visible marked")
+        send(b"Rmov\t\ryes\r", b"Moved 2 files")
+        assert {x.name for x in moves.iterdir()} == {a.name, b.name}
+        assert not a.exists() and not b.exists() and link.is_symlink()
+        assert skipped.read_bytes() == b"unchanged"
+        send(b"L", b"skip.bin")
+        send(b"q", b"Cancelled")
+        check(b"", "origin")
+    # Expanded directories can contribute the same basename. The flattened
+    # destination must be unique even before asking for confirmation.
+    with editor(source, "origin") as (send, check):
+        send(dired + b"batch\r/copies\r\t", b"a.bin")
+        send(b"/moved\r\t", b"b ")
+        send(b"la.bin\rM", b"2 visible marked")
+        send(b"C..\r", b"Duplicate destination name")
+        assert not (root / "a.bin").exists()
+        send(b"q", b"Cancelled")
+    (root / "another-link").hardlink_to(copies / b.name)
+    with editor(source, "origin") as (send, check):
+        send(dired + b"batch/copies\rM", b"2 visible marked")
+        send(b"R..\r", b"Rename requires an owned file with one link")
+        assert (copies / a.name).is_file() and not a.exists()
+        send(b"q", b"Cancelled")
+    # Moving an open source would break the workspace's file identity.
+    with editor(moves / a.name, "open") as (send, check):
+        send(jump + b"M", b"2 visible marked")
+        send(b"R..\r", b"already open")
+        assert (moves / a.name).read_bytes() == b"open" and not a.exists()
+        send(b"q", b"Cancelled")
+print("Dired metadata, persistent filters, marks, batch copy and guarded move passed")

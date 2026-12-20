@@ -115,7 +115,8 @@ with tempfile.TemporaryDirectory() as tmp:
         send(b"/marked.bin\rRrenamed.bin\ryes\r", b"Renamed to")
         assert (repo / "renamed.bin").read_bytes() == b"\x00\xff\x81"
         assert not (repo / "marked.bin").exists()
-        send(b"/moved.bin\rm/renamed.bin\rmC", b"Select one file")
+        send(b"/moved.bin\rm/renamed.bin\rmC", b"Copy 2 files to directory")
+        send(b"\x07", b"Cancelled")
         send(b"U+new folder\ryes\r", b"Created directory")
         assert (repo / "new folder").is_dir()
         send(b"q", b"Cancelled")

@@ -67,6 +67,21 @@ cf_file_stamp (const char *path, unsigned char *out)
   return 1;
 }
 
+// Dired displays and marks the same snapshot. Prefix the metadata with
+// the exact stamp used for guarded publication. Never follow a symlink.
+extern "C" int
+cf_directory_info (const char *path, unsigned char *out)
+{
+  struct stat st {};
+  if (lstat (path, &st))
+    return -1;
+  stamp (st, out);
+  uint64_t extra[] = {uint64_t (st.st_mode & 07777), uint64_t (st.st_nlink),
+                      uint64_t (st.st_uid == geteuid ())};
+  std::memcpy (out + 56, extra, sizeof extra);
+  return S_ISREG (st.st_mode) ? 1 : S_ISDIR (st.st_mode) ? 2 : S_ISLNK (st.st_mode) ? 3 : 0;
+}
+
 // A visited buffer can itself name a symlink. Follow it only to compare
 // identities, never to choose the source of a write.
 extern "C" int
