@@ -96,7 +96,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(a, b) as tty:
         tty.send(b"\x18" + b"2")
         tty.expect(b"C-x o other pane")
-        tty.send(b"\x05!\x18o?" + save)
+        tty.send(prefix + b"g1\r\x05!\x18o\x01?" + save)
         tty.expect(b"?blue")
         tty.expect(b"Saved")
         tty.resize(4, 40)
@@ -179,7 +179,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Repeating split mirrors the current file with other files open.
     with editor(a, b) as tty:
-        tty.send(b"\x182\x182\x05\x18oX\x18b")
+        tty.send(b"\x01\x182\x182\x05\x18oX\x18b")
         tty.expect(b"Chez - 2/2")
         tty.send(b"\x18oY\x181" + save + quit_keys)
     assert a.read_bytes() == b"Xleft  rightY"
@@ -226,7 +226,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     close_key = b"\x18k"
     with editor(a, late) as tty:
-        tty.send(b"\x182A\x18oB")
+        tty.send(b"\x182\x01A\x18o\x01B")
         wait_for_drafts([b"AAleft  OK", b"BOK"])
         tty.send(close_key + b"no\r" + close_key + b"yes\r")
         tty.expect(b"Buffer closed")
@@ -300,10 +300,63 @@ with tempfile.TemporaryDirectory() as tmp:
                                       "(text (string-upcase (vector-ref args 1)))"))
     with editor(missing, crash=True) as tty:
         tty.send(b"c")
-        wait_for_drafts([b"CaB"])
+        wait_for_drafts([b"aBC"])
     with editor("--recover", missing) as tty:
         tty.send(save + quit_keys)
-    assert missing.read_bytes() == b"CaB"
+    assert missing.read_bytes() == b"aBC"
+    # Keep point at a scalar offset only for the corresponding disk version.
+    place = Path(tmp, "place.txt")
+    place.write_text("😀中文")
+    profile.write_text(source)
+    with editor(place) as tty:
+        tty.send(b"\x06\x06" + quit_keys)
+    with editor(a) as tty:
+        tty.send(open_key + bytes(place) + b"\rX" + save + quit_keys)
+    assert place.read_text() == "😀中X文"
+    place.write_text("outside")
+    with editor(place) as tty:
+        tty.send(b"Y" + save + quit_keys)
+    assert place.read_text() == "Youtside"
+    profile.write_text(source + "\n(remember-positions! #f)\n")
+    with editor(place) as tty:
+        tty.send(b"Z" + save + quit_keys)
+    assert place.read_text() == "ZYoutside"
+
+    # Reject visits before publishing, keep old hooks on failed reload,
+    # and do not turn an after-save notification failure into a dirty edit.
+    profile.write_text(source + """
+(file-hook! 'visit (lambda (path text)
+  (when (equal? text "abc") (error 'visit "blocked visit"))))
+(file-hook! 'before-save (lambda (path text) (error 'check "save blocked")))
+""")
+    b.write_bytes(b"abc")
+    with editor(place) as tty:
+        tty.send(open_key + bytes(b) + b"\r")
+        tty.expect(b"blocked visit")
+        profile.write_text(source + "\n(file-hook! 'after-save (lambda () #t))\n")
+        tty.send(prefix + b"R")
+        tty.expect(b"two-argument handler")
+        tty.send(b"\x01Q" + save)
+        tty.expect(b"save blocked")
+        assert place.read_text() == "ZYoutside"
+        profile.write_text(source + """
+(file-hook! 'after-save (lambda (path text) (error 'log "notification failed")))
+(file-hook! 'before-close (lambda (path dirty?) (error 'close "keep open")))
+""")
+        tty.send(prefix + b"R")
+        tty.expect(b"Reloaded Scheme profile")
+        tty.send(save)
+        tty.expect(b"File saved. An after-save hook failed")
+        assert place.read_text() == "QZYoutside"
+        tty.send(open_key + bytes(b) + b"\r")
+        tty.expect(b"Chez - 2/2")
+        tty.send(close_key)
+        tty.expect(b"keep open")
+        profile.write_text(source)
+        tty.send(prefix + b"R")
+        tty.expect(b"Reloaded Scheme profile")
+        tty.send(close_key + quit_keys)
+    assert not drafts()
     del os.environ["CHEZ_EDITOR_PROFILE"]
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):

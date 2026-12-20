@@ -21,8 +21,8 @@
 (define ask (foreign-procedure "cf_gui_ask" (string int) int))
 (define copy-payload (foreign-procedure "cf_gui_payload" (u8* size_t) int))
 
-(define-values (initial attach) (open-workspace (cddr (command-line))))
 (define handlers (load-editor-profile root))
+(define-values (initial attach) (open-workspace (cddr (command-line))))
 (define edit
   (command "gui-edit" "Commit text input." '#() '#("count" "count" #("string" ""))
     (lambda (views args)

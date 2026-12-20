@@ -2,7 +2,10 @@
 ;; Standalone user profile. Keep C-c e available for Workbench's terminal.
 (import (chezscheme))
 (library-directories (cons (path-parent (car (command-line))) (library-directories)))
-(import (cf peer) (cf daily) (cf editor))
+(import (cf peer) (cf daily) (cf editor) (cf hooks))
+
+;; Restore point only when the saved file contents still match.
+(remember-positions! #t)
 
 (define prefix "C-c ,")
 (define settings

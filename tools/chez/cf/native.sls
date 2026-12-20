@@ -2,7 +2,7 @@
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile)
-  (import (chezscheme) (cf peer) (cf editor))
+  (import (chezscheme) (cf peer) (cf editor) (cf hooks))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
@@ -58,6 +58,9 @@
   ;; Evaluate trusted profile top-level definitions in a fresh environment.
   ;; A failed load must not redefine globals used by the live handlers.
   (define (load-editor-profile root)
+    (install-file-hooks! (lambda () (read-editor-profile root))))
+
+  (define (read-editor-profile root)
     (define (arg? a)
       (or (member a '("review" "comment" "count"))
           (and (vector? a) (= 2 (vector-length a))
@@ -204,13 +207,14 @@
         (values (point (vector-ref (car current) focus)) (vector-ref (cdr current) focus)))
       ;; Opening is not an edit. Give every undo and redo frame its own
       ;; cursor over the same initial rope, publishing only after allocation.
-      (define (append-buffer! s)
+      (define (append-buffer! s at)
         (when (>= count 16) (error 'native "Workspace limit is 16 buffers"))
         (let* ((frames (list->vector (cons current (append past future))))
                (base (check (create s))) (added #f))
           (dynamic-wind
             void
             (lambda ()
+              (check (move base at))
               (set! added (allocate frames (lambda (_) (branch base))))
               (let ((expanded
                      (vector-map
@@ -307,7 +311,8 @@
              (unless shared (error 'pane "Not a shared buffer"))
              (let ((m (peer-position d 1)))
                (values (peer-position d 0) (and (>= m 0) m))))
-            ((append) (append-buffer! (car args)))
+            ((point) (point (vector-ref (car current) (car args))))
+            ((append) (append-buffer! (car args) (if (null? (cdr args)) 0 (cadr args))))
             ((close) (close-buffer! (car args)))
             ((commands) (set! handlers (car args)))
             ((stamp) (stamp (vector-ref (car current) (car args))))

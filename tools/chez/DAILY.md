@@ -263,11 +263,52 @@ the previous commands. Buffers, undo, drafts and panes survive reload.
 Profiles run with your permissions. Side effects from trusted Scheme code
 cannot be rolled back. Restart to pick up changes in imported libraries.
 
+### File hooks and remembered positions
+
+The standalone profile imports `(cf hooks)`. For a personal copy of an
+older profile, add that import and place the following declarations
+before `profile-serve`. The first line enables the equivalent of the
+Workbench `save-place-mode` preference. The optional check illustrates
+how to reject a save without changing the buffer.
+
+```scheme
+(remember-positions! #t)
+(file-hook! 'before-save
+  (lambda (path text)
+    (when (and (equal? (path-last path) "notes.txt")
+               (zero? (string-length text)))
+      (error 'notes "Refusing to save empty notes"))))
+```
+
+| Event | Second argument after path | When it runs |
+| --- | --- | --- |
+| visit | Disk text or #f for a new file | Once before adding a buffer, before draft recovery |
+| before-save | Proposed text | Before the guarded file write |
+| after-save | Saved text | After the file and saved revision are updated and draft cleanup succeeds |
+| before-close | Boolean indicating unsaved edits | After any discard confirmation, before removing a buffer |
+
+Hooks run synchronously in registration order. Paths and text are
+immutable. Raise an error to stop a visit, save or close. An after-save
+error leaves the file saved. Quitting checks all before-close hooks before
+clearing drafts. Reopening a path that is already loaded only changes
+focus. Hooks are per buffer, including when that buffer has two panes.
+Reload replaces the complete hook list and position preference together
+with the commands. A failed reload preserves the previous set. The full
+Emacs and line-oriented hosts ignore these standalone registrations.
+
+On clean buffer close or normal exit, the bundled profile stores the
+focused scalar offset and the disk content digest in a private `point`
+file beside the draft. Reopening restores point only for matching content.
+Corrupt or inaccessible position records are ignored. Discarding edits
+does not replace the previous position. Use `(remember-positions! #f)`
+to stop reading and writing positions without disabling draft recovery.
+Existing records remain on disk.
+
 ### Recovering standalone sessions
 
 Both tty and gui write plaintext UTF-8 drafts under ~/.chez-editor by
 default. Set CHEZ_EDITOR_STATE to an absolute private directory with
-an existing parent, or to off to disable both drafts and session locking.
+an existing parent, or to off to disable drafts, position storage and session locking.
 Use off before opening sensitive files if local plaintext copies are
 unacceptable. Each path gets a private directory and an advisory lock.
 Another standalone session using the same state root and path will refuse

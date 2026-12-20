@@ -6,8 +6,8 @@
 (load-shared-object (cadr (command-line)))
 (import (cf native) (cf recovery) (cf panes) (cf tty) (cf daily) (cf peer) (cf editor))
 
-(define-values (initial attach) (open-workspace (cddr (command-line))))
 (define handlers (load-editor-profile root))
+(define-values (initial attach) (open-workspace (cddr (command-line))))
 (define erase
   (command "tty-erase" "Erase a scalar range." '#() '#("count" "count")
     (lambda (views args)
