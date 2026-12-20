@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// One foreground build per standalone editor. No callbacks into Chez.
+// Independent output streams for a build and short Git queries.
 #include <cerrno>
 #include <csignal>
 #include <fcntl.h>
@@ -35,11 +35,10 @@ struct Job {
   }
 
   ~Job () { cancel (); }
-} job;
-}
+} build, git;
 
-extern "C" int
-cf_job_start (const char *dir, const char *command)
+int
+launch (Job &job, const char *program, const char *const *args, bool merge_errors)
 {
   if (job.pid > 0)
     return 0;
@@ -50,10 +49,6 @@ cf_job_start (const char *dir, const char *command)
   posix_spawnattr_t attrs;
   bool init = posix_spawn_file_actions_init (&actions) == 0;
   bool attr = posix_spawnattr_init (&attrs) == 0;
-  // The directory and user command are distinct arguments, even when the
-  // project path contains shell metacharacters. Never change the editor cwd.
-  const char *args[] = {"sh", "-c", "unset CDPATH; cd \"$1\" && exec /bin/sh -c \"$2\"",
-                        "chez-editor", dir, command, nullptr};
 #ifdef __APPLE__
   char **env = *_NSGetEnviron ();
   constexpr short flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT;
@@ -68,11 +63,11 @@ cf_job_start (const char *dir, const char *command)
     && posix_spawnattr_setpgroup (&attrs, 0) == 0
     && posix_spawn_file_actions_addopen (&actions, 0, "/dev/null", O_RDONLY, 0) == 0
     && posix_spawn_file_actions_adddup2 (&actions, fds[1], 1) == 0
-    && posix_spawn_file_actions_adddup2 (&actions, fds[1], 2) == 0
+    && (merge_errors ? posix_spawn_file_actions_adddup2 (&actions, fds[1], 2)
+                     : posix_spawn_file_actions_addopen (&actions, 2, "/dev/null", O_WRONLY, 0)) == 0
     && posix_spawn_file_actions_addclose (&actions, fds[0]) == 0
     && posix_spawn_file_actions_addclose (&actions, fds[1]) == 0
-    && posix_spawn (&pid, "/bin/sh", &actions, &attrs,
-                    const_cast<char **> (args), env) == 0;
+    && posix_spawnp (&pid, program, &actions, &attrs, const_cast<char **> (args), env) == 0;
   if (init)
     posix_spawn_file_actions_destroy (&actions);
   if (attr)
@@ -89,8 +84,8 @@ cf_job_start (const char *dir, const char *command)
 }
 
 // Positive = bytes, zero = pending, negative = -(exit status + 1).
-extern "C" int
-cf_job_poll (unsigned char *bytes, int capacity)
+int
+read_output (Job &job, unsigned char *bytes, int capacity)
 {
   if (job.pid <= 0)
     return -256;
@@ -117,9 +112,57 @@ cf_job_poll (unsigned char *bytes, int capacity)
     return -256;
   return -1 - (WIFEXITED (status) ? WEXITSTATUS (status) : 128 + WTERMSIG (status));
 }
-
-extern "C" void
-cf_job_cancel ()
-{
-  job.cancel ();
 }
+
+extern "C" int
+cf_job_start (const char *dir, const char *command)
+{
+  const char *args[] = {"sh", "-c", "unset CDPATH; cd \"$1\" && exec /bin/sh -c \"$2\"",
+                        "chez-editor", dir, command, nullptr};
+  return launch (build, "/bin/sh", args, true);
+}
+
+extern "C" int cf_job_poll (unsigned char *bytes, int n) { return read_output (build, bytes, n); }
+extern "C" void cf_job_cancel () { build.cancel (); }
+
+// Fixed read-only operations. Keep project paths out of the shell, use
+// literal pathspecs and keep diagnostics out of the NUL-delimited stream.
+extern "C" int
+cf_git_start (const char *dir, int mode, const char *file)
+{
+  const char *args[24] = {"git", "--no-pager", "--no-optional-locks",
+                          "--literal-pathspecs", "-C", dir, "-c", "core.fsmonitor=false",
+                          "--git-dir=.git", "--work-tree=."};
+  auto append = args;
+  while (*append)
+    ++append;
+  if (mode == 0)
+    {
+      *append++ = "status";
+      *append++ = "--porcelain=v1";
+      *append++ = "-z";
+      *append++ = "--branch";
+      *append++ = "--untracked-files=all";
+    }
+  else if (mode == 1 || mode == 2)
+    {
+      *append++ = "diff";
+      if (mode == 2)
+        *append++ = "--cached";
+      *append++ = "--no-ext-diff";
+      *append++ = "--no-textconv";
+      *append++ = "--no-color";
+      *append++ = "--no-renames";
+    }
+  else
+    return 0;
+  *append++ = "--ignore-submodules=all";
+  *append++ = "--";
+  if (mode)
+    *append++ = file;
+  *append = nullptr;
+  return launch (git, "git", args, false);
+}
+
+extern "C" int cf_git_poll (unsigned char *bytes, int n) { return read_output (git, bytes, n); }
+extern "C" void cf_git_cancel () { git.cancel (); }

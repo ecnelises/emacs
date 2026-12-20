@@ -2,7 +2,7 @@
 (library (cf project)
   (export make-project)
   (import (chezscheme) (cf build) (cf hooks) (cf source) (cf recovery) (cf files) (cf daily)
-          (cf navigator) (rename (cf recentf) (recent-path absolute)))
+          (cf navigator) (cf git) (rename (cf recentf) (recent-path absolute)))
 
   (define builtins
     (delay (map symbol->string (environment-symbols (environment '(chezscheme))))))
@@ -215,8 +215,16 @@
         (navigate 'select (if (integer? target) target (workspace 'open-existing target)))
         (remember-position! old)
         (string-append "Opened " (path-last (workspace 'path (focused))))))
+    (define (visit-change path base offset)
+      (let* ((old (position)) (i (workspace 'open path (content-id base))))
+        (unless (equal? base (text i))
+          (error 'git "Buffer differs from disk. Reconcile it before jumping"))
+        (jump! i offset #f)
+        (remember-position! old)
+        "Git change"))
     (lambda (op . args)
       (case op
+        ((git) (git-status (current-dir) pick visit-file visit-change))
         ((directory) (visit-file (browse-directory pick (current-dir))))
         ((file)
          (let-values (((root recursive?) (if (pair? args) (values (car args) #t)

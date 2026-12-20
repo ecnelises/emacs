@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -155,6 +156,75 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x07" + quit_keys)
     assert not (tree / "foo" / "junk133.txt").exists()
     print("Workbench file picker, directory, recent history and project search passed")
+    # No developer repository, hooks or identity are involved in this test.
+    if shutil.which("git"):
+        repo = Path(tmp, "repo ' $(test) 中文")
+        repo.mkdir()
+
+        def git(*args):
+            env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+            return subprocess.check_output(
+                ["git", "-c", "user.name=Editor", "-c", "user.email=test@example.invalid",
+                 "-c", "core.hooksPath=" + os.devnull, *args], cwd=repo, env=env)
+
+        git("init", "-q")
+        git("symbolic-ref", "HEAD", "refs/heads/workbench")
+        anchor = repo / "anchor.ss"
+        anchor.write_text(";; unchanged\n")
+        modified = repo / "-change [abc] $.txt"
+        modified.write_text("first\noriginal\n")
+        (repo / "old name.txt").write_text("rename\n")
+        (repo / "remove.txt").write_text("delete\n")
+        git("add", "--", ".")
+        git("commit", "-qm", "Fixture")
+        with editor(anchor) as tty:
+            tty.send(b"\x03g")
+            tty.expect(b"Git clean  workbench")
+            tty.send(quit_keys)
+        git("mv", "old name.txt", "new name.txt")
+        (repo / "remove.txt").unlink()
+        extra = repo / "new\n文件.txt"
+        extra.write_text("untracked\n")
+        modified.write_text("first\nindexed\n")
+        git("add", "--", modified.name)
+        modified.write_text("first\ncurrent 😀\n")
+        # Exercise both output streams while retaining a live build.
+        index = repo / ".git" / "index"
+        original_index = index.read_bytes()
+        with editor(anchor) as tty:
+            tty.send(b"\x18pcsleep 3\r")
+            tty.expect(b"compile running")
+            tty.send(b"\x03Wgit status\r")
+            tty.expect(b"Git workbench 1/4")
+            tty.send(b"modified\rindex\r")
+            tty.expect(b"+indexed")
+            tty.send(b"\r\x03gchange\rworktree\r")
+            tty.expect(b"+current")
+            tty.send(b"current\r")
+            tty.expect(b"Git change")
+            tty.send(b"!" + save)
+            tty.expect(b"Saved")
+            tty.send(b"\x1b,\x18pk")
+            tty.expect(b"stopped")
+            tty.send(b"\x03grenamed old name\ropen\r")
+            tty.expect(b"Opened new name.txt")
+            tty.send(b"\x03guntracked\ropen\r")
+            tty.expect(b"untracked")
+            tty.send(b"\x03gdeleted\rworktree\r")
+            tty.expect(b"-delete")
+            tty.send(b"\x07" + quit_keys)
+        assert modified.read_text() == "first\n!current 😀\n"
+        assert extra.read_text() == "untracked\n" and not (repo / "remove.txt").exists()
+        with editor(anchor) as tty:
+            tty.send(b"\x03gchange\rworktree\r")
+            tty.expect(b"+!current")
+            modified.write_text("external change\n")
+            tty.send(b"current\r")
+            tty.expect(b"File changed")
+            tty.send(quit_keys)
+        assert modified.read_text() == "external change\n" and index.read_bytes() == original_index
+        print("Workbench Git status, literal paths, concurrent build and diff checks passed")
     # End Workbench
     # Org operations must preserve the original newlines and ignore examples.
     note = Path(tmp, "tasks.org")

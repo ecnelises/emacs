@@ -54,6 +54,8 @@
         (tool "workbench-project-find-file" "Filter project paths by file name or subsequence."
               '#("C-c f" "C-x p f") 'file)
         (tool "dired-jump" "Browse, filter and sort the current directory." '#("C-x C-j" "s-J") 'directory)
+        (tool "workbench-git-status" "Inspect Git changes and visit a worktree diff line."
+              '#("C-c g" "s-M") 'git)
         (tool "workbench-project-search" "Find text in the project." '#("C-x p g") 'search)
         (tool "workbench-directory-search" "Search from the current directory."
               '#("C-x p G" "s-D") 'directory-search)

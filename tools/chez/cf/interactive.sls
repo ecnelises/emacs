@@ -51,7 +51,7 @@
                (dispatch h 1)))
             ((projects) (project 'known (car args)))
             ((project)
-             (unless (memq (car args) '(file directory search directory-search diagnostics compile test))
+             (unless (memq (car args) '(file directory search directory-search diagnostics compile test git))
                (error 'session "Unknown project action"))
              (submit!)
              (apply project args))
