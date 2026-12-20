@@ -245,9 +245,11 @@ Keep the optional Lisp host for packages and services outside that workflow.
    multi-file writes. Measure concurrent writers and large-file memory use.
 3. Extend lexical Scheme tools with binding-aware navigation and incremental
    syntax. [Workbench packages in Scheme](tools/chez/DAILY.md#workbench-packages-in-scheme)
-   cover Org tasks and monthly archives, Consult navigation, Orderless
-   filtering, recent files and search counts. Full Org agendas and Babel,
-   Consult previews, Eglot, Magit and Elisp themes still use the optional editor.
+   cover the action picker, project and directory navigation, read-only
+   Git inspection, searchable kill history, Org tasks and archives,
+   Consult navigation, Orderless filtering, recent files and search counts.
+   Full Org agendas and Babel, Consult previews, Eglot, Magit staging and
+   commits, Dired file operations and Elisp themes still use the optional editor.
 4. Compare the project terminal against full terminal workflows, including
    scrollback, mouse input and application-specific escape sequences.
 

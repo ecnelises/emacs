@@ -33,6 +33,41 @@ code. It excludes terminal rendering, AppKit layout and display latency.
 
 ### Workbench package measurements
 
+The integrated Workbench fixture creates 4,096 empty files across 16
+directories under a project marker. The first C-c f includes the live
+buffer overlay, directory walk, metadata lookup, path folding, first 200
+labels and PTY redraw. The query `ctlgss 3709 !old` selects a single
+file by subsequence, number and exclusion. Each timed iteration sends
+the whole query and waits for its exact prompt and cursor-show sequence.
+C-u clears the query outside the timed interval. The driver discards
+one warmup and measures 20 queries. These are local Release runs in ms.
+
+| Sample | Open file list | Path filter p50 / p95 | 20,000 lines p50 / p95 | Million-character append p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Initial integration | 21.89 | 1.39 / 3.16 | 4.21 / 5.17 | 0.059 / 0.381 |
+| Repeat after sharing project traversal | 12.94 | 1.17 / 1.25 | 3.96 / 4.28 | 0.025 / 0.032 |
+
+The repeat scanned 128 files for a missing literal in 7.95 / 8.23 ms
+p50 / p95. Structural diagnostics took 8.38 / 8.69 ms. Scheduling varied
+across runs, including unrelated insertion times, so this comparison
+cannot isolate the effect of the traversal refactor.
+
+* Visit live buffers first, keep their slots and deduplicate disk paths.
+  A shared walk gives navigation and project search the same ignore rules.
+  A single `lstat` per visible disk entry distinguishes regular files,
+  directories and unsupported targets without opening file contents.
+* Keep Git status and diff output separate from build diagnostics.
+  Split status on NUL, including the additional source name for a rename.
+  The PTY fixture creates an isolated repository and checks its index
+  byte for byte. Another run hides all external tools from PATH and
+  exercises file selection, directory browsing and project search.
+* Retain the paste range only while document identity, revision,
+  accessible scope and point agree. Cocoa's probe negotiates the text
+  view's supported formats on private pasteboards. It checks a Unicode
+  paste, a filtered replacement and two independent undo steps.
+
+### Earlier line-picker baseline
+
 With the bundled Org, Consult, recent file and search count settings,
 the command above also generates 20,000 UTF-8 lines. Opening `M-s l`
 includes building and folding the candidate list. Each subsequent sample

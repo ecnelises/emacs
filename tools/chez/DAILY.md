@@ -95,7 +95,7 @@ can hold up to 16 buffers and two panes.
 | Save all changed named files | C-x s | ⌘⌥S |
 | Run a registered command | ESC x | ⌘⇧P |
 | Complete a Scheme identifier | ESC / or ESC Tab | `⌘\` |
-| Project shell | C-x p s or C-c t or C-c T | ⌘4 |
+| Project shell | C-x p s or C-c t, C-c T, C-c e | ⌘4 |
 | Hide the shell | C-] | ⌘4 |
 | Reload personal Scheme | C-c , R | ⌘⇧R |
 
@@ -133,6 +133,13 @@ an Org directory, the Elisp recent file list or a capture template.
 
 | Scheme command | Terminal | Cocoa |
 | --- | --- | --- |
+| `workbench-open-workbench` for actions, projects, buffers and history | C-c W | ⌘⇧W |
+| `workbench-project-find-file` for ranked paths | C-c f or C-x p f | ⌘P |
+| `dired-jump` for local directory browsing | C-x C-j | ⌘⇧J |
+| `workbench-directory-search` from this file's directory | C-x p G | ⌘⇧D |
+| `workbench-git-status` to inspect disk changes | C-c g | ⌘⇧M |
+| `workbench-open-notes` when configured | C-c n | ⌘⇧H |
+| `consult-yank-pop` for session text history | M-y or C-c y | ⌘⇧V |
 | `consult-line` in the current buffer | M-s l | ⌘⇧F |
 | `consult-line-multi` across open buffers | M-s L | ⌘⇧G |
 | `consult-imenu` for Scheme definitions and Org headings | M-g i | ⌘⇧I |
@@ -144,6 +151,76 @@ an Org directory, the Elisp recent file list or a capture template.
 | `org-mark-subtree` including descendants | C-c , m | Scheme menu |
 | `org-capture` to append a TODO in this file | C-c o | ⌘⇧N |
 | `org-archive-subtree-by-month` | C-c $ or C-c C-x C-s | ⌘⇧A |
+
+### One Workbench for both front ends
+
+Press C-c W, type `action project file`, then Return. In the next picker
+try `ctlgss !test` for a path like `src/catalog.ss`. Each positive term
+can match a subsequence. An exact basename ranks ahead of a basename
+prefix, a path fragment and a scattered match. Exclusions stay literal.
+The picker scans up to 100,000 project paths with a soft 1.5 second
+budget. The first 200 displayed rows are chosen after filtering. A
+partial listing is labelled. Reopening the picker reads the tree again.
+
+The Workbench opens on demand. It derives up to eight project roots
+from open files and the editor's existing recent paths. Selecting a
+project starts its file picker. `buffer` and `recent` narrow the list to
+matching entries. Use `terminal` to resume the project shell. The
+action list follows the loaded commands, including profile reloads.
+The default startup still accepts text immediately in a new scratch buffer.
+
+In the directory browser type part of a name and press Return to open
+a file or enter a directory. `../` goes up. Filter by `@ Options` for
+name, newest, largest or extension sorting, details, hidden files and
+refresh. Directories come first and dotfiles are visible initially.
+Details show byte sizes and local modification times. Symlinks and special
+files are skipped. The browser reads metadata without opening file contents.
+It covers browsing and selection. Use the optional Dired host for marking,
+bulk operations and Wdired.
+
+These workflows use Scheme and the editor's local file primitives.
+No `fzf`, `rg`, `ls`, Dired extensions or Transient installation is needed.
+Use `M-s r` or `C-x p g` for a case-sensitive literal. With multiple
+hits, type more terms to filter by relative path, location or snippet.
+Selecting a result selects the original match for editing. Use `C-x p G`
+to search recursively from the focused file's directory instead of the
+project root. These commands do not interpret regular expressions or
+Git ignore files. See [project limits](#navigate-a-project-from-scheme).
+
+### Reviewing Git changes
+
+`C-c g` runs the optional `git` executable on PATH in the nearest local
+worktree. Use this on trusted repositories. It reports the branch and
+the two Git status columns. Filter by a path, `modified`, `renamed`,
+`deleted`, `index`, `worktree` or `untracked`. Select a file to open it,
+inspect a diff or refresh. The index diff is for inspection. In the
+worktree diff, filter by new text and press Return on an added or context
+line to visit it. Use M-, or ⌘Y to go back.
+
+Git sees the saved copy. A jump checks the working file, buffer and line
+against the diff. Changed or divergent content blocks the jump. Deleted
+files, removed lines, headers, binary files and sources over 2 MiB are
+preview-only in diffs. Submodule changes are skipped. Each query has a
+two-second, 2 MiB and 50,000-row limit. Queries run independently of a
+build and request no optional Git locks. This view has no staging, commit
+or network actions. Keep Magit or use the terminal for those operations.
+
+### Reusing copied text
+
+In the terminal, C-c c copies and keeps the selection. C-c x cuts,
+C-c v pastes, and consecutive C-k commands collect a line and its newline
+into one entry. M-w, C-w and C-y remain available. Bracketed paste also
+feeds the ring. Cocoa takes the text of successful AppKit transfers in
+the editor and never polls the general pasteboard.
+
+Use M-y, C-c y or ⌘⇧V to filter entries by words. After a yank or paste,
+selecting another entry replaces the pasted span in one undo step. After
+moving point, switching buffers or editing, the picker uses the current
+selection or insertion point. Cancellation leaves the buffer unchanged.
+`M-x kill-ring-clear` forgets the session history and leaves the system
+clipboard alone. The ring lives only in memory. The bundled limit is
+60 distinct entries and 4,194,304 characters, with room for one oversized
+copy. Set `(kill-ring-limit! 1)` for just the latest transfer.
 
 ### Finding a line or a task
 
@@ -205,11 +282,12 @@ Inspect the destination before retrying.
 
 ### Upgrading an existing init.ss
 
-Keep your own declarations. Add `(cf org)` and `(cf consult)` to the import
+Keep your own declarations. Add `(cf org)`, `(cf consult)` and `(cf workbench)` to the import
 that includes `(cf hooks)`. Place these preferences before `profile-serve`.
 
 ```scheme
 (recent-files! 300)
+(kill-ring-limit! 60)
 (anzu-mode! #t)
 ```
 
@@ -219,13 +297,22 @@ Replace the `(daily-commands prefix)` expression at the end of an older
 ```scheme
 (append (daily-commands prefix)
         (if (standalone-profile?)
-            (append (org-commands) (consult-commands))
+            (append (org-commands) (consult-commands) (workbench-commands))
             '()))
 ```
 
+To migrate an existing profile that already has Org and Consult, add
+only the Workbench import, command list and history limit. The optional
+`(workbench-commands "~/notes/work.org")` adds Open Notes and C-c n.
+The path is used only on explicit request. No notes path is assumed.
+An absent file remains unsaved until you save it. Removing the Workbench
+command list hides the extra commands. The core project shortcuts and
+basic editing continue to work. Existing Elisp packages can stay in the
+separate compatibility configuration. The daily editor ignores them.
+
 Use `(org-commands "log.org")` to choose another archive. Relative paths
 resolve beside the source. Absolute paths and `~/` also work. Create the
-parent directory first. Replace either package call with `'()` to disable
+parent directory first. Replace any package call with `'()` to disable
 it. Set `(anzu-mode! #f)` to hide search counts. Reload with C-c , R or ⌘⇧R.
 
 **Recent file privacy.** Visits and saves record up to 300 absolute paths
@@ -372,9 +459,9 @@ a window session and runs separately via the check-chez-gui target.
 
 | Action | Terminal | Cocoa Project menu |
 | --- | --- | --- |
-| Find file by part of its path | C-x p f | ⌘P |
+| Find file by part of its path | C-x p f or C-c f | ⌘P |
 | Find literal text | C-x p g | ⌘G |
-| Check Scheme structure | C-x p d | ⌘; |
+| Check Scheme structure | C-x p d or C-c l d | ⌘; |
 | Go to definition | M-. or C-x p . | ⌘T |
 | Find identifier occurrences | M-? or C-x p r | ⌘U |
 | List definitions | C-x p i | ⌘I |
@@ -404,7 +491,8 @@ unrelated bindings with the same spelling. Diagnostics report the first
 structural problem per Scheme file. Datum comments are unsupported.
 Scanning never runs the project's code. This is a lexical check without
 macro expansion, type analysis or compiler diagnostics. Results stop at
-200 hits or a soft 1.5 second budget checked between entries. A plus sign,
+10,000 hits (200 for identifier completion) or a soft 1.5 second budget
+checked between entries. A plus sign,
 time limit or skipped count means results may be incomplete. For large
 trees, place a closer marker inside the project.
 
@@ -510,7 +598,9 @@ undo and redo, duplication, selection replacement, save, live opening,
 splitting, the buffer picker, profile reload, find, multi-buffer replacement,
 focus after prompts, external file conflict, cancelling and confirming
 a single-buffer close, completion, untitled Save As and a live shell.
-It also filters lines, cancels and revisits locations, edits Org tasks
+It also navigates Workbench and directory search, transfers text via
+private AppKit pasteboards, replaces a yank and undoes both edits.
+It filters lines, cancels and revisits locations, edits Org tasks
 and checks checkbox clicks and undo. The mouse probe verifies the glyph
 and hit view, then sends a synthetic event directly to that text view.
 Events can target the test process's visible
@@ -533,7 +623,7 @@ Give zero to sixteen UTF-8 paths, including new files.
 | C-g / C-l | Cancel selection or prompt / repaint |
 | C-s, then RET | Select the next literal match, wrapping once. An empty query repeats. |
 | C-x h | Select the entire buffer |
-| M-w / C-w / C-k / C-y | Copy / cut / kill to end of line / yank from one shared internal clipboard |
+| M-w / C-w / C-k / C-y | Copy / cut / kill to end of line / yank from the session kill ring |
 | C-x C-f | Open a path or visit a new file |
 | C-x 2 / C-x o / C-x 1 | Split above and below / focus the other pane / keep only this pane |
 | C-x C-b | List buffers. Move with arrows or C-p / C-n, select with RET, cancel with C-g |
