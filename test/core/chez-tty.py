@@ -117,6 +117,51 @@ with tempfile.TemporaryDirectory() as tmp:
     assert source.read_text() == "TESTA"
     del os.environ["CHEZ_EDITOR_PROFILE"]
 
+    # A directory snapshot, split history, tabs and focus share no buffers
+    # of their own. Opening a sidebar file in a second tab preserves edits.
+    sibling = Path(tmp, "sidebar-file.txt")
+    sibling.write_text("here")
+    with editor(source) as tty:
+        tty.send(b"\x182\x18t2")
+        tty.expect(b"New project tab")
+        tty.send(b"\x03;b")
+        tty.expect(b"sidebar-file.txt")
+        tty.send(b"\x03;jsidebar-file\r")
+        tty.expect(b"Opened sidebar-file")
+        tty.send(b"\x05!\x03;f")
+        tty.expect(b"Focus on")
+        tty.send(b"\x03;b")
+        tty.expect(b"Sidebar closed")
+        tty.send(b"\x18to")
+        tty.expect(b"Tab switched")
+        tty.send(b"\x18t0")
+        tty.expect(b"Tab closed")
+        tty.send(save + quit_keys)
+    assert sibling.read_text() == "here!"
+    assert source.read_text() == "TESTA"
+
+    # Unload the optional packages as a group, keep document state and
+    # verify PageDown/Up stay within the buffer when its viewport changes.
+    paging = Path(tmp, "paging.txt")
+    paging.write_text("line\n" * 30)
+    config_body = (scheme / "init.ss").read_text()
+    profile.write_text(config_body.replace("(define workbench-enabled? #t)",
+                                           "(define workbench-enabled? #f)"))
+    os.environ["CHEZ_EDITOR_PROFILE"] = str(profile)
+    with editor(paging) as tty:
+        tty.send(b"\x03W")
+        tty.expect(b"Unbound key C-c W")
+        tty.send(b"\x1b[6~X\x1b[5~\x01Y" + save)
+        tty.expect(b"Saved")
+        profile.write_text(config_body)
+        tty.send(prefix + b"R")
+        tty.expect(b"Reloaded Scheme profile")
+        tty.send(b"\x03W")
+        tty.expect(b"Workbench")
+        tty.send(b"\x07" + quit_keys)
+    del os.environ["CHEZ_EDITOR_PROFILE"]
+    assert paging.read_text() == "Y" + "line\n" * 8 + "X" + "line\n" * 22
+
     # Workspace operations retain stable ids past the former 16-document
     # limit. A saved layout contains paths only and can outlive the session.
     roots = [Path(tmp, name) for name in ("Alpha", "Beta")]
@@ -1376,6 +1421,18 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"History 10/")
         tty.send(b"printf 'resume-%s\\n' live\r")
         tty.expect(b"resume-live")
+        # Bracketed paste belongs to the foreground program, including
+        # control keys and a terminator split across reads.
+        raw = b"\x1b[200~\x1d\x1b[5;2~\x1b[6;2~\x1b[201~"
+        tty.send(b"stty raw -echo; printf '\\033[?2004hraw-%s' ready; "
+                 + f"dd bs=1 count={len(raw)} of=pasted 2>/dev/null; ".encode()
+                 + b"stty sane; printf '\\033[?2004lpaste-%s\\n' done\r")
+        tty.expect(b"raw-ready")
+        tty.send(raw[:-3])
+        time.sleep(.05)
+        tty.send(raw[-3:])
+        tty.expect(b"paste-done")
+        assert (terminal_root / "pasted").read_bytes() == raw
         tty.send(b"\x1d")
         tty.expect(b"Terminal hidden")
         tty.send(b"B" + save + b"\x03Wterminal\r")

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise Workbench services through a PTY with only offline helpers on PATH."""
+import base64
 import contextlib
 import fcntl
 import json
@@ -65,6 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
     source = root / "article.txt"
     source.write_text("unchanged\n")
     with session(root, source) as step:
+        step(b"\x03m", b"CHEZ_EDITOR_MAILDIR")
         step(b"\x03r", b"CHEZ_EDITOR_FRESHRSS")
         step(b"\x03G\r", b"gh auth status")
         step(b"\x03Gother\r", b"Repository (owner/name)")
@@ -88,7 +90,8 @@ esac
     feed.write_text(json.dumps({"items": [
         {"origin": {"title": "Local news"}, "title": "Offline test",
          "alternate": [{"href": "https://example.invalid/post"}],
-         "summary": {"content": "<p>Read &amp; enjoy &#x1F34E;</p>第二段"}}]}))
+         "summary": {"content": '<p title="a > b">Read &amp; enjoy &#x1F34E;</p>'
+                                '<style>hidden</style><script>hidden</script>第二段 1 < 2'}}]}))
     with session(root, source, CHEZ_EDITOR_FRESHRSS=str(helper)) as step:
         assert not log.exists()
         step(b"\x03Gother\rtest/project\r", b"Open pull requests")
@@ -110,7 +113,7 @@ esac
         step(b"\x03r", b"Local news  Offline test")
         step(b"\r", b"https://example.invalid/post")
         step(b"", "Read & enjoy 🍎".encode())
-        step(b"", "第二段".encode())
+        assert b"hidden" not in step(b"", "第二段 1 < 2".encode())
         step(b"\r", b"FreshRSS unread")
         feed.write_text('{"items":42}')
         step(b"refresh\r", b"Expected an array")
@@ -120,6 +123,57 @@ esac
         assert b"private data" not in step(b"\x03r", b"FreshRSS failed")
         step(b"!\x18\x13", b"Saved")
     assert source.read_text() == "!unchanged\n"
+
+    # Read a bounded local snapshot, without changing flags or making a
+    # draft. Search the body without displaying it in the summary.
+    mail = root / "sample mail"
+    for folder in ("cur", "new", "tmp"):
+        (mail / folder).mkdir(parents=True)
+    (mail / "new" / "1").write_bytes(
+        b"Subject: =?UTF-8?Q?Quick_=E9=9B=AA?=\r\nFrom: Ada\r\n <ada@example.invalid>\r\n"
+        b"Content-Transfer-Encoding: quoted-printable\r\n\r\nSee secret=\r\nword =E2=9C=93\r\n")
+    (mail / "cur" / "2:2,S").write_bytes(
+        b"Subject: =?utf-8?B?5paw6Ze7?=\nContent-Type: text/html; charset=UTF-8\n"
+        b"From: Bob\nContent-Transfer-Encoding: base64\n\n" +
+        base64.b64encode(b"<p>Red &amp; green</p>"))
+    (mail / "example.eml").write_text("Subject: Standalone\nFrom: Casey\n\nStandalone body\n")
+    (mail / "mixed.eml").write_text(
+        'Subject: Nested example\nContent-Type: multipart/mixed;\n boundary="AbC"\n\n'
+        '--AbC\nContent-Type: text/plain\nContent-Disposition: attachment; filename=ignored\n\n'
+        'Attachment only\n--AbC\nContent-Type: multipart/alternative; boundary=Sub\n\n'
+        '--Sub\nContent-Type: text/plain\n\nFirst inline text\n'
+        '--Sub\nContent-Type: text/html\n\nSecond variant\n--Sub--\n--AbC--\n')
+    ignored = mail / "tmp" / "ignored"
+    ignored.write_text("Subject: Never opened\n\nNever shown\n")
+    (mail / "link.eml").symlink_to(ignored)
+    (mail / "large.eml").write_text("Subject: Large\n\n" + "x" * 524289)
+    snapshot = {p: p.read_bytes() for p in mail.rglob("*") if p.is_file()}
+    with session(root, source, CHEZ_EDITOR_MAILDIR=str(mail)) as step:
+        summary = step(b"\x03m", b"Mail (partial) 1/7")
+        assert "Quick 雪".encode() in summary and "新闻".encode() in summary
+        assert b"secretword" not in summary and b"Never opened" not in summary
+        step(b"?\r", b"Mail help")
+        step(b"\r", b"Mail (partial)")
+        step(b"secretword ada\r", "See secretword ✓".encode())
+        step(b"q\r", b"Mail (partial)")
+        step(b"green\r", b"Red & green")
+        step(b"q\rstandalone\r", b"Standalone body")
+        step(b"q\rnested\r", b"Subject: Nested example")
+        part = step(b"", b"Local message")
+        assert b"First inline text" in part and b"Attachment only" not in part
+        assert b"Second variant" not in part
+        step(b"q\rq\r", b"Mail closed")
+    assert snapshot == {p: p.read_bytes() for p in mail.rglob("*") if p.is_file()}
+    assert source.read_text() == "!unchanged\n"
+    mail_profile = root / "mail.ss"
+    mail_profile.write_text((scheme / "init.ss").read_text().replace(
+        "(service-commands)", '(service-commands #f (path-build (getenv "HOME") "sample mail"))'))
+    with session(root, source, CHEZ_EDITOR_PROFILE=str(mail_profile)) as step:
+        step(b"\x03m", b"Mail (partial) 1/7")
+        for idx in range(185):
+            (mail / "cur" / str(idx)).write_text(f"Subject: Batch {idx}\n\nPlain text")
+        step(b"refresh mailbox\r", b"Mail (partial) 1/183")
+        step(b"\x07", b"Cancelled")
 
     # Profile templates select a destination before any edit. Agenda checks
     # both live unsaved buffers and disk-only files, rejecting stale jumps.
@@ -162,4 +216,27 @@ esac
         profile.write_text(custom.replace("(service-commands)", "'()"))
         step(b"\x03,R", b"Reloaded Scheme profile")
         step(b"\x03r", b"Unbound key C-c r")
-    print("Offline GitHub, FreshRSS, Org capture, agenda and profile reload passed")
+    profile.write_text(custom.replace("(consult-commands ", "(consult-commands #t ").replace(
+        "(service-commands)", '(service-commands (path-build (getenv "HOME") "feed helper"))'))
+    source.write_text("before\nmatch here\nafter\n")
+    with session(root, source, CHEZ_EDITOR_PROFILE=str(profile)) as step:
+        step(b"\x03r", b"FreshRSS failed")
+        step(b"\x03areview\r", b"Preview notes.org")
+        step(b"back\r", b"Open TODOs 1/1")
+        step(b"\x07", b"Cancelled")
+        # No implicit visit of the closed agenda file, even after Back.
+        step(b"\x1bsL", b"All lines 1/3")
+        step(b"match\r", b"=> match here")
+        step(b"", b"after")
+        step(b"\x07", b"Cancelled")
+        step(b"!\x18\x13", b"Saved")
+        assert source.read_text().startswith("!before")
+        step(b"\x1bslmatch\r", b"Preview article.txt")
+        step(b"after\r!\x18\x13", b"Saved")
+        assert source.read_text().endswith("!after\n")
+        step(b"\x03areview\r", b"Preview notes.org")
+        step(b"\r\x1bgireview\r", b"Preview notes.org")
+        step(b"\r\x1bsp", b"Consult preview off")
+        step(b"\x03areview\r\x03\x14\x18\x13", b"Saved")
+        assert b"* DONE Review" in notes.read_bytes()
+    print("Offline GitHub, FreshRSS, mail, Org capture, agenda, preview and profile reload passed")

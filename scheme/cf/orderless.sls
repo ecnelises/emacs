@@ -62,19 +62,24 @@
                 (let ((k ((car rest) s base)))
                   (and k (loop (cdr rest) (max rank k))))))))))
 
-  (define (path-filter rows) (make-filter rows path-rank 4))
-  (define (orderless-filter rows)
-    (make-filter rows
-      (lambda (query)
-        (let ((match? (orderless-matcher query)))
-          (lambda (s) (and (match? s) 0)))) 1))
+  (define (path-filter rows) (make-filter rows path-rank 4 car))
+  (define orderless-filter
+    (case-lambda
+      ((rows) (orderless-filter rows car))
+      ((rows search-key)
+       (make-filter rows
+         (lambda (query)
+           (let ((match? (orderless-matcher query)))
+             (lambda (s) (and (match? s) 0)))) 1 search-key))))
 
   ;; Each row pairs a label with an opaque value. Two identical labels
   ;; can refer to different lines or buffers. Return a bounded display
   ;; window while matching against all rows and the full, unclipped text.
-  (define (make-filter rows compile ranks)
+  ;; A caller may include additional searchable fields such as message
+  ;; text without displaying that text in a summary row.
+  (define (make-filter rows compile ranks search-key)
     (define entries
-      (list->vector (map (lambda (r) (cons (string-foldcase (car r)) r)) rows)))
+      (list->vector (map (lambda (r) (cons (string-foldcase (search-key r)) r)) rows)))
     (lambda (query)
       (define score (compile query))
       (define hits 0)

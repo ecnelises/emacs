@@ -1,19 +1,12 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf lines)
-  (export trim-lines trim-buffers duplicate-lines rotate-lines page-forward page-backward)
+  (export trim-lines trim-buffers duplicate-lines rotate-lines)
   (import (chezscheme) (cf peer) (cf editor) (cf whitespace))
-
-  (define (checked view)
-    (when (peer-error view)
-      (error 'lines "peer operation failed" (peer-slot view) (peer-error view)))
-    view)
 
   ;; Scan backwards in bounded reads. A long line need only send its
   ;; suffix, even if the trailing whitespace itself spans several pages.
   (define (proposal view)
-    (let* ((bounds (peer-value (checked view)))
-           (start (vector-ref bounds 0))
-           (end (vector-ref bounds 1)))
+    (let-values (((line count start end) (buffer-line-at view (peer-cursor view))))
       (define (submit a b)
         (if (= a b) (vector view 'submit)
             (vector view 'submit (vector (vector a b "")))))
@@ -21,8 +14,7 @@
         (if (= limit start)
             (submit start stop)
             (let* ((from (max start (- limit 8192)))
-                   (answer (peer-round (vector view 'read from limit)))
-                   (text (peer-value (checked (vector-ref answer 0)))))
+                   (text (editor-query view 'read from limit)))
               (let scan ((i (- limit 1)) (stop stop))
                 (if (< i from)
                     (page from stop)
@@ -36,10 +28,7 @@
                         (else (submit (+ i 1) stop)))))))))))
 
   (define (trim-lines views)
-    (let ((lines (apply peer-round
-                        (map (lambda (view) (vector view 'line))
-                             (vector->list views)))))
-      (vector-for-each checked (apply peer-round (map proposal (vector->list lines))))))
+    (apply peer-round (map proposal (vector->list views))))
 
   ;; Collect only the ranges.  Send bounded batches from right to left,
   ;; keeping all remaining offsets valid across branch revisions.
@@ -97,27 +86,4 @@
                  (next (buffer-replace-from!
                         (vector-ref views i) (car dst) (cdr dst)
                         (vector-ref views j) (car src) (cdr src))))
-            (editor-request next 'submit))))))
-
-  ;; Page in logical lines, retaining two lines of overlap.  The captured
-  ;; window point can differ from the source buffer's virtual cursor.
-  (define (page view direction)
-    (unless (member "navigate" (vector->list (editor-query view 'services)))
-      (error 'page "navigation needs a window grant (C-u M-x cf-emacs-chez-call)"))
-    (let* ((window (editor-query view 'window))
-           (height (max 1 (vector-ref window 3)))
-           (delta (* direction (max 1 (- height 2)))))
-      (let*-values (((line count a b) (buffer-line-at view (vector-ref window 1)))
-                    ((top n c d) (buffer-line-at view (vector-ref window 0)))
-                    ((target) (max 0 (min (- count 1) (+ line delta))))
-                    ((row) (max 0 (min (- height 1) (- line top))))
-                    ((origin) (max 0 (min (- count height) (- target row))))
-                    ((point end) (buffer-line-range view target))
-                    ((start limit) (buffer-line-range view origin)))
-        (window-navigate! view point start))))
-
-  (define (page-forward views)
-    (vector-for-each (lambda (view) (page view 1)) views))
-
-  (define (page-backward views)
-    (vector-for-each (lambda (view) (page view -1)) views)))
+            (editor-request next 'submit)))))))

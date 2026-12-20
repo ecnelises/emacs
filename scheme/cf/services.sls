@@ -4,7 +4,7 @@
 (library (cf services)
   (export service-commands)
   (import (chezscheme) (cf interactive) (cf orderless) (cf files)
-          (cf tools) (cf recovery) (cf json) (cf source))
+          (cf tools) (cf recovery) (cf json) (cf source) (cf mail))
 
   ;; The foreground tool slot is shared with formatters. Close stdin,
   ;; discard stderr and clean up the process group on every exit path.
@@ -166,6 +166,26 @@
   ;; A text preview, never a web view. Do not load images or follow links.
   (define (plain s)
     (define n (string-length s))
+    (define (tag-name start end)
+      (let loop ((i start))
+        (if (or (= i end) (char-whitespace? (string-ref s i))
+                (and (> i start) (char=? #\/ (string-ref s i))))
+            (string-downcase (substring s start i)) (loop (+ i 1)))))
+    (define (tag-end start)
+      (let loop ((i start) (quote-char #f))
+        (cond ((= i n) #f)
+              (quote-char
+               (loop (+ i 1) (and (not (char=? quote-char (string-ref s i))) quote-char)))
+              ((memv (string-ref s i) '(#\" #\')) (loop (+ i 1) (string-ref s i)))
+              ((char=? #\> (string-ref s i)) i)
+              (else (loop (+ i 1) #f)))))
+    (define (skip-body start tag)
+      (let loop ((i start))
+        (let* ((open (find-string s "</" i))
+               (end (and open (tag-end (+ open 2)))))
+          (cond ((not end) n)
+                ((equal? tag (tag-name (+ open 2) end)) (+ end 1))
+                (else (loop (+ end 1)))))))
     (define (decode i)
       (let loop ((j (+ i 1)))
         (cond ((or (= j n) (> (- j i) 12)) #f)
@@ -177,12 +197,17 @@
         (let loop ((i 0))
           (when (< i n)
             (let* ((c (string-ref s i))
-                   (end (and (char=? c #\<) (find-string s ">" i)))
+                   (tag? (and (char=? c #\<) (< (+ i 1) n)
+                              (let ((next (string-ref s (+ i 1))))
+                                (or (char-alphabetic? next) (memv next '(#\/ #\! #\?))))))
+                   (end (and tag? (tag-end (+ i 1))))
                    (escaped (and (char=? c #\&) (decode i))))
               (cond (end
-                     (let ((tag (string-downcase (substring s (+ i 1) (+ i 1 (min 3 (- end i 1)))))))
-                       (when (member tag '("br" "br/" "br " "/p" "/li" "/di" "/h1" "/h2")) (newline)))
-                     (loop (+ end 1)))
+                     (let ((tag (tag-name (+ i 1) end)))
+                       (when (member tag '("br" "/p" "/li" "/div" "/h1" "/h2" "/h3")) (newline))
+                       (loop (if (member tag '("style" "script"))
+                                 (skip-body (+ end 1) tag) (+ end 1)))))
+                    (tag? (display (substring s i n)))
                     (escaped (write-char (car escaped)) (loop (cdr escaped)))
                     (else (write-char c) (loop (+ i 1))))))))))
 
@@ -193,8 +218,7 @@
             (if (and (vector? alt) (> (vector-length alt) 0)) (text (vector-ref alt 0) "href") "")
             (plain (text content "content"))))
 
-  (define (fresh ctx)
-    (define path (getenv "CHEZ_EDITOR_FRESHRSS"))
+  (define (fresh ctx path)
     (unless (and path (path-absolute? path) (file-regular? path))
       (error 'freshrss "Set CHEZ_EDITOR_FRESHRSS to an absolute unread helper path"))
     (let refresh ()
@@ -214,9 +238,48 @@
               (else (read-page ctx "Article" (article item) '(("Back to unread" . back)))
                     (show))))))))
 
-  (define (service-commands)
+  (define (local-mail ctx root)
+    (define (help)
+      (read-page ctx "Mail help"
+        (string-append "Filter headers and text with words in any order. Use !word to exclude.\n"
+                       "RET reads a message. q RET goes back one level. C-g closes mail.\n"
+                       "Refresh rescans the directory. Reading never changes flags.")
+        '(("Back" . back))))
+    (define (view body)
+      (let loop ()
+        (when (eq? (read-page ctx "Local message" body
+                     '(("q  Back to messages" . back) ("?  Help" . help))) 'help)
+          (help) (loop))))
+    (let refresh ()
+      (let-values (((rows partial?) (mail-summary root plain)))
+        (define title (if partial? "Mail (partial)" "Mail"))
+        (define actions '(("q  Quit mail" . done) ("?  Help" . help) ("Refresh mailbox" . refresh)))
+        (define search
+          (orderless-filter (append rows actions)
+            (lambda (row)
+              (if (string? (cdr row)) (string-append (car row) "\n" (cdr row)) (car row)))))
+        (define commands (orderless-filter actions))
+        (let show ()
+          (let ((choice (ctx 'pick title
+                          (lambda (query)
+                            (if (member query '("q" "?")) (commands query) (search query))))))
+            (case choice
+              ((done) "Mail closed")
+              ((refresh) (refresh))
+              ((help) (help) (show))
+              (else (view choice) (show))))))))
+
+  (define (service-commands . options)
+    (define helper (if (null? options) (getenv "CHEZ_EDITOR_FRESHRSS") (car options)))
+    (define root (if (< (length options) 2) (getenv "CHEZ_EDITOR_MAILDIR") (cadr options)))
+    (unless (and (<= (length options) 2)
+                 (for-all (lambda (p) (or (not p) (and (string? p) (path-absolute? p)
+                                                       (not (find-string p "\x0;" 0))))) options))
+      (error 'services "Expected absolute FreshRSS helper and mail directory paths or #f"))
     (list (session-command "workbench-github-dispatch" "Read issues, PRs, comments and diffs with gh."
                            '#("C-c G") (lambda (ctx) (github ctx #f)))
           (session-command "workbench-freshrss" "Read a FreshRSS unread stream with a configured helper."
-                           '#("C-c r") fresh)))
+                           '#("C-c r") (lambda (ctx) (fresh ctx helper)))
+          (session-command "workbench-mail" "Search and read local Maildir and .eml messages."
+                           '#("C-c m") (lambda (ctx) (local-mail ctx root)))))
 )

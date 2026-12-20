@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf editor)
   (export editor-request editor-query buffer-line-at buffer-line-range
-          buffer-fold-chunks buffer-copy! buffer-replace-from! insert-resource! window-navigate!)
+          buffer-fold-chunks buffer-copy! buffer-replace-from!)
   (import (chezscheme) (cf peer))
 
   ;; A mutation returns the next immutable view.  Always check the slot
@@ -34,7 +34,7 @@
   ;; Send coordinates only.  The host slices the immutable source before
   ;; insertion, so copying inside the same range is well defined.
   (define (buffer-copy! view source start end at)
-    (unless (memq source '(buffer file process))
+    (unless (eq? source 'buffer)
       (error 'buffer-copy! "unknown source" source))
     (editor-request view 'copy-range (symbol->string source) start end at))
 
@@ -43,18 +43,4 @@
   (define (buffer-replace-from! target a b source start end)
     (unless (and (eqv? 0 (peer-revision source)) (peer-same-session? target source))
       (error 'buffer-replace-from! "expected an original view from this invocation"))
-    (editor-request target 'replace-from (peer-slot source) start end a b))
-
-  (define (insert-resource! view source)
-    (let ((size (case source
-                  ((file) (vector-ref (editor-query view 'file) 0))
-                  ((process) (vector-ref (editor-query view 'process) 2))
-                  (else (error 'insert-resource! "expected file or process")))))
-      (unless size (error 'insert-resource! "no process output buffer"))
-      (buffer-copy! view source 0 size (peer-cursor view))))
-
-  ;; This seals a slot.  The host checks freshness after the handler returns.
-  (define window-navigate!
-    (case-lambda
-      ((view point) (editor-request view 'navigate point))
-      ((view point start) (editor-request view 'navigate point start)))))
+    (editor-request target 'replace-from (peer-slot source) start end a b)))

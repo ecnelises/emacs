@@ -301,6 +301,7 @@
     (make-project workspace view text selection (lambda () slot) navigate
                   (lambda (title) (ask (string-append title ": "))) choose pick))
   (define (terminal!)
+    (define shell-key (make-tty-shell-reader))
     (define (width) (max 2 (- (modulo dimensions 65536) 1)))
     (define (height) (max 1 (- (quotient dimensions 65536) 1)))
     (terminal-open! (project 'root) (width) (height))
@@ -318,7 +319,7 @@
                    (set! message "Shell exited"))
                   (else
                    (when (or full? status) (terminal-draw! full?))
-                   (let ((key (tty-shell-key)))
+                   (let ((key (shell-key)))
                      (workspace (if (eq? key 'idle) 'idle 'tick))
                      (let ((done (project 'poll-build))) (when done (set! message done)))
                      (case key
@@ -399,7 +400,12 @@
           (let ((to (content-end row count from (vector-ref bounds 1))))
             (view 'seek (if (> goal 8192) (min (+ from goal) to)
                             (+ from (column-offset (view 'read from (min to (+ from (* goal 3) 10))) goal))) m))))
-      (unless (memv key '(16 14 up down)) (set! goal #f))
+      (define (page direction)
+        (let ((rect (assv (panes 'focused)
+                          (panes 'rectangles (max 1 (- (modulo dimensions 65536) 1))
+                                 (- (vector-length rows) 1)))))
+          (vertical (* direction (max 1 (- (list-ref rect 4) 3))))))
+      (unless (memv key '(16 14 up down page-up page-down)) (set! goal #f))
       (unless (memv key '(3 11 execute yank-pop)) (ring 'reset))
       (set! message "")
       (cond
@@ -429,6 +435,8 @@
            ((5 end) (view 'seek end m))
            ((2 left) (view 'seek (left) m))
            ((6 right) (view 'seek (right) m))
+           ((page-up) (page -1))
+           ((page-down) (page 1))
            ((16 up) (vertical -1))
            ((14 down) (vertical 1))
            ((9) (if (positive? (mode-indent (workspace 'mode slot)))

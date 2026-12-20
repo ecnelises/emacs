@@ -4,9 +4,50 @@
   (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf syntax)
           (cf files) (cf recovery))
 
-  (define (jump ctx title entries)
+  ;; Only inspect a chosen match, never move point or create a buffer
+  ;; while previewing. Retain the original revision for the final jump.
+  (define (preview ctx target)
+    (define disk? (vector? target))
+    (define path (if disk? (vector-ref target 0) (ctx 'buffer-path (car target))))
+    (define at (if disk? (vector-ref target 2) (cdr target)))
+    (define s
+      (if disk?
+          (let ((source (and (not (file-symbolic-link? path)) (load-source path))))
+            (unless (and source (equal? (content-id source) (vector-ref target 1)))
+              (error 'consult "Agenda file changed. Search again"))
+            source)
+          (ctx 'visible (car target))))
+    (define n (string-length s))
+    (define start
+      (let loop ((i at) (above 3))
+        (cond ((zero? i) 0)
+              ((not (char=? #\newline (string-ref s (- i 1)))) (loop (- i 1) above))
+              ((zero? above) i)
+              (else (loop (- i 1) (- above 1))))))
+    (define (location pos)
+      (if disk? (vector path (vector-ref target 1) pos) (cons (car target) pos)))
+    (define lines
+      (let loop ((i start) (below 3) (out '()))
+        (let* ((end (or (find-string s "\n" i) n)) (hit? (<= i at end))
+               (label (string-append (if hit? "=> " "   ") (substring s i end)))
+               (next (cons (cons label (if hit? target (location i))) out)))
+          (if (or (= end n) (and (> i at) (= below 1)))
+              (reverse next)
+              (loop (+ end 1) (if (> i at) (- below 1) below) next)))))
+    (ctx 'pick (string-append "Preview " (path-last path))
+         (orderless-filter
+           (append (list (cons "Visit match" target) '("Back to results" . back)) lines))))
+
+  (define (jump ctx title entries . options)
+    (define search (orderless-filter entries))
+    (define preview? (and (pair? options) (car options)))
+    (define (select)
+      (let loop ()
+        (let* ((chosen (ctx 'pick title search))
+               (target (if preview? (preview ctx chosen) chosen)))
+          (if (eq? target 'back) (loop) target))))
     (when (null? entries) (error 'consult "No candidates"))
-    (let ((target (ctx 'pick title (orderless-filter entries))))
+    (let ((target (select)))
       (cond ((string? target) (ctx 'open-recent target))
             ((vector? target)
              (ctx 'visit-file-at (vector-ref target 0) (vector-ref target 1) (vector-ref target 2)))
@@ -51,7 +92,7 @@
       slots)
     (reverse out))
 
-  (define (imenu ctx)
+  (define (imenu ctx preview?)
     (let* ((s (ctx 'view 'visible))
            (entries
              (case (ctx 'mode)
@@ -61,7 +102,7 @@
         (map (lambda (entry)
                (let ((row (vector-ref (ctx 'view 'line-at (car entry)) 0)))
                  (cons (format "~a  ~a" (+ 1 row) (cdr entry)) (cons (ctx 'slot) (car entry)))))
-             entries))))
+             entries) preview?)))
 
   ;; Include planning metadata in the searchable label without interpreting
   ;; dates in source blocks, drawers or unrelated child headings.
@@ -71,7 +112,7 @@
       (if (and line (or (starts? line "DEADLINE:") (starts? line "SCHEDULED:")))
           (string-append "  " line) "")))
 
-  (define (tasks ctx files)
+  (define (tasks ctx files preview?)
     (define entries '())
     (define seen (make-hashtable string-hash string=?))
     (define size 0)
@@ -110,20 +151,29 @@
                   (reserve! (string-length s))
                   (scan name s (lambda (pos) (vector name revision pos)))))))))
       files)
-    (jump ctx "Open TODOs" (reverse entries)))
+    (jump ctx "Open TODOs" (reverse entries) preview?))
 
-  (define (consult-commands . files)
+  (define (consult-commands . options)
+    (define toggle? (and (pair? options) (boolean? (car options))))
+    (define preview? (and toggle? (car options)))
+    (define files (if toggle? (cdr options) options))
     (unless (for-all (lambda (s) (and (string? s) (positive? (string-length s)))) files)
       (error 'consult "Expected agenda file names"))
     (list
+      (session-command "consult-preview-mode" "Toggle context before jumping to a line, symbol or task."
+                       '#("M-s p")
+                       (lambda (ctx)
+                         (set! preview? (not preview?))
+                         (if preview? "Consult preview on" "Consult preview off")))
       (session-command "consult-line" "Filter lines in the accessible buffer."
                        '#("M-s l" "s-F")
-                       (lambda (ctx) (jump ctx "Lines" (line-entries ctx (list (ctx 'slot))))))
+                       (lambda (ctx) (jump ctx "Lines" (line-entries ctx (list (ctx 'slot))) preview?)))
       (session-command "consult-line-multi" "Filter lines in all open buffers."
                        '#("M-s L" "s-G")
-                       (lambda (ctx) (jump ctx "All lines" (line-entries ctx (iota (ctx 'count))))))
+                       (lambda (ctx)
+                         (jump ctx "All lines" (line-entries ctx (iota (ctx 'count))) preview?)))
       (session-command "consult-imenu" "Jump to a Scheme definition or Org heading."
-                       '#("M-g i" "s-I") imenu)
+                       '#("M-g i" "s-I") (lambda (ctx) (imenu ctx preview?)))
       (session-command "consult-buffer" "Filter open buffers and recent files."
                        '#("C-c b" "s-B") buffers)
       (session-command "consult-recent-file" "Reopen a recent file."
@@ -134,5 +184,5 @@
                               (ctx 'clear-recent)
                               "History cleared"))
       (session-command "consult-org-agenda" "Jump to a TODO in an open or configured Org file."
-                       '#("C-c a" "s-Y") (lambda (ctx) (tasks ctx files)))))
+                       '#("C-c a" "s-Y") (lambda (ctx) (tasks ctx files preview?)))))
 )

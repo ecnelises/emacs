@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tty)
-  (export with-terminal tty-size tty-key tty-width tty-shell-key)
+  (export with-terminal tty-size tty-key tty-width make-tty-shell-reader)
   (import (chezscheme))
 
   (define start (foreign-procedure "cf_tty_begin" () int))
@@ -27,30 +27,56 @@
           (else (let ((x (bytevector-u8-ref data index)))
                   (set! index (+ index 1)) x))))
 
-  ;; Leave bytes after C-] in the editor's shared input queue. The
-  ;; shell needs raw escape sequences instead of editor key names.
-  ;; Intercept Shift-PageUp/Down only. Replay unmatched escape sequences
-  ;; byte-for-byte, including fragmented cursor keys and UTF-8 input.
+  ;; Intercept only Shift-PageUp/Down and the beginning of a paste.
+  ;; Replay all other bytes, including fragmented cursor sequences.
+  (define shell-keys
+    '((#vu8(27 91 53 59 50 126) . scroll-up)
+      (#vu8(27 91 54 59 50 126) . scroll-down)
+      (#vu8(27 91 50 48 48 126) . paste)))
+  (define paste-end #vu8(27 91 50 48 49 126))
   (define (shell-escape)
-    (let loop ((rev '(27)) (patterns '((91) (53 54) (59) (50) (126))))
-      (if (null? patterns)
-          (if (= (list-ref rev 3) 53) 'scroll-up 'scroll-down)
-          (let ((b (byte 30)))
-            (cond ((symbol? b) (u8-list->bytevector (reverse rev)))
-                  ((memv b (car patterns)) (loop (cons b rev) (cdr patterns)))
-                  (else (set! index (- index 1)) (u8-list->bytevector (reverse rev))))))))
-  (define (tty-shell-key)
-    (let ((b (byte 12)))
-      (cond ((symbol? b) b)
-            ((= b 29) 'hide)
-            ((= b 27) (shell-escape))
-            (else
-             (let ((from (- index 1)))
-               (do () ((or (= index limit) (memv (bytevector-u8-ref data index) '(27 29))))
-                 (set! index (+ index 1)))
-               (let ((out (make-bytevector (- index from))))
-                 (bytevector-copy! data from out 0 (- index from))
-                 out))))))
+    (let loop ((rev '(27)) (i 1) (keys shell-keys))
+      (if (= i 6)
+          (cdar keys)
+          (let* ((b (byte 30))
+                 (next (filter (lambda (k) (eqv? b (bytevector-u8-ref (car k) i))) keys)))
+            (if (pair? next) (loop (cons b rev) (+ i 1) next)
+                (begin
+                  (when (integer? b) (set! index (- index 1)))
+                  (u8-list->bytevector (reverse rev))))))))
+
+  ;; A shell can exit mid-paste. Keep recognition local to one attachment
+  ;; and stream bounded chunks. Inside a paste C-] and paging are data.
+  (define (make-tty-shell-reader)
+    (define matched #f)
+    (define (take from)
+      (let ((out (make-bytevector (- index from))))
+        (bytevector-copy! data from out 0 (- index from))
+        out))
+    (lambda ()
+      (let ((b (byte 12)))
+        (cond ((symbol? b) b)
+              (matched
+               (let ((from (- index 1)))
+                 (do ((i from (+ i 1))) ((or (not matched) (= i limit))
+                                         (set! index i) (take from))
+                   (let ((x (bytevector-u8-ref data i)))
+                     (set! matched
+                       (cond ((= x (bytevector-u8-ref paste-end matched))
+                              (and (< matched 5) (+ matched 1)))
+                             ((= x 27) 1)
+                             (else 0)))))))
+              ((= b 29) 'hide)
+              ((= b 27)
+               (let ((key (shell-escape)))
+                 (if (eq? key 'paste)
+                     (begin (set! matched 0) #vu8(27 91 50 48 48 126))
+                     key)))
+              (else
+               (let ((from (- index 1)))
+                 (do () ((or (= index limit) (memv (bytevector-u8-ref data index) '(27 29))))
+                   (set! index (+ index 1)))
+                 (take from)))))))
 
   (define (decode bytes)
     (let ((s (utf8->string bytes)))
@@ -62,7 +88,7 @@
   ;; even C-x C-c and terminal escape sequences are literal text.
   (define (paste)
     (let-values (((out done) (open-bytevector-output-port)))
-      (let ((end #vu8(27 91 50 48 49 126)))
+      (let ((end paste-end))
         (let loop ((k 0))
           (let ((b (byte -1)))
             (cond ((eq? b 'eof) 'eof)
@@ -95,6 +121,8 @@
                           (cond ((equal? key "200~") (paste))
                                 ((member key '("59;5u" "27;5;59~")) 'appearance)
                                 ((equal? key "Z") 'backtab)
+                                ((equal? key "5~") 'page-up)
+                                ((equal? key "6~") 'page-down)
                                 ((equal? key "3~") 'delete)
                                 ((equal? key "A") 'up) ((equal? key "B") 'down)
                                 ((equal? key "C") 'right) ((equal? key "D") 'left)

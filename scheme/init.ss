@@ -5,6 +5,9 @@
 (import (cf peer) (cf daily) (cf editor) (cf hooks) (cf org) (cf consult) (cf workbench)
         (cf actions) (cf services))
 
+;; Set to #f in a personal profile to skip optional packages on reload.
+(define workbench-enabled? #t)
+
 ;; Restore point only when the saved file contents still match.
 (remember-positions! #t)
 (recent-files! 300)
@@ -63,5 +66,7 @@
   (cons (command "insert-text" "Insert text or replace the selection."
                  '#("C-c , i") '#(#("string" "Insert: ")) insert-text)
         (append (daily-commands prefix)
-                (append (org-commands) (consult-commands) (workbench-commands)
-                        (action-commands) (service-commands)))))
+                (if workbench-enabled?
+                    (append (org-commands) (consult-commands) (workbench-commands)
+                            (action-commands) (service-commands))
+                    '()))))
