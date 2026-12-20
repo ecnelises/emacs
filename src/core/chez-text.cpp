@@ -19,6 +19,16 @@ struct Draft
   std::optional<Transaction> pending;
   uint64_t restriction = 0;
   std::optional<TextStorage> window;
+  // A minimal text diff cannot distinguish inserting 'a' at the beginning
+  // of "aaaa" from appending it. Preserve the untouched edges of the real
+  // transaction across point-only branches, including undo and redo.
+  struct Edit
+  {
+    uint64_t parent, scope;
+    size_t prefix, suffix;
+  };
+  std::optional<Edit> edit;
+  bool editing = false;
 
   size_t start () const { return view.positions ().begin.charpos; }
   size_t end () const { return view.positions ().end.charpos; }
@@ -57,6 +67,7 @@ struct Draft
   explicit Draft (const Draft &base)
     : stamp (base.stamp), buffer (base.buffer.snapshot (), 0), view (buffer.view ())
   {
+    edit = base.edit;
     restriction = base.restriction;
     if (restriction)
       {
@@ -68,8 +79,18 @@ struct Draft
       others.emplace (id, track (*selection.point->position (), selection.anchor ()));
   }
 
-  Transaction &batch ()
+  Transaction &batch (size_t a, size_t b)
   {
+    if (!editing)
+      {
+        edit = Edit { stamp, restriction, a, length () - b };
+        editing = true;
+      }
+    else
+      {
+        edit->prefix = std::min (edit->prefix, a);
+        edit->suffix = std::min (edit->suffix, length () - b);
+      }
     if (!pending)
       pending.emplace (buffer.snapshot ());
     return *pending;
@@ -173,6 +194,25 @@ cf_text_peer_position (Draft *d, uint64_t id, int mark) noexcept
   return at < 0 ? -1 : at - ptrdiff_t (d->start ());
 }
 
+// Only used within one buffer. Unknown ancestry invalidates decorations
+// conservatively. Keep redisplay's cross-buffer UTF-16 diff independent.
+void
+cf_text_edit_bounds (Draft *before, Draft *after, unsigned char *out) noexcept
+{
+  const Draft *child = before->stamp > after->stamp ? before : after;
+  const Draft *parent = child == after ? before : after;
+  size_t left = 0, right = 0;
+  if (const auto &edit = child->edit;
+      edit && edit->parent == parent->stamp && edit->scope == parent->restriction
+      && edit->scope == child->restriction)
+    {
+      left = edit->prefix;
+      right = edit->suffix;
+    }
+  uint64_t fields[] = { left, before->length () - right, after->length () - right };
+  std::memcpy (out, fields, sizeof fields);
+}
+
 // Describe one splice between snapshots. The old range addresses
 // NSTextStorage (UTF-16), the new range addresses TextStorage (scalars).
 int
@@ -255,7 +295,7 @@ try
   {
     if (a > b || b > d->length ())
       return 0;
-    d->batch ().replace (d->start () + a, d->start () + b, std::string_view (s, length));
+    d->batch (a, b).replace (d->start () + a, d->start () + b, std::string_view (s, length));
     return 1;
   }
 catch (...) { return 0; }
@@ -266,7 +306,7 @@ try
   {
     if (a > b || b > d->length () || lo > hi || hi > source->length ())
       return 0;
-    d->batch ().replace (d->start () + a, d->start () + b, source->visible ().slice (lo, hi));
+    d->batch (a, b).replace (d->start () + a, d->start () + b, source->visible ().slice (lo, hi));
     return 1;
   }
 catch (...) { return 0; }

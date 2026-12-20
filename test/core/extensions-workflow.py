@@ -217,6 +217,68 @@ with TemporaryDirectory() as tmp:
         evaluate("(buffer-value 'attempts)", b"=> 1")
         check(b"", "x")
 
+    # Run actual child processes through the live editor's task pump. The
+    # callback gets a fresh selection, mode, undo group and settings scope.
+    filters = """
+        (import (cf extensions))
+        (define-interactive (upcase-selection ctx) "Uppercase via tr"
+          (run-process! '("tr" "a-z" "A-Z") (region-string)
+            (lambda (text)
+              (replace-region! text)
+              (insert! "!")
+              (format "Filtered ~a" (current-major-mode)))))
+        (define-interactive (later ctx) "Delayed insertion"
+          (run-process! '("sh" "-c" "sleep 0.2; cat") "LATE"
+            (lambda (text) (insert! text) "Late insertion")))
+        (global-set-key! "C-c j" 'upcase-selection)
+        (global-set-key! "C-c J" 'later)"""
+    with editor(source, "seed🌱", extra=filters) as (send, check):
+        send(b"\x18h" + key, b"Filtered scheme")
+        check(b"", "SEED🌱!")
+        check(undo, "seed🌱")
+        send(b"\x07\x01\x03J", b"Scheme process running")
+        send(b"\x06", b"Stale result discarded. Selection changed")
+        send(b"\x03J", b"Scheme process running")
+        send(b"\x00", b"Stale result discarded. Selection changed")
+        send(b"\x07\x03J", b"Scheme process running")
+        send(b"Z", b"Stale result discarded. Buffer changed")
+        check(b"", "sZeed🌱")
+        check(undo, "seed🌱")
+        send(b"\x03J", b"Scheme process running")
+        send(b"\x07", b"Cancelled Scheme process")
+        send(b"\x03J", b"Scheme process running")
+        send(reload_keys, b"Reloaded Scheme profile")
+        send(b"\x03J", b"Scheme process running")
+        send(b"\x18\x06other.txt\r", b"Opened file")
+        send(b"", b"Stale result discarded. Buffer changed")
+        check(b"", "other", other)
+        check(switch + b"\x01", "seed🌱")
+
+        # No side effects on validation failures. No callback on nonzero
+        # exit, timeout, oversized output, or invalid UTF-8.
+        start = """(run-process! '("touch" "unexpected") "" insert!)"""
+        evaluate(f'(begin {start} (insert! "bad"))', b"Put edits in the process callback")
+        evaluate(f'(begin {start} {start})', b"One process per command")
+        evaluate(f'''(begin {start} (local-set-key! "C-c j" 'missing-filter))''',
+                 b"Unknown command missing-filter")
+        evaluate("""(run-process! '("sh" "-c" "echo BAD; exit 13") "" insert!)""", b"exited 13")
+        evaluate("""(run-process! '("sleep" "1") "" insert! 30)""", b"Tool timed out")
+        evaluate("""(run-process! '("cat") "😀" insert! 1000 3)""", b"Tool output too large")
+        evaluate(r"""(run-process! '("printf" "\\377") "" insert!)""", b"Invalid UTF-8 output")
+        assert not (root / "unexpected").exists()
+
+        evaluate("""(run-process! '("cat") "discard"
+                    (lambda (s) (insert! s) (set-local! 'async-state 'bad)
+                      (error 'test (string-append "Filter " "rejected"))))""", b"Filter rejected")
+        evaluate("""(buffer-value 'async-state 'clean)""", b"=> clean")
+        check(b"", "seed🌱")
+        evaluate("""(run-process! '("printf" "%s" "$HOME;*") ""
+                    (lambda (s) (insert! s) (string-append "Literal " "argument")))""",
+                 b"Literal argument")
+        check(b"", "$HOME;*seed🌱")
+        check(undo, "seed🌱")
+    print("Extension processes, cancellation, revision guards and callback rollback passed")
+
     # Exercise the exact extension shipped in the bundle with no private imports.
     (root / "review.scm").write_bytes((scheme / "review.scm").read_bytes())
     other.write_text("other")

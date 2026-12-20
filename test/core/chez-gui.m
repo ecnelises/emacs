@@ -244,6 +244,18 @@ cf_gui_test (const char *scratch)
                 key (w, @"x", 7, NSEventModifierFlagControl);
                 key (w, @"g", 5, NSEventModifierFlagControl);
                 break;
+              case 27:
+                CHECK ([title hasPrefix:@"Describe key"]);
+                key (w, @"\t", 48, 0);
+                break;
+              case 28:
+              case 29:
+              case 30:
+                CHECK ([title hasPrefix:@"M-x"]);
+                [v insertText:filtering == 30 ? @"renderer-status" : @"metal-mode"
+              replacementRange:NSMakeRange (0, v.string.length)];
+                key (w, @"\r", 36, 0);
+                break;
               default: exit (14);
               }
             return;
@@ -963,7 +975,52 @@ cf_gui_test (const char *scratch)
             key (w, @"k", 40, 0); break;
           case 176:
             CHECK (filtering == 27 && v.editable && !w.documentEdited);
+            if (getenv ("CHEZ_VERIFY_METAL"))
+              {
+                NSDictionary *stats = [v valueForKey:@"metalMetrics"];
+                NSLog (@"Chez editor Metal %@", stats);
+                CHECK ([stats[@"checked"] integerValue] > 0);
+                CHECK (![stats[@"errors"] integerValue] && ![stats[@"failed"] boolValue]);
+              }
             CHECK ([v.string isEqualToString:@"external"] && NSEqualRanges (v.selectedRange, NSMakeRange (0, 0)));
+            [NSApp.delegate application:NSApp openFiles:@[[path stringByAppendingString:@".org"]]];
+            break;
+          case 177:
+            CHECK ([v.string hasPrefix:@"* DONE 计划"]);
+            v.selectedRange = NSMakeRange (0, 0);
+            break;
+          case 178:
+            key (w, @"\t", 48, 0); break;
+          case 179:
+          case 180:
+            {
+              BOOL folded = step == 180;
+              CHECK (!w.documentEdited && [v.string containsString:@"- [X] 中文 😀"]);
+              NSLayoutManager *layout = v.layoutManager;
+              [layout ensureLayoutForTextContainer:v.textContainer];
+              NSUInteger body = [layout glyphIndexForCharacterAtIndex:[v.string rangeOfString:@"中文"].location];
+              CHECK ((([layout propertyForGlyphAtIndex:body] & NSGlyphPropertyNull) != 0) == folded);
+              NSRect a = [layout lineFragmentRectForGlyphAtIndex:0 effectiveRange:NULL];
+              NSRect b = [layout lineFragmentRectForGlyphAtIndex:body effectiveRange:NULL];
+              CHECK ((NSMinY (a) == NSMinY (b)) == folded);
+              if (folded) key (w, @"\t", 48, 0);
+              else
+                {
+                  key (w, @"h", 4, NSEventModifierFlagControl);
+                  key (w, @"k", 40, 0);
+                }
+              break;
+            }
+          case 181:
+            CHECK (filtering == 28 && !v.editable && [v.string containsString:@"org-cycle"]);
+            key (w, @"q", 12, 0); break;
+          case 182:
+          case 183:
+          case 184:
+            CHECK (v.editable && !w.documentEdited && [v.string hasPrefix:@"* DONE 计划"]);
+            key (w, @"x", 7, NSEventModifierFlagOption); break;
+          case 185:
+            CHECK (filtering == 31 && v.editable && !w.documentEdited && !v.selectedRange.location);
             key (w, @"q", 12, cmd); break;
           }
       }];

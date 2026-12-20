@@ -2,6 +2,7 @@
 // Main-thread adapter. No Scheme callback or borrowed bytevector
 // survives an FFI call. Scheme pulls edits after AppKit dispatch.
 #import "chez-grid.h"
+#import "chez-metal.h"
 
 @interface CFEditingWindow : NSObject
   <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
@@ -121,7 +122,9 @@ logical_line_end (NSString *s, NSUInteger pos)
       if (glyph >= NSMaxRange (glyphs)) break;
       NSRect r = [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
       NSUInteger end = logical_line_end (s, pos);
-      [self drawLine:++line fragment:r problem:pos <= self.diagnostic && self.diagnostic < end];
+      ++line;
+      if (!([layout propertyForGlyphAtIndex:glyph] & NSGlyphPropertyNull))
+        [self drawLine:line fragment:r problem:pos <= self.diagnostic && self.diagnostic < end];
       pos = end;
     }
   if (extra && pos == s.length)
@@ -148,10 +151,43 @@ rgb (unsigned value)
 
 // Let AppKit resolve input methods and key bindings before interpreting
 // newline and tab. Paste and marked-text commits remain literal input.
-@interface CFCodeView : NSTextView
+@interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate>
+@property (copy) NSIndexSet *hiddenCharacters;
 @end
 
 @implementation CFCodeView
+// The buffer, selection, input method and undo manager always address the
+// original string. Replace the first line break by a marker, and make the
+// remaining glyphs (including line breaks) take up no layout space.
+- (NSUInteger)layoutManager:(NSLayoutManager *)manager
+       shouldGenerateGlyphs:(const CGGlyph *)glyphs properties:(const NSGlyphProperty *)props
+           characterIndexes:(const NSUInteger *)indices font:(NSFont *)font
+              forGlyphRange:(NSRange)range
+{
+  NSIndexSet *hidden = self.hiddenCharacters;
+  if (!hidden.count || !range.length) return 0;
+  NSUInteger lo = indices[0], hi = indices[range.length - 1];
+  if (lo <= hi && ![hidden intersectsIndexesInRange:NSMakeRange (lo, hi - lo + 1)])
+    return 0;
+  NSMutableData *g = [NSMutableData dataWithBytes:glyphs length:sizeof *glyphs * range.length];
+  NSMutableData *p = [NSMutableData dataWithBytes:props length:sizeof *props * range.length];
+  CGGlyph *out = g.mutableBytes;
+  NSGlyphProperty *properties = p.mutableBytes;
+  UniChar dots = 0x2026;
+  CGGlyph marker = 0;
+  CTFontGetGlyphsForCharacters ((__bridge CTFontRef)font, &dots, &marker, 1);
+  for (NSUInteger i = 0; i < range.length; ++i)
+    {
+      NSUInteger pos = indices[i];
+      if (![hidden containsIndex:pos]) continue;
+      BOOL first = marker && (!pos || ![hidden containsIndex:pos - 1]);
+      out[i] = first ? marker : 0;
+      properties[i] = first ? 0 : NSGlyphPropertyNull;
+    }
+  [manager setGlyphs:out properties:properties characterIndexes:indices font:font forGlyphRange:range];
+  return range.length;
+}
+
 - (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type
 {
   BOOL ok = [super writeSelectionToPasteboard:board type:type];
@@ -299,6 +335,7 @@ new_pane (void)
   scroll.hasVerticalScroller = YES;
   scroll.borderType = NSNoBorder;
   NSTextView *v = [[CFCodeView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
+  v.layoutManager.delegate = (CFCodeView *)v;
   v.richText = NO;
   v.allowsUndo = NO;
   v.importsGraphics = NO;
@@ -688,6 +725,37 @@ cf_gui_line_numbers (int pane, int style, int digits, int currentLine, int lineC
 }
 
 void
+cf_gui_folds (int pane, const unsigned char *bytes, int count)
+{
+  @autoreleasepool
+    {
+      CFCodeView *v = host.panes[@(pane)].documentView;
+      if (!v || v.hasMarkedText || (!count && !v.hiddenCharacters.count)) return;
+      NSMutableIndexSet *next = [NSMutableIndexSet indexSet];
+      for (int i = 0; i < count; ++i)
+        {
+          uint32_t row[2];
+          memcpy (row, bytes + i * sizeof row, sizeof row);
+          if (row[0] < row[1] && row[1] <= v.string.length)
+            [next addIndexesInRange:NSMakeRange (row[0], row[1] - row[0])];
+        }
+      if ([v.hiddenCharacters isEqual:next]) return;
+      NSUInteger start = MIN (v.hiddenCharacters.count ? v.hiddenCharacters.firstIndex : NSNotFound,
+                              next.firstIndex);
+      v.hiddenCharacters = next;
+      if (start < v.string.length)
+        {
+          NSRange dirty = NSMakeRange (start, v.string.length - start);
+          [v.layoutManager invalidateGlyphsForCharacterRange:dirty changeInLength:0 actualCharacterRange:NULL];
+          [v.layoutManager invalidateLayoutForCharacterRange:dirty actualCharacterRange:NULL];
+        }
+      invalidate_lines (v, 0);
+      if (v == host.view) [v scrollRangeToVisible:v.selectedRange];
+      v.needsDisplay = YES;
+    }
+}
+
+void
 cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdiff_t diagnostic,
                ptrdiff_t focus, ptrdiff_t focusEnd)
 {
@@ -700,6 +768,7 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
       NSUInteger n = v.string.length;
       NSRange all = NSMakeRange (0, n);
       [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:all];
+      [layout removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:all];
       [layout removeTemporaryAttribute:NSUnderlineStyleAttributeName forCharacterRange:all];
       [layout removeTemporaryAttribute:NSUnderlineColorAttributeName forCharacterRange:all];
       NSArray *palette = host.syntaxColors;
@@ -707,9 +776,19 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
         {
           uint32_t row[3];
           memcpy (row, bytes + i * sizeof row, sizeof row);
-          if (row[1] > n || row[0] >= row[1] || row[2] >= palette.count) continue;
-          [layout addTemporaryAttribute:NSForegroundColorAttributeName value:palette[row[2]]
-                      forCharacterRange:NSMakeRange (row[0], row[1] - row[0])];
+          unsigned color = row[2] & 7;
+          if (row[1] > n || row[0] >= row[1] || color >= palette.count) continue;
+          NSRange range = NSMakeRange (row[0], row[1] - row[0]);
+          if (row[2] & 16)
+            [layout addTemporaryAttribute:NSBackgroundColorAttributeName
+                value:[palette[color] colorWithAlphaComponent:0.27] forCharacterRange:range];
+          else if (color)
+            [layout addTemporaryAttribute:NSForegroundColorAttributeName value:palette[color]
+                        forCharacterRange:range];
+          if (row[2] & 8)
+            [layout addTemporaryAttributes:@{NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
+                                             NSUnderlineColorAttributeName: palette[color]}
+                         forCharacterRange:range];
         }
       if (focus >= 0 && focusEnd >= focus && (NSUInteger) focusEnd <= n)
         {
@@ -948,6 +1027,11 @@ cf_gui_next (unsigned char *result)
             BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
             if (!host.pendingKey && !command)
               {
+                if (!option && !ctrl && event.keyCode == 48 && host.window.firstResponder == v)
+                  {
+                    NSString *token = shift ? @"S-TAB" : @"TAB";
+                    if ([host.keyRoots containsObject:token]) return publish_key (token, result, 45);
+                  }
                 if (option && !ctrl && [key isEqualToString:@"x"]) return 37;
                 if ((ctrl || option) && host.window.firstResponder == v && host.keyRoots.count)
                   {
@@ -1020,6 +1104,50 @@ cf_gui_next (unsigned char *result)
 }
 
 void cf_gui_ack (void) { @autoreleasepool { [host acknowledge]; } }
+
+// Main-thread renderer control. New splits inherit the same preference.
+int
+cf_gui_metal (int mode)
+{
+  @autoreleasepool
+    {
+      if (mode >= 0 && mode <= 2 && mode != CFMetalTextView.rendererMode)
+        {
+          CFMetalTextView.rendererMode = mode;
+          for (NSScrollView *scroll in host.panes.allValues)
+            [(CFMetalTextView *)scroll.documentView applyRendererMode];
+        }
+      return CFMetalTextView.rendererMode;
+    }
+}
+
+const char *
+cf_gui_metal_status (void)
+{
+  @autoreleasepool
+    {
+      int mode = CFMetalTextView.rendererMode;
+      if (!mode) return "AppKit / TextKit";
+      NSDictionary *m = [(CFMetalTextView *)host.view metalMetrics];
+      if (!m) return "Metal requested, AppKit active (pending redraw or fallback)";
+      if ([m[@"failed"] boolValue]) return "Metal failed, using the reference surface";
+      static char status[384];
+      NSString *time = [m[@"presented"] unsignedIntegerValue]
+        ? [NSString stringWithFormat:@"%@ presented, P95 %.2f ms from offer", m[@"presented"],
+            [m[@"offerToDisplayP95ms"] doubleValue]]
+        : @"display timing unavailable";
+      NSString *gpu = [m[@"gpuSamples"] unsignedIntegerValue]
+        ? [NSString stringWithFormat:@"GPU %.2f ms", [m[@"gpuP95ms"] doubleValue]]
+        : @"GPU timing unavailable";
+      NSString *message = [NSString stringWithFormat:
+        @"Metal%@  %@ completed, P95 prepare %.2f ms, %@, %@, %@ atlas glyphs, %@ checked, %@ repair errors",
+        mode == 2 ? @" (verify)" : @"", m[@"completed"], [m[@"prepareP95ms"] doubleValue],
+        gpu, time, m[@"atlasGlyphs"], m[@"checked"], m[@"errors"]];
+      snprintf (status, sizeof status, "%s", message.UTF8String);
+      return status;
+    }
+}
+
 int
 cf_gui_payload (unsigned char *out, size_t len)
 {

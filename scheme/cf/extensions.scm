@@ -6,20 +6,26 @@
           global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
           mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook!
           buffer-value set-local! set-default! mode-default! kill-local-variable! local-variable?
-          point mark region-string buffer-substring insert! replace-region!
+          define-face! overlay-put! overlay-delete! overlay-clear! overlays-at-point
+          point mark region-string buffer-substring insert! replace-region! run-process!
           show-page! page-heading page-text page-action page-link workbench-action!
           extension-commands)
-  (import (chezscheme) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive) (cf orderless) (cf hooks))
+  (import (chezscheme) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive) (cf orderless) (cf hooks))
 
   ;; Coalesce any number of insertions at the original selection. No text
   ;; goes to the core until the entire command has returned successfully.
   (define current-context (make-parameter #f))
   (define pending (make-parameter #f))
+  (define pending-process (make-parameter #f))
   (define (context)
     (or (current-context) (error 'editor "This operation needs an interactive command")))
   (define (point) (let-values (((p m) ((context) 'selection))) p))
   (define (mark) (let-values (((p m) ((context) 'selection))) m))
   (define (buffer-substring a b) ((context) 'view 'read a b))
+  (define (overlay-put! name from to face) (set-overlay! (context) name from to face))
+  (define (overlay-delete! name) (remove-overlay! (context) name))
+  (define (overlay-clear!) (clear-overlays! (context)))
+  (define (overlays-at-point) (overlays-at (context) (point)))
   (define (region-string)
     (let ((p (point)) (m (mark)))
       (unless (and m (not (= m p))) (error 'region "No active region"))
@@ -31,18 +37,49 @@
   (define (replace-region! text)
     (unless (and (mark) (not (= (mark) (point)))) (error 'region "No active region"))
     (insert! text))
+  ;; Prepare the request now, but launch it only after the entire command
+  ;; and its bindings validate. A failed live evaluation cannot leave a job
+  ;; behind. The existing process transport fences identity, path, stamp
+  ;; and narrowing. An insertion also depends on both selection endpoints.
+  (define run-process!
+    (case-lambda
+      ((argv input finish) (run-process! argv input finish 10000))
+      ((argv input finish timeout) (run-process! argv input finish timeout 4194304))
+      ((argv input finish timeout limit)
+       (unless (and (list? argv) (pair? argv) (for-all string? argv)
+                    (positive? (string-length (car argv))) (string? input)
+                    (procedure? finish) (bitwise-bit-set? (procedure-arity-mask finish) 1))
+         (error 'run-process! "Expected an argument list, input text and a one-argument callback"))
+       (when (pending-process) (error 'run-process! "One process per command"))
+       (let ((dir (path-parent (absolute-path ((context) 'path))))
+             (args (map string->immutable-string argv)) (text (string->immutable-string input))
+             (p (point)) (m (mark)))
+         (define (deliver fresh output)
+           (let-values (((at anchor) (fresh 'selection)))
+             (unless (and (= p at) (eqv? m anchor))
+               (error 'run-process! "Stale result discarded. Selection changed")))
+           (extension-call fresh (lambda () (finish output))))
+         (pending-process
+           (lambda (ctx)
+             (ctx 'process "Scheme process" dir args text timeout limit #f deliver)))))))
   (define (extension-call ctx thunk)
     (with-runtime
       (lambda ()
-        (parameterize ((current-context ctx) (pending '())
+        (parameterize ((current-context ctx) (pending '()) (pending-process #f)
                        (exit-handler (lambda args (error 'eval "Cannot exit from an editor command"))))
           (let ((answer (thunk)))
             (validate-bindings!)
-            (when (pair? (pending))
-              (let* ((p (point)) (m (or (mark) p)) (a (min p m)) (b (max p m))
-                     (text (apply string-append (reverse (pending)))))
-                (ctx 'apply (vector (vector a b text)) (+ a (string-length text)) #f)))
-            (if (string? answer) answer ""))))))
+            (cond
+              ((pending-process)
+               (when (pair? (pending))
+                 (error 'run-process! "Put edits in the process callback"))
+               ((pending-process) ctx))
+              (else
+               (when (pair? (pending))
+                 (let* ((p (point)) (m (or (mark) p)) (a (min p m)) (b (max p m))
+                        (text (apply string-append (reverse (pending)))))
+                   (ctx 'apply (vector (vector a b text)) (+ a (string-length text)) #f)))
+               (if (string? answer) answer ""))))))))
 
   (define (editor-command! name title proc)
     (unless (and (symbol? name) (positive? (string-length (symbol->string name)))
@@ -197,7 +234,15 @@
                 (if (variable-source name) (variable-row name) (page-text "Unbound"))
                 (page-text (format "Buffer local    ~a" (local-variable? name))))))))
   (define (extension-commands)
-    (list (session-command "eval-expression" "Run trusted Scheme inside this editor." '#("C-c z :" "M-:")
+    (list (session-command "clear-overlays" "Clear Scheme overlays in this buffer." '#() clear-overlays!)
+          (session-command "highlight-region" "Highlight the region until edited or cleared." '#()
+            (lambda (ctx)
+              (let-values (((p m) (ctx 'selection)))
+                (unless (and m (not (= p m))) (error 'highlight "Select a region"))
+                (set-overlay! ctx 'highlight-region (min p m) (max p m) 'highlight)
+                (ctx 'apply '#() p #f)
+                "Region highlighted")))
+          (session-command "eval-expression" "Run trusted Scheme inside this editor." '#("C-c z :" "M-:")
             (lambda (ctx) (evaluate! ctx (ctx 'prompt "Eval Scheme: "))))
           (session-command "eval-last-sexp" "Run the last complete top-level form before point."
             '#("C-x C-e") eval-last)

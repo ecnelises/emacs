@@ -3,7 +3,7 @@
 ;; consume the same (name, title, keys, arguments, group) descriptors.
 (library (cf registry)
   (export define-command command-group register-editor-commands read-binding binding-picker resolve-key)
-  (import (chezscheme) (only (cf extensions) extension-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel))
+  (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel))
 
   (define-syntax define-command
     (lambda (stx)
@@ -212,10 +212,20 @@
     (define handlers
       (append (editor-actions entries) (extension-commands) (scheme-commands) (semantic-commands)
               (if (exists (lambda (h) (equal? (vector-ref (car h) 0) "org-ctrl-c-ctrl-c")) entries)
-                  (babel-commands) '())
+                  (append (babel-commands) (fold-commands)) '())
               (map add-keys entries) (map project-entry projects) (map window-entry windows)
               (map language-entry language-commands) (map display-entry display-commands)
-        (list syntax-info workbench-format-buffer (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
+        (list syntax-info workbench-format-buffer
+              (grouped (session-command "project-debug" "Debug Executable" '#("C-c l b")
+                         (lambda (ctx)
+                           (when (ssh-path? (ctx 'path))
+                             (error 'debug "Start the debugger from a remote terminal"))
+                           'debugger)) "Code")
+              (grouped (session-command "metal-mode" "Toggle Metal Rendering" '#()
+                         (lambda (ctx) 'metal-mode)) "View")
+              (grouped (session-command "renderer-status" "Renderer Status" '#()
+                         (lambda (ctx) 'renderer-status)) "View")
+              (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
                  (lambda (ctx) 'reload))
               (session-command "group-undo" "Undo last command" '#("C-c , z")
                  (lambda (ctx) 'undo))

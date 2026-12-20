@@ -183,6 +183,11 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
           if (event.keyCode == 53) self.action = -1;
           // Describe Key accepts ordinary text filtering until a chord
           // starts a sequence. Its suffix keys never edit the query.
+          else if (self.capture && editor && event.keyCode == 48 && !flags && !editor.string.length)
+            {
+              self.token = (event.modifierFlags & NSEventModifierFlagShift) ? @"S-TAB" : @"TAB";
+              self.action = 9;
+            }
           else if (editor && key.length && !(flags & NSEventModifierFlagCommand)
                    && (self.capture == 2 || (self.capture == 1 && flags && !editor.string.length)))
             {

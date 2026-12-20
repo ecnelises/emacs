@@ -2,6 +2,7 @@
 (library (cf recovery)
   (export open-workspace content-id milliseconds)
   (import (chezscheme) (cf runtime) (cf files) (cf hooks) (cf recentf)
+          (only (cf decorations) clear-folds!)
           (only (cf tools) milliseconds save-formatter format-edit format-point))
   (define file-key (foreign-procedure "cf_file_key" (string u8*) int))
   (define lock (foreign-procedure "cf_draft_lock" (string string) int))
@@ -291,6 +292,9 @@
               (pending dir #f #f)
               (with-runtime
                 (lambda ()
+                  (unless (eq? (mode-name (mode-for-file (document-path old)))
+                               (mode-name (mode-for-file path)))
+                    (clear-folds! (document-id old)))
                   (activate-buffer! (document-id old) path 'save-as)
                   (let* ((s (prepare! (list i) path outputs)) (stamp (view 'stamp i))
                          (next (make-document (document-id old) path key handle dir #f s

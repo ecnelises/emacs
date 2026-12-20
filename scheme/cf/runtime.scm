@@ -7,7 +7,7 @@
           set-default! mode-default! set-local! kill-local-variable! local-variable?
           buffer-value variable-source variable-names mode-hook!
           minor-modes active-minor-modes mode-enabled? set-mode!
-          global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
+          global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
           binding-layers key-source user-key? user-roots validate-bindings! effective-commands)
   (import (chezscheme) (cf hooks))
 
@@ -40,7 +40,7 @@
     (for-each (lambda (field)
                 (when (assq id (runtime-ref field))
                   (runtime-set! field (remq (assq id (runtime-ref field)) (runtime-ref field)))))
-              '(locals local-keys)))
+              '(locals local-keys decorations)))
   (define (major name)
     (unless (symbol? name) (error 'major-mode "Expected a mode symbol"))
     name)
@@ -65,6 +65,7 @@
                    ((display-line-numbers) (memq value '(code absolute relative #f #t)))
                    ((display-line-numbers-width) (and (fixnum? value) (<= 1 value 12)))
                    ((syntax-highlighting) (boolean? value))
+                   ((cocoa-renderer) (memq value '(appkit metal verify auto)))
                    (else (or (not (memq name (minor-modes))) (boolean? value)))))
       (error 'variable (format "Invalid value for ~a" name))))
   (define (set-default! name value)
@@ -85,6 +86,7 @@
           (cons 'default (runtime-ref 'defaults))
           (list 'profile (cons 'display-line-numbers (vector-ref (display-options) 1))
                 '(display-line-numbers-width . 1)
+                '(cocoa-renderer . auto)
                 (cons 'syntax-highlighting (vector-ref (display-options) 2)))))
   (define (variable-names)
     (fold-left (lambda (names row) (if (memq (car row) names) names (cons (car row) names)))
@@ -130,6 +132,8 @@
     (table! 'local-keys (here) (bind (table 'local-keys (here)) key command)))
   (define (mode-set-key! mode key command)
     (table! 'mode-keys (major mode) (bind (table 'mode-keys mode) key command)))
+  (define (mode-default-key! mode key command)
+    (table! 'mode-fallbacks (major mode) (bind (table 'mode-fallbacks mode) key command)))
   (define (minor-mode-set-key! mode key command)
     (unless (memq mode (minor-modes)) (error 'key "Unknown minor mode" mode))
     (table! 'minor-keys mode (bind (table 'minor-keys mode) key command)))
@@ -137,7 +141,8 @@
     (append (list (cons 'buffer (table 'local-keys (editor-buffer-id))))
             (map (lambda (name) (cons name (table 'minor-keys name))) (active-minor-modes))
             (list (cons (current-major-mode) (table 'mode-keys (current-major-mode)))
-                  (cons 'global (runtime-ref 'global-keys)))))
+                  (cons 'global (runtime-ref 'global-keys))
+                  (cons 'profile (table 'mode-fallbacks (current-major-mode))))))
   (define (root key)
     (let loop ((i 0))
       (if (or (= i (string-length key)) (char=? (string-ref key i) #\space))
@@ -166,6 +171,7 @@
     (let ((keys (append (runtime-ref 'global-keys)
                         (apply append (map cdr (runtime-ref 'local-keys)))
                         (apply append (map cdr (runtime-ref 'mode-keys)))
+                        (apply append (map cdr (runtime-ref 'mode-fallbacks)))
                         (apply append (map cdr (runtime-ref 'minor-keys))))))
       (for-each (lambda (h)
                   (let ((name (entry-name h)))
@@ -203,10 +209,13 @@
       (if (null? keys) entries (map adjust entries))))
   ;; Neither cursor motion nor redisplay should rebuild the command list.
   (define cache #f)
+  (define (binding-state)
+    ;; Moving display ranges on a splice must not rebuild the menu.
+    (if (and (pair? (state)) (eq? 'decorations (caar (state)))) (cdr (state)) (state)))
   (define (effective-commands base id mode)
-    (if (and cache (eq? base (vector-ref cache 0)) (eq? (state) (vector-ref cache 1))
+    (if (and cache (eq? base (vector-ref cache 0)) (eq? (binding-state) (vector-ref cache 1))
              (eq? id (vector-ref cache 2)) (eq? mode (vector-ref cache 3)))
         (vector-ref cache 4)
         (let ((next (with-buffer id mode (lambda () (remap base)))))
-          (set! cache (vector base (state) id mode next))
+          (set! cache (vector base (binding-state) id mode next))
           next))))
