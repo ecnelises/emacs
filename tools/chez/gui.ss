@@ -233,7 +233,7 @@
                (set! peer-version #f)
                (show)
                (refresh-peer)))
-         (report message)))))
+         (if (eq? message 'terminal) (dispatch 39) (report message))))))
   (define-values (invoke search ring)
     (make-invoker run workspace view selection (lambda () slot) prompt
                   (lambda (title) (zero? (ask title 1))) choose pick project

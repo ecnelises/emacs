@@ -1,8 +1,15 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf files)
-  (export load-text load-source save-text)
+  (export load-text load-source save-text absolute-path)
   (import (chezscheme))
   (define save (foreign-procedure "cf_file_save" (string int u8* size_t u8* size_t) int))
+
+  ;; Resolve the parent only. Guarded writes check the last component.
+  (define (absolute-path path)
+    (let* ((dir (path-parent path))
+           (parent (parameterize ((current-directory (if (equal? dir "") "." dir)))
+                     (current-directory))))
+      (path-build parent (path-last path))))
 
   (define (save-text path previous text)
     (let ((old (string->utf8 (or previous ""))) (data (string->utf8 text)))

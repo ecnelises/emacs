@@ -2,8 +2,8 @@
 ;; Shared local traversal for the file picker, directory browser and
 ;; project searches. The picker carries typed targets, never parsed labels.
 (library (cf navigator)
-  (export project-root walk prefix? project-file browse-directory known-projects)
-  (import (chezscheme) (cf orderless) (cf recentf) (cf recovery))
+  (export project-root walk-project prefix? project-file browse-directory known-projects)
+  (import (chezscheme) (cf orderless) (cf files) (cf recovery))
 
   (define info (foreign-procedure "cf_path_info" (string u8*) int))
 
@@ -18,7 +18,13 @@
     (let ((n (string-length prefix)))
       (and (<= n (string-length s)) (equal? prefix (substring s 0 n)))))
 
-  (define (walk root recursive? visit skip! check!)
+  ;; Every project operation visits live buffers first and traverses the
+  ;; same files on disk. Open buffers keep their identity and unsaved text.
+  (define (walk-project workspace root recursive? visit skip! check!)
+    (define prefix (if (equal? root "/") "/" (string-append root "/")))
+    (define open (make-hashtable string-hash string=?))
+    (define (offer path slot)
+      (visit path slot (substring path (string-length prefix) (string-length path))))
     (define scratch (make-bytevector 24))
     (define (walk-dir d)
       (let ((files (guard (c (else (skip!) '())) (directory-list d))))
@@ -28,13 +34,22 @@
             (unless (prefix? "." name)
               (let ((p (path-build d name)))
                 (case (info p scratch)
-                  ((1) (visit p))
+                  ((1) (unless (hashtable-contains? open p) (offer p #f)))
                   ((2) (when (and recursive?
                                   (not (member name '("out" "build" "target" "node_modules" "vendor")))
                                   (not (file-exists? (path-build p ".git"))))
                          (walk-dir p)))
                   ((-1) (skip!))))))
           (list-sort string<? files))))
+    (for-each
+      (lambda (i)
+        (unless (workspace 'untitled? i)
+          (check!)
+          (let ((p (guard (c (else (skip!) #f)) (absolute-path (workspace 'path i)))))
+            (when (and p (prefix? prefix p) (or recursive? (equal? root (path-parent p))))
+              (hashtable-set! open p i)
+              (offer p i)))))
+      (iota (workspace 'count)))
     (walk-dir root))
 
   ;; Derive history from the same private recent-file list. No projects
@@ -51,28 +66,16 @@
                       (loop (cdr rest) seen (cons dir dirs) n))))))))
 
   (define (project-file workspace pick root recursive?)
-    (define prefix (if (equal? root "/") "/" (string-append root "/")))
-    (define open (make-hashtable string-hash string=?))
     (define rows '())
     (define n 0)
     (define partial? #f)
     (define deadline (+ (milliseconds) 1500))
-    (define (add! path target)
-      (set! rows (cons (cons (substring path (string-length prefix) (string-length path))
-                             target) rows))
-      (set! n (+ n 1)))
-    (for-each
-      (lambda (i)
-        (unless (workspace 'untitled? i)
-          (let ((p (recent-path (workspace 'path i))))
-            (when (and (prefix? prefix p) (or recursive? (equal? root (path-parent p))))
-              (hashtable-set! open p i)
-              (add! p i)))))
-      (iota (workspace 'count)))
     (call/cc
       (lambda (stop)
-        (walk root recursive?
-          (lambda (p) (unless (hashtable-contains? open p) (add! p p)))
+        (walk-project workspace root recursive?
+          (lambda (p slot name)
+            (set! rows (cons (cons name (or slot p)) rows))
+            (set! n (+ n 1)))
           (lambda () (set! partial? #t))
           (lambda ()
             (when (or (>= n 100000) (>= (milliseconds) deadline))

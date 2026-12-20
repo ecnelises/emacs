@@ -280,7 +280,9 @@
     (make-invoker run workspace view selection (lambda () slot) ask
       (lambda (title) (equal? "yes" (ask (string-append title " Type yes: ")))) choose pick project
       (lambda () handlers)))
-  (define (invoke entry count) (set! message (dispatch entry count)))
+  (define (invoke entry count)
+    (let ((result (dispatch entry count)))
+      (if (eq? result 'terminal) (terminal!) (set! message result))))
   (define (bound key) (invoke (binding handlers key) 1))
   (define (profile-key)
     (let* ((key (suffix))
@@ -384,6 +386,8 @@
                   ((24) (if (eqv? (suffix) 19) (bound "C-c C-x C-s")
                             (error 'tty "C-c C-x C-s archives an Org subtree")))
                   ((#\d) (bound "C-c , d"))
+                  ((#\l) (if (eqv? (suffix) #\d) (bound "C-c l d")
+                             (error 'tty "C-c l d diagnostics")))
                   ((#\x #\c) (copy-selection (eqv? ch #\x) #t))
                   ((#\v) (ring 'yank))
                   ((#\e #\t #\T) (terminal!))

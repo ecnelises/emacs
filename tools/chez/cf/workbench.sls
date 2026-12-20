@@ -14,6 +14,7 @@
         ("Browse directory" . "dired-jump")
         ("Open path" . "workbench-find-file")
         ("Scratch buffer" . "workbench-scratch")
+        ("Terminal" . "workbench-project-terminal")
         ("Search project" . "workbench-project-search")
         ("Git status" . "workbench-git-status")
         ("Open notes" . "workbench-open-notes")
@@ -51,6 +52,8 @@
                          '#() (lambda (ctx) (ctx 'open (ctx 'prompt "Open file: ")) "Opened file"))
         (session-command "workbench-scratch" "Start an untitled buffer."
                          '#() (lambda (ctx) (ctx 'new) "New buffer"))
+        (session-command "workbench-project-terminal" "Open or resume the project terminal."
+                         '#("C-c e" "C-c t" "C-x p s") (lambda (ctx) 'terminal))
         (session-command "consult-yank-pop" "Filter recent copies and replace the last yank."
                          '#("M-y" "C-c y" "s-V") (lambda (ctx) (ctx 'yank-pop)))
         (session-command "kill-ring-clear" "Forget all text in the session kill ring."
@@ -63,6 +66,8 @@
         (tool "workbench-project-search" "Find text in the project." '#("C-x p g") 'search)
         (tool "workbench-directory-search" "Search from the current directory."
               '#("C-x p G" "s-D") 'directory-search)
+        (tool "workbench-project-diagnostics" "Check the project's Scheme sources."
+              '#("C-c l d" "C-x p d") 'diagnostics)
         (tool "workbench-project-compile" "Build from the project root." '#("C-x p c") 'compile)
         (tool "workbench-project-test" "Run tests from the project root." '#("C-x p t") 'test))
       (if (null? options) '()

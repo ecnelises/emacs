@@ -2,14 +2,8 @@
 ;; A short, private, newline-delimited list of absolute paths. Never pass
 ;; history data to the Scheme reader, or open files merely to display it.
 (library (cf recentf)
-  (export make-recent-files recent-path)
+  (export make-recent-files)
   (import (chezscheme) (cf hooks) (cf files))
-
-  (define (recent-path path)
-    (let* ((dir (path-parent path))
-           (parent (parameterize ((current-directory (if (equal? dir "") "." dir)))
-                     (current-directory))))
-      (path-build parent (path-last path))))
 
   (define (take items count)
     (let loop ((all items) (n count) (result '()))
@@ -50,7 +44,7 @@
         ((eq? op 'record)
          ;; A corrupt cache or concurrent visit must never abort an edit.
          (guard (c (else (void)))
-           (let ((path (recent-path (car args))))
+           (let ((path (absolute-path (car args))))
              (unless (or (equal? path file) (file-symbolic-link? path)
                          (exists (lambda (c) (memv c '(#\newline #\return))) (string->list path)))
                (update 'record path)))))

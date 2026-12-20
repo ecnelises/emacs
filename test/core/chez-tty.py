@@ -155,6 +155,59 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Workbench 1/")
         tty.send(b"\x07" + quit_keys)
     assert not (tree / "foo" / "junk133.txt").exists()
+    # Refilter the same project snapshot below the first page of matches.
+    hits = tree / "many.txt"
+    hits.write_text("match old\n" * 240 + "match distinct\n")
+    with editor(home) as tty:
+        tty.send(b"\x1bsrmatch\r")
+        tty.expect(b"search  241 1/241")
+        tty.send(b"distinct !old")
+        tty.expect(b"1/1  Filter: distinct !old")
+        tty.send(b"\rMATCH" + save + quit_keys)
+    assert hits.read_text() == "match old\n" * 240 + "MATCH distinct\n"
+    notes = tree / "notes.org"
+    config = tree / ".profile.ss"
+    original_profile = (scheme / "init.ss").read_text()
+    config.write_text(original_profile.replace("(workbench-commands)", '(workbench-commands "'
+                                               + str(notes) + '")'))
+    os.environ["CHEZ_EDITOR_PROFILE"] = str(config)
+    with editor(home) as tty:
+        tty.send(b"\x03n\x03oPlan\r" + save)
+        tty.expect(b"Saved")
+        tty.send(b"\x13Plan\r\x03c\x07\x13TODO\r\x03c")
+        tty.expect(b"Copied")
+        tty.expect(b"Copied")
+        config.write_text(original_profile + "\n(kill-ring-limit! 1)\n")
+        tty.send(prefix + b"R\x03n")
+        tty.expect(b"Reloaded Scheme profile")
+        tty.expect(b"Unbound key C-c n")
+        tty.send(b"\x03y")
+        tty.expect(b"Kill ring 1/1")
+        tty.send(b"\x07" + quit_keys)
+    del os.environ["CHEZ_EDITOR_PROFILE"]
+    assert notes.read_text() == "* TODO Plan\n"
+    if embedded:
+        # No external finder, listing tool, Git, Chez binary or shell is
+        # available through PATH. Git should fail only when requested.
+        empty_bin = tree / "empty-bin"
+        empty_bin.mkdir()
+        (tree / ".git").mkdir()
+        previous_path = os.environ["PATH"]
+        os.environ["PATH"] = str(empty_bin)
+        try:
+            with editor(home) as tty:
+                tty.send(b"\x03g")
+                tty.expect(b"Cannot start Git")
+                tty.send(b"\x03Waction project file\rntorg\r")
+                tty.expect(b"Opened notes.org")
+                tty.send(b"\x18\x0astart.txt\r")
+                tty.expect(b"Opened start.txt")
+                tty.send(b"\x18pgdistinct\r")
+                tty.expect(b"search  1")
+                tty.send(b"\x1b," + quit_keys)
+        finally:
+            os.environ["PATH"] = previous_path
+        print("Embedded Workbench navigation without external tools passed")
     print("Workbench file picker, directory, recent history and project search passed")
     # Copy through both sets of keys, replace a previous yank once, then
     # ensure moving away and back no longer arms the original span.
@@ -1124,7 +1177,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"11 89")
         tty.send(b"\x1d")
         tty.expect(b"Terminal hidden")
-        tty.send(b"B" + save + b"\x03t")
+        tty.send(b"B" + save + b"\x03Wterminal\r")
         tty.expect(b"Saved")
         tty.expect(b"Terminal   C-] editor")
         tty.resize(22, 100)
@@ -1187,6 +1240,35 @@ with tempfile.TemporaryDirectory() as tmp:
     print("Single-session Scheme edit, reload, undo, save, run and shell passed")
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
+        paths = Path(tmp, "paths")
+        paths.mkdir()
+        (paths / ".chez-project").touch()
+        for k in range(16):
+            folder = paths / f"group-{k}"
+            folder.mkdir()
+            for j in range(256):
+                (folder / f"catalog-{k * 256 + j:04}.ss").touch()
+        with editor(paths / "group-0" / "catalog-0000.ss") as tty:
+            tty.expect(b"\x1b[?25h")
+            start = time.perf_counter_ns()
+            tty.send(b"\x03f")
+            tty.expect(b"Files 1/4096")
+            tty.expect(b"\x1b[?25h")
+            initial = (time.perf_counter_ns() - start) / 1e6
+            times = []
+            for i in range(21):
+                start = time.perf_counter_ns()
+                tty.send(b"ctlgss 3709 !old")
+                tty.expect(b"Files 1/1  Filter: ctlgss 3709 !old")
+                tty.expect(b"\x1b[?25h")
+                times.append((time.perf_counter_ns() - start) / 1e6)
+                tty.send(b"\x15")
+                tty.expect(b"Files 1/4096")
+                tty.expect(b"\x1b[?25h")
+            warm = sorted(times[1:])
+            print(f"Workbench 4096 files, first {initial:.2f} ms,"
+                  f" 3 terms n=20 p50 {warm[9]:.2f} ms, p95 {warm[18]:.2f} ms")
+            tty.send(b"\x07" + quit_keys)
         lookup = Path(tmp, "filter.txt")
         lookup.write_text("".join(f"文档 alpha x{i % 10} beta gamma old\n" for i in range(20000)))
         with editor(lookup) as tty:

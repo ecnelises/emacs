@@ -275,7 +275,7 @@
           ((mode) (mode-for-file (document-path (doc (car args)))))
           ((path) (document-path (doc (car args))))
           ((recent)
-           (let ((open (map (lambda (i) (recent-path (document-path (doc i))))
+           (let ((open (map (lambda (i) (absolute-path (document-path (doc i))))
                             (filter (lambda (i) (not (document-untitled? (doc i)))) indices))))
              (filter (lambda (path) (not (member path open))) (history 'list))))
           ((clear-recent) (history 'clear))
