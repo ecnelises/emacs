@@ -1,6 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Optional range-query microbenchmark. Run from the checkout root.
 (import (chezscheme))
+(library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons "scheme" (library-directories)))
 (load-shared-object (cadr (command-line)))
 (import (cf native))

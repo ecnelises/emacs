@@ -38,11 +38,11 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(icon, resources / "Emacs.icns")
     for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "WORKBENCH.md", "KEYS.md", "EDITING-NOTES.md", "chez.boot",
-                 "petite.boot", "init.ss", "gui.ss", "tty.ss", "native.ss"):
+                 "petite.boot", "init.scm", "gui.scm", "tty.scm", "native.scm"):
         shutil.copyfile(share / name, resources / name)
     if (share / "editor.fasl").is_file():
         shutil.copyfile(share / "editor.fasl", resources / "editor.fasl")
-    for lib in (Path(__file__).parent / "cf").glob("*.sls"):
+    for lib in (Path(__file__).parent / "cf").glob("*.scm"):
         shutil.copyfile(share / "cf" / lib.name, resources / "cf" / lib.name)
     # Ad hoc signing uses no signing identity or network service.
     subprocess.run(["/usr/bin/codesign", "--force", "-s", "-", "--timestamp=none", app],

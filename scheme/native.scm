@@ -1,9 +1,10 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Line-oriented command host. Input commands are data, never evaluated.
 (import (chezscheme))
+(library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (define root (path-parent (car (command-line))))
 (unless (pair? (cdr (command-line)))
-  (error 'native "usage: chez --script native.ss LIBCHEZ_TEXT [FILE ...]"))
+  (error 'native "usage: chez --script native.scm LIBCHEZ_TEXT [FILE ...]"))
 (library-directories (cons root (library-directories)))
 (define embedded? (equal? (cadr (command-line)) "@embedded"))
 (load-shared-object (and (not embedded?) (cadr (command-line))))

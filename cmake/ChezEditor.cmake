@@ -40,8 +40,8 @@ foreach(boot petite.boot chez.boot)
   configure_file("${machine}/${boot}" "${chez_share}/${boot}" COPYONLY)
 endforeach()
 file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/scheme"
-  "${PROJECT_SOURCE_DIR}/scheme/cf/*.sls")
-set(chez_resources native.ss tty.ss gui.ss init.ss DAILY.md WORKBENCH.md KEYS.md EDITING-NOTES.md)
+  "${PROJECT_SOURCE_DIR}/scheme/cf/*.scm")
+set(chez_resources native.scm tty.scm gui.scm init.scm DAILY.md WORKBENCH.md KEYS.md EDITING-NOTES.md)
 foreach(source IN LISTS chez_resources libraries)
   configure_file("scheme/${source}" "${chez_share}/${source}" COPYONLY)
 endforeach()
@@ -52,17 +52,17 @@ set(chez_cache "${chez_share}/editor.fasl")
 if(EMACS_CHEZ_PRECOMPILE AND EMACS_CHEZ_EXECUTABLE AND NOT CMAKE_CROSSCOMPILING
     AND "${chez_machine}" STREQUAL "${machine}")
   set(chez_stage "${CMAKE_CURRENT_BINARY_DIR}/chez-libraries")
-  configure_file(scheme/compile.ss "${chez_stage}/compile.ss" COPYONLY)
+  configure_file(scheme/compile.scm "${chez_stage}/compile.scm" COPYONLY)
   set(staged_libraries)
   foreach(source IN LISTS libraries)
     configure_file("scheme/${source}" "${chez_stage}/${source}" COPYONLY)
     list(APPEND staged_libraries "${chez_stage}/${source}")
   endforeach()
   add_custom_command(OUTPUT "${chez_cache}"
-    COMMAND "${chez_binary}" --script compile.ss ${libraries}
+    COMMAND "${chez_binary}" --script compile.scm ${libraries}
     COMMAND "${CMAKE_COMMAND}" -E copy editor.fasl "${chez_cache}"
     WORKING_DIRECTORY "${chez_stage}"
-    DEPENDS "${chez_binary}" "${machine}/chez.boot" "${chez_stage}/compile.ss" ${staged_libraries}
+    DEPENDS "${chez_binary}" "${machine}/chez.boot" "${chez_stage}/compile.scm" ${staged_libraries}
     VERBATIM)
   add_custom_target(chez-libraries DEPENDS "${chez_cache}")
   add_dependencies(emacs chez-libraries)

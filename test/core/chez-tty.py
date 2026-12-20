@@ -94,10 +94,10 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ.pop("CHEZ_EDITOR_PROFILE", None)
     os.environ["CHEZ_EDITOR_STATE"] = str(Path(tmp, "state"))
     # One descriptor supplies nested prefixes, live key help and M-x.
-    profile = Path(tmp, "my-keys.ss")
+    profile = Path(tmp, "my-keys.scm")
     source = Path(tmp, "keys.txt")
     source.write_text("test")
-    base = (scheme / "init.ss").read_text().replace("(profile-serve", """
+    base = (scheme / "init.scm").read_text().replace("(profile-serve", """
 (import (cf registry))
 (define-command my-up
   (title "Uppercase here") (keys "C-c j j") (group "Tools")
@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # verify PageDown/Up stay within the buffer when its viewport changes.
     paging = Path(tmp, "paging.txt")
     paging.write_text("line\n" * 30)
-    config_body = (scheme / "init.ss").read_text()
+    config_body = (scheme / "init.scm").read_text()
     profile.write_text(config_body.replace("(define workbench-enabled? #t)",
                                            "(define workbench-enabled? #f)"))
     os.environ["CHEZ_EDITOR_PROFILE"] = str(profile)
@@ -267,8 +267,8 @@ with tempfile.TemporaryDirectory() as tmp:
             tty.send(b"\x18r" + save + quit_keys)
         assert "int ok() { return 1; }" in code.read_text()
         print("clang-format, undo and redo passed")
-    config = Path(tmp, "format.ss")
-    config.write_text((scheme / "init.ss").read_text() + """
+    config = Path(tmp, "format.scm")
+    config.write_text((scheme / "init.scm").read_text() + """
 (editor-formatter! 'c "/bin/sh" "-c" "cat; echo BAD; exit 9")
 """)
     os.environ["CHEZ_EDITOR_PROFILE"] = str(config)
@@ -398,8 +398,8 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\rMATCH" + save + quit_keys)
     assert hits.read_text() == "match old\n" * 240 + "MATCH distinct\n"
     notes = tree / "notes.org"
-    config = tree / ".profile.ss"
-    original_profile = (scheme / "init.ss").read_text()
+    config = tree / ".profile.scm"
+    original_profile = (scheme / "init.scm").read_text()
     config.write_text(original_profile.replace("(workbench-commands)", '(workbench-commands "'
                                                + str(notes) + '")'))
     os.environ["CHEZ_EDITOR_PROFILE"] = str(config)
@@ -497,7 +497,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
         git("init", "-q")
         git("symbolic-ref", "HEAD", "refs/heads/workbench")
-        anchor = repo / "anchor.ss"
+        anchor = repo / "anchor.scm"
         anchor.write_text(";; unchanged\n")
         modified = repo / "-change [abc] $.txt"
         modified.write_text("first\noriginal\n")
@@ -618,8 +618,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert source.read_bytes() == "* 工作\n** Backend\n** Keep\n".encode()
     # After-command vetoes run before the archive is published. Changing a
     # package on reload replaces its keys without touching the open document.
-    opts = Path(tmp, "packages.ss")
-    base = (scheme / "init.ss").read_text()
+    opts = Path(tmp, "packages.scm")
+    base = (scheme / "init.scm").read_text()
     profile_with_archive = base.replace('(org-commands)', '(org-commands "log.org")')
     opts.write_text(profile_with_archive + """
 (command-hook! 'after-command
@@ -645,7 +645,7 @@ with tempfile.TemporaryDirectory() as tmp:
         b"* 2024\n** 2024 December\n*** First\nDEADLINE: <2024-12-11>\n"
         b":PROPERTIES:\n:PATH: \n:END:\n**** Child\n")
 
-    calls = Path(tmp, "lookup.ss")
+    calls = Path(tmp, "lookup.scm")
     agenda = Path(tmp, "lookup.org")
     calls.write_text("😀\n(define (square n) (* n n))\nalpha βeta old\nALPHA βeta\n")
     agenda.write_text("* TODO 测试\n文档\n** DONE 编译\n*\tTODO\t编译\n* TODO\n* TODOish\n")
@@ -680,7 +680,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Saved")
         tty.send(b"\x03borg\r")
         tty.expect(b"Buffers")
-        tty.send(b"\x1bxline multi consult\rlookup.ss ALPHA !old\r")
+        tty.send(b"\x1bxline multi consult\rlookup.scm ALPHA !old\r")
         tty.expect(b"4:1 ")
         tty.send(b"@" + save + quit_keys)
     assert calls.read_text() == "😀\n(define (square n) (* n n))\n?alpha βeta old\n@ALPHA βeta\n"
@@ -884,9 +884,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert r.returncode and marker in r.stderr, r.stderr
 
     # Scratch is never backed by a similarly named file in the cwd.
-    first = Path(tmp, "scratch.ss")
+    first = Path(tmp, "scratch.scm")
     second = Path(tmp, "scratch two.txt")
-    third = Path(tmp, "copy.ss")
+    third = Path(tmp, "copy.scm")
     old = a.read_bytes()
     with editor(crash=True) as tty:
         tty.send("中".encode())
@@ -942,14 +942,21 @@ with tempfile.TemporaryDirectory() as tmp:
         config = Path(tmp, "settings", "emacs")
         config.mkdir(parents=True)
         os.environ["XDG_CONFIG_HOME"] = str(config.parent)
-        init = config / "init.ss"
-        body = (scheme / "init.ss").read_text()
+        init = config / "init.scm"
+        body = (scheme / "init.scm").read_text()
+        legacy = init.with_suffix(".ss")
+        legacy.write_text(body.replace("(define input-filter values)",
+                                       "(define input-filter string-downcase)"))
+        table.write_text("")
+        with editor(table) as tty:
+            tty.send(b"HELLO" + save + quit_keys)
+        assert table.read_text() == "hello"
         table.write_text("")
         init.write_text(body + '\n(error \'profile "broken config")\n')
         for flags in ([], ["--scheme-init=" + str(init)]):
             result = subprocess.run([chez, "--batch", *flags], input=b"(quit)\n", capture_output=True)
             assert result.returncode and b"broken config" in result.stderr, result
-        with editor(table, greeting=b"init.ss failed. Using defaults.") as tty:
+        with editor(table, greeting=b"init.scm failed. Using defaults.") as tty:
             tty.send(b"a")
             tty.expect(b"Chez *")
             init.write_text(body.replace("(define input-filter values)",
@@ -981,7 +988,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (error 'profile "Mode rejected destination"))))
 """)
         with editor("--scheme-init=" + str(init), table) as tty:
-            target = Path(tmp, "denied.ss")
+            target = Path(tmp, "denied.scm")
             tty.send(b"\x18\x17" + bytes(target) + b"\r")
             tty.expect(b"Mode rejected destination")
             tty.send(quit_keys)
@@ -1056,8 +1063,8 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(quit_keys + b"yes\r")
     assert not missing.exists() and not drafts()
 
-    profile = Path(tmp, "profile.ss")
-    source = (scheme / "init.ss").read_text()
+    profile = Path(tmp, "profile.scm")
+    source = (scheme / "init.scm").read_text()
     profile.write_text(source)
     os.environ["CHEZ_EDITOR_PROFILE"] = str(profile)
     with editor(missing) as tty:
@@ -1143,7 +1150,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert b.read_text() == "Babc"
         tty.send(close_key + quit_keys)
     assert not drafts()
-    code = Path(tmp, "edit.ss")
+    code = Path(tmp, "edit.scm")
     code.write_text("(outer (inner 1))")
     with editor(code) as tty:
         tty.send(b"\x13inner\r" + prefix + b"e\x18nn")
@@ -1190,7 +1197,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # the resulting file in a fresh Chez process using only the fixture.
     lib = Path(tmp, "cf")
     lib.mkdir()
-    module = lib / "hooks.sls"
+    module = lib / "hooks.scm"
     original = (scheme / "cf" / module.name).read_bytes()
     form = b"(registry-places? live)"
     assert original.count(form) == 1
@@ -1204,8 +1211,10 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Saved")
         tty.send(b"\x18nw" + quit_keys)
     assert module.read_bytes() == original.replace(form, b"(not " + form + b")")
-    check = Path(tmp, "check.ss")
-    check.write_text("(import (chezscheme) (cf hooks))\n"
+    check = Path(tmp, "check.scm")
+    check.write_text("(import (chezscheme))\n"
+                     "(library-extensions (cons '(\".scm\" . \".fasl\") (library-extensions)))\n"
+                     "(import (cf hooks))\n"
                      "(unless (eq? #t (remember-positions?)) (exit 1))\n")
     subprocess.run([chez, *([] if embedded else ["--libdirs", tmp]), "--script", check],
                    cwd=tmp, check=True, timeout=4)
@@ -1214,17 +1223,17 @@ with tempfile.TemporaryDirectory() as tmp:
     sub = project / "library"
     sub.mkdir(parents=True)
     (project / ".chez-project").touch()
-    caller = project / "main.ss"
+    caller = project / "main.scm"
     caller.write_text("(square 5)\n")
-    target = sub / "math.sls"
+    target = sub / "math.scm"
     target.write_text("; 😀\n(define (square n) (* n n))\n")
-    broken = sub / "broken.ss"
+    broken = sub / "broken.scm"
     broken.write_text("(test ]\n")
-    (project / "binary.ss").write_bytes(b"(define square 0)\x00")
-    (project / "large.ss").write_bytes(b"(define square 0)" + b" " * 2097152)
+    (project / "binary.scm").write_bytes(b"(define square 0)\x00")
+    (project / "large.scm").write_bytes(b"(define square 0)" + b" " * 2097152)
     (project / "cycle").symlink_to(project)
     (project / "build").mkdir()
-    (project / "build" / "generated.ss").write_text("(define square 1)")
+    (project / "build" / "generated.scm").write_text("(define square 1)")
     proj = b"\x18p"
     with editor(caller) as tty:
         tty.send(b"\x06\x1b.")
@@ -1243,8 +1252,8 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Unexpected closing delimiter")
         tty.send(b"\x04)" + save + proj + b"d")
         tty.expect(b"diagnostics  0")
-        tty.send(proj + b"fmain.ss\r")
-        tty.expect(b"Opened main.ss")
+        tty.send(proj + b"fmain.scm\r")
+        tty.expect(b"Opened main.scm")
         tty.send(proj + b"g* n n\r")
         tty.expect(b"search  1")
         tty.send(b"+ n n" + save + quit_keys)
@@ -1280,19 +1289,19 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp, "job 'space $foo")
     (root / "src").mkdir(parents=True)
     (root / ".chez-project").touch()
-    main = root / "src/main.ss"
+    main = root / "src/main.scm"
     main.write_text("main")
-    lib = root / "lib.ss"
+    lib = root / "lib.scm"
     lib.write_text("first\n中ab\n")
     (root / "Makefile").write_text("test:\n\t@echo tested\n")
     with editor(main) as tty:
-        tty.send(proj + b"csleep 0.3; echo lib.ss:2:2: problem >&2; exit 9\r")
+        tty.send(proj + b"csleep 0.3; echo lib.scm:2:2: problem >&2; exit 9\r")
         tty.expect(b"compile running on disk")
         tty.send(b"hello" + save)
         tty.expect(b"Saved")
         tty.expect(b"compile exited 9")
         tty.send(b"\x18\x60")
-        tty.expect(b"lib.ss:2:2: problem")
+        tty.expect(b"lib.scm:2:2: problem")
         tty.send(b"!" + save + b"\x1b,")
         tty.expect(b"Previous location")
         tty.send(proj + b"t")
@@ -1312,7 +1321,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(proj + b"o")
         tty.expect(b"tail-message")
         tty.send(b"\x07")
-        tty.send(proj + b"cecho lib.ss:2:2: problem\r")
+        tty.send(proj + b"cecho lib.scm:2:2: problem\r")
         tty.expect(b"compile running on disk")
         tty.expect(b"compile exited 0")
         assert lib.read_text() == "first\n中!ab\n"
@@ -1324,8 +1333,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Complete from the project and the Chez environment without evaluating
     # a library, then choose and cancel ambiguous names.
-    completions = root / "src" / "completion.ss"
-    names = root / "names.sls"
+    completions = root / "src" / "completion.scm"
+    names = root / "names.scm"
     names.write_text('(error "do not evaluate")\n(define (my-独特 x) x)\n'
                      '(define (my-独特 y) y)\n(define my-other 1)\n')
     completions.write_text("(my-独")
@@ -1345,7 +1354,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # The editor must invoke the same interpreter even from a path containing
     # quotes and spaces. Exercise an actual Chez reader error, fix and rerun.
-    script = root / "src" / "it's my script.ss"
+    script = root / "src" / "it's my script.scm"
     script.write_text('(display "good")\n(newline]\n')
     with editor(script) as tty:
         tty.send(proj + b"e")
@@ -1461,8 +1470,8 @@ with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp, "daily session")
     work.mkdir()
     (work / ".chez-project").touch()
-    entry, ops = work / "entry.ss", work / "ops.ss"
-    entry.write_text('(load "ops.ss")\n(printf "answer=~a" (calc-sq')
+    entry, ops = work / "entry.scm", work / "ops.scm"
+    entry.write_text('(load "ops.scm")\n(printf "answer=~a" (calc-sq')
     ops.write_text('(define (calc-square x) (* x x))\n')
     with editor(entry) as tty:
         tty.send(b"\x0e\x05\x1b/")
@@ -1487,12 +1496,12 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"answer=49")
         tty.send(b"\x07" + proj + b"s")
         tty.expect(b"Terminal   C-] editor")
-        tty.send(b"grep -q squared ops.ss && printf 'both-%s\\n' saved\r")
+        tty.send(b"grep -q squared ops.scm && printf 'both-%s\\n' saved\r")
         tty.expect(b"both-saved")
         tty.send(b"\x1d")
         tty.expect(b"Terminal hidden")
         tty.send(quit_keys)
-    assert entry.read_bytes() == b'(load "ops.ss")\n(printf "answer=~a" (squared 7))'
+    assert entry.read_bytes() == b'(load "ops.scm")\n(printf "answer=~a" (squared 7))'
     assert ops.read_bytes() == b"(define (squared x) (* x x))\n"
     assert not drafts()
     print("Single-session Scheme edit, reload, undo, save, run and shell passed")
@@ -1505,8 +1514,8 @@ with tempfile.TemporaryDirectory() as tmp:
             folder = paths / f"group-{k}"
             folder.mkdir()
             for j in range(256):
-                (folder / f"catalog-{k * 256 + j:04}.ss").touch()
-        with editor(paths / "group-0" / "catalog-0000.ss") as tty:
+                (folder / f"catalog-{k * 256 + j:04}.scm").touch()
+        with editor(paths / "group-0" / "catalog-0000.scm") as tty:
             tty.expect(b"\x1b[?25h")
             start = time.perf_counter_ns()
             tty.send(b"\x03f")
@@ -1554,8 +1563,8 @@ with tempfile.TemporaryDirectory() as tmp:
         corpus.mkdir()
         sample = "(define (square x) (* x x))\n" * 256
         for i in range(128):
-            (corpus / f"{i}.ss").write_text(f";{i:03d}\n" + sample)
-        with editor(corpus / "0.ss") as tty:
+            (corpus / f"{i}.scm").write_text(f";{i:03d}\n" + sample)
+        with editor(corpus / "0.scm") as tty:
             tty.expect(b"\x1b[?25h")
             timings = {b"diagnostics  0": [], b"search  0": []}
             for _ in range(21):
@@ -1573,7 +1582,7 @@ with tempfile.TemporaryDirectory() as tmp:
                       f" p95 {warm[18]:.2f} ms")
             tty.send(quit_keys)
         for layout in ("24 buffers", "3 panes", "syntax"):
-            styled = roots[0] / "bench.ss"
+            styled = roots[0] / "bench.scm"
             styled.write_text("(define (f x) (+ x 1))\n" * 1536)
             docs = many if layout == "24 buffers" else [styled]
             with editor(*docs) as tty:

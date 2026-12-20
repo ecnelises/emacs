@@ -1,7 +1,7 @@
 # Workbench in Scheme
 
-Use [init.ss](init.ss) as the starting point for a trusted personal profile
-at `$XDG_CONFIG_HOME/emacs/init.ss` or `~/.config/emacs/init.ss`. Keep any
+Use [init.scm](init.scm) as the starting point for a trusted personal profile
+at `$XDG_CONFIG_HOME/emacs/init.scm` or `~/.config/emacs/init.scm`. Keep any
 existing profile and merge the changes you want. The editor skips `init.el`
 and `user-lisp/workbench`. The command implementations live in [cf/](cf/).
 Use `C-c W` for the dashboard, `M-x` to find a command, `C-c , R` to
@@ -9,7 +9,7 @@ reload the profile and `-Q` at startup to load the bundled profile.
 
 ## Notes, tasks and navigation
 
-Replace the inner `append` that registers the five packages in `init.ss`
+Replace the inner `append` that registers the five packages in `init.scm`
 with the following expression. Create `~/notes` first. To disable a
 package, omit its call from the list. Set `workbench-enabled?` to `#f`
 to skip all five groups. Reloading a malformed template

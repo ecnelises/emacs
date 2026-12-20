@@ -99,13 +99,13 @@ try
         if (recover && mode == "native")
           { std::cerr << "Recovery requires an interactive editor\n"; return 2; }
         if (profile)
-          setenv ("CHEZ_EDITOR_PROFILE", *profile ? profile : (root / "init.ss").c_str (), 1);
+          setenv ("CHEZ_EDITOR_PROFILE", *profile ? profile : (root / "init.scm").c_str (), 1);
         // Finder can start an untitled workspace in the filesystem root.
         if (bundle && mode == "gui" && i == argc && fs::current_path () == "/")
           if (const char *home = std::getenv ("HOME"); home && fs::is_directory (home))
             fs::current_path (home);
         setenv ("EMACS_CHEZ", exe.c_str (), 1);
-        script = root / (mode + ".ss");
+        script = root / (mode + ".scm");
         args.push_back ("@embedded");
         if (recover) args.push_back ("--recover");
         if (mode != "native") args.push_back ("--");

@@ -110,10 +110,10 @@ if(BUILD_TESTING)
     "-DROOT=${PROJECT_SOURCE_DIR}" -P "${PROJECT_SOURCE_DIR}/test/core/chez-boundary.cmake")
   if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
     add_test(NAME core.chez-source COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
-      "${PROJECT_SOURCE_DIR}/test/core/chez-source.ss" "${PROJECT_SOURCE_DIR}/scheme")
+      "${PROJECT_SOURCE_DIR}/test/core/chez-source.scm" "${PROJECT_SOURCE_DIR}/scheme")
     add_test(NAME core.chez-native COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
-      "${PROJECT_SOURCE_DIR}/test/core/chez-native.ss" "$<TARGET_FILE:chez_text>"
-      "${PROJECT_SOURCE_DIR}/scheme/init.ss")
+      "${PROJECT_SOURCE_DIR}/test/core/chez-native.scm" "$<TARGET_FILE:chez_text>"
+      "${PROJECT_SOURCE_DIR}/scheme/init.scm")
     set_tests_properties(core.chez-native PROPERTIES TIMEOUT 15)
     if(TARGET chez_cocoa)
       add_library(chez_gui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-gui.m)
@@ -123,7 +123,7 @@ if(BUILD_TESTING)
         add_custom_target(check-emacs-gui
           COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-gui.sh"
             "$<TARGET_FILE:emacs>" "${PROJECT_SOURCE_DIR}"
-            "$<TARGET_FILE:chez_gui_probe>" "@embedded" "${chez_share}/gui.ss"
+            "$<TARGET_FILE:chez_gui_probe>" "@embedded" "${chez_share}/gui.scm"
           DEPENDS chez_gui_probe emacs USES_TERMINAL VERBATIM)
       endif()
       add_custom_target(check-chez-gui
@@ -135,10 +135,10 @@ if(BUILD_TESTING)
     if(CHEZ_TEST_PYTHON)
       add_test(NAME core.chez-tty COMMAND "${CHEZ_TEST_PYTHON}"
         "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" "${EMACS_CHEZ_EXECUTABLE}"
-        --script "${PROJECT_SOURCE_DIR}/scheme/tty.ss" "$<TARGET_FILE:chez_text>")
+        --script "${PROJECT_SOURCE_DIR}/scheme/tty.scm" "$<TARGET_FILE:chez_text>")
       add_test(NAME core.chez-coding COMMAND "${CHEZ_TEST_PYTHON}"
         "${PROJECT_SOURCE_DIR}/test/core/coding-workflow.py" "${EMACS_CHEZ_EXECUTABLE}"
-        --script "${PROJECT_SOURCE_DIR}/scheme/tty.ss" "$<TARGET_FILE:chez_text>")
+        --script "${PROJECT_SOURCE_DIR}/scheme/tty.scm" "$<TARGET_FILE:chez_text>")
       set_tests_properties(core.chez-tty core.chez-coding PROPERTIES TIMEOUT 90)
       if(NOT chez_has_treesitter)
         set_tests_properties(core.chez-tty PROPERTIES ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")

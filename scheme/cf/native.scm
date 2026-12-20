@@ -69,23 +69,26 @@
          (let* ((xdg (getenv "XDG_CONFIG_HOME")) (home (getenv "HOME"))
                 (dir (if (and xdg (path-absolute? xdg)) xdg
                          (and home (path-absolute? home) (path-build home ".config"))))
-                (file (and dir (path-build (path-build dir "emacs") "init.ss"))))
-           (and file (file-exists? file) file))))
+                (root (and dir (path-build dir "emacs"))))
+           (and root (find file-exists?
+                           (map (lambda (name) (path-build root name))
+                                '("init.scm" "init.ss")))))))
 
   (define (load-editor-profile root . activate)
-    (let ((path (or (getenv "CHEZ_EDITOR_PROFILE") (personal-profile) (path-build root "init.ss"))))
+    (let ((path (or (getenv "CHEZ_EDITOR_PROFILE") (personal-profile) (path-build root "init.scm"))))
       (apply install-file-hooks! (lambda () (read-editor-profile path)) activate)))
 
   ;; Only interactive auto-discovery can fall back. Explicit profiles, batch
   ;; and hot reload must report failures to the caller.
   (define (startup-editor-profile root)
-    (if (or (getenv "CHEZ_EDITOR_PROFILE") (not (personal-profile)))
+    (let ((path (and (not (getenv "CHEZ_EDITOR_PROFILE")) (personal-profile))))
+      (if (not path)
         (values (load-editor-profile root) #f)
         (guard (c (else
-                   (values (install-file-hooks! (lambda () (read-editor-profile (path-build root "init.ss"))))
-                           (string-append "init.ss failed. Using defaults. "
+                   (values (install-file-hooks! (lambda () (read-editor-profile (path-build root "init.scm"))))
+                           (string-append (path-last path) " failed. Using defaults. "
                                           (if (message-condition? c) (condition-message c) "")))))
-          (values (load-editor-profile root) #f))))
+          (values (install-file-hooks! (lambda () (read-editor-profile path))) #f)))))
 
   (define (read-editor-profile path)
     (define (arg? a)
@@ -107,6 +110,7 @@
     (let ((entries
            (parameterize ((interaction-environment (copy-environment (environment '(chezscheme)) #t))
                           (library-directories (library-directories))
+                          (library-extensions (library-extensions))
                           (command-line (list path)))
              (load-profile path))))
       (unless (and (list? entries) (for-all valid? entries))

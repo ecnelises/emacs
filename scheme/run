@@ -30,6 +30,6 @@ case "${1:-}" in
     native|tty|gui|terminal|cocoa)
         case $1 in terminal) script=tty ;; cocoa) script=gui ;; *) script=$1 ;; esac
         shift
-        exec "$EMACS_CHEZ" --script "$here/$script.ss" "$out/chez-only/libchez_text.so" "$@" ;;
+        exec "$EMACS_CHEZ" --script "$here/$script.scm" "$out/chez-only/libchez_text.so" "$@" ;;
     *) echo 'Usage: scheme/run terminal|cocoa|native|tty|gui [FILE ...]' >&2; exit 2 ;;
 esac

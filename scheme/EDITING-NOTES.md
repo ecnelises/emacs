@@ -84,7 +84,7 @@ from the checkout and pipe the same three input forms into each process.
 
 ```sh
 printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs -Q --batch
-printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs --script scheme/native.ss @embedded
+printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs --script scheme/native.scm @embedded
 ```
 
 The first command with the bundled library took 34.89 ms median. The
@@ -326,7 +326,7 @@ scanner rejects datum comments because ignoring the next datum correctly
 requires more reader state. Newline indentation starts at the current line,
 so multiline strings and comments remain ambiguous.
 
-The PTY workflow copies cf/hooks.sls, locates a nested expression, selects
+The PTY workflow copies cf/hooks.scm, locates a nested expression, selects
 and narrows it, wraps it in a call to not, undoes, redoes and saves. It
 checks every byte against the expected single replacement and loads only
 the temporary copy in a fresh Chez process to verify the changed behavior.
@@ -338,7 +338,7 @@ From the checkout root with the editor-off build configured, run
 ```sh
 cmake --build out/chez-only -j 6
 ctest --test-dir out/chez-only --output-on-failure
-out/local/chezscheme/10.4.1/bin/chez --script test/core/chez-narrow-bench.ss out/chez-only/libchez_text.so
+out/local/chezscheme/10.4.1/bin/chez --script test/core/chez-narrow-bench.scm out/chez-only/libchez_text.so
 EMACS_CHEZ_TTY_BENCH=1 ctest --test-dir out/chez-only -V -R '^core.chez-tty$'
 cmake --build out/chez-only --target check-chez-gui
 ```

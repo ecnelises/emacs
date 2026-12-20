@@ -15,7 +15,7 @@ import time
 embedded = sys.argv[1] == "--embedded"
 command = [Path(sys.argv[2]).resolve(), "-nw"] if embedded else sys.argv[1:]
 scheme = Path(sys.argv[3]).resolve() if embedded else Path(sys.argv[-2]).resolve().parent
-profile = (scheme / "init.ss").read_text()
+profile = (scheme / "init.scm").read_text()
 right, left = b"\x1b[1;3C", b"\x1b[1;3D"
 up, down = b"\x1b[1;3A", b"\x1b[1;3B"
 extend = b"\x1b[1;4"
@@ -30,7 +30,7 @@ def check(source, keys, expected, hook=""):
         env = {k: v for k, v in os.environ.items() if not k.startswith("CHEZ_EDITOR_")}
         env.update(HOME=tmp, CHEZ_EDITOR_STATE=str(Path(tmp, "state")), XDG_CONFIG_HOME=tmp)
         if hook:
-            override = Path(tmp, "keys.ss")
+            override = Path(tmp, "keys.scm")
             override.write_text(profile + "\n" + hook)
             env["CHEZ_EDITOR_PROFILE"] = str(override)
         master, slave = pty.openpty()

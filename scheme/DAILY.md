@@ -40,7 +40,7 @@ When the build finds a matching native Chez compiler it produces
 `editor.fasl` with Chez's own `compile-library`. The installed CLI and
 app read that file from their resource directory. Rebuild with CMake
 after changing a library under `scheme/cf`. The entry scripts and
-`init.ss` are loaded as source. Profile reload only replaces definitions
+`init.scm` are loaded as source. Profile reload only replaces definitions
 and settings in the profile. Configure with
 `-DEMACS_CHEZ_PRECOMPILE=OFF` to use source libraries throughout.
 
@@ -63,11 +63,24 @@ The GUI test requires a logged-in desktop.
 
 ### Personal startup and migration
 
-The editor reads `$XDG_CONFIG_HOME/emacs/init.ss`, falling back to the
+The editor reads `$XDG_CONFIG_HOME/emacs/init.scm`, falling back to the
 configuration directory `$HOME/.config` when XDG is unset or relative.
-Use a copy of [init.ss](init.ss) for a first profile.
-The checkout contains `scheme/cf/*.sls` libraries. `scheme/tty.ss`,
-`scheme/gui.ss` and `scheme/native.ss` start the PTY, AppKit and batch
+Use a copy of [init.scm](init.scm) for a first profile. In that same
+directory the editor tries `init.ss` only if `init.scm` is absent. An
+error in `init.scm` never executes an older profile. Both names work
+with `--scheme-init`. Personal profiles can import `.scm` libraries.
+Use the following before importing a checkout library in a separate
+Chez script run from the repository root.
+
+```scheme
+(import (chezscheme))
+(library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
+(library-directories (cons "scheme" (library-directories)))
+(import (cf orderless))
+```
+
+The checkout contains `scheme/cf/*.scm` libraries. `scheme/tty.scm`,
+`scheme/gui.scm` and `scheme/native.scm` start the PTY, AppKit and batch
 front ends. Installed builds keep these together under `share/chez-emacs`
 or `Chez Emacs.app/Contents/Resources`. Edit your profile outside the
 build tree so a rebuild cannot replace it. Preserve an existing
@@ -226,7 +239,7 @@ identifier and pause. When a suggestion appears, press **Tab** to
 accept it or **Shift-Tab** to cycle. Continue typing to refine the
 prefix. Acceptance takes one undo. The bundled profile enables this
 feature. Put `(automatic-completion! #f)` before `profile-serve` in your
-personal `init.ss` and reload with `C-c , R` to switch it off.
+personal `init.scm` and reload with `C-c , R` to switch it off.
 
 Idle completion offers up to 24 matches from nearby text, small open
 buffers of the same mode in the same directory and Chez built-ins in
@@ -237,8 +250,8 @@ characters each. It skips narrowed buffers and active selections. Use
 
 ### Tool configuration
 
-Copy the `editor-mode!`, `editor-formatter!` and `editor-server!`
-calls from [init.ss](init.ss) to an older profile. A minimal C rule is
+Import `(cf hooks)` and `(cf profile)` and call `(editor-defaults!)` for
+the [default rules](cf/profile.scm). A minimal C rule is
 
 ```scheme
 (editor-mode! 'c '(".c" ".h") "//" 2)
@@ -338,7 +351,7 @@ a pending prefix, a completion hint or the current language request.
 
 ## Workbench packages in Scheme
 
-Try `out/daily/emacs -Q -nw tasks.org notes.ss` or replace `-nw` with
+Try `out/daily/emacs -Q -nw tasks.org notes.scm` or replace `-nw` with
 `--gui`. The bundled profile enables the following commands. Only files
 you open participate in task and line searches. The editor does not read
 an Org directory, the Elisp recent file list or a capture template.
@@ -367,7 +380,7 @@ an Org directory, the Elisp recent file list or a capture template.
 ### One Workbench for both front ends
 
 Press C-c W, type `action project file`, then Return. In the next picker
-try `ctlgss !test` for a path like `src/catalog.ss`. Each positive term
+try `ctlgscm !test` for a path like `src/catalog.scm`. Each positive term
 can match a subsequence. An exact basename ranks ahead of a basename
 prefix, a path fragment and a scattered match. Exclusions stay literal.
 The picker scans up to 100,000 project paths with a soft 1.5 second
@@ -493,7 +506,17 @@ in memory. Undo restores the source and leaves the archive copy on disk.
 An interruption or a failing after-save hook may also leave both copies.
 Inspect the destination before retrying.
 
-### Upgrading an existing init.ss
+### Upgrading an existing profile
+
+Rename `init.ss` to `init.scm` when ready. Keep `.ss`, `.sls` and `.sps`
+for existing projects if you prefer. They still select Scheme editing.
+All shipped Scheme files now use `.scm`. Reconfigure and rebuild the
+editor to refresh its manifest and the single precompiled library.
+The built-in profile imports `(cf profile)`. `(editor-defaults!)` restores
+the built-in language rules, and `editor-commands` combines insertion,
+editing, word and paragraph motion with the optional packages.
+Apply personal rules after `editor-defaults!`. See [Workbench](WORKBENCH.md)
+for editor options and [Keys](KEYS.md) for selection and motion.
 
 The bundled profile sets `(define workbench-enabled? #t)`. Set this to
 `#f` in your personal copy and reload with `C-c , R` or ⌘⇧R to remove
@@ -502,7 +525,7 @@ Scheme command loop stay available. Set `(automatic-completion! #f)`
 separately to keep Tab dedicated to indentation.
 
 Keep your own declarations. Import `(cf org)`, `(cf consult)`, `(cf workbench)`,
-`(cf actions)` and `(cf services)` alongside `(cf hooks)`. Follow [init.ss](init.ss)
+`(cf actions)` and `(cf services)` alongside `(cf hooks)`. Follow [init.scm](init.scm)
 for the complete profile. Enable the preferences you want before registration.
 
 ```scheme
@@ -559,7 +582,7 @@ This adds a nested terminal sequence, a Tools menu item and an M-x
 entry. `C-c j ?` lists suffixes and `C-c , h` or ⌘⇧K searches registered
 keys by name, documentation or sequence. Press Return to execute.
 The project, Window, Code and View declarations live in
-[cf/registry.sls](cf/registry.sls). Rebuild native modules and Scheme
+[cf/registry.scm](cf/registry.scm). Rebuild native modules and Scheme
 files together. Existing project commands now come from that registry.
 Remove duplicate registrations from personal Workbench copies. Duplicate
 names, keys or conflicting prefixes abort the reload and keep the previous
@@ -601,7 +624,7 @@ cmake -S . -B out/chez-only -DEMACS_BUILD_CHEZ=OFF -DCMAKE_BUILD_TYPE=Release \
   -DEMACS_CHEZ_EXECUTABLE="$PWD/out/local/chezscheme/10.4.1/bin/chez"
 cmake --build out/chez-only --target chez_text
 ctest --test-dir out/chez-only -R '^core.chez-'
-out/local/chezscheme/10.4.1/bin/chez --script scheme/tty.ss out/chez-only/libchez_text.so notes.txt
+out/local/chezscheme/10.4.1/bin/chez --script scheme/tty.scm out/chez-only/libchez_text.so notes.txt
 ```
 
 ### Module-based macOS archive
@@ -620,7 +643,7 @@ Move the whole ChezEditor directory together. Use a fresh destination when
 extracting. The package includes Chez, two boot images, Scheme sources,
 the native modules and launchers. It targets the build machine's platform.
 Use `chez-edit` in place of `scheme/run` for tty, gui and native examples.
-The default profile in the package is `scheme/init.ss`. Put customizations
+The default profile in the package is `scheme/init.scm`. Put customizations
 in a separate copy selected with CHEZ_EDITOR_PROFILE. Neither init.el nor
 installed Emacs packages run here.
 
@@ -693,7 +716,7 @@ input closed to interaction. They see saved files only. Save before building.
 Review commands and run only trusted projects. A Makefile or test runner
 can execute arbitrary code.
 
-For a standalone .ss file, save and use Run Saved Scheme Script. Type
+For a standalone .scm file, save and use Run Saved Scheme Script. Type
 `yes` to run a separate process. The embedded editor invokes its own
 `--script` entry. This runs the whole file on disk, including its
 side effects. Changed or unsaved scripts must be reconciled first.
@@ -724,7 +747,7 @@ UTF-8 source limit as project search applies.
 
 Run `out/daily/emacs --gui` with optional local UTF-8 paths.
 A missing file starts empty. For the module build, add `chez_cocoa` to
-the build targets and pass `gui.ss` in place of `tty.ss`.
+the build targets and pass `gui.scm` in place of `tty.scm`.
 
 The editor uses one AppKit window, a tree of scrolling plain-text views
 and a status line. It loads the Scheme Workbench commands.
@@ -747,7 +770,7 @@ Open additional files from the File menu or with ⌘O.
 | ⌘A / ⌘X / ⌘C / ⌘V | Select all, cut, copy or paste through AppKit |
 | ⌘W / ⌘Q | Close pane, tab or buffer in that order / quit the session |
 
-The **Scheme** menu is populated from the declarations in `init.ss`.
+The **Scheme** menu is populated from the declarations in `init.scm`.
 It also exposes moving lines, changing case, selecting a line, trimming
 and inserting text. File → Reload Scheme Profile updates declarations.
 For a two-buffer check, open two files containing the same word, use ⌘R
@@ -881,9 +904,8 @@ These short bursts exclude draft writes, terminal rendering and display latency.
 
 Rebuild both native modules after updating this checkout. The text FFI now
 separates visible reads from persistence. Existing personal profiles can
-keep their command handlers. To adopt the mode rules, import `(cf hooks)`
-and copy the editor-mode! declarations from scheme/init.ss before
-profile-serve. The bundled profile includes Scheme, Elisp, C-family,
+keep their command handlers. To adopt the mode rules, import `(cf profile)`
+and call `(editor-defaults!)` before `profile-serve`. The bundled profile includes Scheme, Elisp, C-family,
 Python, shell, Ruby, JavaScript, Go, Rust and Swift rules among others.
 The standalone hosts use file suffixes. Language servers require an
 explicit [connect command](#language-tools).
@@ -900,7 +922,7 @@ explicit [connect command](#language-tools).
 | TAB | TAB | In code, insert spaces to the next scalar column stop or indent selected lines |
 | RET | Return | In code, copy leading whitespace and adjust for the current line |
 
-For example, in a .ss file search for a symbol in a nested expression.
+For example, in a .scm file search for a symbol in a nested expression.
 Select its enclosing form, narrow, wrap it, then insert a function name
 inside the new pair. Undo and redo the change. Save while narrowed, widen
 and check the surrounding code. The PTY suite runs this workflow on a
@@ -930,12 +952,12 @@ The embedded editor discovers a personal profile automatically. For the
 module build, or to select a particular copy, run
 
 ```sh
-CHEZ_EDITOR_PROFILE="$HOME/.config/emacs/init.ss" scheme/run tty notes.txt
+CHEZ_EDITOR_PROFILE="$HOME/.config/emacs/init.scm" scheme/run tty notes.txt
 ```
 
 Keep insert-text and find-next with one string parameter each. The names
 gui-edit, tty-erase and the built-in coding command names in
-[cf/coding.sls](cf/coding.sls) are reserved. Edit the command declarations passed
+[cf/coding.scm](cf/coding.scm) are reserved. Edit the command declarations passed
 to profile-serve. The hosts consume those commands and their key vectors.
 Full Emacs preferences and the separate bindings vector are ignored.
 The terminal reads nested suffixes under C-c, C-x, M-g and M-s.
@@ -1096,7 +1118,7 @@ under unused names. Existing files are never overwritten. EOF and
 `(quit)` discard unsaved edits. The line host has no live preview,
 automatic recovery, graphical windows, keymap or input method.
 
-[cf/native.sls](cf/native.sls) invokes the same handlers in process.
+[cf/native.scm](cf/native.scm) invokes the same handlers in process.
 Each command forks private C++ buffers from shared snapshots. Every
 slot must submit and the result must validate before publication.
 The workspace keeps 64 grouped undo frames. Stale views and operations

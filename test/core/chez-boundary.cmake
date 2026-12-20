@@ -18,3 +18,8 @@ endif()
 if(legacy)
   message(FATAL_ERROR "Unexpected Elisp payload: ${legacy}")
 endif()
+
+file(GLOB old_scheme "${ROOT}/scheme/*.ss" "${ROOT}/scheme/cf/*.sls" "${ROOT}/scheme/cf/*.ss")
+if(old_scheme)
+  message(FATAL_ERROR "Use .scm for editor sources: ${old_scheme}")
+endif()

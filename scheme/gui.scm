@@ -2,6 +2,7 @@
 ;; AppKit owns text input and layout. The Scheme workspace is the sole
 ;; authoritative document and undo history.
 (import (chezscheme))
+(library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (define root (path-parent (car (command-line))))
 (library-directories (cons root (library-directories)))
 (define embedded? (equal? (cadr (command-line)) "@embedded"))

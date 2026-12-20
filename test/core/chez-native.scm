@@ -1,5 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (import (chezscheme))
+(library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (define module (cadr (command-line)))
 (define profile-path (caddr (command-line)))
 (library-directories (cons (path-parent profile-path) (library-directories)))
@@ -316,7 +317,7 @@
   (call-with-editor-view coding '#("def f():\r\npass\r\n" "(outer [foo \"x)\" #\\) #| ) #| ] |# |# bar])")
     (lambda (run text selection undo redo switch view)
       (define (bounds) (call-with-values selection list))
-      (view 'file-at (lambda (i) (if (= i 0) "demo.py" "demo.ss")))
+      (view 'file-at (lambda (i) (if (= i 0) "demo.py" "demo.scm")))
       (view 'seek 8 #f)
       (run "newline-indent")
       (same (text 0) "def f():\r\n    \r\npass\r\n")
@@ -340,7 +341,7 @@
   (define (example s body)
     (call-with-editor-view coding (vector s)
       (lambda (run text selection undo redo switch view)
-        (view 'file-at (lambda (i) "test.ss"))
+        (view 'file-at (lambda (i) "test.scm"))
         (body run view (lambda () (text 0)) undo))))
   (example "(define (square x) ; ignored )"
     (lambda (run view content undo)

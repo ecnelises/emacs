@@ -16,7 +16,7 @@ import time
 embedded = sys.argv[1] == "--embedded"
 cmd = [Path(sys.argv[2]).resolve(), "-nw"] if embedded else sys.argv[1:]
 scheme = Path(sys.argv[3]).resolve() if embedded else Path(sys.argv[-2]).resolve().parent
-startup = (scheme / "init.ss").read_text()
+startup = (scheme / "init.scm").read_text()
 save, all_files, reload_keys = b"\x18\x13", b"\x18s", b"\x03,R"
 
 
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
     source = home / "Project β"
     source.mkdir()
     (source / ".chez-project").touch()
-    profile = home / "personal.ss"
+    profile = home / "personal.scm"
     env = {k: v for k, v in os.environ.items() if not k.startswith("CHEZ_EDITOR_")}
     env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), CHEZ_EDITOR_PROFILE=str(profile),
                CHEZ_EDITOR_STATE=str(home / "state"), FORMAT_ROOT=str(source))

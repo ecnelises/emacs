@@ -91,7 +91,7 @@ embedded = sys.argv[1] == "--embedded"
 command = [Path(sys.argv[2]).resolve(), "-nw"] if embedded else sys.argv[1:]
 scheme = (Path(sys.argv[3]) if len(sys.argv) > 3 else Path(__file__).resolve().parents[2] / "scheme"
           ) if embedded else Path(sys.argv[-2]).parent
-default = (scheme / "init.ss").read_text()
+default = (scheme / "init.scm").read_text()
 lsp = b"\x03l"
 save_all = b"\x18s"
 
@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory() as tmp:
     env = {k: v for k, v in os.environ.items() if not k.startswith("CHEZ_EDITOR_")}
     env.update(HOME=str(root), XDG_CONFIG_HOME=str(root / "config"),
                XDG_CACHE_HOME=str(root / "cache"), CHEZ_EDITOR_STATE=str(root / "state"))
-    profile = root / "test.ss"
+    profile = root / "test.scm"
     env["CHEZ_EDITOR_PROFILE"] = str(profile)
     profile.write_text(default + "\n(editor-server! 'c \"python3\" "
                        + json.dumps(str(Path(__file__).resolve()), ensure_ascii=False)
@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Local idle completion requires neither an LSP process nor a disk
     # search. Cycle from a local name to an unsaved sibling definition.
-    source, sibling = repo / "work.ss", repo / "definitions.ss"
+    source, sibling = repo / "work.scm", repo / "definitions.scm"
     source.write_text("(define alpha-中文 1) (define alpha-next 2)\n")
     sibling.write_text("")
     profile.write_text(default + "\n(automatic-completion! #t)\n")

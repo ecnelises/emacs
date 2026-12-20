@@ -82,7 +82,7 @@ cf_gui_test (const char *scratch)
                 key (panel, @"\r", 36, 0);
                 break;
               case 3:
-                [editor insertText:@"TEST two.new.ss" replacementRange:NSMakeRange (0, 0)];
+                [editor insertText:@"TEST two.new.scm" replacementRange:NSMakeRange (0, 0)];
                 break;
               case 4:
                 if (![panel.title containsString:@"3 matches"]) exit (13);
@@ -133,8 +133,8 @@ cf_gui_test (const char *scratch)
             NSTextView *editor = (NSTextView *)panel.firstResponder;
             if (![editor isKindOfClass:NSTextView.class] || !editor.isFieldEditor)
               exit (4);
-            NSString *input = n == 9 ? [path stringByAppendingString:@".new.ss"]
-              : n == 8 ? @"2 duplicate" : n == 7 ? @"yes" : n == 6 ? @"sleep 0.3; echo lib.sls:1:10: error >&2; exit 1"
+            NSString *input = n == 9 ? [path stringByAppendingString:@".new.scm"]
+              : n == 8 ? @"2 duplicate" : n == 7 ? @"yes" : n == 6 ? @"sleep 0.3; echo lib.scm:1:10: error >&2; exit 1"
               : n < 0 ? path : (n == 2 ? @"λ" : @"x");
             [editor insertText:input replacementRange:NSMakeRange (0, 0)];
             [panel makeFirstResponder:nil];
@@ -424,7 +424,7 @@ cf_gui_test (const char *scratch)
             CHECK (prompts == 10 && [v.string isEqualToString:@"test\ntest\ntest"]);
             key (w, @"s", 1, cmd); break;
           case 72:
-            CHECK (prompts == 11 && !w.documentEdited && [w.title hasSuffix:@".new.ss"]);
+            CHECK (prompts == 11 && !w.documentEdited && [w.title hasSuffix:@".new.scm"]);
             v.selectedRange = NSMakeRange (v.string.length, 0);
             [v insertText:@" string-lengt" replacementRange:v.selectedRange];
             step = 79;

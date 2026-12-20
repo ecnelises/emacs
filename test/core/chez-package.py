@@ -16,10 +16,10 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     build = home / "build"
     for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
-                 "scheme/chez", "scheme/compile.ss", "scheme/chez-edit", "scheme/package.py",
+                 "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
-                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EDITING-NOTES.md", "scheme/init.ss", "scheme/native.ss",
-                 "scheme/gui.ss", "scheme/tty.ss"):
+                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EDITING-NOTES.md", "scheme/init.scm", "scheme/native.scm",
+                 "scheme/gui.scm", "scheme/tty.scm"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
     for name in ("scheme/cf", "src/core"):
@@ -48,10 +48,12 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     build.rename(home / "unavailable-build")
     if embedded:
         binary = bundle / "Contents/MacOS/emacs"
-        expected = {p.name for p in (root / "scheme/cf").glob("*.sls")}
+        expected = {p.name for p in (root / "scheme/cf").glob("*.scm")}
         for location in (bundle / "Contents/Resources", home / "moved prefix/share/chez-emacs"):
-            assert (location / "WORKBENCH.md").is_file()
-            assert {p.name for p in (location / "cf").glob("*.sls")} == expected
+            for name in ("WORKBENCH.md", "KEYS.md", "native.scm", "tty.scm", "gui.scm", "init.scm"):
+                assert (location / name).is_file()
+            assert not any(p.suffix in (".sls", ".ss") for p in location.rglob("*"))
+            assert {p.name for p in (location / "cf").glob("*.scm")} == expected
         assert (bundle / "Contents/Resources/editor.fasl").is_file()
         assert (home / "moved prefix/share/chez-emacs/editor.fasl").is_file()
         host = [binary, "--batch"]

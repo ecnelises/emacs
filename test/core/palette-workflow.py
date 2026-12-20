@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix="palette ") as tmp:
     config = root / "emacs"
     config.mkdir()
     theme = config / "theme.local"
-    init = config / "init.ss"
+    init = config / "init.scm"
     source = root / "syntax.py"
     source.write_text("def add(x): return x + 1\n")
     profile = (scheme / init.name).read_text() + """

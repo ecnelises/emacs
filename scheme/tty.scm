@@ -1,6 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Full-screen POSIX front end for the independent Scheme workspace.
 (import (chezscheme))
+(library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (define root (path-parent (car (command-line))))
 (library-directories (cons root (library-directories)))
 (define embedded? (equal? (cadr (command-line)) "@embedded"))

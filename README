@@ -27,9 +27,10 @@ cmake --build --preset daily --target package-emacs and open
 "out/daily/Chez Emacs.app".  Omit file names for a blank buffer.
 In a fresh checkout, make builds the same daily executable.
 
-The personal startup file is $XDG_CONFIG_HOME/emacs/init.ss or
-~/.config/emacs/init.ss.  Start from scheme/init.ss and use
--Q for built-in defaults.  Existing init.el files are left alone.
+The personal startup file is $XDG_CONFIG_HOME/emacs/init.scm or
+~/.config/emacs/init.scm.  If absent, init.ss still works in that directory.
+Start from scheme/init.scm and use -Q for built-in defaults.  Existing
+init.el files are left alone.  See scheme/WORKBENCH.md for migration.
 Use M-x (ESC x) or Command-Shift-P to list Scheme commands.
 Start with C-c W or Command-Shift-W for Workbench actions, projects,
 buffers and recent files.  Try C-c f for ranked project paths, ESC s l
@@ -46,18 +47,18 @@ scheme/DAILY.md for the Scheme declarations and optional grammars.
 
 The bundled profile stores up to 300 recent paths in plaintext.
 Run M-x recentf-clear
-to erase this list and set (recent-files! 0) in init.ss to disable it.
+to erase this list and set (recent-files! 0) in init.scm to disable it.
 Read the draft storage and recovery notes in scheme/DAILY.md
 before opening sensitive data.
 
 Source layout and migration
 ---------------------------
 
-    scheme/init.ss          Bundled default profile
-    scheme/cf/*.sls         Scheme libraries, commands and session services
-    scheme/tty.ss           Interactive terminal
-    scheme/gui.ss           macOS AppKit
-    scheme/native.ss        Batch entry
+    scheme/init.scm         Bundled default profile
+    scheme/cf/*.scm         Scheme libraries, commands and session services
+    scheme/tty.scm          Interactive terminal
+    scheme/gui.scm          macOS AppKit
+    scheme/native.scm       Batch entry
     src/core/               C++23 core, native adapters and AppKit
     test/core/              Regression and keyboard workflows
 

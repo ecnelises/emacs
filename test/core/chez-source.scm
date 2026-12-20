@@ -1,5 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (import (chezscheme))
+(library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons (cadr (command-line)) (library-directories)))
 (import (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline) (cf orderless))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
@@ -28,7 +29,7 @@
 (let ((dir (path-build (cadr (command-line)) "cf")))
   (for-each
     (lambda (file)
-      (when (equal? "sls" (path-extension file))
+      (when (equal? "scm" (path-extension file))
         (let* ((s (call-with-input-file (path-build dir file) get-string-all)))
           (let-values (((defs refs issue) (scheme-index s #f)))
             (check (and (pair? defs) (not issue)) file issue)))))
@@ -72,7 +73,7 @@
   (check (rejects? (lambda () (org-scan "* Task\n:LOGBOOK:\n* Other task\n:END:\n")))))
 (let ((pick (path-filter
               (append (map (lambda (n) (cons (format "misc/a-b-c-~a" n) n)) (iota 250))
-                      '(("abc/notes.ss" . fragment) ("lib/abc.ss" . prefix) ("xyz/ABC" . exact))))))
+                      '(("abc/notes.scm" . fragment) ("lib/abc.scm" . prefix) ("xyz/ABC" . exact))))))
   (let-values (((labels targets total) (pick "aBc")))
     (check (and (= total 253) (= (vector-length labels) 200)
                 (equal? (vector-ref targets 0) 'exact) (equal? (vector-ref targets 1) 'prefix)

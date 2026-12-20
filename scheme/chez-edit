@@ -7,5 +7,5 @@ case ${1:-} in
     *) echo 'usage: chez-edit tty|gui|native [FILE ...]' >&2; exit 2 ;;
 esac
 export EMACS_CHEZ="$base/chez"
-exec "$base/chez" --libdirs "$base/scheme" --script "$base/scheme/$mode.ss" \
+exec "$base/chez" --libdirs "$base/scheme" --script "$base/scheme/$mode.scm" \
     "$base/lib/libchez_text.so" "$@"

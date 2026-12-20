@@ -20,7 +20,7 @@ editor, scheme = map(Path, sys.argv[1:3])
 
 @contextlib.contextmanager
 def session(root, source, **variables):
-    # In particular, neither gh credentials nor a developer's init.ss or
+    # In particular, neither gh credentials nor a developer's init.scm or
     # FreshRSS helper can leak into this test.
     env = dict(HOME=str(root), PATH=str(root), XDG_CONFIG_HOME=str(root),
                CHEZ_EDITOR_STATE=str(root / "state"), **variables)
@@ -69,6 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
         step(b"\x03m", b"CHEZ_EDITOR_MAILDIR")
         step(b"\x03r", b"CHEZ_EDITOR_FRESHRSS")
         step(b"\x03G\r", b"gh auth status")
+        step(b"\x03;G", b"No GitHub repository for this file")
         step(b"\x03Gother\r", b"Repository (owner/name)")
         step(b"--invalid/name\r", b"Expected owner/name")
 
@@ -93,8 +94,10 @@ esac
          "summary": {"content": '<p title="a > b">Read &amp; enjoy &#x1F34E;</p>'
                                 '<style>hidden</style><script>hidden</script>第二段 1 < 2'}}]}))
     with session(root, source, CHEZ_EDITOR_FRESHRSS=str(helper)) as step:
+        # CSI-u C-; g opens the general picker without resolving a repository.
+        step(b"\x1b[59;5ug", b"Other repository")
         assert not log.exists()
-        step(b"\x03Gother\rtest/project\r", b"Open pull requests")
+        step(b"other\rtest/project\r", b"Open pull requests")
         step(b"open pull\r", b"Fix test")
         step(b"\r", b"PR description")
         step(b"", b"@reviewer")
@@ -123,6 +126,46 @@ esac
         assert b"private data" not in step(b"\x03r", b"FreshRSS failed")
         step(b"!\x18\x13", b"Saved")
     assert source.read_text() == "!unchanged\n"
+
+    # C-; G resolves the visited file's directory, using the configured
+    # executable even when PATH has a different gh. Never trust file text.
+    checkout = root / "nested checkout"
+    checkout.mkdir()
+    readme = checkout / "README.md"
+    readme.write_text("https://github.invalid/other/repo\n")
+    repo = checkout / "repo.json"
+    repo.write_text('{"nameWithOwner":"local-user/current.repo"}')
+    calls = checkout / "calls"
+    binary = root / "custom gh"
+    executable(binary, r'''
+printf '%s\n' "$*" >>calls
+case "$1 $2" in
+  "repo view") /bin/cat repo.json ;;
+  "issue view") echo '{"number":42,"title":"Current ticket","comments":[]}' ;;
+  *) exit 1 ;;
+esac
+''')
+    profile = root / "github.scm"
+    profile.write_text((scheme / "init.scm").read_text().replace(
+        "(service-commands)", '(service-commands #f #f (path-build (getenv "HOME") "custom gh"))'))
+    with session(root, readme, CHEZ_EDITOR_PROFILE=str(profile)) as step:
+        step(b"\x03;g", b"Other repository")
+        step(b"\x07", b"Cancelled")
+        assert not calls.exists()
+        step(b"\x1b[59;5uG", b"local-user/current.repo")
+        step(b"issue by number\r42\r", b"Current ticket")
+        step(b"\r", b"GitHub")
+        repo.write_text('{"nameWithOwner":"--bad/name"}')
+        step(b"\x03;G", b"Invalid GitHub repository")
+        repo.write_text("invalid")
+        step(b"\x1b[27;5;59~G", b"Invalid JSON from service")
+        assert calls.read_text().splitlines() == [
+            "repo view --json nameWithOwner",
+            "issue view 42 --json number,title,state,author,url,body,comments --repo local-user/current.repo",
+            "repo view --json nameWithOwner",
+            "repo view --json nameWithOwner",
+        ]
+    assert readme.read_text() == "https://github.invalid/other/repo\n"
 
     # Read a bounded local snapshot, without changing flags or making a
     # draft. Search the body without displaying it in the summary.
@@ -165,8 +208,8 @@ esac
         step(b"q\rq\r", b"Mail closed")
     assert snapshot == {p: p.read_bytes() for p in mail.rglob("*") if p.is_file()}
     assert source.read_text() == "!unchanged\n"
-    mail_profile = root / "mail.ss"
-    mail_profile.write_text((scheme / "init.ss").read_text().replace(
+    mail_profile = root / "mail.scm"
+    mail_profile.write_text((scheme / "init.scm").read_text().replace(
         "(service-commands)", '(service-commands #f (path-build (getenv "HOME") "sample mail"))'))
     with session(root, source, CHEZ_EDITOR_PROFILE=str(mail_profile)) as step:
         step(b"\x03m", b"Mail (partial) 1/7")
@@ -182,8 +225,8 @@ esac
     notes.write_bytes(original)
     tasks.write_text("#+begin_src\n* TODO Ignore\n#+end_src\n* TODO Deploy\n"
                      "DEADLINE: <2026-12-24 Thu>\n")
-    profile = root / "init.ss"
-    custom = (scheme / "init.ss").read_text().replace(
+    profile = root / "init.scm"
+    custom = (scheme / "init.scm").read_text().replace(
         "(org-commands)", r'''(org-commands "archive.org" "~/notes.org"
             '(("Task" . "* TODO %?\nSCHEDULED: %t") ("Note" . "* %?\n%U 100%%")))''').replace(
         "(consult-commands)", '(consult-commands "~/notes.org" "~/tasks.org" "notes.org")')
