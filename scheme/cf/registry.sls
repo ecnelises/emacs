@@ -82,6 +82,9 @@
 
   (define projects
     '(("workbench-project-find-file" "Find Project File" file "C-x p f" "C-c f" "s-p")
+      ("workbench-sidebar" "Toggle File Sidebar" sidebar "C-; b" "C-c ; b")
+      ("workbench-sidebar-find" "Find in Sidebar" sidebar-find "C-; j" "C-c ; j")
+      ("workbench-sidebar-refresh" "Refresh Sidebar" sidebar-refresh "C-; r" "C-c ; r")
       ("workbench-project-search" "Search Project" search "C-x p g" "M-s r" "s-g")
       ("workbench-directory-search" "Search Directory" directory-search "C-x p G" "s-D")
       ("workbench-project-diagnostics" "Check Sources" diagnostics "C-x p d" "C-c l d" "M-g e" "s-;")

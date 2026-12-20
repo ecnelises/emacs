@@ -67,6 +67,19 @@ cf_file_stamp (const char *path, unsigned char *out)
   return 1;
 }
 
+// A visited buffer can itself name a symlink. Follow it only to compare
+// identities, never to choose the source of a write.
+extern "C" int
+cf_file_alias (const char *visited, const unsigned char *expected)
+{
+  struct stat st {};
+  if (stat (visited, &st) || !S_ISREG (st.st_mode))
+    return 0;
+  unsigned char actual[56];
+  stamp (st, actual);
+  return !std::memcmp (actual, expected, 2 * sizeof (uint64_t));
+}
+
 extern "C" int
 cf_file_action (int op, const char *from, const char *to, const unsigned char *expected) noexcept
 try

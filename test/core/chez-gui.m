@@ -637,6 +637,26 @@ cf_gui_test (const char *scratch)
             key (w, @"z", 6, cmd); break;
           case 127:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"(define (answer) 42)"]);
+            key (w, @";", 41, NSEventModifierFlagControl);
+            key (w, @"b", 11, 0); break;
+          case 128:
+            {
+              NSButton *file = nil;
+              for (NSView *panel in w.contentView.subviews)
+                if ([panel isKindOfClass:NSScrollView.class])
+                  for (NSButton *button in [(NSView *)((NSScrollView *)panel).documentView subviews])
+                    if ([button.title isEqualToString:@"two"])
+                      file = button;
+              CHECK (file != nil);
+              [file performClick:nil];
+              break;
+            }
+          case 129:
+            CHECK ([v.string isEqualToString:@"external"]);
+            key (w, @";", 41, NSEventModifierFlagControl);
+            key (w, @"b", 11, 0); break;
+          case 130:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"external"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

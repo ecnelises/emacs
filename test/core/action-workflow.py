@@ -69,6 +69,11 @@ with tempfile.TemporaryDirectory() as tmp:
     other.write_bytes(b"\x00\xff\x81")
     link = repo / "link"
     link.symlink_to(current)
+    with editor(link) as send:
+        send(mx + b"rename-file\rwork.txt\r", b"already open")
+        send(b"x" + mx + b"copy-file\rwork.txt\r", b"Save changes")
+        send(b"\x1f" + mx + b"rename-file\rwork.txt\r", b"already open")
+        assert current.read_text() == "hello\n" and link.is_symlink()
     with editor(current, repo / "open.txt") as send:
         send(b"\x1b[59;5uwcontext actions\r", b"Actions ")
         send(b"\x07", b"Cancelled")
@@ -148,4 +153,20 @@ with tempfile.TemporaryDirectory() as tmp:
             send(b"\x03grenamed\runstage\ryes\r", b"Unstaged file")
             assert not git("diff", "--cached", "--name-only")
             assert not strange.exists() and (repo / "new path.txt").read_bytes() == b"new index\n"
+            # Literal pathspecs still recurse when a directory becomes
+            # a single file. Never modify its children by implication.
+            collision = repo / "collision"
+            collision.mkdir()
+            (collision / "child").write_text("original\n")
+            git("add", "--", collision.name)
+            git("commit", "-qm", "Add child")
+            (collision / "child").unlink()
+            collision.rmdir()
+            collision.write_text("replacement\n")
+            send(mx + b"git-stage\runtracked collision\r", b"changes overlap")
+            assert not git("diff", "--cached", "--name-only")
+            git("add", "--", collision.name)
+            before = git("diff", "--cached", "--raw")
+            send(mx + b"git-unstage\radded collision\r", b"changes overlap")
+            assert git("diff", "--cached", "--raw") == before
         print("Git literal stage, unstage, index review, stale checks and staged-only commit passed")

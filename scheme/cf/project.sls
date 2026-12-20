@@ -322,6 +322,7 @@
         (navigate 'select (if (integer? target) target (workspace 'open-existing target)))
         (remember-position! old)
         (string-append "Opened " (path-last (workspace 'path (focused))))))
+    (define sidebar (make-sidebar current-dir pick visit-file))
     (define (visit-change path base offset)
       (let* ((old (position)) (i (workspace 'open path (content-id base))))
         (unless (equal? base (text i))
@@ -331,6 +332,7 @@
         "Git change"))
     (lambda (op . args)
       (case op
+        ((sidebar sidebar-lines sidebar-select sidebar-refresh sidebar-find) (apply sidebar op args))
         ((language) (language (car args)))
         ((suggest dismiss-suggestion accept-suggestion cycle-suggestion)
          (apply suggestions op args))

@@ -70,7 +70,7 @@
             ((window) (submit!) (project 'window (car args)))
             ((projects) (project 'known (car args)))
             ((project)
-             (unless (memq (car args) '(file directory search directory-search diagnostics compile test git
+             (unless (memq (car args) '(file directory sidebar sidebar-refresh sidebar-find search directory-search diagnostics compile test git
                                        definition references index back script stop output next-error))
                (error 'session "Unknown project action"))
              (submit!)

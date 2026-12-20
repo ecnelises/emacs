@@ -12,6 +12,7 @@
 @property NSString *tree;
 @property CFGridView *terminal;
 @property NSSplitView *split;
+@property NSScrollView *sidebar;
 @property NSTextField *status;
 @property NSMenu *commands;
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
@@ -189,6 +190,12 @@ void cf_gui_coding (int enabled) { host.coding = enabled != 0; }
   self.action = 1;
   return NSTerminateCancel;
 }
+- (void)sidebarClick:(NSButton *)sender
+{
+  self.clickOffset = sender.tag;
+  self.action = 52;
+}
+
 - (void)request:(NSMenuItem *)sender
 {
   self.action = (int)sender.tag;
@@ -452,6 +459,57 @@ cf_gui_command (const char *group, const char *title, const char *key, int tag)
     }
 }
 
+// Rows carry opaque indices into the Scheme snapshot, never paths
+// reconstructed from display text. Rebuild only on explicit navigation.
+void
+cf_gui_sidebar (int count)
+{
+  @autoreleasepool
+    {
+      [host.sidebar removeFromSuperview];
+      host.sidebar = nil;
+      NSRect area = host.window.contentView.bounds;
+      area.origin.y += 28;
+      area.size.height -= 28;
+      if (count > 0)
+        {
+          CGFloat width = MIN (216, floor (area.size.width / 3));
+          NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:
+            NSMakeRect (0, 28, width, area.size.height)];
+          scroll.autoresizingMask = NSViewHeightSizable | NSViewMaxXMargin;
+          scroll.hasVerticalScroller = YES;
+          scroll.autohidesScrollers = YES;
+          scroll.documentView = [[NSView alloc] initWithFrame:NSMakeRect (0, 0, width - 18, count * 25)];
+          [host.window.contentView addSubview:scroll];
+          [scroll.documentView scrollPoint:NSMakePoint (0, count * 25)];
+          host.sidebar = scroll;
+          area.origin.x += width;
+          area.size.width -= width;
+        }
+      host.split.frame = area;
+      [host.split adjustSubviews];
+    }
+}
+
+void
+cf_gui_sidebar_row (int index, const char *title)
+{
+  @autoreleasepool
+    {
+      NSView *doc = host.sidebar.documentView;
+      NSString *name = [NSString stringWithUTF8String:title];
+      NSButton *button = [NSButton buttonWithTitle:name target:host action:@selector(sidebarClick:)];
+      button.frame = NSMakeRect (8, doc.frame.size.height - (index + 1) * 25, doc.frame.size.width - 8, 25);
+      button.bordered = NO;
+      button.alignment = NSTextAlignmentLeft;
+      button.lineBreakMode = NSLineBreakByTruncatingMiddle;
+      button.toolTip = name;
+      button.tag = index;
+      if ([name hasSuffix:@"/"]) button.contentTintColor = NSColor.controlAccentColor;
+      [doc addSubview:button];
+    }
+}
+
 void
 cf_gui_close (void)
 {
@@ -689,7 +747,7 @@ cf_gui_next (unsigned char *result)
               {
                 int action = host.action;
                 host.action = 0;
-                if (action == 42)
+                if (action == 42 || action == 52)
                   {
                     uint64_t index = host.clickOffset;
                     memcpy (result, &index, sizeof index);

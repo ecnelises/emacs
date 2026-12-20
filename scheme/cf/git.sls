@@ -129,6 +129,20 @@
   (define (can-unstage? item)
     (memv (change-index item) '(#\A #\M #\T #\D #\R #\C)))
 
+  ;; Even a literal Git pathspec names a whole subtree. Replacing a
+  ;; directory with a file (or vice versa) must not stage or reset other
+  ;; rows implicitly, including the source of a detected rename.
+  (define (check-scope! rows paths)
+    (define (ancestor? a b)
+      (let ((n (string-length a)))
+        (and (< n (string-length b)) (char=? #\/ (string-ref b n)) (prefix? a b))))
+    (define (overlap? name)
+      (and name (exists (lambda (p) (or (ancestor? p name) (ancestor? name p))) paths)))
+    (when (exists (lambda (row)
+                    (or (overlap? (change-path (cdr row))) (overlap? (change-old (cdr row)))))
+                  rows)
+      (error 'git "File and directory changes overlap. Review together in the terminal")))
+
   (define (git-status dir pick open jump . session)
     (define root (or (git-root dir) (error 'git "No Git repository here")))
     (define ctx (and (pair? session) (car session)))
@@ -249,13 +263,16 @@
              (name (change-path item)) (path (repo-path root name))
              (rename? (and (not stage?) (eqv? (change-index item) #\R)))
              (paths (if rename? (list name (change-old item)) (list name)))
-             (before (and stage? (regular-file-stamp path))))
+             (before (begin (check-scope! rows paths) (and stage? (regular-file-stamp path)))))
         (when stage?
-          (check-buffer-path! ctx path #f)
+          (check-buffer-path! ctx path #f before)
           (unless (eq? (not before) (eqv? (change-tree item) #\D))
             (error 'git "File changed. Refresh Git status")))
         (unless (ctx 'confirm
-                  (format "~a ~s?" (if stage? "Stage disk version of" "Unstage")
+                  (format "~a~a ~s?"
+                          (if (and (can-stage? item) (can-unstage? item))
+                              "Drop the distinct index version? " "")
+                          (if stage? "Stage disk version of" "Unstage")
                           (if rename? paths name)))
           (error 'git "Cancelled"))
         (values (append (if stage? '("add" "--") '("reset" "-q" "--")) paths)

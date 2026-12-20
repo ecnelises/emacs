@@ -2,7 +2,7 @@
 ;; Shared local traversal for the file picker, directory browser and
 ;; project searches. The picker carries typed targets, never parsed labels.
 (library (cf navigator)
-  (export project-root walk-project prefix? project-file browse-directory known-projects
+  (export project-root walk-project prefix? project-file browse-directory known-projects make-sidebar
           regular-file-stamp check-buffer-path!)
   (import (chezscheme) (cf orderless) (cf files) (cf recovery))
 
@@ -17,13 +17,16 @@
       ((1) bytes) ((0) #f)
       (else (error 'file "Expected a regular file without symlinks"))))
 
-  (define (check-buffer-path! ctx path closed?)
+  (define (check-buffer-path! ctx path closed? expected)
+    (define alias? (foreign-procedure "cf_file_alias" (string u8*) int))
     ;; Also guard case aliases on common macOS volumes and missing paths
     ;; already visited by the editor. A copy reads saved bytes only.
     (do ((i 0 (+ i 1))) ((= i (ctx 'count)))
       (when (and (or closed? (ctx 'dirty? i))
-                 (string-ci=? (string-normalize-nfc path)
-                              (string-normalize-nfc (absolute-path (ctx 'buffer-path i)))))
+                 (let ((visited (ctx 'buffer-path i)))
+                   (or (and expected (positive? (alias? visited expected)))
+                       (string-ci=? (string-normalize-nfc path)
+                                    (string-normalize-nfc (absolute-path visited))))))
         (error 'file (if closed? "Path is already open. Close the buffer first"
                          "Save changes to this file first")))))
 
@@ -128,6 +131,40 @@
              (string-ci<? (ext a) (ext b)))
             ((string-ci=? (node-name a) (node-name b)) (string<? (node-name a) (node-name b)))
             (else (string-ci<? (node-name a) (node-name b))))))
+
+  ;; Keep a read-only snapshot of the directory until an explicit
+  ;; navigation or refresh. Never rescan a directory during redisplay.
+  (define (make-sidebar current-dir pick visit)
+    (define dir #f)
+    (define items '())
+    (define labels #f)
+    (define (scan! path)
+      (unless (and (file-directory? path) (not (file-symbolic-link? path)))
+        (error 'sidebar "Directory no longer available"))
+      (let* ((nodes (list-sort (by 'name) (listing path #f)))
+             (count (length nodes))
+             (rows (cons (cons "../" (cons #t (path-parent path)))
+                     (map (lambda (n)
+                            (cons (string-append (node-name n) (if (node-dir? n) "/" ""))
+                                  (cons (node-dir? n) (node-path n)))) nodes))))
+        (set! dir path)
+        (set! items rows)
+        (set! labels (map car (list-head rows (min 256 (length rows)))))
+        (format "Files ~a   ~a entries   C-; j find   C-; r refresh" (path-last dir) count)))
+    (define (open! item)
+      (if (car item) (scan! (cdr item)) (visit (cdr item))))
+    (lambda (op . args)
+      (case op
+        ((sidebar-lines) labels)
+        ((sidebar-select)
+         (when labels (open! (cdr (list-ref items (car args))))))
+        ((sidebar-refresh) (scan! (or dir (current-dir))))
+        ((sidebar-find)
+         (unless dir (scan! (current-dir)))
+         (open! (pick (string-append "Files " dir) (orderless-filter items))))
+        ((sidebar)
+         (if dir (begin (set! dir #f) (set! labels #f) (set! items '()) "Sidebar closed")
+             (scan! (current-dir)))))))
 
   (define (browse-directory pick start)
     (define (modified node)

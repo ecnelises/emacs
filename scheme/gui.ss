@@ -12,6 +12,8 @@
   (load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so")))
 (import (cf display) (cf syntax) (cf registry) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
 
+(define sidebar (foreign-procedure "cf_gui_sidebar" (int) void))
+(define sidebar-row (foreign-procedure "cf_gui_sidebar_row" (int string) void))
 (define grid-size (foreign-procedure "cf_gui_terminal_size" () unsigned))
 (define grid-show (foreign-procedure "cf_gui_terminal" (void*) void))
 (define open-gui (foreign-procedure "cf_gui_open" () int))
@@ -116,6 +118,7 @@
         (styles id theme out n (if issue (view 'to-utf16 (car issue)) -1)
                 (if focus (view 'to-utf16 focus) -1)))
       (hashtable-set! decorated id current)))
+  (define sidebar-items #f)
   (define geometry #f)
   (define (arrange! balance?)
     (let ((next (cons (panes 'tree) (panes 'focused))))
@@ -147,6 +150,11 @@
                  (apply send 0 (cdr delta)))
                 (else (send 1 0 0 (view 'visible))))
           (hashtable-set! versions id version))))
+    (let ((rows (project 'sidebar-lines)))
+      (unless (eq? rows sidebar-items)
+        (set! sidebar-items rows)
+        (sidebar (if rows (length rows) 0))
+        (when rows (for-each sidebar-row (iota (length rows)) rows))))
     (let ((redisplay? (not (equal? geometry (cons (panes 'tree) (panes 'focused))))))
       (arrange! #f)
       ;; AppKit can collapse an inactive selection during reparenting or
@@ -335,6 +343,7 @@
                   (lambda () handlers)))
   (define (perform action)
     (case action
+      ((52) (project 'sidebar-select (field 0)))
       ((45) (prefix-action (payload (field 4))))
       ((46) (invoke (binding handlers "s-+") 1))
       ((47) (project 'cancel-language)
