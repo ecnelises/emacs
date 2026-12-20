@@ -96,14 +96,18 @@ cf_gui_test (const char *scratch)
                 break;
               case 8:
                 if (![panel.title hasPrefix:@"Files"]) exit (18);
-                [editor insertText:@"lbsl" replacementRange:NSMakeRange (0, 0)];
+                [editor insertText:@"lbsc" replacementRange:NSMakeRange (0, 0)];
                 break;
               case 10:
                 if (![panel.title hasPrefix:@"Directory"]) exit (19);
                 [editor insertText:@"two.org" replacementRange:NSMakeRange (0, 0)];
                 break;
               case 7: case 9: case 11:
-                if (![panel.title containsString:@"1 matches"]) exit (20);
+                if (![panel.title containsString:@"1 matches"])
+                  {
+                    NSLog (@"Picker %u query %@ returned %@", filtering, editor.string, panel.title);
+                    exit (20);
+                  }
                 key (panel, @"\r", 36, 0);
                 break;
               case 12:
@@ -660,6 +664,23 @@ cf_gui_test (const char *scratch)
             key (w, @";", 41, NSEventModifierFlagControl);
             key (w, @"b", 11, 0); break;
           case 130:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"external"]);
+            v.selectedRange = NSMakeRange (0, 0);
+            break;
+          case 131:
+            key (w, @"\uf703", 124, NSEventModifierFlagOption | NSEventModifierFlagFunction); break;
+          case 132:
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (8, 0)));
+            key (w, @"\uf702", 123, NSEventModifierFlagOption | NSEventModifierFlagFunction
+                 | NSEventModifierFlagShift); break;
+          case 133:
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (0, 8)));
+            key (w, @"x", 7, 0); break;
+          case 134:
+            CHECK ([v.string isEqualToString:@"x"] && w.documentEdited);
+            key (w, @"x", 7, NSEventModifierFlagControl);
+            key (w, @"u", 32, 0); break;
+          case 135:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"external"]);
             key (w, @"q", 12, cmd); break;
           }

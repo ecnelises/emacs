@@ -159,6 +159,12 @@ cf_tty_begin ()
   return active;
 }
 
+int
+cf_tty_erase ()
+{
+  return saved.c_cc[VERASE];
+}
+
 unsigned
 cf_tty_size ()
 {

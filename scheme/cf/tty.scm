@@ -5,6 +5,7 @@
 
   (define start (foreign-procedure "cf_tty_begin" () int))
   (define finish (foreign-procedure "cf_tty_end" () void))
+  (define erase-byte (foreign-procedure "cf_tty_erase" () int))
   (define tty-size (foreign-procedure "cf_tty_size" () unsigned))
   (define tty-width (foreign-procedure "cf_tty_width" (unsigned) int))
   (define receive (foreign-procedure "cf_tty_read" (u8* int int) int))
@@ -129,6 +130,7 @@
                         (let ((key (string-append s (string (integer->char b)))))
                           (cond ((equal? key "200~") (paste))
                                 ((member key '("59;5u" "27;5;59~")) 'appearance)
+                                ((member key '("104;5u" "27;5;104~")) 8)
                                 ((member key '("46;5u" "27;5;46~")) 'C-.)
                                 ((member key '("47;5u" "95;5u" "27;5;47~")) 31)
                                 ((member key '("95;7u" "47;7u" "27;7;95~")) 'redo)
@@ -158,6 +160,9 @@
     (let ((b (byte timeout)))
       (cond ((symbol? b) b)
             ((= b 27) (escape))
+            ;; Some terminals use ^H for Backspace. Preserve the user's
+            ;; erase key and distinguish an explicit CSI-u Control-h.
+            ((and (= b 8) (= (erase-byte) 8)) 127)
             ((or (< b 32) (= b 127)) b)
             (else
              (let-values (((out done) (open-bytevector-output-port)))
