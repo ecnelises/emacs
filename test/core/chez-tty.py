@@ -223,6 +223,48 @@ with tempfile.TemporaryDirectory() as tmp:
     assert calls.read_text() == "😀\n(define (square n) (* n n))\n?alpha βeta old\n@ALPHA βeta\n"
     assert agenda.read_text() == "* TODO 测试\n文档\n** DONE 编译\n!* TODO 编译\n"
 
+    # Search counts are scoped by document identity, revision and narrowing.
+    counter = Path(tmp, "count 😀.txt")
+    counter.write_text("a a a")
+    with editor(counter) as tty:
+        tty.send(b"\x13a\r")
+        tty.expect(b"Match 1/3")
+        tty.send(b"\x13\r")
+        tty.expect(b"Match 2/3")
+        tty.send(b"\x18nn\x13\r")
+        tty.expect(b"Match 1/1")
+        tty.send(b"\x18nwX\x13\r")
+        tty.expect(b"Match 2/2")
+        tty.send(b"\x1f\x1bxfind-next\ra\r")
+        tty.expect(b"Match 3/3")
+        tty.send(quit_keys)
+    assert counter.read_bytes() == b"a a a"
+    private = Path(os.environ["CHEZ_EDITOR_STATE"], "recent", "paths")
+    assert private.stat().st_mode & 0o077 == 0
+    assert private.read_text().splitlines()[0] == str(counter.resolve())
+    with editor() as tty:
+        tty.send(b"\x18\x12" + "😀 count".encode() + b"\r")
+        tty.expect(b"Chez - 2/2")
+        tty.send(b"\x01!" + save + quit_keys)
+    assert counter.read_bytes() == b"!a a a"
+    assert private.read_text().splitlines().count(str(counter.resolve())) == 1
+    counter.rename(Path(tmp, "moved.txt"))
+    with editor() as tty:
+        tty.send(b"\x03b" + "count 😀".encode() + b"\r")
+        tty.expect(b"File unavailable")
+        tty.send(b"\x1bxrecentf-clear\ryes\r")
+        tty.expect(b"History cleared")
+        tty.send(quit_keys)
+    assert private.read_bytes() == b"" and not counter.exists()
+    opts.write_text(base + "\n(recent-files! 0)\n(anzu-mode! #f)\n")
+    os.environ["CHEZ_EDITOR_PROFILE"] = str(opts)
+    with editor(agenda) as tty:
+        tty.send(b"\x13TODO\r")
+        tty.expect(b"find-next")
+        tty.send(quit_keys)
+    del os.environ["CHEZ_EDITOR_PROFILE"]
+    assert private.read_bytes() == b""
+
     a, b = Path(tmp, "a.txt"), Path(tmp, "b.txt")
     a.write_bytes(b"red  \r\nend")
     a.chmod(0o640)

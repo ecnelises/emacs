@@ -277,7 +277,7 @@
                 ((#\f) 'file) ((#\g) 'search) ((#\d) 'diagnostics)
                 ((#\.) 'definition) ((#\,) 'back) ((#\r) 'references) ((#\i) 'index)
                 (else (error 'project "s shell c compile t test e script k stop o log n error f file g search d check i index . def , back r refs"))))))))
-  (define dispatch
+  (define-values (dispatch search)
     (make-invoker run workspace view selection (lambda () slot) ask
       (lambda (title) (equal? "yes" (ask (string-append title " Type yes: ")))) choose pick project))
   (define (invoke entry count) (set! message (dispatch entry count)))
@@ -326,7 +326,7 @@
            ((19)
             (let ((s (ask "Find (RET repeats): ")))
               (unless (string=? s "") (set! last-search s))
-              (run "find-next" last-search)))
+              (set! message (search last-search))))
            ((copy 23)
             (unless m (error 'copy "set mark with C-SPC"))
             (copy-range (min m p) (max m p) (eqv? key 23)))
@@ -405,6 +405,7 @@
                    (vector-set! tops (workspace 'count) 0)
                    (set! message "Buffer closed"))))
               ((2) (choose-buffer))
+              ((18) (bound "C-x C-r"))
               ((6) (navigate 'open (ask "Open file: ")))
               ((#\N) (navigate 'select (workspace 'new)))
               ((#\s) (set! message (workspace 'save-all)))

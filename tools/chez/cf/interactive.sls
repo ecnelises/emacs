@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf interactive)
   (export read-command make-invoker session-command session-action? binding)
-  (import (chezscheme) (cf hooks) (cf orderless))
+  (import (chezscheme) (cf hooks) (cf orderless) (cf anzu))
 
   ;; Session actions can ask questions and prepare edits. Only 'apply
   ;; publishes a text change, through the ordinary command transaction.
@@ -16,7 +16,8 @@
         (error 'binding (string-append "Unbound key " key))))
 
   (define (make-invoker run workspace view selection focused prompt confirm choose pick project)
-    (lambda (entry count)
+    (define search (make-anzu-search run workspace view selection focused))
+    (define (dispatch entry count)
       (let* ((i (focused)) (spec (car entry)) (name (vector-ref spec 0))
              (mode (workspace 'mode i)) (live? #t) (applied? #f))
         (define (context op . args)
@@ -34,6 +35,12 @@
             ((buffer-mode) (mode-name (workspace 'mode (car args))))
             ((buffer-path) (workspace 'path (car args)))
             ((dirty?) (workspace 'dirty? (car args)))
+            ((recent) (workspace 'recent))
+            ((clear-recent) (workspace 'clear-recent))
+            ((open-recent)
+             (when applied? (error 'session "Already submitted an edit"))
+             (set! applied? #t)
+             (project 'visit (workspace 'open-recent (car args)) #f))
             ((visible-size) (let-values (((start size) (view 'bounds (car args)))) size))
             ((visible) (view 'visible (car args)))
             ((jump)
@@ -59,7 +66,8 @@
               (lambda () (set! live? #f)))
             (invoke-command run spec mode count prompt
               (lambda () (confirm (format "Apply to all ~a buffers?" (workspace 'count))))
-              selection view)))))
+              selection view search))))
+    (values dispatch search))
 
   ;; A number followed by space is an explicit count for a count argument.
   ;; Only registered commands participate. No reader or evaluator here.
@@ -93,7 +101,7 @@
       (error 'execute "This command takes no count"))
     (values chosen (or count 1)))
 
-  (define (invoke-command run spec mode count prompt confirm selection view)
+  (define (invoke-command run spec mode count prompt confirm selection view search)
     (define (argument arg)
       (cond ((equal? arg "count") count)
             ((equal? arg "comment") (or (mode-comment mode) (prompt "Comment prefix: ")))
@@ -106,9 +114,11 @@
                      (else s))))))
     (let loop ((args (vector->list (vector-ref spec 3))) (params '()))
       (cond ((null? args)
-             (let* ((name (vector-ref spec 0)) (state (apply run name (reverse params))))
-               (if (= 1 (vector-length state))
-                   (format "~a matches" (vector-ref state 0)) name)))
+             (let ((name (vector-ref spec 0)))
+               (if (equal? name "find-next") (search (car params))
+                   (let ((state (apply run name (reverse params))))
+                     (if (= 1 (vector-length state))
+                         (format "~a matches" (vector-ref state 0)) name)))))
             ((equal? (car args) "review")
              (unless (confirm) (error 'command "Cancelled"))
              (loop (cdr args) params))

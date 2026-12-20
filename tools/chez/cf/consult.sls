@@ -6,16 +6,22 @@
   (define (jump ctx title entries)
     (when (null? entries) (error 'consult "No candidates"))
     (let ((target (ctx 'pick title (orderless-filter entries))))
-      (ctx 'jump (car target) (cdr target))
+      (if (string? target) (ctx 'open-recent target)
+          (ctx 'jump (car target) (cdr target)))
       title))
+
+  (define (recent ctx)
+    (map (lambda (s) (cons (string-append "Recent  " s) s)) (ctx 'recent)))
 
   (define (buffers ctx)
     (jump ctx "Buffers"
-      (map (lambda (i)
-             (cons (format "~a ~a ~a" (if (ctx 'dirty? i) "*" "-")
-                           (ctx 'buffer-mode i) (ctx 'buffer-path i))
-                   (cons i #f)))
-           (iota (ctx 'count)))))
+      (append
+        (map (lambda (i)
+               (cons (format "~a ~a ~a" (if (ctx 'dirty? i) "*" "-")
+                             (ctx 'buffer-mode i) (ctx 'buffer-path i))
+                     (cons i #f)))
+             (iota (ctx 'count)))
+        (guard (c (else '())) (recent ctx)))))
 
   (define (line-entries ctx slots)
     (define out '())
@@ -81,8 +87,15 @@
                        (lambda (ctx) (jump ctx "All lines" (line-entries ctx (iota (ctx 'count))))))
       (session-command "consult-imenu" "Jump to a Scheme definition or Org heading."
                        '#("M-g i" "s-I") imenu)
-      (session-command "consult-buffer" "Filter open buffers by name, path or mode."
+      (session-command "consult-buffer" "Filter open buffers and recent files."
                        '#("C-c b" "s-B") buffers)
+      (session-command "consult-recent-file" "Reopen a recent file."
+                       '#("C-x C-r" "s-O") (lambda (ctx) (jump ctx "Recent files" (recent ctx))))
+      (session-command "recentf-clear" "Clear the Scheme editor's recent file history."
+                       '#() (lambda (ctx)
+                              (unless (ctx 'confirm "Clear recent file history?") (error 'recentf "Cancelled"))
+                              (ctx 'clear-recent)
+                              "History cleared"))
       (session-command "consult-org-agenda" "Jump to a TODO in an open Org file."
                        '#("C-c a" "s-Y") tasks)))
 )

@@ -228,7 +228,7 @@
                (show)
                (refresh-peer)))
          (report message)))))
-  (define invoke
+  (define-values (invoke search)
     (make-invoker run workspace view selection (lambda () slot) prompt
                   (lambda (title) (zero? (ask title 1))) choose pick project))
   (define (perform action)

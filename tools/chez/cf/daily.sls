@@ -107,7 +107,10 @@
           (let page ((offset start))
             (when (< offset stop)
               (let* ((limit (min stop (+ offset 8192)))
-                     (s (if (string? v) (substring v offset limit) (editor-query v 'read offset limit))))
+                     (s (cond ((string? v) (if (and (= offset 0) (= limit (string-length v))) v
+                                             (substring v offset limit)))
+                              ((procedure? v) (v offset limit))
+                              (else (editor-query v 'read offset limit)))))
                 (do ((i 0 (+ i 1))) ((= i (string-length s)))
                   (set! k (advance k (string-ref s i)))
                   (when (= k len)

@@ -2,17 +2,19 @@
 (library (cf hooks)
   (export file-hook! command-hook! remember-positions! install-file-hooks!
           standalone-profile? notify-file notify-command remember-positions?
+          recent-files! recent-file-limit anzu-mode! anzu-mode?
           editor-mode! mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme))
 
   ;; Publish a complete profile only after loading and validation succeed.
   (define-record-type registry
-    (fields (mutable hooks) (mutable places?) (mutable modes)))
+    (fields (mutable hooks) (mutable places?) (mutable modes) (mutable recents) (mutable anzu?)))
   (define staged (make-parameter #f))
-  (define live (make-registry '() #f '()))
+  (define (empty-registry) (make-registry '() #f '() 0 #f))
+  (define live (empty-registry))
   (define (standalone-profile?) (and (staged) #t))
   (define (install-file-hooks! load! . activate)
-    (let ((next (make-registry '() #f '())))
+    (let ((next (empty-registry)))
       (let ((handlers (parameterize ((staged next)) (load!))))
         (let ((old live))
           (guard (c (else (set! live old) (raise c)))
@@ -71,6 +73,16 @@
 
   (define (remember-positions?) (registry-places? live))
 
+  (define (recent-files! count)
+    (unless (and (fixnum? count) (<= 0 count 1000))
+      (error 'recent-files! "Expected a history length from 0 to 1000"))
+    (when (staged) (registry-recents-set! (staged) count)))
+  (define (recent-file-limit) (registry-recents live))
+
+  (define (anzu-mode! enabled?)
+    (unless (boolean? enabled?) (error 'anzu-mode! "Expected a boolean"))
+    (when (staged) (registry-anzu?-set! (staged) enabled?)))
+  (define (anzu-mode?) (registry-anzu? live))
   (define (notify-command event name path point)
     (for-each
       (lambda (entry)

@@ -6,6 +6,8 @@
 
 ;; Restore point only when the saved file contents still match.
 (remember-positions! #t)
+(recent-files! 300)
+(anzu-mode! #t)
 
 ;; Later suffix rules override earlier ones. Zero keeps literal tabs.
 (editor-mode! 'scheme '(".ss" ".scm" ".sls" ".sps") ";;" 2)
