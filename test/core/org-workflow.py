@@ -152,6 +152,31 @@ with TemporaryDirectory() as folder:
         send(cancel + today, b"No candidates")
         check(b"", missing)
 
+    # Field movement skips rules. Unicode display cells determine the
+    # padding while scalar positions determine where typing resumes.
+    table = "| 地区|A|\r\n|--+--|\r\n|😀|e\u0301|"
+    aligned = "| 地区 | A |\r\n|------+---|\r\n| 😀   | e\u0301 |"
+    with editor(path, table) as (send, check):
+        check(b"\x03\x03", aligned)
+        check(undo, table)
+        check(redo, aligned)
+        send(outline + b"b", b"First table field")
+        check(outline + b"f" + outline + b"fX", aligned.replace("😀", "X😀"))
+        check(undo + outline + b"bQ", aligned.replace("A", "QA"))
+        check(undo + outline + b"f" + outline + b"f" + outline + b"fZ",
+              aligned + "\r\n| Z     |   |")
+        check(undo + undo, aligned)
+
+    with editor(path, "| a | b|\n| 1 |\nOther") as (send, check):
+        check(b"\x03-", "| a | b |\n|---+---|\n| 1 |   |\nOther")
+        check(outline + b"i!", "| a | b |\n| !  |   |\n|---+---|\n| 1 |   |\nOther")
+        check(undo + undo + undo, "| a | b|\n| 1 |\nOther")
+
+    literal = "#+begin_example\n| not|a table|\n#+end_example\n"
+    with editor(path, literal) as (send, check):
+        send(b"\x0e" + outline + b"i", b"Place point in an Org table")
+        check(b"", literal)
+
     # An open example block may hide real headings. No partial rewrite.
     broken = "* Root\n#+begin_src text\n* TODO Fake\n"
     with editor(path, broken) as (send, check):

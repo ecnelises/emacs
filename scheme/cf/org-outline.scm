@@ -3,6 +3,7 @@
 (library (cf org-outline)
   (export org-scan row-body row-level row-literal? row-source? row-eol row-start
           org-row-at org-end org-parents org-pos org-title org-index org-newline org-task-state
+          org-fold-ranges org-table-line?
           starts? find-string trim-left trim-right skip-space)
   (import (chezscheme) (only (cf source) find-string))
 
@@ -78,6 +79,28 @@
       (let loop ((j (+ i 1)))
         (if (or (= j (vector-length rows)) (<= 1 (row-level (vector-ref rows j)) level))
             j (loop (+ j 1))))))
+  ;; Return scalar offsets into the original text. An invisible range starts
+  ;; just before the heading's EOL and ends before the subtree's final EOL,
+  ;; leaving the next sibling on a separate line. Preserve CRLF as a unit.
+  (define (org-fold-ranges text point)
+    (define rows (org-scan text))
+    (define head (org-row-at rows point))
+    (define (line-end i)
+      (let ((r (vector-ref rows i))) (+ (row-start r) (string-length (row-body r)))))
+    (and (> (row-level (vector-ref rows head)) 0)
+         (let* ((stop (org-end rows head))
+                (last (if (and (> stop (+ head 1)) (= (org-pos rows (- stop 1)) (string-length text)))
+                          (- stop 2) (- stop 1))))
+           (let loop ((i (+ head 1)) (limit +inf.0) (children '()))
+             (if (= i stop) (vector (line-end head) (line-end last) (reverse children))
+                 (let ((depth (row-level (vector-ref rows i))))
+                   (if (and (> depth 0) (<= depth limit))
+                       (loop (+ i 1) depth (cons (cons (org-pos rows i) (line-end i)) children))
+                       (loop (+ i 1) limit children))))))))
+
+  (define (org-table-line? line)
+    (let ((at (skip-space line 0)))
+      (and (< at (string-length line)) (char=? (string-ref line at) #\|))))
   (define (org-title row)
     (let ((s (row-body row)))
       (trim-right (substring s (skip-space s (row-level row)) (string-length s)))))

@@ -2,7 +2,7 @@
 (library (cf org)
   (export org-commands)
   (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-archive) (cf org-edit)
-          (cf orderless))
+          (cf org-table) (cf orderless))
 
   (define (require-org ctx)
     (unless (eq? (ctx 'mode) 'org) (error 'org "Select an Org buffer"))
@@ -107,6 +107,8 @@
           (let* ((row (vector-ref rows i)) (col (checkbox row))
                  (hit (ctx 'click)))
             (cond ((and hit (not (and col (<= (abs (- hit (row-start row) col)) 1)))) "")
+                  ((and (eq? op 'auto) (org-table-line? (row-body row)))
+                   (org-table-edit ctx rows i p 'align))
                   ((and col (not (eq? op 'todo))) (toggle-box ctx rows i parents col))
                   ((or (eq? op 'todo) (and (eq? op 'auto) (> (row-level row) 0)))
                    (todo ctx rows parents p))
@@ -212,9 +214,9 @@
             (error 'org "Start a capture template with a top-level heading"))))
       templates)
     (editor-mode! 'org '(".org" ".org_archive") "#" 0)
-    (append (org-edit-commands require-org)
+    (append (org-edit-commands require-org) (org-table-commands with-outline)
       (list
-        (session-command "org-ctrl-c-ctrl-c" "Toggle this checkbox or task."
+        (session-command "org-ctrl-c-ctrl-c" "Toggle this checkbox or task, or align this table."
                          '#("C-c C-c" "s-RET") (toggle 'auto))
         (session-command "org-toggle-checkbox" "Toggle a list checkbox and refresh its count."
                          '#("mouse-1") (toggle 'box))
