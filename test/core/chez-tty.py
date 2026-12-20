@@ -93,6 +93,30 @@ prefix = b"\x03,"
 with tempfile.TemporaryDirectory() as tmp:
     os.environ.pop("CHEZ_EDITOR_PROFILE", None)
     os.environ["CHEZ_EDITOR_STATE"] = str(Path(tmp, "state"))
+    # One descriptor supplies nested prefixes, live key help and M-x.
+    profile = Path(tmp, "my-keys.ss")
+    source = Path(tmp, "keys.txt")
+    source.write_text("test")
+    base = (scheme / "init.ss").read_text().replace("(profile-serve", """
+(import (cf registry))
+(define-command my-up
+  (title "Uppercase here") (keys "C-c j j") (group "Tools")
+  (run (ctx) (ctx 'call "upcase")))
+(profile-serve""").replace("(append (org-commands)", "(append (list my-up) (org-commands)")
+    profile.write_text(base)
+    os.environ["CHEZ_EDITOR_PROFILE"] = str(profile)
+    with editor(source) as tty:
+        tty.send(b"\x03j?")
+        tty.expect(b"my-up")
+        tty.send(b"\r" + save)
+        tty.expect(b"Saved")
+        profile.write_text(base.replace("C-c j j", "C-x p"))
+        tty.send(prefix + b"R")
+        tty.expect(b"Conflicting prefix")
+        tty.send(b"\x05a\x03jj" + save + quit_keys)
+    assert source.read_text() == "TESTA"
+    del os.environ["CHEZ_EDITOR_PROFILE"]
+
     # Workbench vertical integration. Include duplicate names, a target
     # beyond the display limit and a directory unrelated to the launch cwd.
     tree = Path(tmp, "project 中文")

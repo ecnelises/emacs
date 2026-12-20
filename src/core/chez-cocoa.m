@@ -13,6 +13,7 @@
 @property NSSplitView *split;
 @property NSTextField *status;
 @property NSMenu *commands;
+@property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
 @property NSPopUpButton *buffers;
 @property CFCommandPicker *picker;
@@ -273,23 +274,7 @@ cf_gui_open (void)
       command (panes, @"Split", @"2", 8);
       command (panes, @"Other Pane", @"0", 9);
       command (panes, @"Keep Only This Pane", @"1", 10);
-      NSMenu *project = submenu (@"Project");
-      command (project, @"Find File…", @"p", 21);
-      command (project, @"Search Text…", @"g", 22);
-      command (project, @"Check Scheme Sources", @";", 23);
-      command (project, @"Go to Definition", @"t", 24);
-      command (project, @"Find References", @"u", 25);
-      command (project, @"Complete Scheme Identifier", @"\\", 41);
-      command (project, @"List Definitions", @"i", 26);
-      command (project, @"Go Back", @"y", 27);
-      [project addItem:NSMenuItem.separatorItem];
-      command (project, @"Project Terminal", @"4", 39);
-      command (project, @"Run Saved Scheme Script…", @"5", 33);
-      command (project, @"Compile…", @"9", 28);
-      command (project, @"Test…", @"8", 29);
-      command (project, @"Stop Job", @".", 30);
-      command (project, @"Build Output", @"7", 31);
-      command (project, @"Next Error", @"6", 32);
+      host.groups = [NSMutableDictionary dictionary];
       host.commands = submenu (@"Scheme");
       [NSApp finishLaunching];
 
@@ -361,15 +346,25 @@ cf_gui_terminal (struct emacs_vt *grid)
 void
 cf_gui_clear_commands (void)
 {
-  @autoreleasepool { [host.commands removeAllItems]; }
+  @autoreleasepool
+    {
+      [host.commands removeAllItems];
+      for (NSMenu *menu in host.groups.allValues)
+        [NSApp.mainMenu removeItemAtIndex:[NSApp.mainMenu indexOfItemWithSubmenu:menu]];
+      [host.groups removeAllObjects];
+    }
 }
 
 void
-cf_gui_command (const char *title, const char *key, int tag)
+cf_gui_command (const char *group, const char *title, const char *key, int tag)
 {
   @autoreleasepool
     {
-      command (host.commands, [NSString stringWithUTF8String:title],
+      NSString *name = [NSString stringWithUTF8String:group];
+      NSMenu *menu = [name isEqualToString:@"Scheme"] ? host.commands : host.groups[name];
+      if (!menu)
+        host.groups[name] = menu = submenu (name);
+      command (menu, [NSString stringWithUTF8String:title],
                [NSString stringWithUTF8String:key], tag);
     }
 }

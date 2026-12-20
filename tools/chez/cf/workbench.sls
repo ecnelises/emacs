@@ -52,24 +52,13 @@
                          '#() (lambda (ctx) (ctx 'open (ctx 'prompt "Open file: ")) "Opened file"))
         (session-command "workbench-scratch" "Start an untitled buffer."
                          '#() (lambda (ctx) (ctx 'new) "New buffer"))
-        (session-command "workbench-project-terminal" "Open or resume the project terminal."
-                         '#("C-c e" "C-c t" "C-x p s") (lambda (ctx) 'terminal))
         (session-command "consult-yank-pop" "Filter recent copies and replace the last yank."
                          '#("M-y" "C-c y" "s-V") (lambda (ctx) (ctx 'yank-pop)))
         (session-command "kill-ring-clear" "Forget all text in the session kill ring."
                          '#() (lambda (ctx) (ctx 'clear-kills)))
-        (tool "workbench-project-find-file" "Filter project paths by file name or subsequence."
-              '#("C-c f" "C-x p f") 'file)
         (tool "dired-jump" "Browse, filter and sort the current directory." '#("C-x C-j" "s-J") 'directory)
         (tool "workbench-git-status" "Inspect Git changes and visit a worktree diff line."
-              '#("C-c g" "s-M") 'git)
-        (tool "workbench-project-search" "Find text in the project." '#("C-x p g") 'search)
-        (tool "workbench-directory-search" "Search from the current directory."
-              '#("C-x p G" "s-D") 'directory-search)
-        (tool "workbench-project-diagnostics" "Check the project's Scheme sources."
-              '#("C-c l d" "C-x p d") 'diagnostics)
-        (tool "workbench-project-compile" "Build from the project root." '#("C-x p c") 'compile)
-        (tool "workbench-project-test" "Run tests from the project root." '#("C-x p t") 'test))
+              '#("C-c g" "s-M") 'git))
       (if (null? options) '()
           (list (session-command "workbench-open-notes" "Open the configured notes file." '#("C-c n" "s-H")
                                  (lambda (ctx) (ctx 'open (car options)) "Notes"))))))

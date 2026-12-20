@@ -2,7 +2,7 @@
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile)
-  (import (chezscheme) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive))
+  (import (chezscheme) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
@@ -95,7 +95,8 @@
            (or (session-action? (cdr entry))
                (and (procedure? (cdr entry)) (bitwise-bit-set? (procedure-arity-mask (cdr entry)) 2)))
            (let ((spec (car entry)))
-             (and (vector? spec) (= 4 (vector-length spec))
+             (and (vector? spec) (or (= 4 (vector-length spec))
+                                      (and (= 5 (vector-length spec)) (session-action? (cdr entry))))
                   (string? (vector-ref spec 0)) (positive? (string-length (vector-ref spec 0)))
                   (string? (vector-ref spec 1))
                   (vector? (vector-ref spec 2)) (for-all string? (vector->list (vector-ref spec 2)))
@@ -122,7 +123,7 @@
                                (equal? (vector-ref (vector-ref args 0) 0) "string"))
                     (error 'profile "Expected one string argument" name))))
               (loop (cdr rest) (cons name seen)))))
-      (append entries (coding-commands "C-c ,"))))
+      (register-editor-commands (append entries (coding-commands "C-c ,")))))
 
   ;; A frame pairs native branches with the active selection anchor.
   (define (drop frame) (vector-for-each release (car frame)))

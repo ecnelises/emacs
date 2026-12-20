@@ -8,7 +8,7 @@
 (load-shared-object (and (not embedded?) (cadr (command-line))))
 (unless embedded?
   (load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so")))
-(import (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
+(import (cf registry) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
 
 (define grid-size (foreign-procedure "cf_gui_terminal_size" () unsigned))
 (define grid-show (foreign-procedure "cf_gui_terminal" (void*) void))
@@ -21,7 +21,7 @@
 (define coding (foreign-procedure "cf_gui_coding" (int) void))
 (define status (foreign-procedure "cf_gui_status" (string string int) void))
 (define clear-menu (foreign-procedure "cf_gui_clear_commands" () void))
-(define menu (foreign-procedure "cf_gui_command" (string string int) void))
+(define menu (foreign-procedure "cf_gui_command" (string string string int) void))
 (define buffer-item (foreign-procedure "cf_gui_buffer_item" (string int) void))
 (define picker-open (foreign-procedure "cf_gui_picker_open" (string) void))
 (define picker-item (foreign-procedure "cf_gui_picker_item" (string) void))
@@ -54,10 +54,10 @@
                                            (and (= 3 (string-length k))
                                                 (equal? (substring k 0 2) "s-"))))
                            (vector->list (vector-ref spec 2)))))
-       (menu name (cond ((equal? binding "s-RET") "\r")
+       (menu (command-group spec)
+             (if (equal? (command-group spec) "Scheme") name (vector-ref spec 1))
+             (cond ((equal? binding "s-RET") "\r")
                         (binding (substring binding 2 3))
-                        ((equal? name "find-next") "f")
-                        ((equal? name "replace") "r")
                         (else "")) (+ 100 index))))
    handlers (iota (length handlers))))
 
@@ -200,13 +200,9 @@
          (report "Reloaded Scheme profile")))
       ((6 7 44) (receive action) (report ""))
       ((43) (ring 'copy (payload (field 4))) (ack) (report "Copied"))
-      ((3 8 9 10 11 14 16 34 38 21 22 23 24 25 26 27 28 29 30 31 32 33)
+      ((3 8 9 10 11 14 16 34 38)
        (let ((side (panes 'bottom?)) (previous (version #f)) (message ""))
          (case action
-           ((21 22 23 24 25 26 27 28 29 30 31 32 33)
-            (set! message
-              (project (vector-ref '#(file search diagnostics definition references index back compile test stop output next-error script)
-                                   (- action 21)))))
            ((34) (panes 'select (workspace 'new)))
            ((38) (panes 'open (payload (field 4))))
            ((14) (panes 'open (prompt "Open file or create at path")))
@@ -219,7 +215,7 @@
                 (when (= action 11) (receive 7)))
                ((memv action '(3 14 16)) (show))
                ((< action 21) (layout action)))
-         (when (>= action 21) (show))
+         (when (memv action '(34 38)) (show))
          (refresh-peer)
          (report message)))
       (else
@@ -233,7 +229,8 @@
                (set! peer-version #f)
                (show)
                (refresh-peer)))
-         (if (eq? message 'terminal) (dispatch 39) (report message))))))
+         (case message ((terminal) (dispatch 39)) ((reload) (dispatch 13))
+               ((undo) (dispatch 4)) (else (report message)))))))
   (define-values (invoke search ring)
     (make-invoker run workspace view selection (lambda () slot) prompt
                   (lambda (title) (zero? (ask title 1))) choose pick project
@@ -244,7 +241,6 @@
       ((18) (view 'widen) "Widened")
       ((19) (run "newline-indent") "")
       ((20) (run "indent-tab") "")
-      ((41) (run "insert-text" (project 'complete)) "Completed")
       ((42)
        (let ((handler (find (lambda (h) (member "mouse-1" (vector->list (vector-ref (car h) 2))))
                             handlers)))
