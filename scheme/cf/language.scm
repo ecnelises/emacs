@@ -1,9 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-;; Explicit local LSP connections. Each pair of project root and argv
+;; Explicit local and native SSH LSP connections. Each pair of project root and argv
 ;; gets a separate stream. No server-supplied commands or settings are executed.
 (library (cf language)
   (export make-language-service visit-language-result uri-path)
-  (import (chezscheme) (cf tools) (cf json) (cf hooks) (cf files)
+  (import (chezscheme) (cf tools) (cf json) (cf hooks) (cf files) (cf ssh)
           (cf navigator) (cf recovery) (cf orderless) (cf rpc))
 
   (define (uri path)
@@ -64,17 +64,23 @@
   ;; Lazily partition the workspace once per revision, rather than doing
   ;; filesystem lookups in every server on every input event. Buffer slots
   ;; can shift when an unrelated document closes, so snapshots use IDs.
-  (define (make-sources workspace view)
+  (define (remote-path uri)
+    (let-values (((host name) (ssh-endpoint uri))) name))
+  (define (server-program mode remote?)
+    (or (and remote? (editor-tool 'remote-server mode)) (editor-tool 'server mode)))
+  (define (make-sources workspace view remote-directory)
     (define previous #f)
     (define groups (make-hashtable equal-hash equal?))
     (define fresh? #f)
     (define (classify! i)
       (unless (workspace 'untitled? i)
-        (let* ((mode (mode-name (workspace 'mode i))) (args (editor-tool 'server mode)))
+        (let* ((mode (mode-name (workspace 'mode i))) (raw (workspace 'path i))
+               (remote (and (native-ssh-path? raw) (remote-directory (workspace 'id i))))
+               (args (server-program mode remote)))
           (when args
-            (let ((path (guard (c (else #f)) (absolute-path (workspace 'path i)))))
+            (let ((path (guard (c (else #f)) (if remote (remote-path raw) (absolute-path raw)))))
               (when path
-                (let*-values (((root recursive?) (project-root (path-parent path)))
+                (let*-values (((root recursive?) (if remote (values remote #t) (project-root (path-parent path))))
                               ((key) (cons root args))
                               ((start n) (view 'bounds i))
                               ((files) (hashtable-ref groups key '())))
@@ -82,13 +88,14 @@
                   ;; without sending it a partial view.
                   (hashtable-set! groups key
                     (if (and (zero? (view 'scope i)) (<= n 1048576)
-                             (not (file-symbolic-link? path)))
+                             (or remote (not (file-symbolic-link? path))))
                         (cons (list (workspace 'id i) path mode (view 'stamp i)) files)
                         files)))))))))
     (define (refresh!)
       (let* ((slots (iota (workspace 'count)))
              (current (map (lambda (i) (list (workspace 'id i) (workspace 'path i)
-                                              (view 'scope i) (view 'stamp i))) slots)))
+                                              (view 'scope i) (view 'stamp i)
+                                              (remote-directory (workspace 'id i)))) slots)))
         (unless (equal? current previous)
           (hashtable-clear! groups)
           (for-each classify! (reverse slots))
@@ -105,7 +112,8 @@
   ;; One outstanding query per server. Streams, message IDs, version
   ;; counters, diagnostics and timeouts never cross a connection.
   (define (make-peer channel key sources workspace view text)
-    (define root (car key))
+    (define remote (and (native-ssh-path? (car key)) (car key)))
+    (define root (if remote (remote-path remote) (car key)))
     (define argv (cdr key))
     (define stream #f)
     (define docs '())
@@ -115,6 +123,7 @@
     (define last-sync 0)
     (define snapshot #f)
     (define empty-since #f)
+    (define repaint? #f)
     (define (next!) (set! serial (+ serial 1)) serial)
     (define (stop!)
       (tool-stop! channel)
@@ -133,13 +142,15 @@
            (let* ((path (uri-path (field params "uri"))) (d (find-path path))
                   (v (field params "version")) (items (field params "diagnostics")))
              (when (and d (vector? items) (or (not v) (eqv? v (document-version d))))
-               (document-diagnostics-set! d items))))
+               (unless (equal? (document-diagnostics d) items)
+                 (set! repaint? #t)
+                 (document-diagnostics-set! d items)))))
           ((and id pending (eqv? id (request-id pending)))
            (request-answer-set! pending msg)))))
     (define (ask! op method params doc deliver)
       (let ((id (and method (next!))))
         (set! pending (make-request id op doc deliver #f))
-        (set! deadline (+ (milliseconds) 4500))
+        (set! deadline (+ (milliseconds) (if (and remote (eq? op 'initialize)) 15000 4500)))
         (when id (stream 'send (json-object "id" id "method" method "params" params)))))
     (define (cancel!)
       (when pending
@@ -147,7 +158,16 @@
           (notify "$/cancelRequest" (json-object "id" (request-id pending))))
         (set! pending #f)))
     (define (connect!)
-      (tool-start! channel root argv)
+      ;; Only an explicit connection starts a server. Keep the complete
+      ;; authority and root in the session key. Only remote absolute paths
+      ;; appear in the language server protocol.
+      (if remote
+          (let-values (((host dir) (ssh-endpoint remote)))
+            (tool-start! channel (current-directory)
+              (ssh-command host
+                (string-append "unset CDPATH; cd " (ssh-quote dir) " && exec"
+                  (apply string-append (map (lambda (s) (string-append " " (ssh-quote s))) argv))))))
+          (tool-start! channel root argv))
       (set! stream (make-language-stream channel receive!))
       (ask! 'initialize "initialize"
         (json-object "processId" 'null "rootUri" (uri root)
@@ -251,6 +271,10 @@
     (lambda (op . args)
       (case op
         ((connect) (connect!))
+        ((decorations)
+         (let ((doc (find (lambda (d) (and (eq? (document-id d) (car args))
+                                           (= (document-stamp d) (cadr args)))) docs)))
+           (and doc (document-diagnostics doc))))
         ((stop) (stop!))
         ((running?) (and stream (or pending (stream 'busy?))))
         ((pending?) pending)
@@ -260,13 +284,14 @@
         ((version)
          (let ((d (find-path (car args))))
            (and d (document-version d))))
-        ((poll) (poll! (car args)))
+        ((poll) (or (poll! (car args))
+                    (and repaint? (begin (set! repaint? #f) 'redisplay))))
         (else (apply request! op args)))))
 
   (define-record-type session (fields key channel peer))
-  (define (make-language-service workspace view text)
+  (define (make-language-service workspace view text remote-directory)
     (define sessions '())
-    (define-values (invalidate! sources) (make-sources workspace view))
+    (define-values (invalidate! sources) (make-sources workspace view remote-directory))
     (define delivering (make-parameter #f))
     (define (lookup key)
       (find (lambda (s) (equal? key (session-key s))) sessions))
@@ -289,13 +314,14 @@
           (set! sessions (cons s sessions))
           (call! s 'connect))))
     (define (request! op dir path mode p new-name deliver)
-      (define args (editor-tool 'server mode))
+      (define args (server-program mode (native-ssh-path? dir)))
       (define key (cons dir args))
       (define s (lookup key))
       (unless args (error 'lsp "No language server configured"))
       (unless (zero? (view 'scope)) (error 'lsp "Widen before querying the server"))
       (when (> (view 'size) 1048576) (error 'lsp "Buffer too large for language server"))
-      (when (file-symbolic-link? path) (error 'lsp "Open the original source file"))
+      (when (and (not (native-ssh-path? dir)) (file-symbolic-link? path))
+        (error 'lsp "Open the original source file"))
       (cond
         ((or (not s) (eq? op 'reconnect))
          (unless (memq op '(start reconnect)) (error 'lsp "Use C-c l s to connect this project"))
@@ -325,7 +351,7 @@
       (case op
         ((stop)
          (if (null? args) (begin (for-each remove! sessions) (invalidate! #t))
-             (let ((s (lookup (cons (car args) (editor-tool 'server (cadr args))))))
+             (let ((s (lookup (cons (car args) (server-program (cadr args) (native-ssh-path? (car args)))))))
                (when s (remove! s))))
          "Language server stopped")
         ((running?) (exists (lambda (s) ((session-peer s) 'running?)) sessions))
@@ -337,5 +363,7 @@
              (if ((session-peer s) 'initializing?) (remove! s)
                  (call! s 'cancel)))))
         ((version) (and (delivering) ((delivering) 'version (car args))))
+        ((decorations)
+         (exists (lambda (s) (apply (session-peer s) 'decorations args)) sessions))
         ((poll) (and (pair? sessions) (poll!)))
         (else (apply request! op args))))))

@@ -45,6 +45,7 @@
             ((pick) (apply pick args))
             ((confirm) (confirm (car args)))
             ((slot) i)
+            ((stamp) (view 'stamp i))
             ((count) (workspace 'count))
             ((buffer-mode) (mode-name (workspace 'mode (car args))))
             ((buffer-path) (workspace 'path (car args)))
@@ -115,7 +116,8 @@
             ((projects) (project 'known (car args)))
             ((project)
              (unless (memq (car args) '(file directory sidebar sidebar-refresh sidebar-find search directory-search diagnostics compile test git
-                                       definition references index back script stop output next-error))
+                                       definition references index back script stop output next-error
+                                       remote-revert remote-disconnect))
                (error 'session "Unknown project action"))
              (submit!)
              (if (eq? (car args) 'directory)

@@ -13,6 +13,7 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <vector>
 #ifdef __APPLE__
 # include <crt_externs.h>
 #endif
@@ -71,7 +72,7 @@ struct Terminal {
     return ioctl (master, TIOCSWINSZ, &size) == 0;
   }
 
-  bool start (const char *dir, int w, int h, const char *program, const char *script)
+  bool start (const char *dir, int w, int h, const char *argv, size_t size)
   {
 #if defined POSIX_SPAWN_SETSID
     master = posix_openpt (O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -86,15 +87,18 @@ struct Terminal {
     } held {slave ? open (slave, O_RDWR | O_NOCTTY | O_CLOEXEC) : -1};
     if (held.fd < 0 || !resize (w, h))
       return false;
-    const char *shell = std::getenv ("SHELL");
-    if (!shell || *shell != '/' || access (shell, X_OK))
-      shell = "/bin/sh";
-    // No evaluation in the shell. Program, directory and script are
-    // positional parameters, even if the project name contains spaces.
-    const char *args[] = {
+    // Scheme chooses the backend and argv. Only the constant wrapper
+    // below is shell code. Neither the working directory nor arguments
+    // are evaluated by the local shell.
+    std::vector<const char *> args = {
       "sh", "-c", "unset CDPATH LINES COLUMNS; export TERM=xterm; cd \"$1\" && shift && exec \"$@\"",
-      "chez-terminal", dir, program ? program : shell, program ? "--script" : "-i",
-      script, program ? "repl" : nullptr, nullptr};
+      "chez-terminal", dir};
+    if (!argv || !size || !*argv || argv[size - 1] || size > 65536)
+      return false;
+    for (size_t i = 0; i < size; ++i)
+      if (!i || !argv[i - 1])
+        args.push_back (argv + i);
+    args.push_back (nullptr);
 #ifdef __APPLE__
     char **env = *_NSGetEnviron ();
     constexpr short flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT;
@@ -113,7 +117,7 @@ struct Terminal {
       && posix_spawn_file_actions_adddup2 (&actions, 0, 1) == 0
       && posix_spawn_file_actions_adddup2 (&actions, 0, 2) == 0
       && posix_spawn (&child, "/bin/sh", &actions, &attr,
-                      const_cast<char **> (args), env) == 0;
+                      const_cast<char **> (args.data ()), env) == 0;
     if (init)
       posix_spawn_file_actions_destroy (&actions);
     posix_spawnattr_destroy (&attr);
@@ -216,10 +220,12 @@ style (std::string &s, unsigned attr)
 
 extern "C" {
 int
-cf_term_start (const char *dir, int w, int h, const char *program, const char *script) noexcept
+cf_term_start (const char *dir, int w, int h, const char *argv, size_t size) noexcept
 try
   {
-    std::string key = std::string (program ? "repl:" : "shell:") + dir;
+    if (!dir || !argv || !size || size > 65536)
+      return 0;
+    std::string key = std::string (dir) + '\0' + std::string (argv, size);
     if (auto it = shells.find (key); it != shells.end ())
       {
         if (!it->second->resize (w, h))
@@ -228,7 +234,7 @@ try
         return 1;
       }
     auto t = std::make_unique<Terminal> ();
-    if (!t->start (dir, w, h, program, script))
+    if (!t->start (dir, w, h, argv, size))
       return 0;
     shell = shells.emplace (key, std::move (t)).first->second.get ();
     return 1;

@@ -7,7 +7,7 @@
           kill-ring-limit! kill-ring-limit
           editor-display! automatic-completion! automatic-completion? focus-mode? display-options set-display-option!
           focus-unit! focus-unit install-theme! theme-writer
-          editor-formatter! editor-server! editor-remote-helper! editor-tool editor-file-mode!
+          editor-formatter! editor-server! editor-remote-server! editor-remote-helper! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
           editor-mode! mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme))
@@ -132,6 +132,7 @@
       (error 'editor-remote-helper! "Expected a literal absolute path to emacs-remote"))
     (tool! 'remote 'helper (list path)))
   (define (editor-server! mode . argv) (tool! 'server mode argv))
+  (define (editor-remote-server! mode . argv) (tool! 'remote-server mode argv))
   ;; Save-time execution must always be scoped to explicitly trusted roots.
   ;; An empty list disables the rule for a mode on this profile.
   (define (editor-format-on-save! mode . directories)
