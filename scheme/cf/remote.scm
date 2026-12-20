@@ -195,6 +195,10 @@
             (set! connection argv))
           (set! pending advance)
           (set! saving? (eq? op 'PATCH))
+          ;; Prime the nonblocking pipe now. Waiting for the next idle
+          ;; tick just to send costs one frame on a warm connection.
+          ;; Keep all effects of the reply deferred to the normal poll.
+          (poll! #f)
           (format "Remote ~a running  C-g cancel" (if saving? "save" op)))))
     (define (poll! publish?)
       (when (and pending (not reply))

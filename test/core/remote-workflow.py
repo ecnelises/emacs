@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise the real ER3 helper with a private local stand-in for ssh."""
+import os
 from pathlib import Path
 import shutil
 import stat
@@ -70,6 +71,19 @@ exec "$HELPER" "$mode"
         assert stat.S_IMODE(target.stat().st_mode) == 0o640
         send(undo + save, b"Saved SSH file")
         assert target.read_bytes() == initial.encode()
+        if os.getenv("EMACS_CHEZ_REMOTE_BENCH") == "1":
+            # Include editor dispatch, nonblocking pipe polling, helper
+            # validation and fsync, but no network or remote host latency.
+            latency = []
+            for keys in ("首".encode(), undo) * 10:
+                start = time.perf_counter()
+                send(keys + save, b"Saved SSH file")
+                latency.append((time.perf_counter() - start) * 1000)
+                expected = initial if keys == undo else "首" + initial
+                assert target.read_bytes() == expected.encode()
+            latency.sort()
+            print(f"ER3 local PTY {len(initial.encode())} bytes, {len(latency)} saves, "
+                  f"p50 {latency[9]:.2f} ms, p95 {latency[18]:.2f} ms")
         send(b"\x18pf", b"Remote project")
         send(b"leaf\r", b"Opened native SSH file")
         send(b"\x18pg", b"Project literal")
