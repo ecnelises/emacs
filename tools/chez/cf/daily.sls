@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf daily)
-  (export daily-commands daily-bindings command)
+  (export daily-commands daily-bindings command literal-scanner)
   (import (chezscheme) (cf peer) (cf editor) (cf lines))
 
   ;; Input: active mark or null, followed by command parameters.
@@ -107,7 +107,7 @@
           (let page ((offset start))
             (when (< offset stop)
               (let* ((limit (min stop (+ offset 8192)))
-                     (s (editor-query v 'read offset limit)))
+                     (s (if (string? v) (substring v offset limit) (editor-query v 'read offset limit))))
                 (do ((i 0 (+ i 1))) ((= i (string-length s)))
                   (set! k (advance k (string-ref s i)))
                   (when (= k len)

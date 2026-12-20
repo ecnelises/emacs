@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf recovery)
-  (export open-workspace)
+  (export open-workspace content-id)
   (import (chezscheme) (cf files) (cf hooks))
   (define file-key (foreign-procedure "cf_file_key" (string u8*) int))
   (define lock (foreign-procedure "cf_draft_lock" (string string) int))
@@ -11,6 +11,10 @@
     (let ((out (make-bytevector 65)))
       (fill! out)
       (substring (utf8->string out) 0 64)))
+
+  (define (content-id s)
+    (let ((bytes (string->utf8 s)))
+      (hex (lambda (out) (digest bytes (bytevector-length bytes) out)))))
 
   (define-record-type document
     (fields path key handle dir (mutable original) (mutable name)
@@ -28,8 +32,7 @@
     (and dir
          (string-append dir "/"
            (if base
-               (let ((bytes (string->utf8 base)))
-                 (hex (lambda (out) (digest bytes (bytevector-length bytes) out))))
+               (content-id base)
                "new")
            ".draft")))
 
@@ -90,7 +93,7 @@
               ((and s (path-absolute? s)) s)
               (s (error 'recovery "Use an absolute state directory or off"))
               (else (string-append (getenv "HOME") "/.chez-editor")))))
-    (define (open! raw view)
+    (define (open! raw view expected)
       (let* ((path (expand-path raw))
              (key (hex (lambda (out)
                          (unless (= 1 (file-key path out))
@@ -113,6 +116,8 @@
                       (draft (pending dir name (and (not view) recover?)))
                       (d (make-document path key handle dir base name draft 0 0))
                       (next (append indices (list i))))
+                 (when (and expected (not (and base (equal? expected (content-id base)))))
+                   (error 'project "Result changed on disk. Search again"))
                  (notify-file 'visit path base)
                  (when view (view 'append (or base "") (initial-point d)))
                  (vector-set! docs i d)
@@ -172,7 +177,7 @@
           ((count) (length indices))
           ((mode) (mode-for-file (document-path (doc (car args)))))
           ((path) (document-path (doc (car args))))
-          ((open) (open! (car args) view))
+          ((open) (open! (car args) view (and (pair? (cdr args)) (cadr args))))
           ((close)
            (let* ((i (car args)) (d (doc i)) (n (- (length indices) 1))
                   (remaining (iota n))
@@ -213,6 +218,6 @@
                  (set! last now)
                  (checkpoint-all))))))))
     (unless (<= 1 (length initial) 16) (error 'workspace "give 1–16 file paths"))
-    (for-each (lambda (path) (open! path #f)) initial)
+    (for-each (lambda (path) (open! path #f #f)) initial)
     (values (list->vector (map (lambda (i) (or (document-original (doc i)) "")) indices))
             attach)))

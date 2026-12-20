@@ -78,7 +78,7 @@ cf_gui_test (const char *scratch)
                 break;
               }
         NSTextView *v = (NSTextView *)w.firstResponder;
-        if (++attempts > 70)
+        if (++attempts > 95)
           {
             NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
             exit (3);
@@ -269,6 +269,28 @@ cf_gui_test (const char *scratch)
             key (w, @"z", 6, cmd); break;
           case 53:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"😀x你中\n😀x你中"]);
+            v.selectedRange = NSMakeRange (0, 0);
+            [v insertText:@"(answer)" replacementRange:v.selectedRange];
+            break;
+          case 54:
+            v.selectedRange = NSMakeRange (3, 0);
+            key (w, @"t", 17, cmd); break;
+          case 55:
+            CHECK ([v.string isEqualToString:@"(define (answer) 42)"]);
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (9, 6)));
+            key (w, @"y", 16, cmd); break;
+          case 56:
+            CHECK (w.documentEdited && NSEqualRanges (v.selectedRange, NSMakeRange (3, 0)));
+            key (w, @"z", 6, cmd); break;
+          case 57:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"😀x你中\n😀x你中"]);
+            key (w, @";", 41, cmd); break;
+          case 58:
+            CHECK ([v.string isEqualToString:@"(oops ]"]);
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (6, 0)));
+            key (w, @"y", 16, cmd); break;
+          case 59:
+            CHECK (!w.documentEdited && [v.string hasPrefix:@"😀"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

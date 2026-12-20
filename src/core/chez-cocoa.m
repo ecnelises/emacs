@@ -195,6 +195,14 @@ cf_gui_open (void)
       command (panes, @"Split", @"2", 8);
       command (panes, @"Other Pane", @"0", 9);
       command (panes, @"Keep Only This Pane", @"1", 10);
+      NSMenu *project = submenu (@"Project");
+      command (project, @"Find File…", @"p", 21);
+      command (project, @"Search Text…", @"g", 22);
+      command (project, @"Check Scheme Sources", @";", 23);
+      command (project, @"Go to Definition", @"t", 24);
+      command (project, @"Find References", @"u", 25);
+      command (project, @"List Definitions", @"i", 26);
+      command (project, @"Go Back", @"y", 27);
       host.commands = submenu (@"Scheme");
       [NSApp finishLaunching];
 

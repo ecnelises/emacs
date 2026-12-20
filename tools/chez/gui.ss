@@ -6,7 +6,7 @@
 (library-directories (cons root (library-directories)))
 (load-shared-object (cadr (command-line)))
 (load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so"))
-(import (cf native) (cf hooks) (cf recovery) (cf panes) (cf daily) (cf editor) (cf peer))
+(import (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
 
 (define open-gui (foreign-procedure "cf_gui_open" () int))
 (define close-gui (foreign-procedure "cf_gui_close" () void))
@@ -122,11 +122,18 @@
     (let ((a (view 'from-utf16 (field 2))) (b (view 'from-utf16 (field 3))))
       (view 'seek b (and (< a b) a)))
     (ack))
-  (define (choose-buffer)
-    (for-each (lambda (i) (buffer-item (panes 'label i) i)) (iota (workspace 'count)))
-    (let ((i (ask "Switch buffer" (+ 2 slot))))
+  (define (choose title labels initial)
+    (do ((i 0 (+ i 1))) ((= i (vector-length labels)))
+      (buffer-item (vector-ref labels i) i))
+    (let ((i (ask title (+ 2 initial))))
       (when (< i 0) (error 'gui "Cancelled"))
-      (panes 'select i)))
+      i))
+  (define (choose-buffer)
+    (panes 'select
+      (choose "Switch buffer"
+              (list->vector (map (lambda (i) (panes 'label i)) (iota (workspace 'count)))) slot)))
+  (define project
+    (make-project workspace view text selection (lambda () slot) panes prompt choose))
   (define (dispatch action)
     (case action
       ((2) (workspace 'save slot) (report "Saved"))
@@ -146,9 +153,13 @@
          (install-menu)
          (report "Reloaded Scheme profile")))
       ((6 7) (receive action) (report ""))
-      ((3 8 9 10 11 14 16)
-       (let ((side (panes 'bottom?)) (previous (version #f)))
+      ((3 8 9 10 11 14 16 21 22 23 24 25 26 27)
+       (let ((side (panes 'bottom?)) (previous (version #f)) (message ""))
          (case action
+           ((21 22 23 24 25 26 27)
+            (set! message
+              (project (vector-ref '#(file search diagnostics definition references index back)
+                                   (- action 21)))))
            ((14) (panes 'open (prompt "Open file or create at path")))
            ((16) (choose-buffer))
            (else (panes (case action ((3) 'next) ((8) 'split) ((10) 'only) (else 'other)))))
@@ -158,9 +169,10 @@
                 (set! peer-version previous)
                 (when (= action 11) (receive 7)))
                ((memv action '(3 14 16)) (show))
-               (else (layout action)))
+               ((< action 21) (layout action)))
+         (when (>= action 21) (show))
          (refresh-peer)
-         (report "")))
+         (report message)))
       (else
        (let-values (((message start end replacement)
                      (view 'with-splice (lambda () (perform action)))))

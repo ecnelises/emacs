@@ -4,9 +4,11 @@ set -eu
 dir=$(mktemp -d)
 unset CHEZ_EDITOR_PROFILE
 export CHEZ_EDITOR_STATE="$dir/state"
-trap 'rm -f "$dir"/state/*/*.draft "$dir"/state/*/point; rmdir "$dir"/state/* "$dir/state"; rm -f "$dir/one.ss" "$dir/two"; rmdir "$dir"' EXIT
+trap 'rm -f "$dir"/state/*/*.draft "$dir"/state/*/point; rmdir "$dir"/state/* "$dir/state"; rm -f "$dir/one.ss" "$dir/two" "$dir/lib.sls" "$dir/bad.ss"; rmdir "$dir"' EXIT
 printf '😀中' >"$dir/one.ss"
-printf 'other' >"$dir/two"
+printf '(define (answer) 42)' >"$dir/lib.sls"
+printf '(oops ]' >"$dir/bad.ss"
+printf 'other'  >"$dir/two"
 "$1" --script "$2/test/core/chez-gui.ss" "$3" "$2/tools/chez/gui.ss" "$4" "$dir/one.ss" "$dir/two"
 printf '😀x你中\n😀x你中' | cmp - "$dir/one.ss"
 printf external | cmp - "$dir/two"

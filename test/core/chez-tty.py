@@ -215,7 +215,12 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def wait_for_drafts(contents):
         deadline = time.monotonic() + 3
-        while sorted(p.read_bytes() for p in drafts()) != sorted(contents):
+        while True:
+            try:
+                if sorted(p.read_bytes() for p in drafts()) == sorted(contents):
+                    return
+            except FileNotFoundError:
+                pass  # Save can unlink a draft between glob and read.
             if time.monotonic() > deadline:
                 raise AssertionError(drafts())
             time.sleep(.03)
@@ -439,6 +444,59 @@ with tempfile.TemporaryDirectory() as tmp:
                      "(unless (eq? #t (remember-positions?)) (exit 1))\n")
     subprocess.run([sys.argv[1], "--libdirs", tmp, "--script", check],
                    cwd=tmp, check=True, timeout=4)
+
+    project = Path(tmp, "project")
+    sub = project / "library"
+    sub.mkdir(parents=True)
+    (project / ".chez-project").touch()
+    caller = project / "main.ss"
+    caller.write_text("(square 5)\n")
+    target = sub / "math.sls"
+    target.write_text("; 😀\n(define (square n) (* n n))\n")
+    broken = sub / "broken.ss"
+    broken.write_text("(test ]\n")
+    (project / "binary.ss").write_bytes(b"(define square 0)\x00")
+    (project / "large.ss").write_bytes(b"(define square 0)" + b" " * 2097152)
+    (project / "cycle").symlink_to(project)
+    (project / "build").mkdir()
+    (project / "build" / "generated.ss").write_text("(define square 1)")
+    proj = b"\x18p"
+    with editor(caller) as tty:
+        tty.send(b"\x06\x1b.")
+        tty.expect(b"definition  1")
+        tty.send(b"cube\x1b,")
+        tty.expect(b"Previous location")
+        tty.send(b"\x13square\rcube\x1b.")
+        tty.expect(b"definition  1")
+        tty.send(save + b"\x1b," + save)
+        tty.expect(b"Saved")
+        tty.expect(b"Previous location")
+        tty.expect(b"Saved")
+        tty.send(proj + b"r")
+        tty.expect(b"references  2")
+        tty.send(b"\x07" + proj + b"d")
+        tty.expect(b"Unexpected closing delimiter")
+        tty.send(b"\x04)" + save + proj + b"d")
+        tty.expect(b"diagnostics  0")
+        tty.send(proj + b"fmain.ss\r")
+        tty.expect(b"file  1")
+        tty.send(proj + b"g* n n\r")
+        tty.expect(b"search  1")
+        tty.send(b"+ n n" + save + quit_keys)
+    assert caller.read_text() == "(cube 5)\n"
+    assert target.read_text() == "; 😀\n(define (cube n) (+ n n))\n"
+    assert broken.read_text() == "(test )\n"
+
+    # A result selected from an older disk scan must never replace a
+    # different range after the file changes while the picker is open.
+    with editor(caller) as tty:
+        tty.send(proj + b"gcube\r")
+        tty.expect(b"search  2")
+        target.write_text("external change")
+        tty.send(b"\x0e\r")
+        tty.expect(b"Result changed on disk")
+        tty.send(quit_keys)
+    assert target.read_text() == "external change"
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
         for length, layout in ((16, "single"), (1000000, "single"),
