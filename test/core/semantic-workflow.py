@@ -1,23 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Resolve Scheme bindings in an actual terminal session, without evaluating source."""
-import fcntl
-import os
 from pathlib import Path
-import pty
-import select
-import struct
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
-import termios
-import time
+from editor_pty import editor, undo, redo, cancel, scheme
 
-embedded = sys.argv[1] == "--embedded"
-command = [Path(sys.argv[2]).resolve(), "-Q", "-nw"] if embedded else sys.argv[1:]
 definition, references, rename = (b"\x03z" + suffix for suffix in (b"d", b"r", b"n"))
 accept = b"\x0e\r"
-save, quit_keys = b"\x18\x13", b"\x18\x03"
-undo, redo = b"\x18u", b"\x18r"
 
 
 def check(marked, *steps, expect=None):
@@ -25,44 +13,12 @@ def check(marked, *steps, expect=None):
     left, right = marked.split("@")
     source = left + right
     with TemporaryDirectory() as tmp:
-        path = Path(tmp, "例.scm")
-        path.write_bytes(source.encode())
-        env = dict(HOME=tmp, XDG_CONFIG_HOME=tmp, CHEZ_EDITOR_STATE=str(Path(tmp, "state")),
-                   PATH="/usr/bin:/bin", TERM="xterm-256color", LC_ALL="en_US.UTF-8")
-        master, slave = pty.openpty()
-        pending = b""
-
-        def send(keys, marker):
-            nonlocal pending
-            while keys:
-                keys = keys[os.write(master, keys):]
-            until = time.monotonic() + 5
-            while marker not in pending:
-                if not select.select([master], [], [], max(0, until - time.monotonic()))[0]:
-                    raise AssertionError((marked, marker, pending[-700:]))
-                data = os.read(master, 65536)
-                assert data, pending[-700:]
-                pending += data
-            pending = pending.split(marker, 1)[1]
-
-        try:
-            fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 16, 110, 0, 0))
-            with subprocess.Popen([*command, path], env=env, cwd=tmp,
-                                  stdin=slave, stdout=slave, stderr=slave) as child:
-                try:
-                    send(b"", b"C-x C-s save")
-                    os.write(master, b"\x06" * len(left))
-                    for keys, marker in steps:
-                        send(keys, marker)
-                    send(save + quit_keys, b"\x1b[?1049l")
-                    assert child.wait(timeout=2) == 0
-                finally:
-                    if child.poll() is None:
-                        child.kill()
-        finally:
-            os.close(master)
-            os.close(slave)
-        assert path.read_bytes() == (source if expect is None else expect).encode(), path.read_text()
+        with editor(Path(tmp, "例.scm"), source) as (send, saved):
+            cursor = b"\x06" * len(left)
+            for keys, marker in steps:
+                send(cursor + keys, marker)
+                cursor = b""
+            saved(b"", source if expect is None else expect)
 
 
 # Skip comments, strings, quotes and vector literals. A let initializer sees
@@ -129,4 +85,16 @@ change("(let*-values ([(@x y) (values 0 1)] [(z) x]) (list x y z))", 3,
 check("(define-syntax list (syntax-rules () [(_ a) 'a])) (lambda (@x) (list x))",
       (rename, b"Unsupported syntax"))
 check("(lambda (x) @x)", (rename + b"(", b"Rename x to: "), (b"\r", b"Expected one plain"))
-check("(lambda (x) @x)", (rename + b"y\r", b"Review local rename"), (b"\x07", b"Cancelled"))
+check("(lambda (x) @x)", (rename + b"y\r", b"Review local rename"), (cancel, b"Cancelled"))
+
+# Exercise a real procedure in a copy of the editor. Imported editor API
+# calls can participate without loading additional modules from disk.
+with TemporaryDirectory() as tmp:
+    original = (scheme / "cf" / "editor.scm").read_text()
+    expected = original.replace("(editor-query view op . args)", "(editor-query doc op . args)")
+    expected = expected.replace("(apply editor-request view op args)", "(apply editor-request doc op args)")
+    assert original != expected
+    with editor(Path(tmp, "editor.scm"), original) as (send, saved):
+        send(b"\x13editor-query view\r" + rename + b"doc\r", b"Review local rename")
+        send(accept, b"Renamed 2 occurrences")
+        saved(b"", expected)

@@ -165,7 +165,7 @@ cf_gui_test (const char *scratch)
                 break;
               }
         NSTextView *v = (NSTextView *)w.firstResponder;
-        if (++attempts > 155)
+        if (++attempts > 159)
           {
             NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
             exit (3);
@@ -682,6 +682,25 @@ cf_gui_test (const char *scratch)
             key (w, @"u", 32, 0); break;
           case 135:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"external"]);
+            [NSApp.delegate application:NSApp openFiles:@[[path stringByAppendingString:@".org"]]];
+            break;
+          case 136:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"* DONE 计划🌟 [1/1]\n- [X] 中文 😀 [X]\n"]);
+            v.selectedRange = [v.string rangeOfString:@"中文"];
+            break;
+          case 137:
+            // The shared prefix reader must distinguish C-c C-x c from archive.
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @"x", 7, NSEventModifierFlagControl);
+            key (w, @"c", 8, 0); break;
+          case 138:
+            CHECK (w.documentEdited && [v.string hasSuffix:@"\n** TODO \n"]);
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (v.string.length - 1, 0)));
+            key (w, @"x", 7, NSEventModifierFlagControl);
+            key (w, @"u", 32, 0); break;
+          case 139:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"* DONE 计划🌟 [1/1]\n- [X] 中文 😀 [X]\n"]);
+            CHECK (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
             key (w, @"q", 12, cmd); break;
           }
       }];
