@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // POSIX services for the independent Scheme editor.
 #include "vt.h"
+#include "ttyemoji.h"
 #include "blake3.h"
 #include <sys/file.h>
 #include <cerrno>
@@ -165,6 +166,14 @@ cf_tty_size ()
   if (ioctl (1, TIOCGWINSZ, &w) || !w.ws_row || !w.ws_col)
     return (24u << 16) | 80;
   return (unsigned (w.ws_row) << 16) | w.ws_col;
+}
+
+unsigned cf_tty_cluster (const unsigned char *bytes, unsigned count)
+{
+  unsigned text[EMACS_TTY_EMOJI_MAX];
+  if (!count || count > EMACS_TTY_EMOJI_MAX) return 0;
+  std::memcpy (text, bytes, count * sizeof (unsigned));
+  return emacs_tty_emoji_length (text, count);
 }
 
 int cf_tty_width (unsigned ch) { return emacs_vt_scalar_width (ch); }

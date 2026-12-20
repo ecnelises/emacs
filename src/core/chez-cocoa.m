@@ -30,6 +30,68 @@
 
 static CFEditingWindow *host;
 
+// Draw only visible logical lines. Wrapped fragments never receive
+// additional numbers. Keep a nearby line start as the scroll anchor.
+@interface CFLineRuler : NSRulerView
+@property NSUInteger anchor, row, diagnostic;
+@end
+
+@implementation CFLineRuler
+- (BOOL)isFlipped { return YES; }
+- (void)drawHashMarksAndLabelsInRect:(NSRect)rect
+{
+  NSTextView *v = (NSTextView *) self.clientView;
+  NSString *s = v.string;
+  NSLayoutManager *layout = v.layoutManager;
+  NSRect visible = NSOffsetRect (v.visibleRect, -v.textContainerOrigin.x, -v.textContainerOrigin.y);
+  NSRange glyphs = [layout glyphRangeForBoundingRect:visible inTextContainer:v.textContainer];
+  if (!glyphs.length)
+    return;
+  NSUInteger start = [layout characterIndexForGlyphAtIndex:glyphs.location];
+  if (start < self.anchor)
+    self.anchor = self.row = 0;
+  NSUInteger pos = self.anchor, line = self.row;
+  while (pos < start)
+    {
+      NSUInteger end;
+      [s getLineStart:NULL end:&end contentsEnd:NULL forRange:NSMakeRange (pos, 0)];
+      if (end > start || end == pos) break;
+      pos = end;
+      ++line;
+    }
+  self.anchor = pos;
+  self.row = line;
+  NSFont *font = [NSFont monospacedDigitSystemFontOfSize:MAX (10, v.font.pointSize - 3)
+                                                   weight:NSFontWeightRegular];
+  while (pos < s.length)
+    {
+      NSUInteger glyph = [layout glyphIndexForCharacterAtIndex:pos];
+      if (glyph >= NSMaxRange (glyphs)) break;
+      NSRect r = [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+      NSPoint p = [self convertPoint:NSMakePoint (0, NSMinY (r) + v.textContainerOrigin.y) fromView:v];
+      NSUInteger end;
+      [s getLineStart:NULL end:&end contentsEnd:NULL forRange:NSMakeRange (pos, 0)];
+      BOOL problem = pos <= self.diagnostic && self.diagnostic < end;
+      NSString *text = [NSString stringWithFormat:@"%lu", (unsigned long) ++line];
+      NSDictionary *attrs = @{NSFontAttributeName: font, NSForegroundColorAttributeName:
+                                problem ? NSColor.systemRedColor : NSColor.secondaryLabelColor};
+      NSSize size = [text sizeWithAttributes:attrs];
+      [text drawAtPoint:NSMakePoint (self.ruleThickness - size.width - 7,
+                                     p.y + (NSHeight (r) - size.height) / 2)
+         withAttributes:attrs];
+      if (end == pos) break;
+      pos = end;
+    }
+}
+@end
+
+static NSColor *
+rgb (unsigned value)
+{
+  return [NSColor colorWithSRGBRed:(value >> 16) / 255.0 green:((value >> 8) & 255) / 255.0
+                              blue:(value & 255) / 255.0 alpha:1];
+}
+
 // Let AppKit resolve input methods and key bindings before interpreting
 // newline and tab. Paste and marked-text commits remain literal input.
 @interface CFCodeView : NSTextView
@@ -410,6 +472,96 @@ cf_gui_status (const char *path, const char *status, int dirty)
       host.window.title = [NSString stringWithUTF8String:path].lastPathComponent;
       host.window.documentEdited = dirty;
       host.status.stringValue = [NSString stringWithUTF8String:status];
+    }
+}
+
+// Display settings never modify the Scheme document or its undo state.
+void
+cf_gui_appearance (int pane, int theme, int numbers, const char *family, int size, const char *han)
+{
+  @autoreleasepool
+    {
+      NSScrollView *scroll = host.panes[@(pane)];
+      NSTextView *v = scroll.documentView;
+      if (!v || v.hasMarkedText) return;
+      BOOL dark = theme == 2;
+      NSAppearance *appearance = theme ? [NSAppearance appearanceNamed:
+        dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] : nil;
+      scroll.appearance = appearance;
+      NSFont *font = [NSFont fontWithName:[NSString stringWithUTF8String:family] size:size];
+      if (!font)
+        font = [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
+      if (*han)
+        {
+          NSFontDescriptor *fallback = [NSFontDescriptor fontDescriptorWithFontAttributes:
+            @{NSFontFamilyAttribute: [NSString stringWithUTF8String:han]}];
+          NSFontDescriptor *face = [font.fontDescriptor fontDescriptorByAddingAttributes:
+            @{NSFontCascadeListAttribute: @[fallback]}];
+          font = [NSFont fontWithDescriptor:face size:size] ?: font;
+        }
+      v.font = font;
+      v.backgroundColor = theme ? rgb (dark ? 0x1E1F20 : 0xF7F7F7) : NSColor.textBackgroundColor;
+      v.textColor = theme ? rgb (dark ? 0xCACBCC : 0x46484A) : NSColor.textColor;
+      v.insertionPointColor = theme ? rgb (dark ? 0x6899C2 : 0x3874AC) : NSColor.textColor;
+      v.selectedTextAttributes = @{NSBackgroundColorAttributeName:
+         theme ? rgb (dark ? 0x344657 : 0xDCE8F3) : NSColor.selectedTextBackgroundColor};
+      if (numbers && ![scroll.verticalRulerView isKindOfClass:CFLineRuler.class])
+        {
+          CFLineRuler *ruler = [[CFLineRuler alloc] initWithScrollView:scroll
+                                                          orientation:NSVerticalRuler];
+          ruler.clientView = v;
+          ruler.diagnostic = NSNotFound;
+          scroll.verticalRulerView = ruler;
+        }
+      scroll.hasHorizontalRuler = NO;
+      scroll.hasVerticalRuler = numbers;
+      scroll.rulersVisible = numbers;
+      if (numbers)
+        scroll.verticalRulerView.ruleThickness = MAX (45, 3.6 * size);
+    }
+}
+
+void
+cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdiff_t diagnostic)
+{
+  @autoreleasepool
+    {
+      NSScrollView *scroll = host.panes[@(pane)];
+      NSTextView *v = scroll.documentView;
+      if (!v || v.hasMarkedText) return;
+      NSLayoutManager *layout = v.layoutManager;
+      NSUInteger n = v.string.length;
+      NSRange all = NSMakeRange (0, n);
+      [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:all];
+      [layout removeTemporaryAttribute:NSUnderlineStyleAttributeName forCharacterRange:all];
+      [layout removeTemporaryAttribute:NSUnderlineColorAttributeName forCharacterRange:all];
+      NSColor *accent = theme ? v.insertionPointColor : NSColor.systemBlueColor;
+      NSColor *comment = theme ? rgb (theme == 2 ? 0x6C6E70 : 0x878A8D) : NSColor.secondaryLabelColor;
+      NSArray *palette = @[v.textColor, accent, theme ? v.textColor : NSColor.systemGreenColor,
+                           comment, theme ? v.textColor : NSColor.systemOrangeColor, accent,
+                           NSColor.systemRedColor];
+      for (int i = 0; i < count; ++i)
+        {
+          uint32_t row[3];
+          memcpy (row, bytes + i * sizeof row, sizeof row);
+          if (row[1] > n || row[0] >= row[1] || row[2] >= palette.count) continue;
+          [layout addTemporaryAttribute:NSForegroundColorAttributeName value:palette[row[2]]
+                      forCharacterRange:NSMakeRange (row[0], row[1] - row[0])];
+        }
+      if (diagnostic >= 0 && (NSUInteger) diagnostic < n)
+        {
+          NSRange range = [v.string rangeOfComposedCharacterSequenceAtIndex:diagnostic];
+          [layout addTemporaryAttributes:@{NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
+                                           NSUnderlineColorAttributeName: NSColor.systemRedColor}
+                       forCharacterRange:range];
+        }
+      if (scroll.rulersVisible)
+        {
+          CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
+          ruler.diagnostic = diagnostic < 0 ? NSNotFound : (NSUInteger) diagnostic;
+          ruler.anchor = ruler.row = 0;
+          ruler.needsDisplay = YES;
+        }
     }
 }
 

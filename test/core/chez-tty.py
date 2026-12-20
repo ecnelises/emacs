@@ -260,6 +260,26 @@ with tempfile.TemporaryDirectory() as tmp:
             tty.send(quit_keys)
         print("clangd UTF-16 navigation, live diagnostics, undo and reconnect passed")
 
+    mixed = Path(tmp, "混排.txt")
+    mixed.write_text("")
+    with editor(mixed) as tty:
+        tty.send("中👩‍💻e\u0301".encode())
+        tty.expect(b"\x1b[1;6H")
+        tty.send(b"\x02\x7f")
+        tty.expect(b"\x1b[1;3H")
+        tty.send(b"\x06\x7f" + save + quit_keys)
+    assert mixed.read_text() == "中"
+    with editor(api) as tty:
+        tty.send(b"\x03;T")
+        tty.expect(b"\x1b[38;5;67mdef")
+        tty.expect(b"Theme dark")
+        tty.send(b"\x1b[59;5un")
+        tty.expect(b"Line numbers off")
+        tty.send(b"\x03;s")
+        tty.expect(b"Syntax colors off")
+        tty.send(quit_keys)
+    print("Chinese, combining characters, emoji clusters, theme and gutter passed")
+
     # Workbench vertical integration. Include duplicate names, a target
     # beyond the display limit and a directory unrelated to the launch cwd.
     tree = Path(tmp, "project 中文")
@@ -1134,7 +1154,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x13registry-places? live\r" + prefix + b"e\x18nn")
         tty.expect(b"C-x n w to widen")
         tty.send(b"\x18h" + prefix + b"w\x07\x01\x06not ")
-        tty.expect(b"(not (registry-places? live))")
+        tty.expect(b"(\x1b[38;5;25mnot\x1b[0m (registry-places? live))")
         tty.send(b"\x1f\x18r" + save)
         tty.expect(b"Saved")
         tty.send(b"\x18nw" + quit_keys)
@@ -1481,6 +1501,28 @@ with tempfile.TemporaryDirectory() as tmp:
                       f" first {samples[0]:.2f} ms, n=20 p50 {warm[9]:.2f} ms,"
                       f" p95 {warm[18]:.2f} ms")
             tty.send(quit_keys)
+        for layout in ("24 buffers", "3 panes", "syntax"):
+            styled = roots[0] / "bench.ss"
+            styled.write_text("(define (f x) (+ x 1))\n" * 1536)
+            docs = many if layout == "24 buffers" else [styled]
+            with editor(*docs) as tty:
+                tty.expect(b"\x1b[?25h")
+                if layout == "3 panes":
+                    for split in (b"\x183", b"\x03ws"):
+                        tty.send(b"\x07" + split)
+                        tty.expect(b"C-x o other pane")
+                        tty.expect(b"\x1b[?25h")
+                samples = []
+                for i in range(110):
+                    start = time.perf_counter_ns()
+                    tty.send(b"a")
+                    tty.expect(b"\x1b[?25h")
+                    if i >= 10:
+                        samples.append((time.perf_counter_ns() - start) / 1e6)
+                samples.sort()
+                print(f"TTY {layout}, n=100, p50 {samples[49]:.3f} ms,"
+                      f" p95 {samples[94]:.3f} ms")
+                tty.send(quit_keys + b"yes\r")
         for length, layout in ((16, "single"), (1000000, "single"),
                                (1000000, "split"), (1000000, "narrow"),
                                (1000000, "job")):

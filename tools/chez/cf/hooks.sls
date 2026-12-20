@@ -4,6 +4,7 @@
           standalone-profile? notify-file notify-command remember-positions?
           recent-files! recent-file-limit anzu-mode! anzu-mode?
           kill-ring-limit! kill-ring-limit
+          editor-display! display-options set-display-option!
           editor-formatter! editor-server! editor-tool
           editor-mode! mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme))
@@ -11,9 +12,9 @@
   ;; Publish a complete profile only after loading and validation succeed.
   (define-record-type registry
     (fields (mutable hooks) (mutable places?) (mutable modes) (mutable recents)
-            (mutable anzu?) (mutable kills) (mutable tools)))
+            (mutable anzu?) (mutable kills) (mutable tools) (mutable display)))
   (define staged (make-parameter #f))
-  (define (empty-registry) (make-registry '() #f '() 0 #f 1 '()))
+  (define (empty-registry) (make-registry '() #f '() 0 #f 1 '() '#(system #f #f "" 15 "")))
   (define live (empty-registry))
   (define (standalone-profile?) (and (staged) #t))
   (define (install-file-hooks! load! . activate)
@@ -50,6 +51,19 @@
                            (and (>= i 0) (string-ci=? s (substring path i n)))))
                        (registry-modes live))))
       (if rule (cdr rule) plain)))
+
+  (define (editor-display! palette numbers color? font size han)
+    (unless (and (memq palette '(system light dark)) (memq numbers '(code #f #t))
+                 (boolean? color?) (string? font) (string? han) (fixnum? size) (<= 9 size 42))
+      (error 'editor-display! "Invalid palette, gutter, syntax or font setting"))
+    (when (staged)
+      (registry-display-set! (staged)
+        (vector palette numbers color? (string->immutable-string font) size (string->immutable-string han)))))
+  (define (display-options) (registry-display live))
+  (define (set-display-option! i value)
+    (let ((next (vector-copy (display-options))))
+      (vector-set! next i value)
+      (registry-display-set! live next)))
 
   (define (tool! kind mode argv)
     (unless (and (symbol? mode) (pair? argv)

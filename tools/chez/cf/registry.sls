@@ -3,7 +3,7 @@
 ;; consume the same (name, title, keys, arguments, group) descriptors.
 (library (cf registry)
   (export define-command command-group register-editor-commands read-binding binding-picker)
-  (import (chezscheme) (cf interactive) (cf orderless) (cf syntax) (cf tools))
+  (import (chezscheme) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display))
 
   (define-syntax define-command
     (lambda (stx)
@@ -44,6 +44,17 @@
 
   (define (language-entry row)
     (command-entry "Code" (lambda (ctx op) (ctx 'language op)) row))
+
+  (define display-commands
+    '(("workbench-switch-theme" "Select Theme" theme "C-c ; t" "C-; t")
+      ("workbench-toggle-theme" "Toggle Light or Dark" toggle "C-c ; T" "C-; T" "s-L")
+      ("toggle-line-numbers" "Toggle Line Numbers" numbers "C-c ; n" "C-; n" "s-:")
+      ("toggle-syntax" "Toggle Syntax Colors" syntax "C-c ; s" "C-; s")
+      ("text-scale-increase" "Larger Type" larger "s-+")
+      ("text-scale-decrease" "Smaller Type" smaller "s--")))
+
+  (define (display-entry row)
+    (command-entry "View" adjust-display! row))
 
   (define windows
     '(("split-window" "Split and Show Next Buffer" split "C-x 2" "s-2")
@@ -154,7 +165,7 @@
         (cons spec (cdr h))))
     (define handlers
       (append (map add-keys entries) (map project-entry projects) (map window-entry windows)
-              (map language-entry language-commands)
+              (map language-entry language-commands) (map display-entry display-commands)
         (list syntax-info workbench-format-buffer (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
                  (lambda (ctx) 'reload))
               (session-command "group-undo" "Undo last command" '#("C-c , z")

@@ -9,6 +9,7 @@
 (recent-files! 300)
 (kill-ring-limit! 60)
 (anzu-mode! #t)
+(editor-display! 'light 'code #t "IBM Plex Mono" 17 "PingFang SC")
 
 ;; Later suffix rules override earlier ones. Zero keeps literal tabs.
 (editor-mode! 'scheme '(".ss" ".scm" ".sls" ".sps") ";;" 2)
@@ -27,7 +28,7 @@
 (editor-mode! 'shell '(".sh" ".zsh" ".bash") "#" 2)
 (editor-mode! 'ruby '(".rb") "#" 2)
 
-(editor-mode! 'css '(".css") "/*" 2)
+(editor-mode! 'css '(".css") #f 2)
 (editor-mode! 'html '(".html" ".htm") #f 2)
 (editor-mode! 'markdown '(".md" ".markdown") #f 2)
 

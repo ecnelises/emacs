@@ -82,6 +82,7 @@
                        ((<= 64 b 126)
                         (let ((key (string-append s (string (integer->char b)))))
                           (cond ((equal? key "200~") (paste))
+                                ((member key '("59;5u" "27;5;59~")) 'appearance)
                                 ((equal? key "3~") 'delete)
                                 ((equal? key "A") 'up) ((equal? key "B") 'down)
                                 ((equal? key "C") 'right) ((equal? key "D") 'left)
