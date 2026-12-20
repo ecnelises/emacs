@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <atomic>
+#include <map>
 
 using namespace emacs::text;
 
@@ -33,23 +34,23 @@ struct Draft
       window.emplace (view.text ());
     return *window;
   }
-  // The active pane uses view. The inactive pane follows every splice
-  // through ordinary buffer markers, including multi-range transactions.
-  uint64_t split = 0;
-  bool bottom = false;
-  std::shared_ptr<const Marker> peer_point, peer_mark;
-
-  void remember (size_t p, ptrdiff_t mark)
+  // History and the editor can share untouched drafts. The Scheme
+  // session owns all references on one thread and detaches before mutation.
+  size_t owners = 1;
+  struct Selection
   {
-    auto cursor = buffer.track (p, EMACS_POSITION_BEFORE);
-    auto anchor = mark < 0 ? nullptr : buffer.track (mark, EMACS_POSITION_BEFORE);
-    peer_point = std::move (cursor);
-    peer_mark = std::move (anchor);
-  }
+    std::shared_ptr<const Marker> point, mark;
+    ptrdiff_t anchor () const
+    {
+      return mark ? ptrdiff_t (mark->position ().value ()) : -1;
+    }
+  };
+  std::map<uint64_t, Selection> others;
 
-  ptrdiff_t anchor () const
+  Selection track (size_t p, ptrdiff_t m)
   {
-    return peer_mark ? ptrdiff_t (peer_mark->position ().value ()) : -1;
+    return { buffer.track (p, EMACS_POSITION_BEFORE),
+             m < 0 ? nullptr : buffer.track (m, EMACS_POSITION_BEFORE) };
   }
 
   explicit Draft (std::string_view s) : buffer (s, 0), view (buffer.view ()) {}
@@ -63,12 +64,8 @@ struct Draft
         window = base.window;
       }
     view.move (base.view.positions ().point.charpos);
-    if (base.split)
-      {
-        remember (base.peer_point->position ().value (), base.anchor ());
-        split = base.split;
-        bottom = base.bottom;
-      }
+    for (auto &[id, selection] : base.others)
+      others.emplace (id, track (*selection.point->position (), selection.anchor ()));
   }
 
   Transaction &batch ()
@@ -91,7 +88,9 @@ cf_text_branch (const Draft *base) noexcept
 try { return new Draft (*base); }
 catch (...) { return nullptr; }
 
-void cf_text_free (Draft *d) noexcept { delete d; }
+Draft *cf_text_share (Draft *d) noexcept { ++d->owners; return d; }
+int cf_text_shared (const Draft *d) noexcept { return d->owners > 1; }
+void cf_text_free (Draft *d) noexcept { if (d && !--d->owners) delete d; }
 uint64_t cf_text_stamp (Draft *d) noexcept { return d->stamp; }
 size_t cf_text_total (Draft *d) noexcept { return d->buffer.snapshot ().text ().characters (); }
 size_t cf_text_origin (Draft *d) noexcept { return d->start (); }
@@ -113,12 +112,15 @@ try
           return 0;
         a += d->start ();
         b += d->start ();
-        if (d->split)
+        auto clamped = d->others;
+        for (auto &entry : clamped)
           {
-            ptrdiff_t m = d->anchor ();
-            d->remember (std::clamp (*d->peer_point->position (), a, b),
-                         m < 0 ? -1 : std::clamp (m, ptrdiff_t (a), ptrdiff_t (b)));
+            auto &selection = entry.second;
+            auto m = selection.anchor ();
+            selection = d->track (std::clamp (*selection.point->position (), a, b),
+                                  m < 0 ? -1 : std::clamp (m, ptrdiff_t (a), ptrdiff_t (b)));
           }
+        d->others.swap (clamped);
         d->view.narrow (a, b);
         d->restriction = ++serial;
       }
@@ -130,40 +132,44 @@ catch (...) { return 0; }
 static size_t absolute_point (Draft *d) { return d->view.positions ().point.charpos; }
 size_t cf_text_point (Draft *d) noexcept { return absolute_point (d) - d->start (); }
 
-// A fresh split clones the selection. History frames from this same
-// split remember which pane was writing, even after a focus change.
-// Return the active mark, -1 for no mark, or -2 for failure.
+// IDs are ordered with the writer first. All other selections track
+// text changes through markers owned by this draft, including undo frames.
 ptrdiff_t
-cf_text_pane (Draft *d, uint64_t split, int bottom, ptrdiff_t mark) noexcept
+cf_text_panes (Draft *d, const unsigned char *ids, size_t count, ptrdiff_t mark) noexcept
 try
   {
-    if (!split)
+    auto origin = ptrdiff_t (d->start ());
+    uint64_t active = 0;
+    decltype (d->others) next;
+    if (count)
+      std::memcpy (&active, ids, 8);
+    for (size_t i = 1; i < count; ++i)
       {
-        d->peer_point.reset ();
-        d->peer_mark.reset ();
+        uint64_t id;
+        std::memcpy (&id, ids + 8 * i, 8);
+        auto it = d->others.find (id);
+        next.emplace (id, it == d->others.end ()
+                          ? d->track (absolute_point (d), mark < 0 ? -1 : mark + origin)
+                          : it->second);
       }
-    else if (split != d->split)
-      d->remember (absolute_point (d), mark < 0 ? -1 : mark + ptrdiff_t (d->start ()));
-    else if (bool (bottom) != d->bottom)
+    if (auto it = d->others.find (active); it != d->others.end ())
       {
-        auto p = d->peer_point->position ().value ();
-        auto m = d->anchor ();
-        d->remember (absolute_point (d), mark < 0 ? -1 : mark + ptrdiff_t (d->start ()));
-        d->view.move (p);
-        mark = m < 0 ? -1 : m - ptrdiff_t (d->start ());
+        d->view.move (*it->second.point->position ());
+        auto m = it->second.anchor ();
+        mark = m < 0 ? -1 : m - origin;
       }
-    d->split = split;
-    d->bottom = bottom;
+    d->others.swap (next);
     return mark;
   }
 catch (...) { return -2; }
 
 ptrdiff_t
-cf_text_peer_position (Draft *d, int mark) noexcept
+cf_text_peer_position (Draft *d, uint64_t id, int mark) noexcept
 {
-  if (!d->split)
+  auto it = d->others.find (id);
+  if (it == d->others.end ())
     return -1;
-  auto at = mark ? d->anchor () : ptrdiff_t (*d->peer_point->position ());
+  auto at = mark ? it->second.anchor () : ptrdiff_t (*it->second.point->position ());
   return at < 0 ? -1 : at - ptrdiff_t (d->start ());
 }
 

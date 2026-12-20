@@ -20,6 +20,23 @@
   (define (command-group spec)
     (if (> (vector-length spec) 4) (vector-ref spec 4) "Scheme"))
 
+  (define windows
+    '(("split-window" "Split and Show Next Buffer" split "C-x 2" "s-2")
+      ("split-window-below" "Split Below" below "C-c w s")
+      ("split-window-right" "Split Right" right "C-x 3" "C-c w v" "s-3")
+      ("other-window" "Other Pane" other "C-x o" "C-c w w" "s-0")
+      ("delete-window" "Close Pane" delete "C-x 0" "C-c w d")
+      ("delete-other-windows" "Keep Only This Pane" only "C-x 1" "C-c w o" "s-1")
+      ("balance-windows" "Balance Panes" balance "C-c w b")
+      ("winner-undo" "Undo Layout" undo "C-c w u" "s-[")
+      ("winner-redo" "Redo Layout" redo "C-c w r")
+      ("save-window-layout" "Save Project Layout" save-layout "C-c w S")
+      ("restore-window-layout" "Restore Project Layout" load-layout "C-c w R")
+      ("switch-project" "Switch Open Project" switch-project "C-x t p" "C-c w p")))
+
+  (define (window-entry row)
+    (command-entry "Window" (lambda (ctx op) (ctx 'window op)) row))
+
   (define projects
     '(("workbench-project-find-file" "Find Project File" file "C-x p f" "C-c f" "s-p")
       ("workbench-project-search" "Search Project" search "C-x p g" "M-s r" "s-g")
@@ -111,7 +128,7 @@
                   (filter (lambda (k) (not (member k (vector->list (vector-ref spec 2))))) more))))
         (cons spec (cdr h))))
     (define handlers
-      (append (map add-keys entries) (map project-entry projects)
+      (append (map add-keys entries) (map project-entry projects) (map window-entry windows)
         (list (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
                  (lambda (ctx) 'reload))
               (session-command "group-undo" "Undo last command" '#("C-c , z")

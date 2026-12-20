@@ -117,6 +117,43 @@ with tempfile.TemporaryDirectory() as tmp:
     assert source.read_text() == "TESTA"
     del os.environ["CHEZ_EDITOR_PROFILE"]
 
+    # Workspace operations retain stable ids past the former 16-document
+    # limit. A saved layout contains paths only and can outlive the session.
+    roots = [Path(tmp, name) for name in ("Alpha", "Beta")]
+    for directory in roots:
+        (directory / ".git").mkdir(parents=True)
+    many = [roots[i // 20] / f"{i}.txt" for i in range(24)]
+    for path in many:
+        path.write_text("seed")
+    with editor(*many) as tty:
+        tty.send(prefix + b"rseed\rword\ryes\r")
+        tty.expect(b"24 matches")
+        tty.send(b"\x1f\x18r\x18s")
+        tty.expect(b"Saved")
+        tty.send(b"\x01\x183\x05\x03ws\x01A\x18oB\x18oC\x18o" + save)
+        tty.expect(b"Saved")
+        tty.send(b"\x03wS")
+        tty.expect(b"Window layout saved")
+        tty.send(b"\x03wd\x03wu")
+        tty.expect(b"Window layout restored")
+        tty.send(b"\x03wr\x03wp\r")
+        tty.expect(b"Project switched")
+        tty.send(b"\x03wp\r")
+        tty.expect(b"Project switched")
+        tty.send(b"\x18o")
+        tty.expect(b"Other pane")
+        tty.send(quit_keys)
+    assert many[0].read_text() == "CAwordB"
+    assert all(path.read_text() == "word" for path in many[1:])
+    with editor(many[0]) as tty:
+        tty.send(b"\x03wR")
+        tty.expect(b"Window layout restored")
+        for _ in range(3):
+            tty.send(b"\x07\x18o")
+            tty.expect(b"Other pane")
+        tty.send(quit_keys)
+    print("Large workspace, recursive splits, layout history and project switching passed")
+
     # Workbench vertical integration. Include duplicate names, a target
     # beyond the display limit and a directory unrelated to the launch cwd.
     tree = Path(tmp, "project 中文")

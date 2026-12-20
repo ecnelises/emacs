@@ -161,7 +161,7 @@ cf_gui_test (const char *scratch)
                 break;
               }
         NSTextView *v = (NSTextView *)w.firstResponder;
-        if (++attempts > 135)
+        if (++attempts > 155)
           {
             NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
             exit (3);
@@ -558,6 +558,33 @@ cf_gui_test (const char *scratch)
             key (w, @"z", 6, cmd); break;
           case 104:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"(define (answer) 42)"]);
+            first = v;
+            key (w, @"3", 20, cmd); break;
+          case 105:
+            CHECK ([(NSSplitView *)v.enclosingScrollView.superview isVertical]);
+            key (w, @"2", 19, cmd); break;
+          case 106:
+            CHECK (![(NSSplitView *)v.enclosingScrollView.superview isVertical]
+                   && v.enclosingScrollView.superview.subviews.count == 2);
+            key (w, @"0", 29, cmd); break;
+          case 107:
+            CHECK (v != first && [v.string isEqual:first.string]);
+            second = v;
+            key (w, @"0", 29, cmd); break;
+          case 108:
+            CHECK (v != first && v != second && [v.string isEqual:first.string]);
+            [v insertText:@"字" replacementRange:NSMakeRange (0, 0)]; break;
+          case 109:
+            CHECK ([first.string hasPrefix:@"字"] && [second.string isEqual:v.string]);
+            key (w, @"z", 6, cmd); break;
+          case 110:
+            CHECK (!w.documentEdited && [first.string isEqual:v.string]);
+            key (w, @"1", 18, cmd); break;
+          case 111:
+            CHECK (v.enclosingScrollView.superview.subviews.count == 1);
+            key (w, @"[", 33, cmd); break;
+          case 112:
+            CHECK (v.enclosingScrollView.superview.subviews.count == 2);
             key (w, @"q", 12, cmd); break;
           }
       }];

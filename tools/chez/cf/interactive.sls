@@ -56,6 +56,7 @@
              (submit!)
              (dispatch ((car args) (filter (lambda (h) (not (eq? h entry))) (handlers)) #f pick) 1))
             ((complete) (submit!) (run "insert-text" (project 'complete)) "Completed")
+            ((window) (submit!) (project 'window (car args)))
             ((projects) (project 'known (car args)))
             ((project)
              (unless (memq (car args) '(file directory search directory-search diagnostics compile test git

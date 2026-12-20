@@ -8,7 +8,8 @@
   <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
 @property NSWindow *window;
 @property NSTextView *view;
-@property NSTextView *peer;
+@property NSMutableDictionary<NSNumber *, NSScrollView *> *panes;
+@property NSString *tree;
 @property CFGridView *terminal;
 @property NSSplitView *split;
 @property NSTextField *status;
@@ -196,36 +197,58 @@ new_pane (void)
   return v;
 }
 
+// Consume the editor's preorder tree. Retain scroll views by pane id
+// while reparenting so a split or focus change cannot reset text state.
+static void
+arrange (NSSplitView *parent, NSScanner *scanner,
+         NSMutableDictionary<NSNumber *, NSScrollView *> *panes, BOOL root)
+{
+  NSInteger token;
+  if (![scanner scanInteger:&token])
+    return;
+  if (token > 0)
+    {
+      NSScrollView *scroll = host.panes[@(token)] ?: new_pane ().enclosingScrollView;
+      [scroll removeFromSuperview];
+      scroll.frame = parent.bounds;
+      [parent addSubview:scroll];
+      panes[@(token)] = scroll;
+      return;
+    }
+  NSSplitView *split = root ? parent : [[NSSplitView alloc] initWithFrame:parent.bounds];
+  if (!root)
+    [parent addSubview:split];
+  split.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  split.vertical = token == -1;
+  arrange (split, scanner, panes, NO);
+  arrange (split, scanner, panes, NO);
+  [split adjustSubviews];
+  [split setPosition:(split.vertical ? NSWidth (split.bounds) : NSHeight (split.bounds)) / 2
+     ofDividerAtIndex:0];
+}
+
 void
-cf_gui_layout (int action)
+cf_gui_layout (const char *tree, int focus, int balance)
 {
   @autoreleasepool
     {
-      if (action == 8 && !host.peer)
+      NSString *spec = [NSString stringWithUTF8String:tree];
+      host.view.textStorage.delegate = nil;
+      if (balance || ![spec isEqual:host.tree])
         {
-          host.peer = new_pane ();
-          host.peer.editable = NO;
-          [host.split adjustSubviews];
-          [host.split setPosition:NSHeight (host.split.bounds) / 2 ofDividerAtIndex:0];
+          NSMutableDictionary *panes = [NSMutableDictionary dictionary];
+          for (NSView *v in host.split.subviews.copy)
+            [v removeFromSuperview];
+          arrange (host.split, [NSScanner scannerWithString:spec], panes, YES);
+          host.tree = spec;
+          host.panes = panes;
         }
-      else if (action == 10 && host.peer)
-        {
-          [host.peer.enclosingScrollView removeFromSuperview];
-          host.peer = nil;
-          [host.split adjustSubviews];
-        }
-      else if ((action == 9 || action == 11) && host.peer)
-        {
-          NSTextView *old = host.view;
-          old.textStorage.delegate = nil;
-          old.editable = NO;
-          host.view = host.peer;
-          host.peer = old;
-          host.view.editable = YES;
-          host.view.textStorage.delegate = host;
-          [host.window makeFirstResponder:host.view];
-          [host acknowledge];
-        }
+      host.view = host.panes[@(focus)].documentView;
+      for (NSScrollView *scroll in host.panes.allValues)
+        [(NSTextView *) scroll.documentView setEditable:scroll.documentView == host.view];
+      host.view.textStorage.delegate = host;
+      [host.window makeFirstResponder:host.view];
+      [host acknowledge];
     }
 }
 
@@ -270,10 +293,6 @@ cf_gui_open (void)
       [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
       command (edit, @"Narrow to Selection", @"j", 17);
       command (edit, @"Widen", @"k", 18);
-      NSMenu *panes = submenu (@"Window");
-      command (panes, @"Split", @"2", 8);
-      command (panes, @"Other Pane", @"0", 9);
-      command (panes, @"Keep Only This Pane", @"1", 10);
       host.groups = [NSMutableDictionary dictionary];
       host.commands = submenu (@"Scheme");
       [NSApp finishLaunching];
@@ -293,6 +312,8 @@ cf_gui_open (void)
       host.split.vertical = NO;
       [window.contentView addSubview:host.split];
       NSTextView *v = host.view = new_pane ();
+      host.panes = [@{@1: v.enclosingScrollView} mutableCopy];
+      host.tree = @"1";
       host.status = [NSTextField labelWithString:@""];
       host.status.frame = NSMakeRect (14, 5, 830, 18);
       host.status.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
@@ -395,13 +416,14 @@ cf_gui_status (const char *path, const char *status, int dirty)
 // Replace only the changed span, preserving layout outside it. Full
 // reconciliation is reserved for initial display and error recovery.
 int
-cf_gui_show_pane (const void *bytes, size_t length, int peer, int full, NSUInteger start,
+cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteger start,
              NSUInteger end, NSUInteger a, NSUInteger b)
 {
   @autoreleasepool
     {
       NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-      NSTextView *v = peer ? host.peer : host.view;
+      NSTextView *v = host.panes[@(pane)].documentView;
+      BOOL peer = v != host.view;
       if (!v)
         return 0;
       NSUInteger n = v.string.length;
@@ -443,7 +465,10 @@ cf_gui_next (unsigned char *result)
     @autoreleasepool
       {
         NSTextView *v = host.view;
-        BOOL clicked = host.peer && host.window.firstResponder == host.peer;
+        NSResponder *responder = host.window.firstResponder;
+        NSNumber *clicked = nil;
+        if (responder != v && [responder isKindOfClass:CFCodeView.class])
+          clicked = [host.panes allKeysForObject:((NSTextView *) responder).enclosingScrollView].firstObject;
         if ((host.action || clicked) && v.hasMarkedText)
           [v unmarkText];
         if (!v.hasMarkedText)
@@ -476,8 +501,8 @@ cf_gui_next (unsigned char *result)
               }
             if (clicked)
               {
-                NSRange r = host.peer.selectedRange;
-                uint64_t fields[] = {0, 0, r.location, NSMaxRange (r), 0};
+                NSRange r = ((NSTextView *) responder).selectedRange;
+                uint64_t fields[] = {clicked.unsignedIntValue, 0, r.location, NSMaxRange (r), 0};
                 memcpy (result, fields, sizeof fields);
                 return 11;
               }

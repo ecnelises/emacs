@@ -85,7 +85,7 @@
     (define remaining (if recover? (cdr args) args))
     (define initial (if (and (pair? remaining) (equal? "--" (car remaining)))
                         (cdr remaining) remaining))
-    (define docs (make-vector 16 #f))
+    (define docs (make-vector (max 8 (length initial)) #f))
     (define indices '())
     (define (doc i) (vector-ref docs i))
     (define last (milliseconds))
@@ -116,6 +116,8 @@
              (i (length indices)) (next (append indices (list i))))
         (notify-file 'visit path base)
         (notify-file 'mode-activated path 'visit)
+        (when (= i (vector-length docs))
+          (set! docs (vector-append docs (make-vector i #f))))
         (when view (view 'append (or base "") (initial-point d)))
         (vector-set! docs i d)
         (set! indices next)
@@ -125,7 +127,6 @@
       (let* ((path (expand-path raw)) (key (key-of path)))
         (or (find-key key)
             (begin
-              (when (= (length indices) 16) (error 'open "Workspace limit is 16 buffers"))
               (acquire key path
                 (lambda (handle dir)
                   (let* ((base (load-text path)) (name (draft-name dir base))
@@ -138,7 +139,6 @@
     ;; Separate lock slots let multiple blank windows coexist. A new launch
     ;; never claims a crashed scratch buffer without explicit recovery.
     (define (scratch! view recover)
-      (when (= (length indices) 16) (error 'open "Workspace limit is 16 buffers"))
       (let loop ((n 1))
         (when (> n 64)
           (error 'scratch (if recover "No recoverable scratch buffer"
@@ -274,6 +274,18 @@
           ((count) (length indices))
           ((mode) (mode-for-file (document-path (doc (car args)))))
           ((path) (document-path (doc (car args))))
+          ((layout)
+           (unless root (error 'layout "State directory disabled"))
+           (let* ((key (string-append "layout-" (content-id (car args))))
+                  (handle (lock root key)) (file (string-append root "/" key "/windows")))
+             (unless (> handle 0) (error 'layout "Cannot lock window layout"))
+             (dynamic-wind void
+               (lambda ()
+                 (when (file-symbolic-link? file) (error 'layout "Invalid layout path"))
+                 (let ((old (load-source file)))
+                   (if (pair? (cdr args)) (save-text file old (cadr args))
+                       (or old (error 'layout "No saved layout for this project")))))
+               (lambda () (unlock handle)))))
           ((recent)
            (let ((open (map (lambda (i) (absolute-path (document-path (doc i))))
                             (filter (lambda (i) (not (document-untitled? (doc i)))) indices))))
@@ -340,7 +352,6 @@
                (when (or (eq? op 'flush) (>= (- now last) (if (eq? op 'idle) 400 3000)))
                  (set! last now)
                  (checkpoint-all))))))))
-    (unless (<= (length initial) 16) (error 'workspace "give 1–16 file paths"))
     (if (null? initial) (scratch! #f recover?)
         (for-each (lambda (path) (open! path #f #f)) initial))
     (values (list->vector (map (lambda (i) (or (document-original (doc i)) "")) indices))
