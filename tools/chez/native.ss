@@ -7,6 +7,8 @@
 (library-directories (cons root (library-directories)))
 (define embedded? (equal? (cadr (command-line)) "@embedded"))
 (load-shared-object (and (not embedded?) (cadr (command-line))))
+(when (and embedded? (file-regular? (path-build root "editor.fasl")))
+  (load (path-build root "editor.fasl")))
 (import (cf native))
 
 (define handlers (filter (lambda (entry) (procedure? (cdr entry))) (load-editor-profile root)))

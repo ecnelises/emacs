@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Optional parser. No grammar handles, TSNodes or borrowed strings cross
 // the FFI. The most recent tree in each language supports incremental edits.
+#include <cstddef>
 #include <cstdint>
 #ifdef CHEZ_TREESITTER
 #include <tree_sitter/api.h>
 #include <cstring>
 #include <dlfcn.h>
 #include <map>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -121,7 +121,7 @@ kind (TSNode node, const char *field)
 // Spans are (scalar start, scalar end, class), in source order.
 extern "C" int
 cf_parse_source (const char *dir, const char *language, const char *bytes,
-                 size_t length, unsigned char *out, size_t capacity) noexcept
+                 std::size_t length, unsigned char *out, std::size_t capacity) noexcept
 #ifdef CHEZ_TREESITTER
 try
   {

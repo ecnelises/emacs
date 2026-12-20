@@ -6,6 +6,8 @@
 (library-directories (cons root (library-directories)))
 (define embedded? (equal? (cadr (command-line)) "@embedded"))
 (load-shared-object (and (not embedded?) (cadr (command-line))))
+(when (and embedded? (file-regular? (path-build root "editor.fasl")))
+  (load (path-build root "editor.fasl")))
 (unless embedded?
   (load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so")))
 (import (cf display) (cf syntax) (cf registry) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))

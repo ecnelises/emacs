@@ -44,6 +44,30 @@ file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/tools/chez
 foreach(source IN ITEMS native.ss tty.ss gui.ss init.ss DAILY.md EDITING-NOTES.md ${libraries})
   configure_file("tools/chez/${source}" "${chez_share}/${source}" COPYONLY)
 endforeach()
+# Build one relocatable library with the compiler that matches the
+# embedded kernel. Profiles and front ends stay source-loaded for reload.
+option(EMACS_CHEZ_PRECOMPILE "Precompile embedded Scheme libraries" ON)
+set(chez_cache "${chez_share}/editor.fasl")
+if(EMACS_CHEZ_PRECOMPILE AND EMACS_CHEZ_EXECUTABLE AND NOT CMAKE_CROSSCOMPILING
+    AND "${chez_machine}" STREQUAL "${machine}")
+  set(chez_stage "${CMAKE_CURRENT_BINARY_DIR}/chez-libraries")
+  configure_file(tools/chez/compile.ss "${chez_stage}/compile.ss" COPYONLY)
+  set(staged_libraries)
+  foreach(source IN LISTS libraries)
+    configure_file("tools/chez/${source}" "${chez_stage}/${source}" COPYONLY)
+    list(APPEND staged_libraries "${chez_stage}/${source}")
+  endforeach()
+  add_custom_command(OUTPUT "${chez_cache}"
+    COMMAND "${chez_binary}" --script compile.ss ${libraries}
+    COMMAND "${CMAKE_COMMAND}" -E copy editor.fasl "${chez_cache}"
+    WORKING_DIRECTORY "${chez_stage}"
+    DEPENDS "${chez_binary}" "${machine}/chez.boot" "${chez_stage}/compile.ss" ${staged_libraries}
+    VERBATIM)
+  add_custom_target(chez-libraries DEPENDS "${chez_cache}")
+  add_dependencies(emacs chez-libraries)
+else()
+  file(REMOVE "${chez_cache}")
+endif()
 configure_file(COPYING "${chez_share}/COPYING" COPYONLY)
 foreach(notice LICENSE NOTICE)
   if(EXISTS "${machine}/../../../${notice}")
@@ -59,6 +83,9 @@ if(BUILD_TESTING)
     add_test(NAME core.emacs COMMAND "${CHEZ_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}")
     set_tests_properties(core.emacs PROPERTIES TIMEOUT 90)
+    if(NOT chez_has_treesitter)
+      set_tests_properties(core.emacs PROPERTIES ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")
+    endif()
   endif()
 endif()
 

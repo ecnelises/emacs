@@ -40,6 +40,8 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
     for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "EDITING-NOTES.md", "chez.boot",
                  "petite.boot", "init.ss", "gui.ss", "tty.ss", "native.ss"):
         shutil.copyfile(share / name, resources / name)
+    if (share / "editor.fasl").is_file():
+        shutil.copyfile(share / "editor.fasl", resources / "editor.fasl")
     for lib in (Path(__file__).parent / "cf").glob("*.sls"):
         shutil.copyfile(share / "cf" / lib.name, resources / "cf" / lib.name)
     # Ad hoc signing uses no signing identity or network service.

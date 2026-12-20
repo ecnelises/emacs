@@ -16,7 +16,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     build = home / "build"
     for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
-                 "tools/chez/chez", "tools/chez/chez-edit", "tools/chez/package.py",
+                 "tools/chez/chez", "tools/chez/compile.ss", "tools/chez/chez-edit", "tools/chez/package.py",
                  "tools/chez/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
                  "tools/chez/DAILY.md", "tools/chez/EDITING-NOTES.md", "tools/chez/init.ss", "tools/chez/native.ss",
                  "tools/chez/gui.ss", "tools/chez/tty.ss"):
@@ -48,6 +48,8 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     build.rename(home / "unavailable-build")
     if embedded:
         binary = bundle / "Contents/MacOS/emacs"
+        assert (bundle / "Contents/Resources/editor.fasl").is_file()
+        assert (home / "moved prefix/share/chez-emacs/editor.fasl").is_file()
         host = [binary, "--batch"]
         tty = ["--embedded", binary, bundle / "Contents/Resources"]
     else:
