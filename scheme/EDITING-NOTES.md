@@ -10,6 +10,45 @@ EMACS_CHEZ_TTY_BENCH=1 python3 test/core/chez-tty.py --embedded \
   "$PWD/out/daily/emacs" "$PWD/out/daily/share/chez-emacs"
 ```
 
+### Workbench profile and .scm sources, December 20, 2026
+
+Release build with 45 Scheme libraries. From a fresh process, the
+first cursor-show sequence for a one-line Scheme file on a 120 × 18 PTY
+took 60.35 ms p50 and 63.32 ms p95 with `-Q`. With the personal profile,
+local preferences and theme discovery it took 62.43 ms p50 and 64.83 ms
+p95. The measurement started before PTY creation. Each run used the
+same temporary state directory and file, alternating the two profiles
+for 22 runs each and discarding the first two of each. These are warm
+filesystem measurements. No dashboard or external service was opened.
+
+The driver above exercises the bundled profile in a 90 × 12 PTY. Times
+in milliseconds measure input through receipt of the cursor-show escape.
+They exclude terminal rasterization, physical keyboards, display latency,
+idle suggestion delays and AppKit. The project file query now uses
+`ctlgscm 3709 !old` to match the renamed fixtures.
+
+| Workload | Samples | First | p50 | p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 24 buffers | 100 | — | 0.030 | 0.035 |
+| Scheme syntax and gutter | 100 | — | 2.605 | 3.543 |
+| Same source in three panes | 100 | — | 2.571 | 3.522 |
+| 16 characters | 100 | — | 0.033 | 0.051 |
+| Million-character line | 100 | — | 0.037 | 0.041 |
+| Same line, mirrored | 100 | — | 0.048 | 0.059 |
+| Same line, narrowed | 100 | — | 0.036 | 0.044 |
+| Same line, background job | 100 | — | 0.036 | 0.056 |
+| 4,096 project paths | 20 | 14.21 | 1.19 | 2.46 |
+| 20,000 lines | 20 | 8.46 | 3.81 | 4.16 |
+| Diagnostics, 128 files | 20 | 20.60 | 7.90 | 8.01 |
+| Search, 128 files | 20 | 9.22 | 7.59 | 7.68 |
+
+The Cocoa workflow posts key events to AppKit windows in the embedded,
+packaged and source builds. It checks Option-arrow word motion, backward
+extension, typing over a selection, `C-x u`, IME marked text, theme
+changes, file browsing and multi-buffer editing. The terminal workflow
+uses real PTYs with both common erase settings and temporary clipboard
+programs. These checks leave the user's general pasteboard untouched.
+
 ### After retiring the Elisp host, December 20, 2026
 
 The same Release PTY driver with the bundled Workbench profile and

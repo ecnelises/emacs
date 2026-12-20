@@ -43,6 +43,8 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 - `C-x t p` and ⌘T create a project tab. `C-c w p` switches open projects.
   Use `C-; f` to toggle focus, `C-; b` for the sidebar and `C-; e` or
   `C-.` for actions. Use `C-c ;` in place of `C-;` in a basic terminal.
-- Search registered bindings with `C-c , h` or ⌘⇧K. See
+- Search registered bindings with `C-h B`, `C-c , h` or ⌘⇧K.
+  When `stty erase` is `^H`, that byte remains Backspace. Control-h
+  encoded as CSI-u still reaches help. See
   [Workbench](WORKBENCH.md) for optional commands and [the daily guide](DAILY.md)
   for recovery, multi-buffer editing and profile reload.

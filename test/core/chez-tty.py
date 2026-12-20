@@ -1525,8 +1525,8 @@ with tempfile.TemporaryDirectory() as tmp:
             times = []
             for i in range(21):
                 start = time.perf_counter_ns()
-                tty.send(b"ctlgss 3709 !old")
-                tty.expect(b"Files 1/1  Filter: ctlgss 3709 !old")
+                tty.send(b"ctlgscm 3709 !old")
+                tty.expect(b"Files 1/1  Filter: ctlgscm 3709 !old")
                 tty.expect(b"\x1b[?25h")
                 times.append((time.perf_counter_ns() - start) / 1e6)
                 tty.send(b"\x15")

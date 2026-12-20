@@ -7,6 +7,99 @@ and `user-lisp/workbench`. The command implementations live in [cf/](cf/).
 Use `C-c W` for the dashboard, `M-x` to find a command, `C-c , R` to
 reload the profile and `-Q` at startup to load the bundled profile.
 
+## Moving a personal configuration
+
+This fork can edit `.el` files as text. It has no Elisp evaluator, autoloads,
+package manager or ERT runner. `early-init.el`, `init.el` and `custom.el`
+are outside its startup path. The archived host is available at
+`ebf0fa2e4ea`. Leave its configuration intact when using both editors.
+The new profile can run with an empty `user-lisp` directory.
+
+The executable looks for `init.scm` first. An old `init.ss` is a fallback
+only when `init.scm` is absent. Rename it to migrate. Keep personal settings
+outside the application and put reusable commands in `scheme/cf/*.scm`.
+The editor supplies the `.scm` library search rule for profiles. For
+a plain Chez process, use the [script setup](DAILY.md#personal-startup-and-migration).
+Rebuild after changing a library. Reload after changing the profile.
+
+The following map covers the 21 personal Workbench modules and ten
+Lacold themes. Rows describe the available workflows. Package-specific
+APIs and private variables need new Scheme code.
+
+| Earlier configuration | Integrated workflow |
+| --- | --- |
+| `startup-support`, `workbench-core`, `workbench` | `(cf profile)` installs editing and language defaults. `C-c W` opens the dashboard. `C-g` returns to the document. |
+| `editor-ui`, `focus-mode`, `themes/lacold-*` | `C-; t` chooses a theme, `C-; T` switches between paired variants, `C-; f` focuses text. Ten Lacold palettes, Solarized and system appearance are available. |
+| `macos-keys`, `editor-tools` | [Movement and selection](KEYS.md), `C-c d` duplicate, undo/redo, contextual help and kill history share the Scheme command table. AppKit handles native input and pasteboard operations. |
+| `completion-stack`, `navigation-tools` | `M-s l` lines, `M-s r` project search, `M-g i` symbols, `M-g g` go to line, `M-g e` diagnostics. `C-.` lists context actions. `C-h B` searches bindings. |
+| `file-actions`, `file-tools` | `C-x d` chooses a directory. `C-x C-j` starts in the current directory. `C-; b` toggles the sidebar. [File and Git actions](#files-and-git) operate on reviewed paths. |
+| `window-layout`, `project-tools` | `C-c w` window prefix, `C-x t p` new tab, `C-c w p` switch project. `C-x p f/g/G/c/t/d/s` selects files, searches, builds, tests, checks and opens the terminal. `C-c e` and `C-c E` share the project terminal in the editor. |
+| `language-support`, `buffer-format` | [Mode rules](cf/development.scm), indentation, completion, project commands, explicit language server connections and optional format-on-save. |
+| `org-support`, `org-checkbox-click`, `org-monthly-archive` | Capture, agenda, outline edits, checkbox and progress updates, mouse toggling in AppKit and monthly archiving. |
+| `workbench-github`, `workbench-freshrss`, `gnus-ui` | Explicit [GitHub and FreshRSS reads](#github-and-freshrss) and [local mail](#local-mail). No account setup or background synchronization. |
+
+The old vendored packages are unnecessary on this path. Git, `gh`,
+formatters, language servers and the optional feed helper remain separate
+programs for the operations that use them. Gnus network transports, TRAMP,
+bulk Wdired edits, Babel evaluation, Racket XP and full external package
+interfaces remain outside these workflows. The former ERT files still
+belong to the old host. Run `core.profile`, `core.motion`, `core.palette`,
+`core.actions` and `core.coding` for the integrated behavior.
+
+### Personal settings
+
+Add preferences after `(editor-defaults!)` and before `profile-serve`.
+Add `(cf palette)` and `(cf files)` to the imports for this example.
+The optional local file is trusted Scheme, reloaded in the profile's
+fresh top-level environment. Keep it out of version control.
+
+```scheme
+(define config-dir (path-parent (absolute-path (car (command-line)))))
+(define workbench-theme 'lacold-blue-light)
+(let ((local (path-build config-dir "custom.scm")))
+  (when (file-exists? local) (load local)))
+(editor-theme! workbench-theme (path-build config-dir "theme.local"))
+(focus-unit! 'sentence)  ; also 'paragraph or 'line
+(editor-options! 'keep-selection 'start-workbench 'executable-scripts)
+(when (and (file-regular? "/usr/bin/pbcopy") (file-regular? "/usr/bin/pbpaste"))
+  (terminal-clipboard! "/usr/bin/pbcopy" "/usr/bin/pbpaste"))
+```
+
+Use `(set! workbench-theme 'lacold-green-dark)` in `custom.scm` to set
+a local default. A recognized `CONFIG_THEME` overrides `theme.local`,
+which overrides this default. Omit the path from `editor-theme!` to keep
+interactive theme changes in memory. A modified or unsafe preference
+file is protected from replacement.
+
+Select options in one `editor-options!` call. Omit `start-workbench`
+when disabling the dashboard. `keep-selection` keeps the selection
+after `M-w`. Clipboard programs run on explicit terminal copy, cut
+or paste. `executable-scripts` requests owner-only execute permission
+for a newly saved shebang script. Drafts and existing files keep their
+normal permissions. To bind the buffer picker to `C-x b`, replace
+`(consult-commands)` in the package list with
+`(bind-command (consult-commands) "consult-buffer" "C-x b")`.
+The bundled profile cycles buffers on `C-x b`. `C-x C-b` opens a list.
+
+### Development tools
+
+`C-c l s` connects to the configured language server, `C-c l r`
+reconnects, and `C-c l f` formats explicitly. To customize suggestions
+and enable automatic formatting in an existing trusted folder only,
+add rules after `(editor-defaults!)`.
+
+```scheme
+(editor-project! "Package.swift" "swift build" "swift test")
+(editor-file-mode! 'ruby (lambda (path) (equal? (path-last path) "Brewfile")) "#" 2)
+(editor-format-on-save! 'python (path-build (getenv "HOME") "src/trusted-project"))
+```
+
+Save, Save As and Save All share the formatting rule. Removing the rule
+and reloading disables automatic formatting. A formatter failure keeps
+the original text. A successful group can be undone together. Disk
+writes are guarded per file. If a later file conflicts, earlier writes
+remain on disk. Use Git or backups to recover previously saved content.
+
 ## Notes, tasks and navigation
 
 Replace the inner `append` that registers the five packages in `init.scm`
@@ -66,7 +159,11 @@ It does not expand recurring schedules or run Org Babel.
 
 ## GitHub and FreshRSS
 
-`C-c G` runs `workbench-github-dispatch`. Pick issues or pull requests,
+`C-c G` or `C-; g` runs `workbench-github-dispatch`. `C-; G` resolves
+the current file's repository with `gh repo view` first. In a basic
+terminal use `C-c ; g` or `C-c ; G`. To specify a program outside
+`PATH` pass its absolute path as the third argument, for example
+`(service-commands #f #f "/opt/homebrew/bin/gh")`. Pick issues or pull requests,
 open or all, then select a result to read the body and comments. A PR
 also offers `Show PR diff`. Lists fetch up to 50 items. You can enter
 an item number directly or choose `Other repository` and enter
