@@ -46,10 +46,12 @@
   (for-each
    (lambda (entry index)
      (let* ((spec (car entry)) (name (vector-ref spec 0))
-            (binding (find (lambda (k) (and (= 3 (string-length k))
-                                            (equal? (substring k 0 2) "s-")))
+            (binding (find (lambda (k) (or (equal? k "s-RET")
+                                           (and (= 3 (string-length k))
+                                                (equal? (substring k 0 2) "s-"))))
                            (vector->list (vector-ref spec 2)))))
-       (menu name (cond (binding (substring binding 2 3))
+       (menu name (cond ((equal? binding "s-RET") "\r")
+                        (binding (substring binding 2 3))
                         ((equal? name "find-next") "f")
                         ((equal? name "replace") "r")
                         (else "")) (+ 100 index))))
@@ -204,10 +206,9 @@
          (update #f 0 start end replacement)
          (refresh-peer start end replacement)
          (report message)))))
-  (define (invoke spec count)
-    (invoke-command run spec (workspace 'mode slot) count prompt
-      (lambda () (zero? (ask (format "Apply to all ~a buffers?" (workspace 'count)) 1)))
-      selection view))
+  (define invoke
+    (make-invoker run workspace view selection (lambda () slot) prompt
+                  (lambda (title) (zero? (ask title 1))) choose))
   (define (perform action)
     (case action
       ((17) (view 'narrow) "Narrowed to selection")
@@ -219,9 +220,9 @@
       ((5) (redo) "Redo")
       ((-1) (error 'gui "Invalid UTF-16 input"))
       ((37)
-       (let-values (((spec count) (read-command handlers prompt choose)))
-         (invoke spec count)))
-      (else (invoke (car (list-ref handlers (- action 100))) 1))))
+       (let-values (((entry count) (read-command handlers prompt choose)))
+         (invoke entry count)))
+      (else (invoke (list-ref handlers (- action 100)) 1))))
   (install-menu)
   (show)
   (report (or startup-warning "⌘O Open    ⌘] Next buffer    ⌘S Save    ⌘F Find"))

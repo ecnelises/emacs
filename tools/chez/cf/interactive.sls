@@ -1,7 +1,50 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf interactive)
-  (export read-command invoke-command)
+  (export read-command make-invoker session-command session-action? binding)
   (import (chezscheme) (cf hooks))
+
+  ;; Session actions can ask questions and prepare edits. Only 'apply
+  ;; publishes a text change, through the ordinary command transaction.
+  (define-record-type session-action (fields proc))
+  (define (session-command name doc keys proc)
+    (unless (and (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 1))
+      (error 'session-command "Expected one session argument" name))
+    (cons (vector name doc keys '#()) (make-session-action proc)))
+
+  (define (binding handlers key)
+    (or (find (lambda (h) (member key (vector->list (vector-ref (car h) 2)))) handlers)
+        (error 'binding (string-append "Unbound key " key))))
+
+  (define (make-invoker run workspace view selection focused prompt confirm choose)
+    (lambda (entry count)
+      (let* ((i (focused)) (spec (car entry)) (name (vector-ref spec 0))
+             (mode (workspace 'mode i)) (live? #t) (applied? #f))
+        (define (context op . args)
+          (unless live? (error 'session "Expired command context"))
+          (case op
+            ((mode) (mode-name mode))
+            ((path) (workspace 'path i))
+            ((selection) (selection))
+            ((prompt) (prompt (car args)))
+            ((choose) (apply choose args))
+            ((confirm) (confirm (car args)))
+            ((view) (apply view args))
+            ((workspace) (apply workspace args))
+            ((apply)
+             (when applied? (error 'session "Already submitted an edit"))
+             (set! applied? #t)
+             (apply view 'apply name args))
+            (else (error 'session "Unknown request" op))))
+        (if (session-action? (cdr entry))
+            (dynamic-wind
+              (lambda () (unless live? (error 'session "Expired action")))
+              (lambda ()
+                (parameterize ((current-edit-mode mode))
+                  ((session-action-proc (cdr entry)) context)))
+              (lambda () (set! live? #f)))
+            (invoke-command run spec mode count prompt
+              (lambda () (confirm (format "Apply to all ~a buffers?" (workspace 'count))))
+              selection view)))))
 
   ;; A number followed by space is an explicit count for a count argument.
   ;; Only registered commands participate. No reader or evaluator here.
@@ -36,7 +79,7 @@
             (else (list-ref matches (choose "Commands" (list->vector (map label matches)) 0)))))
     (when (and count (not (member "count" (vector->list (vector-ref (car chosen) 3)))))
       (error 'execute "This command takes no count"))
-    (values (car chosen) (or count 1)))
+    (values chosen (or count 1)))
 
   (define (invoke-command run spec mode count prompt confirm selection view)
     (define (argument arg)

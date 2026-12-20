@@ -2,7 +2,7 @@
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile)
-  (import (chezscheme) (cf peer) (cf editor) (cf hooks) (cf coding))
+  (import (chezscheme) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
@@ -91,8 +91,9 @@
                (member (vector-ref a 0) '("number" "string" "selection"))
                (string? (vector-ref a 1)))))
     (define (valid? entry)
-      (and (pair? entry) (procedure? (cdr entry))
-           (bitwise-bit-set? (procedure-arity-mask (cdr entry)) 2)
+      (and (pair? entry)
+           (or (session-action? (cdr entry))
+               (and (procedure? (cdr entry)) (bitwise-bit-set? (procedure-arity-mask (cdr entry)) 2)))
            (let ((spec (car entry)))
              (and (vector? spec) (= 4 (vector-length spec))
                   (string? (vector-ref spec 0)) (positive? (string-length (vector-ref spec 0)))
@@ -325,6 +326,17 @@
         (ready)
         (let ((d (vector-ref (car current) focus)))
           (case op
+            ((apply)
+             (let ((name (car args)) (edits (cadr args)) (p (caddr args)) (m (cadddr args)))
+               (invoke
+                 (cons (vector name "" '#() '#())
+                       (lambda (views params)
+                         (let ((v (vector-ref views 0)))
+                           (if (zero? (vector-length edits)) (editor-request v 'submit)
+                               (editor-request v 'submit edits)))
+                         (vector p (or m '#()) 0)))
+                 '() (and file-at (file-at focus))
+                 (if (null? (cddddr args)) void (car (cddddr args))))))
             ;; Restore exact bytes even when the profile customizes typing.
             ((restore)
              (invoke
@@ -427,13 +439,13 @@
       (define (run name . params)
         (ready)
         (let ((entry (find (lambda (x) (equal? name (vector-ref (car x) 0))) handlers)))
-          (unless entry (error 'native "unknown command" name))
+          (unless (and entry (procedure? (cdr entry))) (error 'native "unknown text command" name))
           (if file-at
               (let ((path (file-at focus)))
                 (parameterize ((current-edit-mode (mode-for-file path)))
                   (invoke entry params path)))
               (invoke entry params #f))))
-      (define (invoke entry params path)
+      (define (invoke entry params path . precommit)
         (let* ((args (vector-ref (car entry) 3))
                (multi (and args (member "review" (vector->list args))))
                (slots (if multi (list->vector (cons focus (remv focus (iota count))))
@@ -473,6 +485,9 @@
                   ;; and leaves the redo stack intact.
                   (when path
                     (notify-command 'after-command (vector-ref (car entry) 0) path (point d)))
+                  ;; The archive writer must succeed before deleting the
+                  ;; original. All fallible edit validation has finished.
+                  (unless (null? precommit) ((car precommit)))
                   (if changed
                       (begin
                         (for-each drop future) (set! future '())

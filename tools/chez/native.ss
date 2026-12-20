@@ -9,7 +9,7 @@
 (load-shared-object (and (not embedded?) (cadr (command-line))))
 (import (cf native))
 
-(define handlers (load-editor-profile root))
+(define handlers (filter (lambda (entry) (procedure? (cdr entry))) (load-editor-profile root)))
 (define (contents path)
   (let ((port (open-file-input-port path)))
     (dynamic-wind void

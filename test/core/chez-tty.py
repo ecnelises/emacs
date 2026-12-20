@@ -92,6 +92,34 @@ prefix = b"\x03,"
 with tempfile.TemporaryDirectory() as tmp:
     os.environ.pop("CHEZ_EDITOR_PROFILE", None)
     os.environ["CHEZ_EDITOR_STATE"] = str(Path(tmp, "state"))
+    # Org operations must preserve the original newlines and ignore examples.
+    note = Path(tmp, "tasks.org")
+    note.write_bytes(("* 工作 [1/2]\r\n- [x] first\r\n2) [@start:3] [-] second\r\n"
+                      "#+begin_src text\r\n* example\r\n- [ ] ignored\r\n#+end_src\r\n"
+                      "** TODO child [0%]\r\n  + [ ] nested\r\n* Later\r\n").encode())
+    original = note.read_bytes()
+    with editor(note) as tty:
+        tty.send(b"\x0e\x0e\x03\x03")
+        tty.expect(b"Checked")
+        tty.send(b"\x1f" + save)
+        tty.expect(b"Saved")
+        assert note.read_bytes() == original
+        tty.send(b"\x18r\x03\x14")
+        tty.expect(b"TODO")
+        tty.send(b"\x13ignored\r\x03\x03")
+        tty.expect(b"Place point")
+        tty.send(b"\x13nested\r\x1bxorg-toggle-checkbox\r")
+        tty.expect(b"Checked")
+        tty.send(b"\x03\x14")
+        tty.expect(b"DONE")
+        tty.send(prefix + b"m\x18nn\x03\x03")
+        tty.expect(b"Widen the Org buffer first")
+        tty.send(b"\x18nw\x03o" + "整理算法".encode() + b"\r" + save + quit_keys)
+    assert note.read_bytes() == (original.replace("* 工作 [1/2]".encode(), "* TODO 工作 [2/2]".encode())
+                                 .replace(b"[-] second", b"[X] second")
+                                 .replace(b"TODO child [0%]", b"DONE child [100%]")
+                                 .replace(b"[ ] nested", b"[X] nested") + "* TODO 整理算法\r\n".encode())
+
     a, b = Path(tmp, "a.txt"), Path(tmp, "b.txt")
     a.write_bytes(b"red  \r\nend")
     a.chmod(0o640)

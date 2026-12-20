@@ -82,7 +82,7 @@ cf_gui_test (const char *scratch)
                 break;
               }
         NSTextView *v = (NSTextView *)w.firstResponder;
-        if (++attempts > 110)
+        if (++attempts > 135)
           {
             NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
             exit (3);
@@ -396,6 +396,28 @@ cf_gui_test (const char *scratch)
                 break;
               }
             CHECK ([v.string isEqualToString:@"external"] && !w.documentEdited);
+            [NSApp.delegate application:NSApp openFiles:@[[path stringByAppendingString:@".org"]]];
+            step = 83;
+            break;
+          case 83:
+            CHECK ([v.string hasPrefix:@"* TODO 计划"]);
+            v.selectedRange = [v.string rangeOfString:@"中文"];
+            break;
+          case 84:
+            key (w, @"\r", 36, cmd); break;
+          case 85:
+            CHECK ([v.string containsString:@"[1/1]\n- [X]"] && w.documentEdited);
+            key (w, @"z", 6, cmd); break;
+          case 86:
+            CHECK ([v.string containsString:@"[0/1]\n- [ ]"] && !w.documentEdited);
+            key (w, @"Z", 6, cmd | NSEventModifierFlagShift); break;
+          case 87:
+            key (w, @"T", 17, cmd | NSEventModifierFlagShift); break;
+          case 88:
+            CHECK ([v.string hasPrefix:@"* DONE 计划 [1/1]"]);
+            key (w, @"s", 1, cmd); break;
+          case 89:
+            CHECK (!w.documentEdited);
             key (w, @"q", 12, cmd); break;
           }
       }];

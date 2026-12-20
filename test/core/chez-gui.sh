@@ -7,7 +7,8 @@ export EMACS_CHEZ="$1"
 export SHELL=/bin/sh
 unset ENV
 export CHEZ_EDITOR_STATE="$dir/state"
-trap 'rm -f "$dir"/state/*/*.draft "$dir"/state/*/point; rmdir "$dir"/state/* "$dir/state"; rm -f "$dir/one.ss" "$dir/two" "$dir/lib.sls" "$dir/bad.ss" "$dir/two.new.ss" "$dir/.probe.ss"; rmdir "$dir"' EXIT
+trap 'rm -f "$dir"/state/*/*.draft "$dir"/state/*/point; rmdir "$dir"/state/* "$dir/state"; rm -f "$dir/one.ss" "$dir/two" "$dir/lib.sls" "$dir/bad.ss" "$dir/two.new.ss" "$dir/.probe.ss" "$dir/two.org"; rmdir "$dir"' EXIT
+printf '* TODO 计划 [0/1]\n- [ ] 中文 😀\n' >"$dir/two.org"
 printf '😀中' >"$dir/one.ss"
 printf '(define (answer) 42)' >"$dir/lib.sls"
 printf '(oops ]' >"$dir/bad.ss"
@@ -30,6 +31,7 @@ fi
 printf '😀x你中\n😀x你中' | cmp - "$dir/one.ss"
 printf 'test\ntest\ntest' | cmp - "$dir/two.new.ss"
 printf external | cmp - "$dir/two"
+printf '* DONE 计划 [1/1]\n- [X] 中文 😀\n' | cmp - "$dir/two.org"
 for draft in "$dir"/state/*/*.draft; do
     test ! -e "$draft"
 done
