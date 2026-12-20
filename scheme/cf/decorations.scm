@@ -5,8 +5,9 @@
   (export define-face! set-overlay! remove-overlay! overlays-at clear-overlays!
           display-stamp rebase-display! display-ranges reveal-point! clear-folds!
           fold-lines step-line visible-line fold-commands
-          org-heading-spans merge-spans diagnostic-spans)
-  (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline))
+          merge-spans diagnostic-spans)
+  (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline)
+          (only (cf org-font-lock) org-faces))
 
   ;; stamp, narrowing scope, newest overlay first, disjoint hidden ranges.
   (define (display-stamp id)
@@ -28,18 +29,21 @@
                   ((next hidden message) (fn marks folds)))
       (store! id stamp scope next hidden)
       message))
-  (define faces '((keyword . 1) (string . 2) (comment . 3) (warning . 4)
-                  (link . 13) (error . 14) (highlight . 21) (success . 2)
-                  (underline . 8) (match . 18)))
+  (define faces
+    (append '((keyword . 1) (string . 2) (comment . 3) (warning . 4)
+              (link . 13) (error . 14) (highlight . 21) (success . 2)
+              (underline . 8) (match . 18) (default . 0)) org-faces))
+  (define effects-map '((underline . 8) (background . 16) (bold . 32)
+                        (italic . 64) (strike . 128)))
   (define (lookup-face key)
     (or (assq key (runtime-ref 'faces)) (assq key faces)))
   (define (define-face! key color . effects)
     (let ((base (assq color faces)))
-      (unless (and (symbol? key) base (for-all (lambda (e) (memq e '(underline background))) effects))
-        (error 'face "Expected a name, theme face, and optional underline or background"))
+      (unless (and (symbol? key) base (for-all (lambda (e) (assq e effects-map)) effects))
+        (error 'face "Expected a name, built-in face and optional underline, background, bold, italic or strike"))
       (runtime-set! 'faces
-        (cons (cons key (bitwise-ior (cdr base) (if (memq 'underline effects) 8 0)
-                                            (if (memq 'background effects) 16 0)))
+        (cons (cons key (fold-left (lambda (style e) (bitwise-ior style (cdr (assq e effects-map))))
+                                   (cdr base) effects))
               (remp (lambda (v) (eq? key (car v))) (runtime-ref 'faces))))
       key))
   (define (set-overlay! ctx key a b face)
@@ -192,16 +196,6 @@
       (if (or (null? rs) (<= v (caar rs))) v
           (loop (cdr rs) (+ v (- (cdar rs) (caar rs)))))))
 
-  (define (org-heading-spans s)
-    ;; Editing an incomplete drawer must not break redisplay.
-    (guard (c (else '#()))
-      (list->vector
-        (map (lambda (r)
-               (let ((s (cdr r)) (a (car r)))
-                 (vector a (+ a (string-length s))
-                   (cond ((find-string s " DONE " 0) 3) ((find-string s " TODO " 0) 4)
-                         ((starts? s "**") 2) (else 1)))))
-             (org-index s)))))
   ;; Newest overlay wins. Sweep each base span once, without rebuilding
   ;; the syntax vector once per diagnostic. The active set is normally tiny.
   (define (merge-spans base marks)

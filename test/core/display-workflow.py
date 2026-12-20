@@ -54,6 +54,53 @@ with TemporaryDirectory() as tmp:
         check(b"\x1b[Z", "| a | b |\n")
         check(undo, "| a|b |\n")
     print("Org TAB, global overview, navigation, search, table and CRLF passed")
+    toggle = b"\x03;s"
+    fixture = ("#+Title: 日程📖\n* TODO 新建 [#A] :group:项目:\n"
+               "** Two\n*** Three\n**** Four\n:PROPERTIES:\n:ID: ABC\n:END:\n"
+               "中文*加粗* /italic/ _line_ +strike+ ~code~ =mono= [[file:abc][link]]\n"
+               "  - [X] Mark [1/2]\nDEADLINE: <2026-12-20 Sun>\n"
+               "#+begin_example\n* pseudo *no*\n#+end_example\n"
+               "***** Five\n****** Six\n******* Seven\n******** Eight\n").replace("\n", "\r\n")
+    with editor(path, fixture) as (send, check):
+        plain = send(toggle, b"Syntax colors off")
+        assert b"* TODO " in plain and b"\x1b[38;5;" not in plain
+        frame = send(toggle, b"Syntax colors on")
+        for index, fragment in (
+            (25, "日程📖"), (25, "* "), (30, "** Two"), (97, "*** Three"),
+            (130, "**** Four"), (125, "***** Five"), (28, "****** Six"),
+            (61, "******* Seven"), (160, "******** Eight"), (97, "#+Title:"),
+            (61, ":PROPERTIES:"), (30, ":ID:"), (61, ":END:"),
+            (160, "TODO"), (130, "[#A]"), (28, "[X]"), (130, "DEADLINE:"),
+        ):
+            assert f"\x1b[1m\x1b[38;5;{index}m{fragment}".encode() in frame, fragment
+        for fragment in ("38;5;125m:group:项目:", "38;5;28mABC", "1m*加粗*",
+                         "3m/italic/", "4m_line_", "9m+strike+", "38;5;28m~code~",
+                         "38;5;130m=mono=", "4m\x1b[38;5;25m[[file:abc][link]]",
+                         "38;5;61m[1/2]", "38;5;97m<2026-12-20 Sun>",
+                         "38;5;30m* pseudo *no*"):
+            assert f"\x1b[{fragment}\x1b[0m".encode() in frame, fragment
+        changed = evaluate("(define-face! 'org-tag 'teal 'italic)", b"=> org-tag")
+        assert "\x1b[3m\x1b[38;5;30m:group:项目:".encode() in changed
+        dark = send(b"\x03;T", b"Theme dark")
+        assert b"\x1b[1m\x1b[38;5;80m** Two" in dark
+        check(b"", fixture)
+    with editor(path, "#+begin_example\n** Child\n#+end_example\n") as (send, check):
+        # A change on a preceding line invalidates the cached lexical state.
+        assert b"\x1b[1m\x1b[38;5;30m** Child" in send(b"!", b"1:2")
+        restored = send(undo, b"1:1")
+        assert b"\x1b[38;5;30m** Child" in restored and b"\x1b[1m\x1b[38;5;30m** Child" not in restored
+    with editor(path, "#+BEGIN_SRC python :results silent\nprint('Hi') # *not emphasis*\n"
+                      "#+END_SRC\n*real* 2*3*4 snake_case_more \\*escaped* *unfinished\n"
+                      ":PROPERTIES:\n** Still visible\n") as (send, check):
+        send(toggle, b"Syntax colors off")
+        frame = send(toggle, b"Syntax colors on")
+        assert b"\x1b[38;5;28m'Hi'" in frame and b"# *not emphasis*" in frame
+        assert b"2*3*4 snake_case_more \\*escaped* *unfinished" in frame
+        assert b"\x1b[1m\x1b[38;5;30m** Still visible" in frame
+    with editor(path, "* Intro\n" + "lorem 字 🙂\n" * 55000 + "** Last\n") as (send, check):
+        assert b"\x1b[1m\x1b[38;5;30m** Last" in send(b"\x1b>", b"55003:1")
+        assert b"\x1b[1m\x1b[38;5;25m* Intro" in send(b"\x1b<", b"1:1")
+    print("Org faces, inline styles, blocks, live customization, theme and large file passed")
     with editor(root / "scratch.txt", "红😀xyz") as (send, check):
         paint = evaluate("""(begin (define-face! 'review 'warning 'underline 'background)
                           (overlay-put! 'note 2 4 'review))""", b"=> note")

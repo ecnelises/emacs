@@ -8,6 +8,49 @@ checkbox. Structural edits work on the whole buffer. Widen first with
 See [Workbench](WORKBENCH.md#notes-tasks-and-navigation) for profile
 settings, capture templates and archive behavior.
 
+## Syntax and faces
+
+Headlines use eight colors, starting again at level nine. Tags, task
+states, priorities, checkboxes, table rows, progress cookies, dates and
+planning labels have separate faces. Property drawers distinguish their
+boundaries, keys and values. Directives such as `#+TITLE:` are
+case-insensitive. The title text has its own face.
+
+Use `*bold*`, `/italic/`, `_underline_`, `+strike+`, `~code~` and
+`=verbatim=` on one line. Text can touch Chinese characters on either
+side of the markup. Links stay visible and underlined. Emphasis nests
+up to six levels. Code and verbatim text suppress nested markup. The
+terminal needs support for the corresponding ANSI styles.
+
+Completed source blocks up to 65,536 characters reuse the syntax
+scanner for common languages including Scheme, C++, Python, Rust and
+shell. Highlighting never executes code. Unrecognized languages and
+unfinished blocks use a single face. An incomplete drawer does not
+disable highlighting on the rest of the file.
+
+Press `C-c ; s` to toggle syntax in this buffer. Customize built-in
+faces with `M-:` or put the following before `profile-serve` in
+`init.scm`, then press `C-c , R`.
+
+```scheme
+(import (cf extensions))
+(define-face! 'org-level-2 'indigo 'bold)
+(define-face! 'org-tag 'teal 'italic)
+(define-face! 'org-property 'purple 'bold)
+(define-face! 'org-document-title 'blue 'underline 'bold)
+```
+
+The extra colors are blue, teal, purple, ochre, magenta, green,
+indigo and red. Faces can combine bold, italic, underline, strike and
+background. See [the Scheme face definitions](cf/org-font-lock.scm)
+for all names. Highlighting changes only the display.
+
+The scanner caches lines with their incoming block state. Above 262,144
+characters in Cocoa and 32,768 in Terminal, it colors groups of 96 lines
+near point or in the terminal viewport, with two extra groups on either
+side. A block that begins outside this window can lose its context.
+Single lines longer than 262,144 characters are left plain.
+
 ## Outline visibility
 
 Press `TAB` on a heading to fold it, show its direct children and then
