@@ -255,6 +255,20 @@ cf_gui_test (const char *scratch)
           case 46: case 47: case 48: key (w, @"z", 6, cmd); break;
           case 49:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"😀x你中\n😀x你中"]);
+            v.selectedRange = NSMakeRange (0, 0);
+            [v insertText:@"(test 😀)" replacementRange:v.selectedRange];
+            break;
+          case 50:
+            v.selectedRange = NSMakeRange (3, 0);
+            key (w, @"e", 14, cmd); break;
+          case 51:
+            CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (0, 9)));
+            key (w, @"j", 38, cmd); break;
+          case 52:
+            CHECK ([v.string isEqualToString:@"(test 😀)"]);
+            key (w, @"z", 6, cmd); break;
+          case 53:
+            CHECK (!w.documentEdited && [v.string isEqualToString:@"😀x你中\n😀x你中"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

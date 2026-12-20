@@ -247,8 +247,11 @@ target run with `EMACS_BUILD_EDITOR=OFF`. Both hosts support independent selecti
 two views of one buffer, splits between different buffers and [recoverable drafts](tools/chez/DAILY.md#recovering-standalone-sessions).
 Open, select and close files during a session. New buffers join existing
 history without dropping redo. Closing removes only the closed document
-from each undo group. Both hosts reload commands and file hooks in place
-and remember point for matching file contents.
+from each undo group. Both hosts reload commands, mode rules, command and
+file hooks in place and remember point for matching file contents.
+[Restricted editing and Scheme forms](tools/chez/DAILY.md#editing-code-without-elisp)
+work across the standalone hosts. [Experiments](tools/chez/EDITING-NOTES.md)
+cover coordinate handling, failure recovery and range costs.
 
 Keep the runtime available until all of these have a working replacement.
 
@@ -257,10 +260,11 @@ Keep the runtime available until all of these have a working replacement.
    path. Compare equivalent keyboard and undo traces across front ends.
    The full Emacs builds still invoke `command-execute` and evaluate
    `Vtop_level` in `src/keyboard.c`.
-2. Add narrowing, mode and command hooks and cross-file recovery
-   transactions to the independent host. Extend the current single-file save checks to
+2. Add mode activation events and cross-file recovery transactions
+   to the independent host. Extend the current single-file save checks to
    cover metadata, concurrent writers and interrupted saves.
-3. Port or explicitly replace required major modes and Workbench services.
+3. Extend suffix-based code editing with incremental syntax state,
+   diagnostics and navigation. Port or replace required Workbench services.
    The profile skips package activation, Org, Consult, Eglot, EAT and
    other personal integrations.
 4. Package and launch the independent editors without checkout-relative

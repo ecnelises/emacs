@@ -95,7 +95,7 @@ Open additional files from the File menu or with ⌘O.
 | ⌘S | Save the displayed buffer using the same guarded writer as the terminal |
 | ⌘Z / ⌘⇧Z | Undo / redo one workspace group |
 | ⌘D | Duplicate the selection or current line |
-| ⌘/ | Toggle comments using a prompted line prefix |
+| ⌘/ | Toggle comments using the file mode or a prompted prefix |
 | ⌘L | Go to a one-based line number |
 | ⌘F | Select the next literal match, wrapping once |
 | ⌘⇧R | Reload the Scheme profile and rebuild the Scheme menu |
@@ -211,7 +211,7 @@ scalar columns. The terminal supports common ANSI sequences and ESC w
 for M-w. It has no graphical IME, system clipboard, mode
 hooks or review screen.
 The Scheme prefix uses single-character suffixes. The terminal supplies
-one copy for duplicate and prompts for a comment prefix.
+one copy for duplicate and prompts for a missing comment prefix.
 
 Save writes a temporary sibling. New paths use exclusive creation. For
 existing paths the writer requires an owned, owner-writable regular file
@@ -234,10 +234,59 @@ appends gave these p50 / p95 timings in milliseconds.
 | Live buffer management | 0.032 / 0.043 | 0.028 / 0.030 |
 | Shared pane support, single view | 0.032 / 0.047 | 0.031 / 0.036 |
 | Shared pane support, two views | unmeasured | 0.037 / 0.042 |
+| Modes and narrowing, single view | 0.031 / 0.035 | 0.031 / 0.035 |
+| Modes and narrowing, two views | unmeasured | 0.037 / 0.044 |
+| Modes and narrowing, last 32 characters visible initially | unmeasured | 0.033 / 0.041 |
 
 Runs vary with system load. This measures the PTY write
 through receipt of the final cursor-show sequence at 90 by 12 cells.
 These short bursts exclude draft writes, terminal rendering and display latency.
+
+### Editing code without Elisp
+
+Rebuild both native modules after updating this checkout. The text FFI now
+separates visible reads from persistence. Existing personal profiles can
+keep their command handlers. To adopt the mode rules, import `(cf hooks)`
+and copy the editor-mode! declarations from tools/chez/init.ss before
+profile-serve. The bundled profile includes Scheme, Elisp, C-family,
+Python, shell and Ruby rules. The standalone hosts use file suffixes
+and do not start Emacs major modes or language servers.
+
+| Terminal | Cocoa | Action |
+| --- | --- | --- |
+| C-x n n | ⌘J | Narrow this buffer to a nonempty selection |
+| C-x n w | ⌘K | Widen to the entire file |
+| C-c , / | ⌘/ | Toggle line comments using the mode prefix, prompting when absent |
+| C-c , e | ⌘E | Select the innermost Scheme list, repeat to expand |
+| C-c , w | Scheme → wrap-form | Wrap selection in parentheses or insert an empty pair |
+| C-c , S | Scheme → splice-form | Remove the enclosing Scheme list delimiters |
+| C-c , > or < | Scheme → shift-right or shift-left | Shift current or selected lines one level |
+| TAB | TAB | In code, insert spaces to the next scalar column stop or indent selected lines |
+| RET | Return | In code, copy leading whitespace and adjust for the current line |
+
+For example, in a .ss file search for a symbol in a nested expression.
+Select its enclosing form, narrow, wrap it, then insert a function name
+inside the new pair. Undo and redo the change. Save while narrowed, widen
+and check the surrounding code. The PTY suite runs this workflow on a
+copy of the editor's own hooks library and imports it in a new process.
+
+Narrowing affects both panes of the buffer. Point, mark, line numbers,
+select-all, searches and command offsets become relative to the visible
+text. Each buffer contributes only its own visible portion to a workspace
+replacement. Save, save hooks and recovery drafts always see the full file.
+Narrowing creates no edit and does not mark a file dirty. Repeated narrowing
+restricts further. Widen restores the whole file. Undo within a restriction
+keeps it. Crossing its boundary on a changed document widens the buffer.
+Undo in an unrelated file keeps the current restriction. Recovery starts with the entire file visible.
+
+Scheme form selection understands () and [], escaped strings, vertical-bar
+identifiers, character literals, line comments and nested block comments.
+It starts at the visible beginning. Datum comments (#;) stop a structural
+operation. Quoting and vector prefixes outside delimiters are not included.
+Splicing is a lexical edit and can change meaning. Review before saving.
+Indentation uses a line-local heuristic, including Scheme delimiter balance
+and Python colons. It cannot infer multiline lexical state, hanging
+alignment or a language's complete grammar. Paste remains literal.
 
 ### Reloading standalone commands
 
@@ -250,7 +299,8 @@ CHEZ_EDITOR_PROFILE="$HOME/.config/emacs/init.ss" tools/chez/run tty notes.txt
 ```
 
 Keep insert-text and find-next with one string parameter each. The names
-gui-edit and tty-erase are reserved. Edit the command declarations passed
+gui-edit, tty-erase and the built-in coding command names in
+[cf/coding.sls](cf/coding.sls) are reserved. Edit the command declarations passed
 to profile-serve. The hosts consume those commands and their key vectors.
 Full Emacs preferences and the separate bindings vector are ignored.
 The terminal uses single-character suffixes under C-c comma. R, h and z
@@ -262,6 +312,43 @@ and argument declarations before replacing handlers. A load error keeps
 the previous commands. Buffers, undo, drafts and panes survive reload.
 Profiles run with your permissions. Side effects from trusted Scheme code
 cannot be rolled back. Restart to pick up changes in imported libraries.
+
+### Standalone mode rules and command hooks
+
+Add declarations before profile-serve. Reload with C-c , R or ⌘⇧R.
+These examples use the same (cf hooks) import as the file hooks below.
+
+```scheme
+(editor-mode! 'python '(".py" ".pyi") "#" 4)
+(editor-mode! 'project '(".build") "//" 2)
+
+(command-hook! 'before-command
+  (lambda (name path point)
+    (when (and (eq? (mode-name (current-edit-mode)) 'project)
+               (equal? name "trim"))
+      (error 'project "Keep significant trailing whitespace"))))
+```
+
+The last matching suffix wins, case-insensitively. Use #f to prompt for
+the comment prefix and 0 to leave Return and Tab on the ordinary text
+path. The allowed width is 0–16. Rules take effect in already open files.
+Use mode-name, mode-comment and mode-indent on (current-edit-mode) inside
+a command or file hook. A workspace command runs with the focused mode.
+
+Both before-command and after-command receive a command name, the focused
+file path and a zero-based point relative to the accessible range.
+After-command observes the result point after validation but before
+publication. Throwing from either hook cancels the whole command and
+preserves redo. Hook side effects outside the editor cannot be undone.
+One workspace command fires each hook once, regardless of buffer count.
+These events cover dispatched Scheme commands. Direct host navigation,
+narrowing, history and recovery do not dispatch them. File I/O has its
+own events. Terminal typing uses insert-text, Cocoa input uses gui-edit.
+Avoid slow work in hooks on this path. A failed profile reload keeps
+the previous mode rules, commands, hooks and position preference together.
+
+See [implementation experiments](EDITING-NOTES.md) for the range model,
+failure cases and repeatable measurements.
 
 ### File hooks and remembered positions
 

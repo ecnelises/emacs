@@ -344,6 +344,10 @@
           (same (content) s)
           (fails undo))))
     '("(a #;ignored b)" "(]" "(open" "(\"unclosed)"))
+  (let ((s "(\"escaped \\\" )\" |a\\|)b| ; ]\n x)"))
+    (example s
+      (lambda (run view content undo)
+        (same (run "select-form") (vector (string-length s) 0 0)))))
   ;; Put the start of a block comment on the last scalar of a page.
   (let ((s (string-append "(" (make-string 8190 #\space) "#| ) |# x)")))
     (example s

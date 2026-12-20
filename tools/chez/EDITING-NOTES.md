@@ -1,0 +1,109 @@
+# Standalone editing experiments
+
+## Keep persistence independent of the visible range
+
+A document owns an immutable rope root. The writer's View tracks an
+absolute half-open interval with markers. Each command branch inherits
+the interval. A transaction adds the origin exactly once to destinations.
+A slice source uses its own visible coordinates, which may have a different
+origin. Check both endpoints before adding an offset in unsigned arithmetic.
+
+| Consumer | Coordinates and content |
+| --- | --- |
+| Scheme command, mark, terminal, line table | Scalars in the visible slice |
+| AppKit storage and selection | UTF-16 units in that slice |
+| Transactions, split markers, saved place | Absolute scalars |
+| Save checks, file hooks, crash drafts | Whole UTF-8 document |
+
+The same stamp can have different presentations after narrowing. The peer
+cache key therefore includes the restriction ID. Comparing old and new
+visible ropes produces the correct AppKit splice even when point does not
+move. Reset the cached slice on a commit or restriction change. Scrolling
+and cursor moves can share it.
+
+An undo frame records its restriction. Undo crossing an incompatible
+restriction on a changed file widens it and converts the active mark back
+to absolute coordinates. The initial implementation also widened unchanged
+files when undoing in a different buffer. The regression now checks that
+matching stamps carry the live restriction across the history boundary.
+
+To reproduce the persistence check, narrow the middle of a line containing
+an emoji, replace a string that also occurs outside, then kill the editor
+after its checkpoint. The PTY test checks the entire draft, recovers it,
+edits the restricted range and checks the entire saved file. A second
+test uses seed 424242 for 500 edits with CRLF, emoji, CJK, deletion and
+boundary insertion. After each edit it compares a simple Scheme string
+model against both visible and persisted content.
+
+## Dispatch and rollback
+
+Resolve the file mode from the focused path at dispatch. Register hooks
+and modes in the same staging registry as profile validation. A failure
+during reload must leave the live registry alone. Run after-command after
+validating the returned point and mark, before dropping redo or publishing
+any branch. The PTY regression deliberately throws at this point during a
+two-buffer replace, redoes an earlier insertion, then saves both documents.
+After-save has different semantics because disk publication has completed.
+
+For AppKit, route insertNewline: and insertTab: from the text view into
+Scheme only in code buffers without marked text. Handling every raw Return
+as indentation would interfere with composition. A separate window test
+caught a missed Select All in a test window without global keyboard focus. The next character
+appended to the selection's old contents. The editor now addresses Select
+All to the event window's active view. AppKit tests post local events,
+including simulated composition. System IME and hardware layout behavior
+still require desktop testing.
+
+## Structural editing
+
+The scanner advances in 8192-scalar pages. It does not evaluate source.
+A character literal such as `#\)` consumes three scalars. An early version
+skipped only the prefix and treated the character as a closing delimiter.
+Tests now include that case, nested comments, a block comment opening at
+a page boundary, escaped strings, mismatches and incomplete forms. The
+scanner rejects datum comments because ignoring the next datum correctly
+requires more reader state. Newline indentation starts at the current line,
+so multiline strings and comments remain ambiguous.
+
+The PTY workflow copies cf/hooks.sls, locates a nested expression, selects
+and narrows it, wraps it in a call to not, undoes, redoes and saves. It
+checks every byte against the expected single replacement and loads only
+the temporary copy in a fresh Chez process to verify the changed behavior.
+
+## Measuring range costs
+
+From the checkout root with the editor-off build configured, run
+
+```sh
+cmake --build out/chez-only -j 6
+ctest --test-dir out/chez-only --output-on-failure
+out/local/chezscheme/10.4.1/bin/chez --script test/core/chez-narrow-bench.ss out/chez-only/libchez_text.so
+EMACS_CHEZ_TTY_BENCH=1 ctest --test-dir out/chez-only -V -R '^core.chez-tty$'
+cmake --build out/chez-only --target check-chez-gui
+```
+
+The microbenchmark uses one million Unicode scalars, 100,000 lines and
+the interval [12345, 987654). A probe queries a line and converts a scalar
+offset to UTF-16 and back. After 500 warmups it records five batches of
+5,000 probes. A second workload inserts one character before each probe,
+five batches of 100, with normal history retention. The numbers below are
+medians of batch means on Apple Silicon, in microseconds, Chez 10.4.1.
+Both modules used the same editor-off core and compiler flags.
+
+| Implementation | Probe, unchanged root | Insert plus probe |
+| --- | ---: | ---: |
+| Rebuild the visible rope slice on every read | 659.907 | 418.920 |
+| Cache the slice on the draft | 13.417 | 163.010 |
+
+For the control, compile a temporary copy of src/core/chez-text.cpp with
+the three cache lines in Draft::visible replaced by `return view.text ();`
+after the unrestricted fast path. Use the same compile and link commands
+shown by `ninja -C out/chez-only -t commands chez_text`, directing the
+object and module to temporary paths. Pass that module as the benchmark's
+last argument. It also passed the native Scheme regression. Two earlier
+probe-only runs reversed the order of the modules and showed the same
+ordering. The workloads visit different positions and roots. Compare
+implementations within a column. A fresh edit invalidates the cache, so
+the warm-query ratio does not predict typing latency. The separate
+[PTY measurements](DAILY.md#full-screen-terminal) include input and
+redisplay through the final cursor sequence.

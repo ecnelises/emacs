@@ -1,0 +1,42 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Optional range-query microbenchmark. Run from the checkout root.
+(import (chezscheme))
+(library-directories (cons "tools/chez" (library-directories)))
+(load-shared-object (cadr (command-line)))
+(import (cf native))
+
+(define (ns)
+  (let ((t (current-time 'time-monotonic)))
+    (+ (* 1000000000 (time-second t)) (time-nanosecond t))))
+(define rows 100000)
+(define line "😀abc四defg\n")
+(define sample
+  (with-output-to-string
+    (lambda () (do ((i 0 (+ i 1))) ((= i rows)) (display line)))))
+(define commands (load-editor-profile "tools/chez"))
+(call-with-editor-view commands (vector sample)
+  (lambda (run text selection undo redo switch view)
+    (define (probe i)
+      (let* ((pos (modulo (* i 7919) (view 'size)))
+             (bounds (view 'line-at pos)))
+        (unless (and (<= (vector-ref bounds 2) pos (vector-ref bounds 3))
+                     (= pos (view 'from-utf16 (view 'to-utf16 pos))))
+          (error 'bench "bad lookup" pos))))
+    (view 'seek 12345 987654)
+    (view 'narrow)
+    (do ((i 0 (+ i 1))) ((= i 500)) (probe i))
+    (do ((i 0 (+ i 1))) ((= i 5))
+      (collect)
+      (let ((start (ns)))
+        (do ((j 0 (+ j 1))) ((= j 5000)) (probe j))
+        (printf "~a ns/query\n" (quotient (- (ns) start) 5000))))
+    ;; Recheck with a different root on every sample. Retain regular
+    ;; command history, including the window cache of old branches.
+    (view 'seek (view 'size) #f)
+    (do ((i 0 (+ i 1))) ((= i 5))
+      (collect)
+      (let ((start (ns)))
+        (do ((j 0 (+ j 1))) ((= j 100))
+          (run "insert-text" "x")
+          (probe j))
+        (printf "~a ns/edit+query\n" (quotient (- (ns) start) 100))))))
