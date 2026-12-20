@@ -44,6 +44,7 @@ case "$9" in
   *) exit 3;;
 esac
 if test -e delayed; then sleep 1; fi
+while test -e hold-save; do sleep 0.05; done
 if test -e broken; then exit 255; fi
 if test -e mismatch; then echo CAPS 2; exit 0; fi
 if test -e bad-page; then
@@ -123,9 +124,22 @@ exec "$HELPER" "$mode"
         send(b"\x18d" + url(nested), b"Remote directory")
         send(b"leaf\r", b"Opened native SSH file")
         send(b"\x03,R", b"Reloaded Scheme profile")
-        send(b"?" + save, b"Saved SSH file")
-        assert other.read_text().startswith("?")
+        # The reload closed the old connection. Hold its replacement at
+        # negotiation until the editor has refused the second reload.
+        before_save = other.read_bytes()
+        gate = root / "hold-save"
+        gate.touch()
+        try:
+            send(b"?" + save, b"Remote save running")
+            send(b"\x03,R", b"SSH save pending")
+            assert other.read_bytes() == before_save
+        finally:
+            gate.unlink()
+        send(b"", b"Saved SSH file")
+        assert other.read_bytes() == b"?" + before_save
+        send(b"\x03,R", b"Reloaded Scheme profile")
         send(undo + save, b"Saved SSH file")
+        assert other.read_bytes() == before_save
         linked = tree / "link"
         linked.symlink_to(other)
         send(op + url(linked), b"Remote file unavailable")

@@ -12,8 +12,9 @@ configuration or helper built before ER3 needs migration.
 
 ## Install the helper on the host
 
-Build from the same revision on the remote Unix machine, with CMake,
-Ninja and a C++23 compiler. This target does not require Chez.
+Build from the same revision on a macOS or Linux host with CMake,
+Ninja and a C++23 compiler. Saving requires `getentropy`. This target
+does not require Chez. The local regression run used macOS.
 
 ```sh
 cmake --preset core
@@ -91,8 +92,10 @@ unowned files and unsafe directory permissions. Noncooperating external
 writers can still race the final check. Commits made before further
 typing only mark the acknowledged revision saved.
 
-File operations have a 30-second limit. Switching hosts, reloading the
-profile, cancelling or losing transport closes the channel. The next
+File operations have a 30-second limit. A profile reload waits for you
+to resolve any pending SSH save first. Retry `C-c , R` after the save
+finishes. Switching hosts, reloading the profile, cancelling or losing
+transport closes the channel. The next
 request can reconnect. Interrupted writes are never automatically
 replayed. Verify the remote file before retrying. On a conflict or lost
 reply, keep the buffer open and use local Save As to preserve your work.
@@ -119,6 +122,35 @@ The same command works in a Python-backed `ssh://` buffer.
 `M-x remote-disconnect` closes idle helper channels. It leaves editor
 buffers, language servers and terminal sessions alone. Cancel any
 in-flight helper request explicitly before disconnecting.
+
+## Terminal and language servers
+
+From a native buffer, C-x p s or C-c e opens an interactive SSH terminal
+in the remote project directory. This is a separate login with a forced
+PTY and SSH escapes disabled. It expects a POSIX login shell. Hide it with
+C-] in Terminal or ⌘4 in Cocoa. The same project command resumes it.
+Use exit to close the remote shell. A direct file visit never starts it.
+
+In a trusted source tree, C-c l s starts a separate SSH connection for the
+configured language server. The server runs on the host. The root and
+document names sent over LSP use absolute paths on that host. Open sources
+in the same remote project share their unsaved text with this server.
+Local documents and other hosts use different sessions. Select a project
+root before starting the server. A remote override can be placed in
+init.scm after the editor defaults and before profile-serve.
+
+~~~scheme
+(import (cf hooks))
+(editor-remote-server! 'cpp "clangd" "--background-index=false" "--enable-config=false")
+~~~
+
+Without an override the editor tries the same program and arguments as
+for that language locally. Use C-c l / for completion, C-c l h for hover,
+C-c l n for diagnostics, C-c l . for a definition in the same workspace,
+C-c l r to reconnect and C-c l k to stop. Diagnostics and navigation use
+UTF-16 positions. Widen before querying. The 1 Mi-character language
+server limit still applies. Remote multi-file rename and remote automatic
+formatting are unavailable. Start a remote debugger in the SSH terminal.
 
 ## Jobs and Git
 
@@ -149,5 +181,7 @@ ctest --preset daily -R '^(core\.(remote-editor|remote-code|ssh)|tools\.remote(-
 The tests use isolated temporary files, real helper processes, an
 OpenSSH stand-in and PTY input. They exercise UTF-8 page boundaries,
 shared connections, guarded patches, reconnects, name handling,
-directory and literal search, Git, job confirmation and interruption.
+directory and literal search, Git, job confirmation, interruption,
+terminal resumption and, where available, real clangd navigation.
+See [save timings](REMOTE-BENCH.md) for the local benchmark.
 They do not measure latency over a real network or install on a server.

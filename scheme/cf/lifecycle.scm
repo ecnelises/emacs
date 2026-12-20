@@ -13,6 +13,10 @@
               ((workspace 'remote? i) (project 'save-ssh))
               (else (workspace 'save i submit!)))))
     (define (reload!)
+      ;; Resetting the transports could lose an acknowledgement for a
+      ;; write already committed on the host. Keep polling it instead.
+      (when (project 'saving?)
+        (error 'reload "SSH save pending. Wait for completion or C-g to cancel before reloading"))
       (let ((next (load-editor-profile root (lambda () (workspace 'activate)))))
         (view 'commands (cons edit next))
         (project 'reset-language)
