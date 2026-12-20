@@ -329,6 +329,26 @@ with tempfile.TemporaryDirectory() as tmp:
     print("Server limit, idle reclamation and exit cleanup passed")
 
     if shutil.which("clangd"):
+        cpp = root / "cpp"
+        cpp.mkdir()
+        (cpp / ".chez-project").touch()
+        unit = cpp / "main.cpp"
+        unit.write_text("constexpr int square(int x) { return x * x; }\n"
+                        "int main() { /*😀*/ return square(6) == 36 ? 0 : 1; }\n")
+        profile.write_text(default)
+        with editor(unit) as send:
+            send(lsp + b"s", b"clangd ready")
+            send(lsp + b"n", b"No server diagnostics")
+            send(b"\x0e\x01\x13square\r\x02" + lsp + b".", b"Server definition")
+            send(b"\x1b,\x07\x01BAD" + lsp + b"n", b"Unknown type name")
+            send(b"\x1f" + lsp + b"n", b"No server diagnostics")
+            send(lsp + b"k", b"Language server stopped")
+            send(b"\x1b<\x01// C++\r\x18\x13", b"Saved")
+            assert unit.read_text().startswith("// C++\nconstexpr")
+            if shutil.which("clang++"):
+                send(b"\x18pcclang++ -std=c++20 -fsyntax-only main.cpp\r", b"compile exited 0", 12)
+        print("C++ clangd definition, diagnostics, undo and saved source passed")
+
         # Test indexing only inside this disposable project. The ordinary
         # profile deliberately leaves background indexing disabled.
         profile.write_text(default + '\n(editor-server! \'c "clangd" "--background-index=true" '

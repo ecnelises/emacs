@@ -73,7 +73,9 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
   NSInteger visible = MIN ((NSInteger)self.used, MAX (1, floor ((size.height * .60 - h - 12) / h)));
   NSInteger top = MAX (0, self.selected + 1 - visible);
   self.frame = NSMakeRect (0, 0, w, 12 + (visible + 1) * h);
-  CGFloat label = MIN (floor (w * .40), ceil (self.prompt.intrinsicContentSize.width));
+  // A label with a trailing space can otherwise elide a short prompt
+  // such as "Find file: ~/" at the exact intrinsic width on Retina.
+  CGFloat label = MIN (floor (w * .40), ceil (self.prompt.intrinsicContentSize.width) + 8);
   CGFloat right = w - 14 - ceil (self.count.intrinsicContentSize.width);
   self.prompt.frame = NSMakeRect (14, floor (6 + (h - self.prompt.intrinsicContentSize.height) / 2),
                                   label, self.prompt.intrinsicContentSize.height);

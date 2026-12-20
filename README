@@ -9,6 +9,10 @@ The default editor embeds Chez Scheme and uses the C++23 text core.
 The terminal and Cocoa share the same Scheme commands and
 workspace without an Emacs Lisp evaluator, Lisp libraries or dump.
 See scheme/DAILY.md for key bindings, configuration and migration.
+Use M-: for trusted live Scheme, C-h k to inspect a key and C-h m
+to inspect current settings. See scheme/EXTENSIONS.md and the optional
+scheme/review.scm example. ROADMAP.md separates active rendering and
+SSH support from the historical Metal and remote experiments.
 
 Use CMake 3.25+, Ninja, C/C++23 and a matching Chez installation.
 The daily preset looks for out/local/chezscheme/10.4.1/bin/chez or a
