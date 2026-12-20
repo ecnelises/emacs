@@ -20,12 +20,8 @@
 # written by Paul Eggert
 
 
-# This GNUmakefile is for GNU Make.  It is for convenience, so that
-# one can run 'make' in an unconfigured source tree.  In such a tree,
-# this file causes GNU Make to first create a standard configuration
-# with the default options, and then reinvokes itself on the
-# newly-built Makefile.  If the source tree is already configured,
-# this file defers to the existing Makefile.
+# GNU Make uses the daily CMake preset in a fresh checkout.  Explicit
+# Autotools configuration selects the compatibility editor below.
 
 . :=
 
@@ -36,8 +32,8 @@
 
 # The unconfigured fork defaults to the standalone Scheme application.
 # A configured Autotools tree keeps its own Makefile and bootstrap targets.
-ifeq ($(wildcard Makefile)$(filter-out all emacs check,$(MAKECMDGOALS)),)
-.PHONY: all emacs check
+ifeq ($(wildcard Makefile)$(filter-out all emacs check install clean,$(MAKECMDGOALS)),)
+.PHONY: all emacs check install clean
 all: emacs
 emacs:
 	cmake --preset daily
@@ -45,6 +41,10 @@ emacs:
 check: emacs
 	cmake --build --preset daily
 	ctest --preset daily
+install: emacs
+	cmake --install out/daily $(if $(prefix),--prefix "$(prefix)")
+clean:
+	@test ! -f out/daily/CMakeCache.txt || cmake --build --preset daily --target clean
 else
 
 # Display help.
@@ -57,6 +57,7 @@ help:
 	$(info $.https://www.gnu.org/prep/standards/html_node/Standard-Targets.html)
 	$(info $.)
 	$(info $.make                 -- build out/daily/emacs with Chez in a fresh tree)
+	$(info $.make install prefix=DIR -- install the daily editor and Scheme resources)
 	$(info $.After explicit ./configure the following Autotools targets apply:)
 	$(info $.make install          -- install Emacs)
 	$(info $.make TAGS             -- update tags tables)

@@ -13,6 +13,7 @@ files = {
     "chez": source / "chez",
     "chez-edit": source / "chez-edit",
     "DAILY.md": source / "DAILY.md",
+    "EDITING-NOTES.md": source / "EDITING-NOTES.md",
     "COPYING": source.parents[1] / "COPYING",
     "lib/libchez_text.so": text,
     "lib/libchez_cocoa.so": cocoa,

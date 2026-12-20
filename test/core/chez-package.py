@@ -18,7 +18,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "tools/chez/chez", "tools/chez/chez-edit", "tools/chez/package.py",
                  "tools/chez/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
-                 "tools/chez/DAILY.md", "tools/chez/init.ss", "tools/chez/native.ss",
+                 "tools/chez/DAILY.md", "tools/chez/EDITING-NOTES.md", "tools/chez/init.ss", "tools/chez/native.ss",
                  "tools/chez/gui.ss", "tools/chez/tty.ss"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
@@ -34,6 +34,8 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     target = "package-emacs" if embedded else "package-chez-editor"
     run([cmake, "--build", build, "--target", target, "-j4"], check=True)
     if embedded:
+        run([cmake, "--install", build, "--prefix", home / "install"], check=True)
+        (home / "install").rename(home / "moved prefix")
         run(["/usr/bin/ditto", "-x", "-k", build / "ChezEmacs.zip", home], check=True)
         bundle = home / "Chez Emacs.app"
         assert not list(build.rglob("*.so"))
@@ -53,6 +55,11 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         host = [package / "chez-edit", "native"]
         tty = ["--package", package]
     env = dict(HOME=tmp, PATH="/usr/bin:/bin", LC_ALL="en_US.UTF-8")
+    if embedded:
+        cli = home / "moved prefix/bin/emacs"
+        result = run([cli, "-Q", "--batch"], env=env, cwd=home, check=True,
+                     input=b'(insert-text "installed")\n(show)\n(quit)\n', capture_output=True)
+        assert b'"installed"' in result.stdout, result
     result = run(host, env=env, cwd=home, check=True,
                  input=b'(insert-text "relocated")\n(show)\n(quit)\n', capture_output=True)
     assert b'"relocated"' in result.stdout, result

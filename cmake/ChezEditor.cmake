@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # A matching kernel, header and boot files are required. The installed
 # interpreter is a build input only, never a subprocess of the editor.
-file(REAL_PATH "${EMACS_CHEZ_EXECUTABLE}" chez_binary)
-get_filename_component(chez_machine "${chez_binary}" DIRECTORY)
+if(EMACS_CHEZ_EXECUTABLE)
+  file(REAL_PATH "${EMACS_CHEZ_EXECUTABLE}" chez_binary)
+  get_filename_component(chez_machine "${chez_binary}" DIRECTORY)
+elseif(NOT EMACS_CHEZ_MACHINE)
+  message(FATAL_ERROR "Provide EMACS_CHEZ_EXECUTABLE or EMACS_CHEZ_MACHINE with a matching Chez kernel and boot images.")
+endif()
 set(EMACS_CHEZ_MACHINE "${chez_machine}" CACHE PATH "Chez directory with scheme.h and libkernel.a")
 set(machine "${EMACS_CHEZ_MACHINE}")
 foreach(input scheme.h libkernel.a libz.a liblz4.a petite.boot chez.boot)
@@ -36,7 +40,7 @@ foreach(boot petite.boot chez.boot)
 endforeach()
 file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/tools/chez"
   "${PROJECT_SOURCE_DIR}/tools/chez/cf/*.sls")
-foreach(source IN ITEMS native.ss tty.ss gui.ss init.ss DAILY.md ${libraries})
+foreach(source IN ITEMS native.ss tty.ss gui.ss init.ss DAILY.md EDITING-NOTES.md ${libraries})
   configure_file("tools/chez/${source}" "${chez_share}/${source}" COPYONLY)
 endforeach()
 configure_file(COPYING "${chez_share}/COPYING" COPYONLY)
@@ -46,7 +50,7 @@ foreach(notice LICENSE NOTICE)
   endif()
 endforeach()
 install(TARGETS emacs RUNTIME DESTINATION bin)
-install(DIRECTORY "${chez_share}" DESTINATION bin/share)
+install(DIRECTORY "${chez_share}" DESTINATION share)
 
 if(BUILD_TESTING)
   find_program(CHEZ_TEST_PYTHON python3)

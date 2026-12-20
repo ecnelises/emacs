@@ -47,8 +47,9 @@ try
     const auto exe = executable (argv[0]);
     auto dir = exe.parent_path ();
     const bool bundle = dir.filename () == "MacOS";
-    const auto root = bundle ? dir.parent_path () / "Resources"
-                             : dir / "share" / "chez-emacs";
+    auto root = bundle ? dir.parent_path () / "Resources" : dir / "share" / "chez-emacs";
+    if (!bundle && dir.filename () == "bin" && !fs::is_directory (root))
+      root = dir.parent_path () / "share" / "chez-emacs";
 #ifdef EMACS_DEFAULT_COCOA
     std::string mode = "gui";
 #else
