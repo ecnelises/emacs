@@ -717,6 +717,42 @@ with tempfile.TemporaryDirectory() as tmp:
         assert p.read_text() == "int main() {\n  return 0;\n}\n"
         print('Clang error, fix, rebuild passed')
 
+    os.environ["SHELL"] = "/bin/sh"
+    terminal_root = Path(tmp, "shell space")
+    (terminal_root / "sub").mkdir(parents=True)
+    (terminal_root / ".chez-project").touch()
+    doc = terminal_root / "sub" / "test.txt"
+    doc.write_text("left")
+    with editor(doc) as tty:
+        tty.send(b"\x05A\x18ps")
+        tty.expect(b"Terminal   C-] editor")
+        tty.send(b"echo $$ > session; printf 'PTY-%s' working; echo\r")
+        tty.expect(b"PTY-working")
+        tty.send(b"stty size\r")
+        tty.expect(b"11 89")
+        tty.send(b"\x1d")
+        tty.expect(b"Terminal hidden")
+        tty.send(b"B" + save + b"\x03t")
+        tty.expect(b"Saved")
+        tty.expect(b"Terminal   C-] editor")
+        tty.resize(22, 100)
+        time.sleep(.12)
+        tty.send(b"stty size\r")
+        tty.expect(b"21 99")
+        tty.send(b'test "$$" = "$(cat session)" && printf "same-%s\\n" shell\r')
+        tty.expect(b"same-shell")
+        tty.send(b"sleep 30\r")
+        time.sleep(.1)
+        tty.send(b"\x03")
+        time.sleep(.05)
+        tty.send(b"printf 'ctrl-%s\\n' works\r")
+        tty.expect(b"ctrl-works")
+        tty.send(b"exit\r")
+        tty.expect(b"Shell exited")
+        tty.send(quit_keys)
+    assert doc.read_text() == "leftAB"
+    assert (terminal_root / "session").read_text().strip().isdigit()
+
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
         corpus = Path(tmp, "corpus")
         corpus.mkdir()

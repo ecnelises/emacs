@@ -99,12 +99,11 @@
                 ((= p (string-length s)) (error 'build "Line outside file"))
                 ((char=? (string-ref s p) #\newline) (loop (+ p 1) (+ line 1) 1))
                 (else (loop (+ p 1) line (+ column 1)))))))
+    (define (root-of)
+      (let-values (((dir recursive?) (project-root (path-parent (absolute (workspace 'path (focused)))))))
+        dir))
     (define build
-      (make-build
-        (lambda ()
-          (let-values (((dir recursive?) (project-root (path-parent (absolute (workspace 'path (focused)))))))
-            dir))
-        prompt choose visit-output
+      (make-build root-of prompt choose visit-output
         (lambda ()
           (let* ((i (focused)) (path (absolute (workspace 'path i))))
             (unless (eq? (mode-name (workspace 'mode i)) 'scheme)
@@ -228,5 +227,6 @@
     (lambda (op)
       (case op
         ((compile test script output next-error stop running? poll) (build op))
+        ((root) (root-of))
         ((back) (back!))
         (else (search op))))))

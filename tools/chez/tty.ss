@@ -5,7 +5,7 @@
 (library-directories (cons root (library-directories)))
 (define embedded? (equal? (cadr (command-line)) "@embedded"))
 (load-shared-object (and (not embedded?) (cadr (command-line))))
-(import (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf daily) (cf peer) (cf editor))
+(import (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf daily) (cf peer) (cf editor))
 
 (define handlers (load-editor-profile root))
 (define-values (initial attach) (open-workspace (cddr (command-line))))
@@ -138,7 +138,7 @@
           (display "\x1b;[0m")))
       (values (+ offset 1 (- line top)) (+ col 1))))
   (define (next)
-    (if (string=? pending "") (tty-key (if (project 'running?) 15 200))
+    (if (string=? pending "") (tty-key (cond ((project 'running?) 15) ((terminal-live?) 40) (else 200)))
         (let ((s pending)) (set! pending "") s)))
   (define (suffix)
     (let ((key (next)))
@@ -208,15 +208,50 @@
   (define project
     (make-project workspace view text selection (lambda () slot) navigate
                   (lambda (title) (ask (string-append title ": "))) choose))
+  (define (terminal!)
+    (define (width) (max 2 (- (modulo dimensions 65536) 1)))
+    (define (height) (max 1 (- (quotient dimensions 65536) 1)))
+    (terminal-open! (project 'root) (width) (height))
+    (dynamic-wind
+      void
+      (lambda ()
+        (unless (string=? pending "")
+          (terminal-input! (string->utf8 pending))
+          (set! pending ""))
+        (let loop ((full? #t))
+          (let ((status (terminal-poll)))
+            (cond ((eq? status 'exit)
+                   (terminal-close!)
+                   (set! message "Shell exited"))
+                  (else
+                   (when (or full? status) (terminal-draw! full?))
+                   (let ((key (tty-shell-key)))
+                     (workspace (if (eq? key 'idle) 'idle 'tick))
+                     (let ((done (project 'poll))) (when done (set! message done)))
+                     (case key
+                       ((hide) (set! message "Terminal hidden. C-c t resumes"))
+                       ((eof) (workspace 'flush) (set! running #f))
+                       (else
+                        (when (bytevector? key) (terminal-input! key))
+                        (let ((old dimensions))
+                          (resize!)
+                          (unless (= old dimensions) (terminal-resize! (width) (height)))
+                          (loop (not (= old dimensions))))))))))))
+      (lambda ()
+        (set! dimensions 0)
+        (display "\x1b;[0m\x1b;[?2004h")
+        (flush-output-port))))
   (define (project-key)
-    (set! message
-      (project
-        (case (suffix)
-          ((#\c) 'compile) ((#\t) 'test) ((#\k) 'stop) ((#\e) 'script)
-          ((#\o) 'output) ((#\n) 'next-error)
-          ((#\f) 'file) ((#\g) 'search) ((#\d) 'diagnostics)
-          ((#\.) 'definition) ((#\,) 'back) ((#\r) 'references) ((#\i) 'index)
-          (else (error 'project "c compile t test e script k stop o log n error f file g search d check i index . def , back r refs"))))))
+    (let ((key (suffix)))
+      (if (eqv? key #\s) (terminal!)
+          (set! message
+            (project
+              (case key
+                ((#\c) 'compile) ((#\t) 'test) ((#\k) 'stop) ((#\e) 'script)
+                ((#\o) 'output) ((#\n) 'next-error)
+                ((#\f) 'file) ((#\g) 'search) ((#\d) 'diagnostics)
+                ((#\.) 'definition) ((#\,) 'back) ((#\r) 'references) ((#\i) 'index)
+                (else (error 'project "s shell c compile t test e script k stop o log n error f file g search d check i index . def , back r refs"))))))))
   (define (invoke spec count)
     (set! message
       (invoke-command run spec (workspace 'mode slot) count ask
@@ -300,7 +335,10 @@
             (let-values (((spec count) (read-command handlers ask choose)))
               (invoke spec count)))
            ((definition back references) (set! message (project key)))
-           ((3) (when (eqv? (suffix) #\,) (profile-key)))
+           ((3) (case (suffix)
+                  ((#\,) (profile-key))
+                  ((#\t #\T) (terminal!))
+                  (else (error 'tty "C-c t terminal, C-c , Scheme"))))
            ((24)
             (let ((file-key (suffix)))
              (case file-key
@@ -353,14 +391,17 @@
                  (guard (c (else
                             (set! message (if (message-condition? c) (condition-message c) "Command failed"))
                             #t))
-                   (let* ((key (next)) (done (project 'poll)))
+                   (let* ((key (next))
+                          (done (or (project 'poll)
+                                    (and (terminal-live?) (eq? 'exit (terminal-poll))
+                                         (begin (terminal-close!) "Shell exited")))))
                      (when done (set! message done))
                      (case key
                        ((eof) (set! running #f) (workspace 'flush) #f)
                        ((idle) (workspace 'idle) (or done (not (= dimensions (tty-size)))))
                        (else (step key) (when running (workspace 'tick)) #t))))))
             (loop again)))))
-    (lambda () (project 'stop))))
+    (lambda () (terminal-close!) (project 'stop))))
 
 (with-terminal
   (lambda ()

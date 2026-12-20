@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Project shell for the standalone editor. A single PTY and VT survive
+// switching between the editor and terminal. No child output is eval'd.
+#include "vt.h"
+#include <algorithm>
+#include <cerrno>
+#include <csignal>
+#include <cstdlib>
+#include <fcntl.h>
+#include <memory>
+#include <spawn.h>
+#include <string>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#ifdef __APPLE__
+# include <crt_externs.h>
+#endif
+
+namespace {
+struct Terminal {
+  int master = -1;
+  pid_t pid = -1;
+  std::unique_ptr<emacs_vt, decltype (&emacs_vt_free)> grid {nullptr, emacs_vt_free};
+  std::string pending;
+
+  ~Terminal ()
+  {
+    if (master >= 0)
+      close (master); // Hang up the controlling terminal.
+    if (pid > 0)
+      {
+        kill (-pid, SIGKILL);
+        while (waitpid (pid, nullptr, 0) < 0 && errno == EINTR)
+          {}
+      }
+  }
+
+  bool resize (int w, int h)
+  {
+    w = std::clamp (w, 2, 512);
+    h = std::clamp (h, 1, 256);
+    if (grid)
+      {
+        auto s = emacs_vt_state (grid.get ());
+        if (s.cols == w && s.rows == h)
+          return true;
+        if (!emacs_vt_resize (grid.get (), w, h))
+          return false;
+      }
+    else
+      {
+        grid.reset (emacs_vt_new (w, h));
+        if (!grid)
+          return false;
+      }
+    winsize size {};
+    size.ws_col = w;
+    size.ws_row = h;
+    return ioctl (master, TIOCSWINSZ, &size) == 0;
+  }
+
+  bool start (const char *dir, int w, int h)
+  {
+#if defined POSIX_SPAWN_SETSID
+    master = posix_openpt (O_RDWR | O_NOCTTY | O_NONBLOCK);
+    if (master < 0 || fcntl (master, F_SETFD, FD_CLOEXEC) < 0
+        || grantpt (master) || unlockpt (master))
+      return false;
+    const char *slave = ptsname (master);
+    // Darwin rejects TIOCSWINSZ until the slave has been opened.
+    struct Slave {
+      int fd;
+      ~Slave () { if (fd >= 0) close (fd); }
+    } held {slave ? open (slave, O_RDWR | O_NOCTTY | O_CLOEXEC) : -1};
+    if (held.fd < 0 || !resize (w, h))
+      return false;
+    const char *shell = std::getenv ("SHELL");
+    if (!shell || *shell != '/' || access (shell, X_OK))
+      shell = "/bin/sh";
+    const char *args[] = {
+      "sh", "-c", "unset CDPATH LINES COLUMNS; export TERM=xterm; cd \"$1\" && exec \"$2\" -i",
+      "chez-terminal", dir, shell, nullptr};
+#ifdef __APPLE__
+    char **env = *_NSGetEnviron ();
+    constexpr short flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT;
+#else
+    char **env = environ;
+    constexpr short flags = POSIX_SPAWN_SETSID;
+#endif
+    posix_spawnattr_t attr;
+    if (posix_spawnattr_init (&attr))
+      return false;
+    posix_spawn_file_actions_t actions;
+    bool init = posix_spawn_file_actions_init (&actions) == 0;
+    pid_t child;
+    bool ok = init && posix_spawnattr_setflags (&attr, flags) == 0
+      && posix_spawn_file_actions_addopen (&actions, 0, slave, O_RDWR, 0) == 0
+      && posix_spawn_file_actions_adddup2 (&actions, 0, 1) == 0
+      && posix_spawn_file_actions_adddup2 (&actions, 0, 2) == 0
+      && posix_spawn (&child, "/bin/sh", &actions, &attr,
+                      const_cast<char **> (args), env) == 0;
+    if (init)
+      posix_spawn_file_actions_destroy (&actions);
+    posix_spawnattr_destroy (&attr);
+    if (ok)
+      pid = child;
+    return ok;
+#else
+    return false;
+#endif
+  }
+
+  bool enqueue (const char *s, size_t n)
+  {
+    if (n > 1024 * 1024 - pending.size ())
+      return false;
+    pending.append (s, n);
+    return true;
+  }
+
+  int pump ()
+  {
+    if (!pending.empty ())
+      {
+        ssize_t n = write (master, pending.data (), pending.size ());
+        if (n > 0)
+          pending.erase (0, n);
+        else if (n < 0 && errno != EAGAIN && errno != EINTR)
+          return -1;
+      }
+    int changed = 0;
+    for (int i = 0; i < 8; ++i)
+      {
+        unsigned char bytes[8192];
+        ssize_t n = read (master, bytes, sizeof bytes);
+        if (n <= 0)
+          {
+            if (n < 0 && (errno == EINTR || errno == EAGAIN))
+              break;
+            if (!changed)
+              return -1;
+            break;
+          }
+        emacs_vt_feed (grid.get (), bytes, n);
+        const char *reply;
+        size_t len = emacs_vt_take_replies (grid.get (), &reply);
+        if (len && !enqueue (reply, len))
+          return -1;
+        changed = 1;
+      }
+    if (!changed && waitpid (pid, nullptr, WNOHANG) == pid)
+      {
+        pid = -1;
+        return -1;
+      }
+    return changed;
+  }
+};
+
+std::unique_ptr<Terminal> shell;
+
+// Only emit escape sequences constructed here. Filter control scalars even
+// if a malformed child stream is recovered into a printable VT cell.
+void
+glyph (std::string &out, unsigned c)
+{
+  if (c < 32 || (c >= 127 && c <= 159))
+    c = ' ';
+  if (c < 128)
+    { out += char (c); return; }
+  if (c >= 65536)
+    { out += char (0xf0 | (c >> 18)); out += char (0x80 | ((c >> 12) & 63)); }
+  else if (c >= 2048)
+    out += char (0xe0 | (c >> 12));
+  if (c >= 2048)
+    out += char (0x80 | ((c >> 6) & 63));
+  else
+    out += char (0xc0 | (c >> 6));
+  out += char (0x80 | (c & 63));
+}
+
+void
+style (std::string &s, unsigned attr)
+{
+  s += "\033[0";
+  if (attr & 65536) s += ";1";
+  if (attr & 131072) s += ";4";
+  if (attr & 262144) s += ";7";
+  for (unsigned i : {0, 8})
+    if (unsigned color = (attr >> i) & 255)
+      s += ";" + std::to_string ((i ? 40 : 30) + (color > 8 ? 60 : 0) + (color - 1) % 8);
+  s += 'm';
+}
+}
+
+extern "C" {
+int
+cf_term_start (const char *dir, int w, int h) noexcept
+try
+  {
+    auto t = std::make_unique<Terminal> ();
+    if (shell || !t->start (dir, w, h))
+      return 0;
+    shell = std::move (t);
+    return 1;
+  }
+catch (...) { return 0; }
+
+int cf_term_size (int w, int h) { return shell && shell->resize (w, h); }
+void cf_term_close () { shell.reset (); }
+emacs_vt *cf_term_grid () { return shell ? shell->grid.get () : nullptr; }
+int cf_term_send (const char *p, size_t n) noexcept
+try { return shell && shell->enqueue (p, n); }
+catch (...) { return 0; }
+int cf_term_pump () noexcept
+try { return shell ? shell->pump () : -1; }
+catch (...) { return -1; }
+
+int
+cf_term_draw (int full) noexcept
+try
+  {
+    emacs_vt *vt = cf_term_grid ();
+    if (!vt)
+      return 0;
+    const auto state = emacs_vt_state (vt);
+    std::string s = "\033[?25l\033[0m";
+    s += state.paste ? "\033[?2004h" : "\033[?2004l";
+    for (int y = 0; y < state.rows; ++y)
+      if (auto row = emacs_vt_row (vt, y, !full && !state.scroll))
+        {
+          s += "\033[" + std::to_string (y + 1) + ";1H\033[2K";
+          unsigned attr = 0;
+          int end = state.cols;
+          while (end && !row[end - 1].count && !row[end - 1].style)
+            --end;
+          for (int x = 0; x < end; ++x)
+            {
+              const auto &cell = row[x];
+              if (!cell.width) continue;
+              if (cell.style != attr) style (s, attr = cell.style);
+              if (!cell.count) s += ' ';
+              for (int j = 0; j < cell.count; ++j)
+                glyph (s, cell.text[j]);
+            }
+          if (attr) s += "\033[0m";
+        }
+    if (full)
+      {
+        std::string hint = " Terminal   C-] editor   exit closes shell";
+        s += "\033[" + std::to_string (state.rows + 1) + ";1H\033[2K\033[7m"
+             + hint.substr (0, state.cols) + "\033[0m";
+      }
+    if (state.visible)
+      s += "\033[" + std::to_string (state.y + 1) + ";" + std::to_string (state.x + 1)
+           + "H\033[?25h";
+    size_t at = 0;
+    while (at < s.size ())
+      {
+        ssize_t n = write (1, s.data () + at, s.size () - at);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return 0;
+        at += n;
+      }
+    emacs_vt_ack (vt);
+    return 1;
+  }
+catch (...) { return 0; }
+}

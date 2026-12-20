@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Main-thread adapter. No Scheme callback or borrowed bytevector
 // survives an FFI call. Scheme pulls edits after AppKit dispatch.
-#import <Cocoa/Cocoa.h>
+#import "chez-grid.h"
 
 @interface CFEditingWindow : NSObject
   <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
 @property NSWindow *window;
 @property NSTextView *view;
 @property NSTextView *peer;
+@property CFGridView *terminal;
 @property NSSplitView *split;
 @property NSTextField *status;
 @property NSMenu *commands;
@@ -229,6 +230,7 @@ cf_gui_open (void)
       command (project, @"List Definitions", @"i", 26);
       command (project, @"Go Back", @"y", 27);
       [project addItem:NSMenuItem.separatorItem];
+      command (project, @"Project Terminal", @"4", 39);
       command (project, @"Run Saved Scheme Script…", @"5", 33);
       command (project, @"Compile…", @"9", 28);
       command (project, @"Test…", @"8", 29);
@@ -266,6 +268,40 @@ cf_gui_open (void)
       [window makeKeyAndOrderFront:nil];
       [NSApp activateIgnoringOtherApps:YES];
       return 1;
+    }
+}
+
+unsigned
+cf_gui_terminal_size (void)
+{
+  NSSize size = host.split.bounds.size;
+  int w = MAX (2, MIN (512, (int)((size.width - 2 * inset) / gridX)));
+  int h = MAX (1, MIN (256, (int)((size.height - 2 * inset) / gridY)));
+  return (h << 16) | w;
+}
+
+void
+cf_gui_terminal (struct emacs_vt *grid)
+{
+  @autoreleasepool
+    {
+      if (!grid)
+        {
+          host.terminal.grid = NULL;
+          [host.terminal removeFromSuperview];
+          host.terminal = nil;
+          [host.window makeFirstResponder:host.view];
+          return;
+        }
+      if (!host.terminal)
+        {
+          host.terminal = [[CFGridView alloc] initWithFrame:host.split.frame];
+          host.terminal.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+          [host.window.contentView addSubview:host.terminal];
+          [host.window makeFirstResponder:host.terminal];
+        }
+      host.terminal.grid = grid;
+      host.terminal.needsDisplay = YES;
     }
 }
 
@@ -405,12 +441,27 @@ cf_gui_next (unsigned char *result)
               }
           }
         NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
+                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:host.terminal ? 0.012 : 0.05]
                                                inMode:NSDefaultRunLoopMode dequeue:YES];
         // Some input sources report lower-case key equivalents even
         // with Shift held. Dispatch history and reload explicitly.
         NSString *key = event.type == NSEventTypeKeyDown
           ? event.charactersIgnoringModifiers.lowercaseString : nil;
+        if (host.terminal && key && event.window == host.window)
+          {
+            BOOL cmd = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
+            if ((cmd && ([key isEqualToString:@"4"] || [key isEqualToString:@"w"]))
+                || [event.characters isEqualToString:@"\035"])
+              return 39;
+            if (!cmd || [key isEqualToString:@"v"])
+              {
+                NSString *input = [host.terminal inputForKey:event];
+                host.payload = [input dataUsingEncoding:NSUTF8StringEncoding];
+                uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+                memcpy (result, fields, sizeof fields);
+                return 40;
+              }
+          }
         BOOL editorCommand = event.type == NSEventTypeKeyDown && event.window == host.window
             && host.window.firstResponder == v && !v.hasMarkedText
             && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl

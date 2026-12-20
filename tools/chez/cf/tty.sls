@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tty)
-  (export with-terminal tty-size tty-key tty-width)
+  (export with-terminal tty-size tty-key tty-width tty-shell-key)
   (import (chezscheme))
 
   (define start (foreign-procedure "cf_tty_begin" () int))
@@ -26,6 +26,20 @@
           ((= limit 0) 'idle)
           (else (let ((x (bytevector-u8-ref data index)))
                   (set! index (+ index 1)) x))))
+
+  ;; Leave bytes after C-] in the editor's shared input queue. The
+  ;; shell needs raw escape sequences instead of editor key names.
+  (define (tty-shell-key)
+    (let ((b (byte 12)))
+      (cond ((symbol? b) b)
+            ((= b 29) 'hide)
+            (else
+             (let ((from (- index 1)))
+               (do () ((or (= index limit) (= 29 (bytevector-u8-ref data index))))
+                 (set! index (+ index 1)))
+               (let ((out (make-bytevector (- index from))))
+                 (bytevector-copy! data from out 0 (- index from))
+                 out))))))
 
   (define (decode bytes)
     (let ((s (utf8->string bytes)))

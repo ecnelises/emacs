@@ -75,7 +75,8 @@ cf_gui_test (const char *scratch)
         // becoming the frontmost app. Address only our own editor window.
         if (!w)
           for (NSWindow *candidate in NSApp.windows)
-            if (candidate.visible && [candidate.firstResponder isKindOfClass:NSTextView.class])
+            if (candidate.visible && ([candidate.firstResponder isKindOfClass:NSTextView.class]
+                  || [candidate.firstResponder isKindOfClass:NSClassFromString (@"CFGridView")]))
               {
                 w = candidate;
                 break;
@@ -86,7 +87,8 @@ cf_gui_test (const char *scratch)
             NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
             exit (3);
           }
-        if (![v isKindOfClass:NSTextView.class])
+        if (![v isKindOfClass:NSTextView.class]
+            && ![v isKindOfClass:NSClassFromString (@"CFGridView")])
           return;
         const NSEventModifierFlags cmd = NSEventModifierFlagCommand;
 #define CHECK(expr) do { if (!(expr)) { NSLog (@"Step %d prompts %u failed: %s, text=%@, selection=%@", \
@@ -348,6 +350,37 @@ cf_gui_test (const char *scratch)
             break;
           case 73:
             CHECK ([v.string isEqualToString:@"external"]);
+            key (w, @"4", 21, cmd); break;
+          case 74:
+            if (![v isKindOfClass:NSClassFromString (@"CFGridView")]) exit (8);
+            key (w, @"p", 35, 0);
+            key (w, @"w", 13, 0);
+            key (w, @"d", 2, 0);
+            key (w, @"\r", 36, 0); break;
+          case 75:
+            if (![[v accessibilityValue] containsString:path.stringByDeletingLastPathComponent.lastPathComponent])
+              {
+                step = 75;
+                break;
+              }
+            key (w, @"4", 21, cmd); break;
+          case 76:
+            CHECK ([v.string isEqualToString:@"external"] && !w.documentEdited);
+            key (w, @"4", 21, cmd); break;
+          case 77:
+            if (![[v accessibilityValue] containsString:path.stringByDeletingLastPathComponent.lastPathComponent]) exit (9);
+            key (w, @"e", 14, 0);
+            key (w, @"x", 7, 0);
+            key (w, @"i", 34, 0);
+            key (w, @"t", 17, 0);
+            key (w, @"\r", 36, 0); break;
+          case 78:
+            if (![v isKindOfClass:NSTextView.class])
+              {
+                step = 78;
+                break;
+              }
+            CHECK ([v.string isEqualToString:@"external"] && !w.documentEdited);
             key (w, @"q", 12, cmd); break;
           }
       }];
