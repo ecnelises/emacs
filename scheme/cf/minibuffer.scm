@@ -2,8 +2,12 @@
 ;; Terminal and AppKit supply text input and render one window of matches.
 ;; Keep paths separate from display labels, including on mouse selection.
 (library (cf minibuffer)
-  (export read-path)
+  (export read-path remote-path-completer)
   (import (chezscheme))
+
+  ;; Only explicit file visitors may offer native remote listings. Keep
+  ;; Save As and prompts for local executables independent of transport.
+  (define remote-path-completer (make-parameter #f))
 
   (define (at? s offset text)
     (let ((n (string-length text)))
