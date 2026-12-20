@@ -16,6 +16,13 @@ with TemporaryDirectory() as tmp:
     path = root / "daily.org"
     source = "* Header😀\r\nbody\r\n** Child\r\nchild text\r\n* Next\r\n"
     with editor(path, source) as (send, check):
+        send(b"\x18=", b"U+002A")
+        evaluate("""(set-local! 'mode-line-format '(modified buffer "PROJECT" mode position))""",
+                 b"--   daily.org   PROJECT   org   1:1")
+        evaluate("(set-local! 'mode-line-format '(invalid))", b"Invalid value for mode-line-format")
+        assert b"PROJECT" in send(b"\x06", b"1:2")
+        send(b"\x02", b"1:1")
+        evaluate("(set-local! 'mode-line-format 'auto)", b" Chez ")
         send(b"\x08k\t", b"*Help*")
         page = send(b"q", b"Cancelled")
         assert b"org-cycle" in page
@@ -100,6 +107,22 @@ with TemporaryDirectory() as tmp:
     with editor(path, "* Intro\n" + "lorem 字 🙂\n" * 55000 + "** Last\n") as (send, check):
         assert b"\x1b[1m\x1b[38;5;30m** Last" in send(b"\x1b>", b"55003:1")
         assert b"\x1b[1m\x1b[38;5;25m* Intro" in send(b"\x1b<", b"1:1")
+    # Both delimiters are outside the paint window. Language coloring in
+    # the middle of the block must survive a local edit and undo.
+    source = ("#+BEGIN_SRC Python\r\n" + "print('value')\r\n" * 1450
+              + "print('Target')\r\n" + "print('x')\r\n" * 950 + "#+END_SRC\r\n** Real")
+    with editor(path, source) as (send, check):
+        assert b"\x1b[38;5;28m'Target'" in send(b"\x1bgg1452\r", b"1452:1")
+        assert b"xprint(\x1b[38;5;28m'Target'" in send(b"x", b"1452:2")
+        check(undo, source)
+    source = "#+BeGiN_Example\r\n" + "a🙂b\r\n" * 13500 + "** Pseudo\r\n#+END_example\r\n** Real\r\n"
+    with editor(path, source) as (send, check):
+        end = send(b"\x1b>", b"13505:1")
+        assert b"\x1b[2K\x1b[38;5;30m** Pseudo" in end and b"\x1b[1m\x1b[38;5;30m** Real" in end
+        send(b"\x1b<!", b"1:2")
+        assert b"\x1b[1m\x1b[38;5;30m** Pseudo" in send(b"\x1b>", b"13505:1")
+        send(undo, b"1:1")
+        assert b"\x1b[2K\x1b[38;5;30m** Pseudo" in send(b"\x1b>", b"13505:1")
     print("Org faces, inline styles, blocks, live customization, theme and large file passed")
     with editor(root / "scratch.txt", "红😀xyz") as (send, check):
         paint = evaluate("""(begin (define-face! 'review 'warning 'underline 'background)

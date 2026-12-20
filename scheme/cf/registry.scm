@@ -226,6 +226,8 @@
                          (lambda (ctx) 'metal-mode)) "View")
               (grouped (session-command "renderer-status" "Renderer Status" '#()
                          (lambda (ctx) 'renderer-status)) "View")
+              (grouped (session-command "describe-char" "Describe Character at Point" '#("C-x =")
+                         (lambda (ctx) 'describe-char)) "View")
               (session-command "reload-profile" "Reload Scheme profile" '#("C-c , R")
                  (lambda (ctx) 'reload))
               (session-command "group-undo" "Undo last command" '#("C-c , z")

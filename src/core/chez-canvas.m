@@ -36,6 +36,7 @@ rgba (NSColor *color)
   vector_float4 paper;
   NSRect viewport;
   CGFloat scale;
+  NSUInteger missing;
   CFTimeInterval start;
 }
 
@@ -60,6 +61,7 @@ rgba (NSColor *color)
           bold:(BOOL)bold italic:(BOOL)italic
 {
   struct emacs_scene_glyph batch[64];
+  if ([font.fontName containsString:@"LastResort"]) missing += n;
   vector_float4 color = rgba (ink);
   for (NSInteger i = 0; i < n;)
     {
@@ -242,7 +244,7 @@ p95 (const double *samples, NSUInteger count)
   BOOL copying, busy;
   NSUInteger misses, timeouts;
   NSUInteger offered, coalesced, completed, feedback, gpuSamples, skipped;
-  NSUInteger outlines, bitmaps, rasterized, glyphs, backgrounds, decorations;
+  NSUInteger outlines, bitmaps, rasterized, glyphs, backgrounds, decorations, missing;
   double prepare[128], gpu[128], display[128];
 }
 
@@ -295,6 +297,7 @@ p95 (const double *samples, NSUInteger count)
   return @{@"direct": @YES, @"failed": @(_failed), @"offered": @(offered),
            @"completed": @(completed), @"coalesced": @(coalesced),
            @"drawableTimeouts": @(timeouts),
+           @"lastResortGlyphs": @(missing),
            @"checked": @0, @"errors": @(_failed ? 1 : 0),
            @"atlasGlyphs": @(glyphs), @"outlineGlyphs": @(outlines), @"bitmapGlyphs": @(bitmaps),
            @"rasterizedMasks": @(rasterized), @"backgrounds": @(backgrounds),
@@ -431,6 +434,7 @@ p95 (const double *samples, NSUInteger count)
   NSUInteger paths = engine->atlas.outlineGlyphs, colors = engine->atlas.bitmapGlyphs;
   NSUInteger created = engine->atlas.rasterizedMasks;
   NSUInteger count = frame->geometry.length / sizeof (struct emacs_scene_glyph);
+  NSUInteger substituted = frame->missing;
   NSUInteger back = frame->behind.length / sizeof (struct TextRect);
   NSUInteger front = frame->aboveText.length / sizeof (struct TextRect);
   [command presentDrawable:drawable];
@@ -467,6 +471,7 @@ p95 (const double *samples, NSUInteger count)
           self->outlines += paths;
           self->bitmaps += colors;
           self->glyphs += count;
+          self->missing += substituted;
           self->backgrounds += back;
           self->decorations += front;
           self->rasterized += created;

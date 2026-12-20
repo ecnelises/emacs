@@ -1,0 +1,35 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; The format is data in the scoped environment. Painting a status line
+;; must not call arbitrary editing procedures during redisplay.
+(library (cf mode-line)
+  (export mode-line-text character-info)
+  (import (chezscheme) (only (cf hooks) mode-name))
+  (define (character-info view p)
+    (if (>= p (view 'size)) "End of buffer"
+        (let* ((s (view 'read p (+ p 1))) (ch (string-ref s 0))
+               (bytes (bytevector-length (string->utf8 s))))
+          (format "U+~a   ~a   ~a UTF-8 ~a"
+                  (string-upcase (format "~4,'0x" (char->integer ch)))
+                  (char-general-category ch) bytes (if (= bytes 1) "byte" "bytes")))))
+  (define (mode-line-text items workspace panes view slot point mark line count column)
+    (define (segment field)
+      (case field
+        ((buffer) (path-last (workspace 'path slot)))
+        ((path) (workspace 'path slot))
+        ((modified) (if (workspace 'dirty? slot) "**" "--"))
+        ((mode) (symbol->string (mode-name (workspace 'mode slot))))
+        ((scope) (if (zero? (view 'scope)) "" "Narrow"))
+        ((position) (format "~a:~a" (+ line 1) (+ column 1)))
+        ((percent) (cond ((zero? line) "Top") ((= count (+ line 1)) "End")
+                         (else (format "~a%" (quotient (* 100 (+ line 1)) count)))))
+        ((selection) (if (and mark (not (= point mark))) (format "~a selected" (abs (- point mark))) ""))
+        ((tabs) (panes 'tab-status))
+        ((buffers) (format "~a/~a" (+ slot 1) (workspace 'count)))
+        ((encoding) "UTF-8")
+        (else field)))
+    (fold-left (lambda (s field)
+                 (let ((value (segment field)))
+                   (cond ((string=? value "") s) ((string=? s "") value)
+                         (else (string-append s "   " value)))))
+               "" (if (eq? items 'auto)
+                      '(modified buffer mode scope position percent selection tabs buffers) items))))

@@ -756,14 +756,16 @@ cf_gui_test (const char *scratch)
             key (w, @"b", 11, 0); break;
           case 132:
             {
-              NSButton *file = nil;
+              NSAccessibilityElement *file = nil;
               for (NSView *panel in w.contentView.subviews)
                 if ([panel isKindOfClass:NSScrollView.class])
-                  for (NSButton *button in [(NSView *)((NSScrollView *)panel).documentView subviews])
-                    if ([button.title isEqualToString:@"two"])
-                      file = button;
-              CHECK (file != nil);
-              [file performClick:nil];
+                  {
+                    NSView *doc = ((NSScrollView *)panel).documentView;
+                    if (![doc.identifier isEqual:@"ChezSidebar"]) continue;
+                    for (NSAccessibilityElement *item in doc.accessibilityChildren)
+                      if ([item.accessibilityLabel isEqualToString:@"two"]) file = item;
+                  }
+              CHECK (file && [file accessibilityPerformPress]);
               break;
             }
           case 133:

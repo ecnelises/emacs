@@ -4,6 +4,13 @@
 #import "chez-grid.h"
 #import "chez-metal.h"
 
+@interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate>
+@property (copy) NSIndexSet *hiddenCharacters;
+@property NSFont *fixedFace, *variableFace;
+@property NSArray *orgColors;
+@property NSUInteger anchor;
+@end
+
 @interface CFEditingWindow : NSObject
   <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
 @property NSWindow *window;
@@ -13,7 +20,7 @@
 @property CFGridView *terminal;
 @property NSSplitView *split;
 @property NSScrollView *sidebar;
-@property NSTextField *status;
+@property CFMetalTextView *status;
 @property NSArray<NSColor *> *syntaxColors;
 @property NSMenu *commands;
 @property NSSet<NSString *> *keyRoots;
@@ -21,6 +28,8 @@
 @property NSMutableArray<NSString *> *files;
 @property int action;
 @property BOOL syncing, coding, pendingKey, suggestion;
+@property BOOL scrolled;
+@property CFTimeInterval lastScrollPaint;
 @property NSUInteger prefix, suffix, baseLength;
 @property NSUInteger clickOffset;
 @property NSRange lastSelection;
@@ -30,6 +39,43 @@
 @end
 
 static CFEditingWindow *host;
+
+// NSTextView.font can be nil for mixed text, or reflect the fallback
+// face at point. Widgets must always start with the configured family.
+static NSFont *
+editor_font (BOOL proportional, CGFloat delta, BOOL bold)
+{
+  CFCodeView *v = (CFCodeView *)host.view;
+  NSFont *face = proportional ? v.variableFace : v.fixedFace;
+  face = face ?: v.font ?: [NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightRegular];
+  NSFontManager *fonts = NSFontManager.sharedFontManager;
+  if (delta) face = [fonts convertFont:face toSize:MAX (11, face.pointSize + delta)] ?: face;
+  if (bold) face = [fonts convertFont:face toHaveTrait:NSBoldFontMask] ?: face;
+  return face;
+}
+
+static NSFont *
+configured_font (const char *name, CGFloat size, const char *han, BOOL variable)
+{
+  NSString *family = [NSString stringWithUTF8String:name];
+  NSFont *font = [NSFont fontWithName:family size:size];
+  if (!font) font = [NSFontManager.sharedFontManager fontWithFamily:family traits:0 weight:5 size:size];
+  if (!font) font = variable ? [NSFont systemFontOfSize:size] :
+    [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
+  NSMutableArray *cascade = [NSMutableArray array];
+  // Specifying a single Han face as the entire cascade cuts off symbol
+  // and emoji fallback. Retain Core Text's language-aware list too.
+  for (NSString *fallback in @[[NSString stringWithUTF8String:han], @"Apple Symbols", @"Apple Color Emoji"])
+    if (fallback.length)
+      [cascade addObject:[NSFontDescriptor fontDescriptorWithFontAttributes:@{NSFontFamilyAttribute:fallback}]];
+  NSArray *defaults = CFBridgingRelease (CTFontCopyDefaultCascadeListForLanguages (
+    (__bridge CTFontRef)font, NULL));
+  if (defaults) [cascade addObjectsFromArray:defaults];
+  NSFontDescriptor *face = [font.fontDescriptor fontDescriptorByAddingAttributes:
+    @{NSFontCascadeListAttribute:cascade}];
+  return [NSFont fontWithDescriptor:face size:size] ?: font;
+}
+
 #import "chez-minibuffer.h"
 #import "chez-page.h"
 
@@ -49,10 +95,62 @@ logical_line_end (NSString *s, NSUInteger pos)
 @property NSUInteger numberStyle, currentLine, digits;
 @property NSFont *labelFont, *currentFont;
 @property NSColor *numberColor;
+@property CFMetalCanvas *canvas;
+@property CFTextFrame *packet;
+@property BOOL metalFailed;
 @end
 
 @implementation CFLineRuler
 - (BOOL)isFlipped { return YES; }
+- (NSColor *)backgroundColor { return [(NSTextView *)self.clientView backgroundColor]; }
+- (NSDictionary *)metalMetrics { return self.canvas.metrics; }
+- (NSData *)metalReadback { return self.canvas.readback; }
+- (void)viewWillMoveToWindow:(NSWindow *)window
+{
+  if (window != self.window)
+    {
+      [self.canvas detach];
+      self.canvas = nil;
+    }
+  [super viewWillMoveToWindow:window];
+}
+- (void)drawRect:(NSRect)rect
+{
+  CGFloat scale = self.window.backingScaleFactor;
+  NSRect visible = NSIntersectionRect (self.visibleRect, self.bounds);
+  BOOL direct = !self.metalFailed && CFMetalTextView.rendererMode == 1 && NSGraphicsContext.currentContext.isDrawingToScreen
+    && !NSIsEmptyRect (visible) && self.numberStyle && self.layer && scale > 0;
+  if (self.canvas && (!direct || ![self.canvas matches:self visible:visible scale:scale]))
+    {
+      [self.canvas detach];
+      self.canvas = nil;
+    }
+  if (direct)
+    {
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      if (!self.canvas)
+        self.canvas = [[CFMetalCanvas alloc] initWithView:self visible:visible scale:scale];
+      if (!self.canvas || self.canvas.failed)
+        {
+          [self.canvas detach];
+          self.canvas = nil;
+          self.metalFailed = YES;
+        }
+      else
+        {
+          CFTimeInterval start = CACurrentMediaTime ();
+          self.packet = [[CFTextFrame alloc] initWithView:self visible:visible scale:scale];
+          [self drawHashMarksAndLabelsInRect:visible];
+          [self.canvas submit:self.packet visible:visible start:start];
+          self.packet = nil;
+          [CATransaction commit];
+          return;
+        }
+      [CATransaction commit];
+    }
+  [super drawRect:rect];
+}
 - (void)measure
 {
   CGFloat advance = [@"0" sizeWithAttributes:@{NSFontAttributeName:self.currentFont}].width;
@@ -73,6 +171,29 @@ logical_line_end (NSString *s, NSUInteger pos)
   BOOL current = line == self.currentLine;
   NSString *text = [NSString stringWithFormat:@"%lu", (unsigned long)[self numberForLine:line]];
   NSColor *color = problem ? host.syntaxColors[6] : current ? v.insertionPointColor : self.numberColor;
+  if (self.packet)
+    {
+      NSFont *font = current ? self.currentFont : self.labelFont;
+      CTFontRef face = (__bridge CTFontRef)font;
+      NSUInteger n = text.length;
+      if (n > 24) return;
+      UniChar digits[24];
+      CGGlyph glyphs[24];
+      CGPoint points[24];
+      CGSize advances[24];
+      [text getCharacters:digits range:NSMakeRange (0, n)];
+      CTFontGetGlyphsForCharacters (face, digits, glyphs, n);
+      CGFloat width = CTFontGetAdvancesForGlyphs (face, kCTFontOrientationHorizontal, glyphs, advances, n);
+      CGFloat x = self.ruleThickness - width - 7;
+      CGFloat y = p.y + (NSHeight (r) + font.ascender + font.descender) * .5;
+      for (NSUInteger i = 0; i < n; i++)
+        {
+          points[i] = CGPointMake (x, y);
+          x += advances[i].width;
+        }
+      [self.packet glyphs:glyphs positions:points count:n font:font ink:color bold:NO italic:NO];
+      return;
+    }
   NSDictionary *attrs = @{NSFontAttributeName: current ? self.currentFont : self.labelFont,
                           NSForegroundColorAttributeName:color};
   NSSize size = [text sizeWithAttributes:attrs];
@@ -84,8 +205,11 @@ logical_line_end (NSString *s, NSUInteger pos)
 {
   if (!self.numberStyle) return;
   NSTextView *v = (NSTextView *) self.clientView;
-  [v.backgroundColor setFill];
-  NSRectFill (rect);
+  if (!self.packet)
+    {
+      [v.backgroundColor setFill];
+      NSRectFill (rect);
+    }
   NSString *s = v.string;
   NSLayoutManager *layout = v.layoutManager;
   NSRect visible = NSOffsetRect (v.visibleRect, -v.textContainerOrigin.x, -v.textContainerOrigin.y);
@@ -151,11 +275,52 @@ rgb (unsigned value)
 
 // Let AppKit resolve input methods and key bindings before interpreting
 // newline and tab. Paste and marked-text commits remain literal input.
-@interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate>
-@property (copy) NSIndexSet *hiddenCharacters;
-@end
-
 @implementation CFCodeView
+// TextKit publishes an ordered range. Preserve the fixed endpoint
+// through shift-extension and through a drag in either direction.
+- (NSUInteger)activeEnd
+{
+  NSRange r = self.selectedRange;
+  return self.anchor == NSMaxRange (r) ? r.location : NSMaxRange (r);
+}
+
+- (void)publishSelection:(uint64_t *)fields
+{
+  NSRange r = self.selectedRange;
+  NSUInteger point = self.activeEnd;
+  self.anchor = point == r.location ? NSMaxRange (r) : r.location;
+  fields[2] = self.anchor;
+  fields[3] = point;
+}
+
+- (void)viewportMoved:(NSNotification *)note
+{
+  [super viewportMoved:note];
+  host.scrolled = YES;
+}
+
+int cf_gui_scrolled (void)
+{
+  BOOL moved = host.scrolled;
+  host.scrolled = NO;
+  if (moved) host.lastScrollPaint = CACurrentMediaTime ();
+  return moved;
+}
+
+void cf_gui_viewport (int pane, unsigned char *out)
+{
+  @autoreleasepool
+    {
+      NSTextView *v = host.panes[@(pane)].documentView;
+      NSPoint p = v.textContainerOrigin;
+      NSRange glyphs = [v.layoutManager glyphRangeForBoundingRect:
+        NSOffsetRect (v.visibleRect, -p.x, -p.y) inTextContainer:v.textContainer];
+      NSRange chars = [v.layoutManager characterRangeForGlyphRange:glyphs actualGlyphRange:NULL];
+      uint64_t range[] = {MIN (chars.location, v.string.length), MIN (NSMaxRange (chars), v.string.length)};
+      memcpy (out, range, sizeof range);
+    }
+}
+
 // The buffer, selection, input method and undo manager always address the
 // original string. Replace the first line break by a marker, and make the
 // remaining glyphs (including line breaks) take up no layout space.
@@ -212,6 +377,8 @@ rgb (unsigned value)
   BOOL single = self == host.view && event.clickCount == 1 && !self.hasMarkedText
     && !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
                                 | NSEventModifierFlagShift | NSEventModifierFlagOption));
+  if (event.clickCount == 1 && !(event.modifierFlags & NSEventModifierFlagShift))
+    self.anchor = [self characterIndexForInsertionAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
   [super mouseDown:event];
   if (!single || self.hasMarkedText || self.selectedRange.length || host.action)
     return;
@@ -220,7 +387,7 @@ rgb (unsigned value)
   point.y -= self.textContainerOrigin.y;
   NSLayoutManager *layout = self.layoutManager;
   NSUInteger glyph = [layout glyphIndexForPoint:point inTextContainer:self.textContainer];
-  if (glyph >= layout.numberOfGlyphs
+  if (![layout isValidGlyphIndex:glyph]
       || !NSPointInRect (point, [layout boundingRectForGlyphRange:NSMakeRange (glyph, 1)
                                                    inTextContainer:self.textContainer]))
     return;
@@ -279,12 +446,6 @@ void cf_gui_coding (int enabled) { host.coding = enabled != 0; }
   self.action = 1;
   return NSTerminateCancel;
 }
-- (void)sidebarClick:(NSButton *)sender
-{
-  self.clickOffset = sender.tag;
-  self.action = 52;
-}
-
 - (void)request:(NSMenuItem *)sender
 {
   self.action = (int)sender.tag;
@@ -478,12 +639,17 @@ cf_gui_open (void)
       NSTextView *v = host.view = new_pane ();
       host.panes = [@{@1: v.enclosingScrollView} mutableCopy];
       host.tree = @"1";
-      host.status = [NSTextField labelWithString:@""];
-      host.status.frame = NSMakeRect (14, 5, 830, 18);
+      host.status = [[CFMetalTextView alloc] initWithFrame:NSMakeRect (0, 0, 860, 28)];
+      host.status.identifier = @"ChezModeLine";
+      host.status.editable = NO;
+      host.status.selectable = NO;
+      host.status.allowsUndo = NO;
+      host.status.textContainerInset = NSMakeSize (10, 4);
+      host.status.textContainer.widthTracksTextView = YES;
+      host.status.textContainer.maximumNumberOfLines = 1;
+      host.status.textContainer.lineBreakMode = NSLineBreakByTruncatingTail;
+      host.status.accessibilityLabel = @"Mode line";
       host.status.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
-      host.status.font = [NSFont systemFontOfSize:12];
-      host.status.textColor = NSColor.secondaryLabelColor;
-      host.status.lineBreakMode = NSLineBreakByTruncatingTail;
       [window.contentView addSubview:host.status];
       v.textStorage.delegate = host;
       [host acknowledge];
@@ -498,10 +664,7 @@ cf_gui_open (void)
 unsigned
 cf_gui_terminal_size (void)
 {
-  NSSize size = host.split.bounds.size;
-  int w = MAX (2, MIN (512, (int)((size.width - 2 * inset) / gridX)));
-  int h = MAX (1, MIN (256, (int)((size.height - 2 * inset) / gridY)));
-  return (h << 16) | w;
+  return [CFGridView packedSize:host.split.bounds.size font:editor_font (NO, 0, NO)];
 }
 
 void
@@ -524,6 +687,7 @@ cf_gui_terminal (struct emacs_vt *grid)
           [host.window.contentView addSubview:host.terminal];
           [host.window makeFirstResponder:host.terminal];
         }
+      host.terminal.font = editor_font (NO, 0, NO);
       host.terminal.grid = grid;
       host.terminal.needsDisplay = YES;
     }
@@ -555,56 +719,7 @@ cf_gui_command (const char *group, const char *title, const char *key, int tag)
     }
 }
 
-// Rows carry opaque indices into the Scheme snapshot, never paths
-// reconstructed from display text. Rebuild only on explicit navigation.
-void
-cf_gui_sidebar (int count)
-{
-  @autoreleasepool
-    {
-      [host.sidebar removeFromSuperview];
-      host.sidebar = nil;
-      NSRect area = host.window.contentView.bounds;
-      area.origin.y += 28;
-      area.size.height -= 28;
-      if (count > 0)
-        {
-          CGFloat width = MIN (216, floor (area.size.width / 3));
-          NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:
-            NSMakeRect (0, 28, width, area.size.height)];
-          scroll.autoresizingMask = NSViewHeightSizable | NSViewMaxXMargin;
-          scroll.hasVerticalScroller = YES;
-          scroll.autohidesScrollers = YES;
-          scroll.documentView = [[NSView alloc] initWithFrame:NSMakeRect (0, 0, width - 18, count * 25)];
-          [host.window.contentView addSubview:scroll];
-          [scroll.documentView scrollPoint:NSMakePoint (0, count * 25)];
-          host.sidebar = scroll;
-          area.origin.x += width;
-          area.size.width -= width;
-        }
-      host.split.frame = area;
-      [host.split adjustSubviews];
-    }
-}
-
-void
-cf_gui_sidebar_row (int index, const char *title)
-{
-  @autoreleasepool
-    {
-      NSView *doc = host.sidebar.documentView;
-      NSString *name = [NSString stringWithUTF8String:title];
-      NSButton *button = [NSButton buttonWithTitle:name target:host action:@selector(sidebarClick:)];
-      button.frame = NSMakeRect (8, doc.frame.size.height - (index + 1) * 25, doc.frame.size.width - 8, 25);
-      button.bordered = NO;
-      button.alignment = NSTextAlignmentLeft;
-      button.lineBreakMode = NSLineBreakByTruncatingMiddle;
-      button.toolTip = name;
-      button.tag = index;
-      if ([name hasSuffix:@"/"]) button.contentTintColor = NSColor.controlAccentColor;
-      [doc addSubview:button];
-    }
-}
+#import "chez-sidebar.h"
 
 void
 cf_gui_close (void)
@@ -620,20 +735,62 @@ cf_gui_close (void)
 }
 
 void
-cf_gui_status (const char *path, const char *status, int dirty)
+cf_gui_status (const char *path, const char *status, const char *message, int dirty)
 {
   @autoreleasepool
     {
       host.window.title = [NSString stringWithUTF8String:path].lastPathComponent;
       host.window.documentEdited = dirty;
-      host.status.stringValue = [NSString stringWithUTF8String:status];
+      NSColor *ink = host.view.textColor ?: NSColor.textColor;
+      NSColor *paper = host.view.backgroundColor ?: NSColor.textBackgroundColor;
+      NSColor *accent = host.syntaxColors[dirty ? 4 : 1] ?: NSColor.controlAccentColor;
+      host.status.backgroundColor = [paper blendedColorWithFraction:0.09 ofColor:ink] ?: paper;
+      NSString *fields = [NSString stringWithUTF8String:status];
+      NSString *echo = [NSString stringWithUTF8String:message];
+      NSFont *font = editor_font (NO, -3, NO);
+      NSFont *messageFont = editor_font (YES, -2, NO);
+      CGFloat height = 8 + ceil (MAX (font.ascender - font.descender + font.leading,
+                                       messageFont.ascender - messageFont.descender + messageFont.leading));
+      height = MAX (28, height);
+      if (NSHeight (host.status.frame) != height)
+        {
+          [host.status setFrameSize:NSMakeSize (NSWidth (host.window.contentView.bounds), height)];
+          cf_sidebar_layout ();
+        }
+      NSMutableAttributedString *line = [[NSMutableAttributedString alloc] initWithString:fields
+        attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:ink}];
+      NSRange sep = [fields rangeOfString:@"   "];
+      if (sep.location != NSNotFound)
+        [line addAttributes:@{NSForegroundColorAttributeName:accent,
+                              NSFontAttributeName:editor_font (NO, -3, YES)}
+                      range:NSMakeRange (0, sep.location)];
+      if (echo.length)
+        {
+          echo = [[echo componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]
+                  componentsJoinedByString:@" "];
+          // Keep long errors and command results readable on narrow splits.
+          NSAttributedString *msg = [[NSAttributedString alloc] initWithString:echo attributes:
+            @{NSFontAttributeName:messageFont, NSForegroundColorAttributeName:ink}];
+          if (line.size.width + msg.size.width + 64 > NSWidth (host.status.bounds))
+            [line setAttributedString:msg];
+          else
+            {
+              [line appendAttributedString:[[NSAttributedString alloc] initWithString:@"    "
+                attributes:@{NSFontAttributeName:font}]];
+              [line appendAttributedString:msg];
+            }
+        }
+      host.status.toolTip = echo.length ? echo : fields;
+      if (![host.status.textStorage isEqualToAttributedString:line])
+        [host.status.textStorage setAttributedString:line];
+      cf_sidebar_sync ();
     }
 }
 
 // Display settings never modify the Scheme document or its undo state.
 void
 cf_gui_appearance (int pane, int theme, int numbers, const char *family, int size, const char *han,
-                   const unsigned char *colors)
+                   const char *variable, int cursor, const unsigned char *colors)
 {
   @autoreleasepool
     {
@@ -645,19 +802,11 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
         dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] : nil;
       host.window.appearance = appearance;
       scroll.appearance = appearance;
-      NSFont *font = [NSFont fontWithName:[NSString stringWithUTF8String:family] size:size];
-      if (!font)
-        font = [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
-      if (*han)
-        {
-          NSFontDescriptor *fallback = [NSFontDescriptor fontDescriptorWithFontAttributes:
-            @{NSFontFamilyAttribute: [NSString stringWithUTF8String:han]}];
-          NSFontDescriptor *face = [font.fontDescriptor fontDescriptorByAddingAttributes:
-            @{NSFontCascadeListAttribute: @[fallback]}];
-          font = [NSFont fontWithDescriptor:face size:size] ?: font;
-        }
-      v.font = font;
-      host.status.font = [NSFont systemFontOfSize:MAX (11, size - 5)];
+      CFCodeView *code = (CFCodeView *)v;
+      code.cursorStyle = cursor;
+      code.fixedFace = configured_font (family, size, han, NO);
+      code.variableFace = configured_font (variable, size, han, YES);
+      v.font = code.fixedFace;
       // Matches store! in (cf palette). Copy into AppKit values before
       // returning to Chez. Rendering another keystroke needs no decoding.
       uint32_t p[11];
@@ -671,10 +820,18 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
         ? @[v.textColor, rgb (p[10]), rgb (p[7]), rgb (p[4]), rgb (p[8]), rgb (p[9]), rgb (p[6])]
         : @[v.textColor, NSColor.systemBlueColor, NSColor.systemGreenColor, NSColor.secondaryLabelColor,
             NSColor.systemOrangeColor, NSColor.systemBlueColor, NSColor.systemRedColor];
+      BOOL night = theme ? dark : [[v.effectiveAppearance bestMatchFromAppearancesWithNames:
+        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+      code.orgColors = night
+        ? @[v.textColor, rgb (0x83bdff), rgb (0x55d6c7), rgb (0xc2a1ff), rgb (0xf3bc68),
+            rgb (0xf297ce), rgb (0x91d080), rgb (0x9aaaff), rgb (0xff887f)]
+        : @[v.textColor, rgb (0x175baf), rgb (0x006d69), rgb (0x7041aa), rgb (0x935310),
+            rgb (0xa12a71), rgb (0x337230), rgb (0x4843ae), rgb (0xb53330)];
       CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
       if (![ruler isKindOfClass:CFLineRuler.class])
         {
           ruler = [[CFLineRuler alloc] initWithScrollView:scroll orientation:NSVerticalRuler];
+          ruler.wantsLayer = YES;
           ruler.clientView = v;
           ruler.diagnostic = NSNotFound;
           ruler.digits = 3;
@@ -684,8 +841,8 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
           scroll.hasVerticalRuler = YES;
         }
       CGFloat points = MAX (10, size - 3);
-      ruler.labelFont = [NSFont monospacedDigitSystemFontOfSize:points weight:NSFontWeightRegular];
-      ruler.currentFont = [NSFont monospacedDigitSystemFontOfSize:points weight:NSFontWeightSemibold];
+      ruler.labelFont = [NSFontManager.sharedFontManager convertFont:code.fixedFace toSize:points];
+      ruler.currentFont = [NSFontManager.sharedFontManager convertFont:ruler.labelFont toHaveTrait:NSBoldFontMask];
       ruler.numberColor = theme ? rgb (p[5]) : NSColor.secondaryLabelColor;
       ruler.numberStyle = numbers ? (ruler.numberStyle ?: 1) : 0;
       [ruler measure];
@@ -750,7 +907,7 @@ cf_gui_folds (int pane, const unsigned char *bytes, int count)
           [v.layoutManager invalidateLayoutForCharacterRange:dirty actualCharacterRange:NULL];
         }
       invalidate_lines (v, 0);
-      if (v == host.view) [v scrollRangeToVisible:v.selectedRange];
+      if (v == host.view) [v scrollRangeToVisible:NSMakeRange (((CFCodeView *)v).activeEnd, 0)];
       v.needsDisplay = YES;
     }
 }
@@ -771,24 +928,40 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
       [layout removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:all];
       [layout removeTemporaryAttribute:NSUnderlineStyleAttributeName forCharacterRange:all];
       [layout removeTemporaryAttribute:NSUnderlineColorAttributeName forCharacterRange:all];
+      [layout removeTemporaryAttribute:NSStrokeWidthAttributeName forCharacterRange:all];
+      [layout removeTemporaryAttribute:NSObliquenessAttributeName forCharacterRange:all];
+      [layout removeTemporaryAttribute:NSStrikethroughStyleAttributeName forCharacterRange:all];
       NSArray *palette = host.syntaxColors;
+      NSArray *org = ((CFCodeView *)v).orgColors;
+      NSMutableDictionary *styles = [NSMutableDictionary dictionary];
       for (int i = 0; i < count; ++i)
         {
           uint32_t row[3];
           memcpy (row, bytes + i * sizeof row, sizeof row);
           unsigned color = row[2] & 7;
-          if (row[1] > n || row[0] >= row[1] || color >= palette.count) continue;
+          unsigned extended = row[2] >> 8;
+          if (row[1] > n || row[0] >= row[1] || color >= palette.count || extended >= org.count) continue;
           NSRange range = NSMakeRange (row[0], row[1] - row[0]);
-          if (row[2] & 16)
-            [layout addTemporaryAttribute:NSBackgroundColorAttributeName
-                value:[palette[color] colorWithAlphaComponent:0.27] forCharacterRange:range];
-          else if (color)
-            [layout addTemporaryAttribute:NSForegroundColorAttributeName value:palette[color]
-                        forCharacterRange:range];
-          if (row[2] & 8)
-            [layout addTemporaryAttributes:@{NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
-                                             NSUnderlineColorAttributeName: palette[color]}
-                         forCharacterRange:range];
+          NSNumber *key = @(row[2]);
+          NSMutableDictionary *attrs = styles[key];
+          if (!attrs)
+            {
+              styles[key] = attrs = [NSMutableDictionary dictionary];
+              NSColor *ink = extended ? org[extended] : palette[color];
+              if (row[2] & 16) attrs[NSBackgroundColorAttributeName] = [ink colorWithAlphaComponent:0.27];
+              else if (color || extended) attrs[NSForegroundColorAttributeName] = ink;
+              if (row[2] & 8)
+                {
+                  attrs[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
+                  attrs[NSUnderlineColorAttributeName] = ink;
+                }
+              // Temporary drawing attributes retain the original advances,
+              // caret positions and CJK fallback during style changes.
+              if (row[2] & 32) attrs[NSStrokeWidthAttributeName] = @(-3.0);
+              if (row[2] & 64) attrs[NSObliquenessAttributeName] = @(0.19);
+              if (row[2] & 128) attrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
+            }
+          [layout addTemporaryAttributes:attrs forCharacterRange:range];
         }
       if (focus >= 0 && focusEnd >= focus && (NSUInteger) focusEnd <= n)
         {
@@ -821,10 +994,11 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
 // reconciliation is reserved for initial display and error recovery.
 int
 cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteger start,
-             NSUInteger end, NSUInteger a, NSUInteger b)
+             NSUInteger end, NSUInteger anchor, NSUInteger point)
 {
   @autoreleasepool
     {
+      NSUInteger a = MIN (anchor, point), b = MAX (anchor, point);
       NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
       NSTextView *v = host.panes[@(pane)].documentView;
       BOOL peer = v != host.view;
@@ -848,9 +1022,11 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
                                                 withString:s];
           if (full || end != start || s.length)
             invalidate_lines (v, start);
-          v.selectedRange = NSMakeRange (a, b - a);
+          ((CFCodeView *)v).anchor = anchor;
+          if (!NSEqualRanges (v.selectedRange, NSMakeRange (a, b - a)))
+            v.selectedRange = NSMakeRange (a, b - a);
           if (!peer || full)
-            [v scrollRangeToVisible:v.selectedRange];
+            [v scrollRangeToVisible:NSMakeRange (point, 0)];
         }
       @finally
         {
@@ -941,7 +1117,8 @@ cf_gui_next (unsigned char *result)
                     if (!host.payload)
                       return -1;
                   }
-                uint64_t fields[] = {a, b, sel.location, NSMaxRange (sel), host.payload.length};
+                uint64_t fields[] = {a, b, 0, 0, host.payload.length};
+                [(CFCodeView *)v publishSelection:fields];
                 memcpy (result, fields, sizeof fields);
                 return edit ? (host.pasted ? 44 : 6) : 7;
               }
@@ -955,8 +1132,8 @@ cf_gui_next (unsigned char *result)
               }
             if (clicked)
               {
-                NSRange r = ((NSTextView *) responder).selectedRange;
-                uint64_t fields[] = {clicked.unsignedIntValue, 0, r.location, NSMaxRange (r), 0};
+                uint64_t fields[] = {clicked.unsignedIntValue, 0, 0, 0, 0};
+                [(CFCodeView *)responder publishSelection:fields];
                 memcpy (result, fields, sizeof fields);
                 return 11;
               }
@@ -979,10 +1156,26 @@ cf_gui_next (unsigned char *result)
                   }
                 return action;
               }
+            // Continuous trackpad events must not starve fontification.
+            // Return a viewport notification, never a false idle tick.
+            if (host.scrolled && !page && !host.terminal
+                && CACurrentMediaTime () - host.lastScrollPaint >= 1.0 / 60)
+              return 58;
           }
         NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
                                             untilDate:[NSDate dateWithTimeIntervalSinceNow:host.terminal ? 0.012 : 0.05]
                                                inMode:NSDefaultRunLoopMode dequeue:YES];
+        // Waiting can run a timer, input service or accessibility action.
+        // Deliver its completed edit/selection before interpreting the
+        // next chord, otherwise the delayed selection cancels the prefix.
+        if (event.type == NSEventTypeKeyDown && !v.hasMarkedText
+            && (host.prefix != NSNotFound || host.action || host.copied
+                || !NSEqualRanges (v.selectedRange, host.lastSelection)
+                || host.window.firstResponder != responder))
+          {
+            [NSApp postEvent:event atStart:YES];
+            continue;
+          }
         // Some input sources report lower-case key equivalents even
         // with Shift held. Dispatch history and reload explicitly.
         NSString *key = event.type == NSEventTypeKeyDown
@@ -1111,13 +1304,50 @@ cf_gui_metal (int mode)
 {
   @autoreleasepool
     {
-      if (mode >= 0 && mode <= 2 && mode != CFMetalTextView.rendererMode)
+      if (mode >= 0 && mode <= 2)
         {
           CFMetalTextView.rendererMode = mode;
           for (NSScrollView *scroll in host.panes.allValues)
-            [(CFMetalTextView *)scroll.documentView applyRendererMode];
+            {
+              [(CFMetalTextView *)scroll.documentView applyRendererMode];
+              if ([scroll.verticalRulerView isKindOfClass:CFLineRuler.class])
+                ((CFLineRuler *)scroll.verticalRulerView).metalFailed = NO;
+              scroll.verticalRulerView.needsDisplay = YES;
+            }
+          [host.status applyRendererMode];
+          [page applyRendererMode];
+          [(CFMetalTextView *)host.sidebar.documentView applyRendererMode];
         }
       return CFMetalTextView.rendererMode;
+    }
+}
+
+// Diagnose font fallback without reading the screen or modifying text.
+// Shape the complete cluster so emoji joiners and accents stay together.
+const char *
+cf_gui_font_at (NSUInteger point)
+{
+  @autoreleasepool
+    {
+      NSTextView *v = host.view;
+      if (point >= v.string.length) return "";
+      NSRange range = [v.string rangeOfComposedCharacterSequenceAtIndex:point];
+      if (range.length > 256) return "   Long combining sequence";
+      NSAttributedString *cluster = [v.textStorage attributedSubstringFromRange:range];
+      CTLineRef line = CTLineCreateWithAttributedString ((__bridge CFAttributedStringRef)cluster);
+      if (!line) return "";
+      NSMutableOrderedSet *fonts = [NSMutableOrderedSet orderedSet];
+      for (id value in (__bridge NSArray *)CTLineGetGlyphRuns (line))
+        {
+          NSDictionary *attrs = (__bridge NSDictionary *)CTRunGetAttributes ((__bridge CTRunRef)value);
+          NSFont *font = attrs[NSFontAttributeName];
+          if (font.fontName.length) [fonts addObject:font.fontName];
+        }
+      CFRelease (line);
+      if (!fonts.count) return "";
+      static NSString *answer;
+      answer = [@"   " stringByAppendingString:[fonts.array componentsJoinedByString:@" + "]];
+      return answer.UTF8String;
     }
 }
 
@@ -1130,7 +1360,7 @@ cf_gui_metal_status (void)
       if (!mode) return "AppKit / TextKit";
       NSDictionary *m = [(CFMetalTextView *)host.view metalMetrics];
       if (!m) return "Metal requested, AppKit active (pending redraw or fallback)";
-      if ([m[@"failed"] boolValue]) return "Metal failed, using the reference surface";
+      if ([m[@"failed"] boolValue]) return "Metal unavailable. AppKit fallback active";
       static char status[384];
       NSString *time = [m[@"presented"] unsignedIntegerValue]
         ? [NSString stringWithFormat:@"%@ presented, P95 %.2f ms from offer", m[@"presented"],
@@ -1139,10 +1369,15 @@ cf_gui_metal_status (void)
       NSString *gpu = [m[@"gpuSamples"] unsignedIntegerValue]
         ? [NSString stringWithFormat:@"GPU %.2f ms", [m[@"gpuP95ms"] doubleValue]]
         : @"GPU timing unavailable";
-      NSString *message = [NSString stringWithFormat:
+      NSString *message = [m[@"direct"] boolValue] ? [NSString stringWithFormat:
+        @"Metal direct  %@ frames, %@ outline glyphs, %@ bitmap glyphs, %@ readbacks, prepare %.2f ms, %@, %@",
+        m[@"completed"], m[@"outlineGlyphs"], m[@"bitmapGlyphs"], m[@"readbacks"],
+        [m[@"prepareP95ms"] doubleValue], gpu, time] : [NSString stringWithFormat:
         @"Metal%@  %@ completed, P95 prepare %.2f ms, %@, %@, %@ atlas glyphs, %@ checked, %@ repair errors",
         mode == 2 ? @" (verify)" : @"", m[@"completed"], [m[@"prepareP95ms"] doubleValue],
         gpu, time, m[@"atlasGlyphs"], m[@"checked"], m[@"errors"]];
+      if ([m[@"lastResortGlyphs"] integerValue])
+        message = [NSString stringWithFormat:@"Missing font coverage   C-x = inspects point   %@", message];
       snprintf (status, sizeof status, "%s", message.UTF8String);
       return status;
     }
