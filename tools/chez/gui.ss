@@ -81,8 +81,9 @@
     (let*-values (((p mark) (selection))
                   ((line total start end) (apply values (vector->list (view 'line-at p)))))
       (status (workspace 'path slot)
-              (format "Chez    ~a/~a    Line ~a, column ~a    ~a"
-                      (+ 1 slot) (workspace 'count) (+ 1 line) (+ 1 (- p start)) message)
+              (format "Chez    ~a/~a    ~aLine ~a, column ~a    ~a"
+                      (+ 1 slot) (workspace 'count) (if (zero? (view 'scope)) "" "Narrow    ")
+                      (+ 1 line) (+ 1 (- p start)) message)
               (if (dirty? slot) 1 0))))
   (define (pane-selection peer?)
     (if (and peer? (panes 'shared?)) (view 'peer-selection) (selection)))
@@ -93,10 +94,10 @@
                                 (view 'to-utf16 (min p (or mark p)))
                                 (view 'to-utf16 (max p (or mark p)))))
           (error 'gui "invalid text or selection")))))
-  (define (show) (update #f 1 0 0 (text slot)))
+  (define (show) (update #f 1 0 0 (view 'visible)))
   (define peer-version #f)
   (define (version peer?)
-    (let-values (((p m) (pane-selection peer?))) (list slot (view 'stamp slot) p m)))
+    (let-values (((p m) (pane-selection peer?))) (list slot (view 'stamp slot) (view 'scope) p m)))
   (define (refresh-peer . splice)
     (unless (panes 'peer) (set! peer-version #f))
     (panes 'visit
@@ -107,7 +108,7 @@
             ;; UTF-16 span without copying the whole document or scrolling.
             (if (and peer-version (panes 'shared?) (pair? splice))
                 (apply update #t 0 splice)
-                (update #t 1 0 0 (text slot)))
+                (update #t 1 0 0 (view 'visible)))
             (set! peer-version current))))))
   (define (receive action)
     (when (= action 6)
@@ -166,6 +167,8 @@
          (report message)))))
   (define (perform action)
     (case action
+      ((17) (view 'narrow) "Narrowed to selection")
+      ((18) (view 'widen) "Widened")
       ((4) (undo) "Undo")
       ((5) (redo) "Redo")
       ((-1) (error 'gui "Invalid UTF-16 input"))

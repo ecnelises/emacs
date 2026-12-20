@@ -225,6 +225,20 @@ cf_gui_test (const char *scratch)
             key (w, @"1", 18, cmd); break;
           case 35:
             CHECK (v.enclosingScrollView.superview.subviews.count == 1);
+            v.selectedRange = NSMakeRange (2, 2);
+            key (w, @"j", 38, cmd); break;
+          case 36:
+            CHECK ([v.string isEqualToString:@"x你"] && !w.documentEdited);
+            key (w, @"a", 0, cmd); break;
+          case 37: key (w, @"t", 17, 0); break;
+          case 38:
+            CHECK ([v.string isEqualToString:@"t"] && w.documentEdited);
+            key (w, @"k", 40, cmd); break;
+          case 39:
+            CHECK ([v.string isEqualToString:@"😀t中\n😀x你中"] && v.selectedRange.location == 3);
+            key (w, @"z", 6, cmd); break;
+          case 40:
+            CHECK ([v.string isEqualToString:@"😀x你中\n😀x你中"] && !w.documentEdited);
             key (w, @"q", 12, cmd); break;
           }
       }];

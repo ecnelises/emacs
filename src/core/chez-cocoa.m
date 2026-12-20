@@ -165,6 +165,8 @@ cf_gui_open (void)
       [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
       [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
       [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+      command (edit, @"Narrow to Selection", @"j", 17);
+      command (edit, @"Widen", @"k", 18);
       NSMenu *panes = submenu (@"Window");
       command (panes, @"Split", @"2", 8);
       command (panes, @"Other Pane", @"0", 9);
@@ -337,11 +339,16 @@ cf_gui_next (unsigned char *result)
         // with Shift held. Dispatch history and reload explicitly.
         NSString *key = event.type == NSEventTypeKeyDown
           ? event.charactersIgnoringModifiers.lowercaseString : nil;
-        if (event.type == NSEventTypeKeyDown && event.window == host.window
+        BOOL editorCommand = event.type == NSEventTypeKeyDown && event.window == host.window
             && host.window.firstResponder == v && !v.hasMarkedText
             && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
-                                       | NSEventModifierFlagOption)) == NSEventModifierFlagCommand
-            && ([key isEqualToString:@"z"]
+                                       | NSEventModifierFlagOption)) == NSEventModifierFlagCommand;
+        // The target window can receive a key event before AppKit's
+        // global responder chain has caught up with its first responder.
+        if (editorCommand && [key isEqualToString:@"a"]
+            && !(event.modifierFlags & NSEventModifierFlagShift))
+          [v selectAll:nil];
+        else if (editorCommand && ([key isEqualToString:@"z"]
                 || ([key isEqualToString:@"r"] && (event.modifierFlags & NSEventModifierFlagShift))))
           host.action = [key isEqualToString:@"r"] ? 13
             : (event.modifierFlags & NSEventModifierFlagShift ? 5 : 4);

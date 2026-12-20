@@ -224,6 +224,22 @@ with tempfile.TemporaryDirectory() as tmp:
         r = subprocess.run([*sys.argv[1:], *args], capture_output=True, timeout=3)
         assert r.returncode and marker in r.stderr, r.stderr
 
+    scope = Path(tmp, "scope")
+    scope.write_text("xx 😀xx xx")
+    with editor(scope, crash=True) as tty:
+        tty.send(b"\x13" + "😀xx".encode() + b"\r\x18nn")
+        tty.expect(b"C-x n w to widen")
+        tty.send(prefix + b"rxx\rZ\ryes\r")
+        tty.expect(b"1 matches")
+        wait_for_drafts(["xx 😀Z xx".encode()])
+    with editor("--recover", scope) as tty:
+        tty.send(b"\x13" + "😀Z".encode() + b"\r\x18nn\x18h" + b"ok" + save)
+        tty.expect(b"Saved")
+        assert scope.read_text() == "xx ok xx"
+        tty.send(b"\x18nw")
+        tty.expect(b"xx ok xx")
+        tty.send(quit_keys)
+
     close_key = b"\x18k"
     with editor(a, late) as tty:
         tty.send(b"\x182\x01A\x18o\x01B")
