@@ -92,11 +92,10 @@ unowned files and unsafe directory permissions. Noncooperating external
 writers can still race the final check. Commits made before further
 typing only mark the acknowledged revision saved.
 
-File operations have a 30-second limit. A profile reload waits for you
-to resolve any pending SSH save first. Retry `C-c , R` after the save
-finishes. Switching hosts, reloading the profile, cancelling or losing
-transport closes the channel. The next
-request can reconnect. Interrupted writes are never automatically
+File operations have a 30-second limit. The editor refuses to reload the
+profile during a pending SSH save. Retry `C-c , R` after the save finishes.
+Switching hosts, reloading the profile, cancelling or losing transport
+closes the channel. The next request can reconnect. Interrupted writes are never automatically
 replayed. Verify the remote file before retrying. On a conflict or lost
 reply, keep the buffer open and use local Save As to preserve your work.
 These buffers are excluded from local drafts, recent-file history and

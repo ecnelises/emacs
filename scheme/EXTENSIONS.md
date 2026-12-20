@@ -166,6 +166,73 @@ and a shortcut together. Pass #f instead of the command to restore the
 default. Workbench reserves g, q, b and /. Failed reload preserves old
 renderers. Successful reload drops them.
 
+## Faces and overlays
+
+In a document, evaluate the following with M-: as one line. Select text
+and run M-x review-region. Use C-g to clear the selection. Run M-x
+clear-overlays to remove all user highlights from that buffer.
+
+~~~scheme
+(begin
+  (define-face! 'review 'warning 'underline 'background)
+  (define-interactive (review-region ctx) "Mark text for review"
+    (let ((a (point)) (b (mark)))
+      (unless b (error 'review "Select a region"))
+      (overlay-put! 'review-note (min a b) (max a b) 'review))))
+~~~
+
+Use `(overlay-put! name from to face)` to create or replace one named
+overlay over a nonempty half-open interval in Unicode scalars. The newest
+overlay wins. Built-in faces include keyword, string, comment, warning,
+success, link, error, underline, match and highlight. A custom face
+combines a built-in palette entry with underline or background effects.
+The face is resolved when you put the overlay. Run `(overlays-at-point)`
+to inspect live marks or `(overlay-delete! 'review-note)` to remove one.
+
+These ephemeral ranges are buffer-local, shared by its panes and scoped
+to an accessible text revision. They do not change the file, modified
+flag or undo stack. A splice before a range moves it. Editing through the
+range invalidates it. For batch edits the enclosing changed span counts
+as one splice. Undoing a text edit cannot recover invalidated decorations.
+Up to 4,096 user overlays can be active. Successful profile reload clears
+them. A failed command discards staged changes. Org folds and language
+diagnostics use their own layers and do not appear in overlays-at-point.
+
+## Asynchronous extension commands
+
+Import `(cf extensions)` in a trusted Scheme profile or evaluate this example
+live. Select text in a local buffer, run `M-x uppercase-selection`, then use
+`C-x u` to undo the replacement.
+
+~~~scheme
+(define-interactive (uppercase-selection ctx) "Uppercase the selected text"
+  (run-process! '("tr" "a-z" "A-Z") (region-string)
+    (lambda (output)
+      (replace-region! output)
+      "Uppercased ASCII letters")))
+~~~
+
+`(run-process! argv input finish [timeout-ms [output-byte-limit]])` starts
+one local program with a list of literal string arguments. Its working
+directory is the local buffer's parent. SSH buffers are rejected. The
+program receives UTF-8 input on stdin. Only a successful exit with valid
+UTF-8 stdout and no NUL bytes delivers the text to `finish`. Stderr is
+discarded. Defaults are 10 seconds and 4 MiB of output. Maximums are
+120 seconds and 16 MiB each for input and output.
+
+Launch is deferred until the command returns and its bindings validate.
+Schedule one process per command and put edits in the callback. The
+callback runs during an idle turn with a fresh editor context. It can
+read point, mark and buffer locals, and its insertions form one undo
+group. A callback failure discards its staged text and settings. Never
+save the launching command's `ctx` for later.
+
+The buffer identity, path, revision, narrowing, point and mark must
+still match at delivery. Otherwise the editor drops the result.
+`C-g` uses the editor's existing cancellation order, including the most
+recent pending local tool. A successful profile reload stops pending
+tasks. Undo and cancellation cannot reverse external side effects.
+
 ## Porting a personal setup
 
 | Older Elisp idiom | Chez equivalent in this fork |
@@ -177,11 +244,13 @@ renderers. Successful reload drops them.
 | add-hook for a major mode | mode-hook! with a path argument |
 | define-minor-mode | define-minor-mode! with a boolean default and scoped map |
 | special-mode report with buttons | show-page! with a renderer and page-link |
+| make-overlay and a face | overlay-put! and define-face! |
+| start-process with a sentinel | run-process! and a completion procedure |
 | eval-expression / load-file | M-: / C-c z L with trusted Scheme |
 
 There is no Elisp runtime or package ABI. This interface covers commands,
 scoped settings, modes, hooks and navigable pages. It has no general
-equivalent of arbitrary text properties, overlays, advice, recursive
+equivalent of arbitrary text properties, advice, recursive
 editing or an Elisp debugger. Existing .el files remain editable as text.
 
 ## Local performance record
@@ -194,13 +263,13 @@ exclude physical display latency and Cocoa rendering.
 
 | Input workload | p50 | p95 |
 | --- | ---: | ---: |
-| 24 documents | 0.031 | 0.048 |
-| 1,000,000 characters, single pane | 0.040 | 0.052 |
-| 1,000,000 characters, split | 0.051 | 0.070 |
-| 1,000,000 characters, narrowed | 0.033 | 0.035 |
-| Scheme syntax, 1,536 forms | 2.814 | 4.162 |
-| Three panes with syntax | 2.828 | 4.103 |
+| 24 documents | 0.033 | 0.041 |
+| 1,000,000 characters, single pane | 0.040 | 0.055 |
+| 1,000,000 characters, split | 0.053 | 0.061 |
+| 1,000,000 characters, narrowed | 0.041 | 0.055 |
+| Scheme syntax, 1,536 forms | 2.539 | 3.553 |
+| Three panes with syntax | 2.577 | 3.533 |
 
-Warm filtering over 4,096 filenames took 1.20 ms median and 1.38 ms p95
-over 20 samples. Four-term filtering over 20,000 lines took 4.00 ms median
-and 4.55 ms p95. These are measurements of this build on one machine.
+Warm filtering over 4,096 filenames took 1.27 ms median and 1.41 ms p95
+over 20 samples. Four-term filtering over 20,000 lines took 4.06 ms median
+and 4.25 ms p95. These figures describe one machine.

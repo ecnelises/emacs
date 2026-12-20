@@ -93,14 +93,25 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c z e` / `C-c z i` | Evaluate trusted Scheme and display / insert the result |
 | `C-c z d` / `C-c z r` / `C-c z n` | Find the lexical binding / references / review a local rename |
 | `C-c l s` / `C-c l r` / `C-c l k` | Start / restart / stop the current language server |
+| `C-c l /` / `C-c l .` / `C-c l n` | Completion / definition / diagnostics |
+| `C-c l b` | Open a local executable in a debugger terminal |
 | `C-c l f` | Format the current buffer in the background |
+| `C-x p c` / `C-x p t` | Compile / test a local or native remote project |
+| `C-x p R` | Verify or reload a remote file, with confirmation for unsaved changes |
 | `C-g` | Cancel the newest background request when back in the editor |
-| `C-c a` / `C-c A` | All open tasks / tasks due today and earlier |
+| `C-c a` / `C-c A` / `C-c C-a` | All open tasks / today / next seven days |
+| `C-c o` / `C-c C-x t` | Capture with a template / capture a task for today |
+| `TAB` / `S-TAB` | Cycle an Org subtree / the whole outline, or move between table fields |
+| `C-c C-c` / `C-c -` | Toggle a checkbox or align a table / insert a table separator |
+| `C-c C-t` / `C-c C-w` | Change task state / refile within this document |
+| `C-c C-l` / `C-c C-o` | Insert / follow an Org link |
 | `C-c C-s` / `C-c C-d` / `C-c C-q` | Schedule / deadline / tags |
 | `C-c C-x n` / `C-c C-x c` | Insert a sibling / child TODO |
 | `C-c C-x u` / `C-c C-x d` | Move the subtree up / down |
 | `C-c C-x l` / `C-c C-x r` | Promote / demote |
 | `C-c C-v e` / `C-c C-v k` / `C-c C-v t` | Execute a trusted block / clear results / extract to a new file |
 
-See [remote files](DAILY.md#editing-an-ssh-file) before saving over SSH
-and [source blocks](WORKBENCH.md#org-source-blocks) before running code.
+See [Org](ORG.md) and [source blocks](WORKBENCH.md#org-source-blocks)
+before running code. See [remote files](DAILY.md#editing-an-ssh-file)
+and [native workspaces](REMOTE.md) before saving over SSH. In Cocoa use
+`M-x metal-mode` and `M-x renderer-status` to try [Metal](METAL.md).

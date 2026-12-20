@@ -7,53 +7,54 @@ was retired in `c38c4275605`. Status here describes the executable that
 ships. For keys and migration see [Daily](scheme/DAILY.md),
 [Workbench](scheme/WORKBENCH.md) and [Live extensions](scheme/EXTENSIONS.md).
 
-### Next-generation rendering remains open
+### P0 · Display and Metal
 
-- The C++ text core supplies snapshots, transactions and splice ranges.
-  [Scheme](scheme/gui.scm) updates visible panes and passes UTF-16 edits
-  to [AppKit](src/core/chez-cocoa.m). NSTextView owns layout, input
-  methods, selection and drawing. Syntax uses temporary attributes.
-  NSRulerView renders per-pane line numbers with Scheme policy.
-- [Scene](src/core/scene.cpp), [damage](src/core/damage.cpp) and
-  [raster](src/core/raster.cpp) have independent tests. The older
-  [presenter](src/nsmetal.m), [atlas](src/nsglyphatlas.m) and
-  [scene recorder](src/nsframescene.mm) remain in the tree. The
-  [daily target](cmake/ChezEditor.cmake) has no Metal frontend.
-  The historical EMACS_COCOA_METAL flags and timings do not apply here.
-- Next, measure presented frames in the active application and publish
-  immutable visible-line layout from the text snapshot. Keep the AppKit
-  reference path while validating dirty regions, mixed CJK text, emoji,
-  marked input, selection, scrolling and split panes. Gate any switch
-  on visual parity and matched visible-window measurements. PTY timings
-  cannot establish frame latency.
+The shipped Cocoa executable now links the previous scene recorder,
+glyph atlas and Metal presenter. Use M-x metal-mode, then M-x
+renderer-status after a redraw. [Measurements and setup](scheme/METAL.md)
+cover GPU verification, scroll reuse, dirty tiles and fallback. TextKit
+still handles layout, input and a CPU reference image. Main editor panes
+can use Metal. AppKit is the default. No positive presented timestamps
+were available in the sleeping-display test.
 
-### Native Remote Development remains open
+[Scheme display ranges](scheme/EXTENSIONS.md#faces-and-overlays) track
+Unicode offsets through splices. Cocoa and Terminal share faces, Org
+folds and diagnostics. The next performance gates are matched visible
+window measurements, keyboard-to-presentation latency, less CPU work
+on scroll, and visual checks with a hardware input method.
 
-- [Current SSH editing](scheme/DAILY.md#editing-an-ssh-file) transfers one
-  existing UTF-8 file up to 4 MiB with OpenSSH and remote Python 3.
-  [The client](scheme/cf/ssh.scm) checks for stale saves and supports
-  cancellation and local rescue. An interrupted save can have an uncertain
-  outcome. Remote buffers have no local draft journal.
-- The C++ [emacs-remote helper](lib-src/emacs-remote.cpp) still builds
-  separately. The prior Elisp client is gone. The app ships no client for
-  the paged protocol and launches no persistent project service.
-  tools.remote and tools.remote-live exercise local processes. core.ssh
-  uses a simulated transport. None exercises a deployed remote workspace.
-- Keep single-file editing available. The next integration milestone is
-  version negotiation, reliable paging, reconnect and conflicting-save
-  recovery from Chez. Remote directory browsing, project search, Git,
-  builds, terminal sessions and language servers require explicit project
-  support. Verify latency and interrupted writes on actual Linux hosts.
+### P0 · Daily editing
 
-### Editing workflows
+[Org](scheme/ORG.md) covers folding, capture, tasks, time and repeaters,
+seven-day projections, tables, links, refile, outline navigation and
+monthly archives. Capture and the agenda should use the same canonical
+file. Structural edits and ordinary saves use separate transactions.
+Check archive behavior before relying on undo. Spreadsheet formulas,
+general export and the complete GNU Org package ecosystem remain open.
 
-The [Org commands](scheme/WORKBENCH.md#notes-tasks-and-navigation) cover
-TODOs, planning, outline edits, capture, agenda, monthly archive and a
-subset of source blocks. General folding, spreadsheet formulas, export
-backends and recurring agenda expansion remain outside this implementation.
-Local C++ sources use [clangd](scheme/DAILY.md#live-language-server)
-on request, with optional clang-format and project build/test commands.
-The old Elisp package APIs and full GNU Org are unavailable.
+### P1 · Remote development and project tools
+
+[Native workspaces](scheme/REMOTE.md) use a persistent SSH helper with
+ER3 capability negotiation, paged reads, checked patches and explicit
+conflict recovery. They support directory navigation, project search,
+confirmed builds, tests and read-only Git, interactive shells and language
+servers. Ordinary ssh:// URLs retain the single-file Python transport.
+The default tests run real processes behind a local stand-in for SSH.
+See the [local benchmark](scheme/REMOTE-BENCH.md). On macOS, run
+`cmake --build --preset daily --target check-emacs-openssh` as an
+ordinary user for a separate OpenSSH test. It uses temporary client and
+host keys and a connected loopback pair. The listener closes before
+sshd starts. The editor passed a paged read, save, undo, external
+conflict, reconnect and recovery. This needs local permission to run
+sshd and a noninteractive login shell with clean stdout. Remote Linux
+deployment, WAN loss testing, lazy editing beyond 16 MiB and a remote
+draft policy remain open.
+
+Local C++ development includes build and test commands, clangd,
+diagnostic highlighting, rename review and a [debugger terminal](scheme/DAILY.md#debugging-a-local-executable).
+[Asynchronous Scheme commands](scheme/EXTENSIONS.md#asynchronous-extension-commands)
+publish results against a checked buffer revision and selection. This
+application does not load Elisp. Port personal extensions to .scm.
 
 ---
 

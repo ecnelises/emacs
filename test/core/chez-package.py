@@ -16,7 +16,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     build = home / "build"
     for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
                  "src/nsmetal.m", "src/nsmetal.h", "src/nsglyphatlas.m", "src/nsglyphatlas.h",
-                 "src/nsframescene.mm", "scheme/METAL.md", "scheme/REMOTE.md", "scheme/ORG.md",
+                 "src/nsframescene.mm", "scheme/METAL.md", "scheme/REMOTE.md", "scheme/REMOTE-BENCH.md", "scheme/ORG.md",
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
@@ -54,7 +54,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         binary = bundle / "Contents/MacOS/emacs"
         expected = {p.name for p in (root / "scheme/cf").glob("*.scm")}
         for location in (bundle / "Contents/Resources", home / "moved prefix/share/chez-emacs"):
-            for name in ("WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "review.scm", "ssh-file.py", "evaluate.scm", "native.scm", "tty.scm", "gui.scm", "init.scm"):
+            for name in ("WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "REMOTE.md", "REMOTE-BENCH.md", "ORG.md", "METAL.md", "review.scm", "ssh-file.py", "evaluate.scm", "native.scm", "tty.scm", "gui.scm", "init.scm"):
                 assert (location / name).is_file()
             assert not any(p.suffix in (".sls", ".ss") for p in location.rglob("*"))
             assert {p.name for p in (location / "cf").glob("*.scm")} == expected
@@ -76,7 +76,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  input=b'(insert-text "relocated")\n(show)\n(quit)\n', capture_output=True)
     assert b'"relocated"' in result.stdout, result
     if embedded:
-        for name in ("extensions", "special", "navigation"):
+        for name in ("extensions", "special", "navigation", "display", "org"):
             run([sys.executable, root / f"test/core/{name}-workflow.py", *tty],
                 cwd=home, env=env, check=True)
     run([sys.executable, root / "test/core/chez-tty.py", *tty],

@@ -1,7 +1,9 @@
 # Scheme editing and migration
 
 Start with [live Scheme extensions](EXTENSIONS.md) for M-:, C-h k,
-buffer-local settings, minor modes and custom Workbench pages.
+buffer-local settings, minor modes, display ranges and async commands.
+See [Org](ORG.md) for task and outline editing, [Metal](METAL.md)
+for renderer selection and [Remote](REMOTE.md) for SSH workspaces.
 
 ## Daily editor
 
@@ -112,6 +114,10 @@ For the former implementation and its build instructions, use revision
 `scheme/run terminal` or `scheme/run cocoa`.
 
 ### Editing an SSH file
+
+For a [native project](REMOTE.md), install the matching emacs-remote on
+the server, then visit ssh+native://user@host/path/ with a trailing slash.
+Use the following single-file route when the helper is unavailable.
 
 Press `C-x C-f` or ⌘O and enter `ssh://user@alias/absolute/path`.
 You can also launch `out/daily/emacs -nw ssh://alias/home/me/notes.org`.
@@ -307,9 +313,26 @@ formatting cancels publication of the whole group. An external disk
 change detected during preparation stops the save. Write operations are
 guarded separately per file, including the final replacement check.
 
+### Debugging a local executable
+
+Compile with debugging information, for example
+`clang++ -g -std=c++20 main.cpp -o sample` in C-x p c.
+In a local document press C-c l b (M-x project-debug), choose the
+trusted executable with the file minibuffer and press Return. The
+editor starts LLDB with --no-lldbinit, or GDB with -nx and auto-load
+disabled if LLDB is unavailable. It loads the target and waits for
+your debugger commands. Neither debugger ships in the app.
+
+In LLDB try `breakpoint set --name main`, `run`, `next`, `frame variable`,
+`continue` and `quit`. C-] hides the PTY in Terminal and ⌘4 hides it in
+Cocoa. Choose the same executable from the same project to resume.
+The debugger has its own terminal. It has no graphical breakpoint pane.
+
 ### Live language server
 
-Open a trusted source file and press `C-c l s`. One stdio connection
+Open a trusted source file and press `C-c l s`. The first 256 published
+diagnostics receive inline underlines. Editing invalidates old diagnostics
+until the server publishes replacements. Use C-c l n for diagnostic text. One stdio connection
 serves all eligible open sources under the same project root with
 identical server arguments. This includes C and C++ with the bundled
 profile. The nearest `.chez-project` or `.git` sets the root, falling
