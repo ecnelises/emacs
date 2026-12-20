@@ -203,6 +203,12 @@ cf_gui_open (void)
       command (project, @"Find References", @"u", 25);
       command (project, @"List Definitions", @"i", 26);
       command (project, @"Go Back", @"y", 27);
+      [project addItem:NSMenuItem.separatorItem];
+      command (project, @"Compile…", @"9", 28);
+      command (project, @"Test…", @"8", 29);
+      command (project, @"Stop Job", @".", 30);
+      command (project, @"Build Output", @"7", 31);
+      command (project, @"Next Error", @"6", 32);
       host.commands = submenu (@"Scheme");
       [NSApp finishLaunching];
 

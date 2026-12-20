@@ -134,7 +134,7 @@
           (display "\x1b;[0m")))
       (values (+ offset 1 (- line top)) (+ col 1))))
   (define (next)
-    (if (string=? pending "") (tty-key)
+    (if (string=? pending "") (tty-key (if (project 'running?) 15 200))
         (let ((s pending)) (set! pending "") s)))
   (define (suffix)
     (let ((key (next)))
@@ -208,9 +208,11 @@
     (set! message
       (project
         (case (suffix)
+          ((#\c) 'compile) ((#\t) 'test) ((#\k) 'stop)
+          ((#\o) 'output) ((#\n) 'next-error)
           ((#\f) 'file) ((#\g) 'search) ((#\d) 'diagnostics)
           ((#\.) 'definition) ((#\,) 'back) ((#\r) 'references) ((#\i) 'index)
-          (else (error 'project "f file  g search  d diagnostics  i index  . definition  , back  r references"))))))
+          (else (error 'project "c compile t test k stop o log n error f file g search d check i index . def , back r refs"))))))
   (define (profile-key)
     (let* ((key (suffix))
            (label (and (char? key) (string-append "C-c , " (string key))))
@@ -312,6 +314,7 @@
                  ((#\w) (view 'widen) (set! message "Widened"))
                  (else (error 'tty "C-x n n narrow, C-x n w widen"))))
               ((#\p) (project-key))
+              ((#\x60) (set! message (project 'next-error)))
               ((#\k)
                (when (= 1 (workspace 'count)) (error 'close "Last buffer. Quit with C-x C-c"))
                (when (or (not (dirty? slot))
@@ -339,19 +342,23 @@
               (else (set! message "Unknown C-x key"))))
            (else (set! message "Unknown key")))))))
   (define running #t)
-  (let loop ((redraw #t))
-    (when running
-      (when redraw (draw #f))
-      (let ((again
-             (guard (c (else
-                        (set! message (if (message-condition? c) (condition-message c) "Command failed"))
-                        #t))
-               (let ((key (next)))
-                 (case key
-                   ((eof) (set! running #f) (workspace 'flush) #f)
-                   ((idle) (workspace 'idle) (not (= dimensions (tty-size))))
-                   (else (step key) (when running (workspace 'tick)) #t))))))
-        (loop again)))))
+  (dynamic-wind void
+    (lambda ()
+      (let loop ((redraw #t))
+        (when running
+          (when redraw (draw #f))
+          (let ((again
+                 (guard (c (else
+                            (set! message (if (message-condition? c) (condition-message c) "Command failed"))
+                            #t))
+                   (let* ((key (next)) (done (project 'poll)))
+                     (when done (set! message done))
+                     (case key
+                       ((eof) (set! running #f) (workspace 'flush) #f)
+                       ((idle) (workspace 'idle) (or done (not (= dimensions (tty-size)))))
+                       (else (step key) (when running (workspace 'tick)) #t))))))
+            (loop again)))))
+    (lambda () (project 'stop))))
 
 (with-terminal
   (lambda ()

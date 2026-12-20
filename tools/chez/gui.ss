@@ -153,12 +153,12 @@
          (install-menu)
          (report "Reloaded Scheme profile")))
       ((6 7) (receive action) (report ""))
-      ((3 8 9 10 11 14 16 21 22 23 24 25 26 27)
+      ((3 8 9 10 11 14 16 21 22 23 24 25 26 27 28 29 30 31 32)
        (let ((side (panes 'bottom?)) (previous (version #f)) (message ""))
          (case action
-           ((21 22 23 24 25 26 27)
+           ((21 22 23 24 25 26 27 28 29 30 31 32)
             (set! message
-              (project (vector-ref '#(file search diagnostics definition references index back)
+              (project (vector-ref '#(file search diagnostics definition references index back compile test stop output next-error)
                                    (- action 21)))))
            ((14) (panes 'open (prompt "Open file or create at path")))
            ((16) (choose-buffer))
@@ -209,8 +209,9 @@
                  (if (and (exists dirty? (iota (workspace 'count)))
                           (not (zero? (ask "Discard all unsaved edits?" 1))))
                      #t
-                     (begin (workspace 'discard) #f)))
-                (else (dispatch action) (workspace 'tick) #t)))
+                     (begin (workspace 'discard) (project 'stop) #f)))
+                (else (dispatch action) (workspace 'tick)
+                      (let ((done (project 'poll))) (when done (report done))) #t)))
         (loop)))))
 
 (dynamic-wind

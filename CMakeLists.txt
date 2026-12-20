@@ -24,7 +24,7 @@ set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPEND
 target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(UNIX)
-  add_library(chez_text MODULE src/core/chez-text.cpp src/core/chez-tty.cpp)
+  add_library(chez_text MODULE src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-job.cpp)
   target_link_libraries(chez_text PRIVATE emacs_core)
   if(APPLE)
     enable_language(OBJC)

@@ -73,8 +73,8 @@
 
   ;; Group printable input already queued in the same read. Finish an
   ;; incomplete UTF-8 scalar before handing the string to the editor.
-  (define (tty-key)
-    (let ((b (byte 200)))
+  (define (tty-key timeout)
+    (let ((b (byte timeout)))
       (cond ((symbol? b) b)
             ((= b 27) (escape))
             ((or (< b 32) (= b 127)) b)

@@ -521,6 +521,47 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(quit_keys)
     assert target.read_text() == "external change"
 
+    root = Path(tmp, "job 'space $foo")
+    (root / "src").mkdir(parents=True)
+    (root / ".chez-project").touch()
+    main = root / "src/main.ss"
+    main.write_text("main")
+    lib = root / "lib.ss"
+    lib.write_text("first\n中ab\n")
+    (root / "Makefile").write_text("test:\n\t@echo tested\n")
+    with editor(main) as tty:
+        tty.send(proj + b"csleep 0.3; echo lib.ss:2:2: problem >&2; exit 9\r")
+        tty.expect(b"compile running on disk")
+        tty.send(b"hello" + save)
+        tty.expect(b"Saved")
+        tty.expect(b"compile exited 9")
+        tty.send(b"\x18\x60")
+        tty.expect(b"lib.ss:2:2: problem")
+        tty.send(b"!" + save + b"\x1b,")
+        tty.expect(b"Previous location")
+        tty.send(proj + b"t")
+        tty.expect(b"[make test]")
+        tty.send(b"\r")
+        tty.expect(b"test exited 0")
+        tty.send(proj + b"o")
+        tty.expect(b"tested")
+        tty.send(b"\x07" + proj + b"csleep 15\r")
+        tty.expect(b"compile running on disk")
+        tty.send(proj + b"t")
+        tty.expect(b"A job is running")
+        tty.send(proj + b"k")
+        tty.expect(b"Job stopped")
+        tty.send(proj + b"chead -c 300000 /dev/zero\r")
+        tty.expect(b"compile exited 0 (truncated)")
+        tty.send(proj + b"cecho lib.ss:2:2: problem\r")
+        tty.expect(b"compile exited 0")
+        assert lib.read_text() == "first\n中!ab\n"
+        lib.write_text("changed")
+        tty.send(proj + b"n")
+        tty.expect(b"Source changed after launch")
+        tty.send(quit_keys)
+    assert main.read_text() == "hellomain"
+
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
         corpus = Path(tmp, "corpus")
         corpus.mkdir()
