@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(icon, resources / "Emacs.icns")
     for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "WORKBENCH.md", "KEYS.md", "EDITING-NOTES.md", "chez.boot",
-                 "petite.boot", "evaluate.scm", "init.scm", "gui.scm", "tty.scm", "native.scm"):
+                 "petite.boot", "ssh-file.py", "evaluate.scm", "init.scm", "gui.scm", "tty.scm", "native.scm"):
         shutil.copyfile(share / name, resources / name)
     if (share / "editor.fasl").is_file():
         shutil.copyfile(share / "editor.fasl", resources / "editor.fasl")

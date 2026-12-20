@@ -83,7 +83,7 @@
         (error 'rename "Expected up to 4096 text replacements"))
       (set! total (+ total (vector-length edits)))
       (let* ((slot (find (lambda (i)
-                           (and (not (workspace 'untitled? i))
+                           (and (not (workspace 'untitled? i)) (not (workspace 'remote? i))
                                 (string=? file (absolute-path (workspace 'path i)))))
                          (iota (workspace 'count))))
              (current (server 'version file)))

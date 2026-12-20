@@ -52,7 +52,7 @@
         (session-command "workbench-open-workbench" "Find actions, open buffers, projects and recent files."
                          '#("C-c W" "s-W" "C-; w" "C-c ; w") dashboard)
         (session-command "workbench-find-file" "Open or create a file."
-                         '#() (lambda (ctx) (ctx 'open (ctx 'prompt "Open file: ")) "Opened file"))
+                         '#() (lambda (ctx) (ctx 'open-path (ctx 'prompt "Open file: "))))
         (session-command "workbench-scratch" "Start an untitled buffer."
                          '#() (lambda (ctx) (ctx 'new) "New buffer"))
         (session-command "consult-yank-pop" "Filter recent copies and replace the last yank."

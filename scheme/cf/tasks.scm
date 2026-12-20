@@ -19,7 +19,9 @@
         (let* ((old at)
                (next (cond ((not at) #f)
                            ((= at (bytevector-length bytes)) (tool-send! channel bytes at) #f)
-                           (else (tool-send! channel bytes at))))
+                           (else
+                            (guard (c (else (if failure (error 'task failure) (raise c))))
+                              (tool-send! channel bytes at)))))
                (n (tool-read! channel chunk (bytevector-length chunk))))
           (set! at next)
           (cond
@@ -78,10 +80,13 @@
       (case op
         ((start) (apply start! args))
         ((running?) (pair? jobs))
+        ((saving?) (exists (lambda (j) (equal? (task-label j) "SSH save")) jobs))
         ((poll) (poll (car args)))
         ((stop) (for-each close! jobs))
         ((cancel)
          (and (pair? jobs)
               (let ((job (car jobs)))
                 (close! job)
-                (string-append "Cancelled " (task-label job)))))))))
+                (if (equal? (task-label job) "SSH save")
+                    "Cancelled SSH save. Verify remote contents before retrying"
+                    (string-append "Cancelled " (task-label job))))))))))

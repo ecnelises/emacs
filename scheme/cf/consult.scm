@@ -127,7 +127,7 @@
       (lambda (i)
         (when (eq? (ctx 'buffer-mode i) 'org)
           (let ((file (ctx 'buffer-path i)))
-            (unless (null? files) (hashtable-set! seen (absolute-path file) #t))
+            (unless (or (null? files) (ssh-path? file)) (hashtable-set! seen (absolute-path file) #t))
             (reserve! (ctx 'visible-size i))
             (scan file (ctx 'visible i) (lambda (pos) (cons i pos))))))
       (iota (ctx 'count)))

@@ -1,11 +1,14 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf files)
-  (export load-text load-source save-text absolute-path)
+  (export load-text load-source save-text absolute-path ssh-path?)
   (import (chezscheme))
   (define save (foreign-procedure "cf_file_save" (string int u8* size_t u8* size_t) int))
 
+  (define (ssh-path? path)
+    (and (string? path) (>= (string-length path) 6) (string=? (substring path 0 6) "ssh://")))
   ;; Resolve the parent only. Guarded writes check the last component.
   (define (absolute-path path)
+    (when (ssh-path? path) (error 'file "This operation needs a local file"))
     (let* ((dir (path-parent path))
            (parent (parameterize ((current-directory (if (equal? dir "") "." dir)))
                      (current-directory))))

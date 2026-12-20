@@ -18,7 +18,7 @@ save, undo, redo, cancel = b"\x18\x13", b"\x18u", b"\x18r", b"\x07"
 
 
 @contextmanager
-def editor(path, content, extra="", **local):
+def editor(path, content, extra="", *, initial=None, greeting=b"C-x C-s save", **local):
     path.write_bytes(content.encode())
     home = path.parent
     env = dict(HOME=str(home), CHEZ_EDITOR_STATE="off", XDG_CONFIG_HOME=str(home),
@@ -52,10 +52,10 @@ def editor(path, content, extra="", **local):
 
     try:
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 132, 0, 0))
-        with subprocess.Popen([exe, "-nw", path], stdin=slave, stdout=slave, stderr=slave,
+        with subprocess.Popen([exe, "-nw", initial or path], stdin=slave, stdout=slave, stderr=slave,
                               cwd=home, env=env) as child:
             try:
-                send(b"", b"C-x C-s save")
+                send(b"", greeting)
                 yield send, check
                 send(b"\x18\x03", b"\x1b[?1049l")
                 assert child.wait(timeout=2) == 0
