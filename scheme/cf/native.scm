@@ -447,6 +447,18 @@
                        (set! id-at (and (pair? (cdr args)) (cadr args))))
             ((commands) (set! handlers (car args)))
             ((stamp) (stamp (vector-ref (car current) (car args))))
+            ;; Share a verified unchanged prefix with incremental readers.
+            ;; An unknown ancestor, reload or changed restriction has none.
+            ((change-start)
+             (let ((previous (car args)))
+               (define (prefix history)
+                 (and (pair? history)
+                      (let ((before (vector-ref (caar history) focus)))
+                        (and (= previous (stamp before)) (= (scope before) (scope d))
+                             (let ((fields (make-bytevector 24)))
+                               (edit-bounds before d fields)
+                               (bytevector-u64-native-ref fields 0))))))
+               (or (prefix past) (prefix future) 0)))
             ((size) (size d))
             ((to-utf16 from-utf16)
              (let ((at (car args)))

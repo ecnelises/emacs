@@ -22,10 +22,11 @@ side of the markup. Links stay visible and underlined. Emphasis nests
 up to six levels. Code and verbatim text suppress nested markup. The
 terminal needs support for the corresponding ANSI styles.
 
-Completed source blocks up to 65,536 characters reuse the syntax
-scanner for common languages including Scheme, C++, Python, Rust and
-shell. Highlighting never executes code. Unrecognized languages and
-unfinished blocks use a single face. An incomplete drawer does not
+Completed source blocks within a 65,536-character scan, including the
+closing marker, reuse the syntax scanner for common languages including
+Scheme, C++, Python, Rust and shell. Both delimiters can be offscreen.
+Highlighting never executes code. Longer blocks, unrecognized languages
+and unfinished blocks use a single face. An incomplete drawer does not
 disable highlighting on the rest of the file.
 
 Press `C-c ; s` to toggle syntax in this buffer. Customize built-in
@@ -47,9 +48,12 @@ for all names. Highlighting changes only the display.
 
 The scanner caches lines with their incoming block state. Above 32,768
 characters, it colors groups of 96 lines in each visible pane, with
-two extra groups on either side. A block that begins outside this
-window can lose its context.
-Single lines longer than 262,144 characters are left plain.
+two extra groups on either side. A first jump into unseen text scans
+the intervening block delimiters. The editor remembers the open block
+at regular intervals and reuses the unchanged prefix after edits.
+Buffers and narrowed regions have independent checkpoints. Narrowing
+starts a new parse at the first accessible line. Single lines longer
+than 262,144 characters are left plain.
 
 ## Outline visibility
 
