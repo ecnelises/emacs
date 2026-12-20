@@ -159,3 +159,41 @@ with tempfile.TemporaryDirectory() as tmp:
         send(b"X" + save, b"Saved")
     assert selection.read_text() == "abcX\n"
     print("Trusted format-on-save, selection, Save All, undo/redo, rollback and Save As passed")
+
+    # A delayed formatter must never hold the UI, publish a stale edit,
+    # or write an early member of the batch when a later buffer changed.
+    slow = configure + """
+(editor-formatter! 'cmake "/bin/sh" "-c" "sleep 0.35; tr a-z A-Z")
+"""
+    profile.write_text(startup + slow)
+    first.write_text("abc")
+    second.write_text("xyz")
+    with editor(first, second) as send:
+        send(b"a\x18bb" + all_files, b"Format on save running")
+        send(b"c", b"Stale format discarded")
+        assert first.read_text() == "abc" and second.read_text() == "xyz"
+        send(all_files, b"Format on save running")
+        send(b"\x07", b"Cancelled Format on save")
+        assert first.read_text() == "abc" and second.read_text() == "xyz"
+        send(all_files, b"Format on save running")
+        first.write_text("External edit")
+        send(b"", b"File changed on disk")
+        assert second.read_text() == "xyz"
+        first.write_text("abc")
+        send(all_files, b"Format on save running")
+        profile.write_text(startup)
+        send(reload_keys, b"Reloaded Scheme")
+        send(all_files, b"Saved 2 buffers")
+        assert first.read_text() == "aabc" and second.read_text() == "bcxyz"
+
+    # While a Save As request is running another program can create the path.
+    profile.write_text(startup + slow)
+    race = source / "race.cmake"
+    with editor() as send:
+        send(b"local" + save + os.fsencode(race) + b"\r", b"Format on save running")
+        race.write_text("theirs")
+        send(b"", b"Destination exists")
+        retry = source / "retry.cmake"
+        send(save + os.fsencode(retry) + b"\r", b"Saved")
+        assert race.read_text() == "theirs" and retry.read_text() == "LOCAL"
+    print("Background save, conflicts, cancellation, reload and Save As races passed")

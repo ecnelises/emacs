@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tools)
   (export tool-start! tool-send! tool-read! tool-stop! tool-wait! tool-text format-buffer!
-          clipboard-transfer milliseconds format-for-save format-edit format-point)
+          clipboard-transfer milliseconds save-formatter format-edit format-point)
   (import (chezscheme) (cf hooks) (cf files) (cf source) (cf development))
   (define (milliseconds)
     (let ((t (current-time 'time-monotonic)))
@@ -77,26 +77,20 @@
 
   ;; A formatter runs at save only inside a directory explicitly named
   ;; by a trusted profile. Compare resolved parents, with a slash boundary.
-  (define (format-for-save raw s check!)
+  (define (save-formatter raw)
     (let* ((mode (mode-name (mode-for-file raw)))
            (dirs (editor-tool 'save-format mode)))
-      (if (not (pair? dirs)) s
-          (let ((path (absolute-path raw)))
-            (if (exists (lambda (prefix)
-                          (and (> (string-length path) (string-length prefix))
-                               (string=? prefix (substring path 0 (string-length prefix))))) dirs)
-                (let* ((argv (editor-tool 'format mode))
-                       (program (and argv (resolve-program (car argv)))))
-                  (unless program (error 'format "Save formatter unavailable"))
-                  (when (file-symbolic-link? path)
-                    (error 'format "Will not format a symbolic link on save"))
-                  (check!)
-                  (format-text path (cons program (cdr argv)) s))
-                s)))))
-
-  (define (format-text path argv s)
-    (when (> (string-length s) 2097152) (error 'format "Buffer too large for formatter"))
-    (filter-text path (cons (car argv) (map (lambda (x) (expand-argument x path)) (cdr argv))) s))
+      (and (pair? dirs)
+           (let ((path (absolute-path raw)))
+             (and (exists (lambda (prefix)
+                            (and (> (string-length path) (string-length prefix))
+                                 (string=? prefix (substring path 0 (string-length prefix))))) dirs)
+                  (let* ((argv (editor-tool 'format mode))
+                         (program (and argv (resolve-program (car argv)))))
+                    (unless program (error 'format "Save formatter unavailable"))
+                    (when (file-symbolic-link? path)
+                      (error 'format "Will not format a symbolic link on save"))
+                    (cons path (cons program (map (lambda (a) (expand-argument a path)) (cdr argv))))))))))
 
   (define (format-edit s next)
     (let* ((n (string-length s)) (k (string-length next))
