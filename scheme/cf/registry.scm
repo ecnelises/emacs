@@ -6,7 +6,7 @@
           which-key-deadline which-key-lines key-prompt-lines)
   (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel)
           (only (cf hooks) registered-modes mode-name mode-indent) (cf editing) (cf document-motion)
-          (cf file-commands) (cf lsp-edit) (cf lsp-connections) (cf smerge) (cf ediff) (cf directory-edit) (cf ibuffer) (cf writing) (cf structural) (cf occur) (cf kmacro) (cf rectangle) (cf registers)
+          (cf file-commands) (cf lsp-edit) (cf lsp-connections) (cf debug-commands) (cf smerge) (cf ediff) (cf directory-edit) (cf ibuffer) (cf writing) (cf structural) (cf occur) (cf kmacro) (cf rectangle) (cf registers)
           (only (cf cells) columns) (cf project-commands)
           (only (cf arguments) current-prefix-argument)
           (only (cf runtime) runtime-ref mode-default-key! buffer-value set-default! with-buffer))
@@ -534,7 +534,8 @@
           ("M-S-up" "org-shiftmetaup") ("M-S-down" "org-shiftmetadown")))
       (babel-commands))
     (define handlers
-      (append (editor-actions entries) (editing-commands) (file-commands) (lsp-review-commands) (connection-commands) (smerge-commands) (ediff-commands) (rectangle-commands)
+      (append (editor-actions entries) (editing-commands) (file-commands) (lsp-review-commands) (connection-commands)
+              (map (lambda (cmd) (grouped cmd "Code")) (debug-commands)) (smerge-commands) (ediff-commands) (rectangle-commands)
               (register-commands) (directory-edit-commands) (ibuffer-commands) (writing-commands) (structure-commands) (occur-commands) (kmacro-commands) (major-mode-commands entries)
               (if (assq 'diff (registered-modes)) (diff-motion-commands) '())
               (extension-commands) (scheme-commands) (semantic-commands)

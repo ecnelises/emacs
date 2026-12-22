@@ -187,6 +187,14 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c l c` / `C-c l C` / `C-c l y` / `C-c l Y` | Callers / callees / supertypes / subtypes |
 | `C-c l L` | Inspect language server connections and events |
 | `C-c l b` | Open a local executable in a debugger terminal |
+| `C-c l B` / `F5` | Launch a local debug session / start or continue |
+| `F9` / `F10` / `F11` / `S-F11` | Toggle breakpoint / step over / step in / step out |
+| `C-x C-a C-b` / `C-t` / `C-d` | Set breakpoint (prefix for condition) / temporary / remove |
+| `C-x C-a C-s` / `C-n` / `C-f` / `C-i` | Step in / over / out / by instruction |
+| `C-x C-a C-r` / `C-u` / `C-c` / `q` | Continue / run to point / pause / terminate |
+| `C-x C-a C-l` / `<` / `>` | Visit stop / caller / callee |
+| `C-x C-a C-p` / `w` / `W` | Evaluate expression / add watch / inspect watches |
+| `C-x C-a l` / `T` / `v` / `V` / `B` / `o` | Stack / threads / locals / scopes / breakpoints / output |
 | `C-c l f` | Format the current buffer in the background |
 | `C-x p p` / `C-x p f` | Switch project / find file |
 | `C-x p b` / `C-x p C-b` / `C-x p k` | Switch / list / close project buffers |

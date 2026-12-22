@@ -409,6 +409,7 @@ For changes to subtree and table command names, see [Org](ORG.md).
 | special-mode report with buttons | show-page! with a renderer and page-link |
 | make-overlay and a face | overlay-put! and define-face! |
 | start-process with a sentinel | run-process! and a completion procedure |
+| GUD source debugging setup | [editor-debug-adapter! per major mode](DAILY.md#debugging-a-local-executable) |
 | eval-expression / load-file | M-: / C-c z L with trusted Scheme |
 
 `M-x` lists registered interactive commands, including those added

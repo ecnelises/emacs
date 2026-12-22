@@ -1,12 +1,17 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-;; A bidirectional, nonblocking LSP stream. Preserve incomplete headers,
-;; bodies and short writes between event-loop turns. Bound the work in
+;; A bidirectional, nonblocking Content-Length stream for LSP and DAP.
+;; Preserve incomplete headers, bodies and short writes between turns.
+;; Bound the work in
 ;; any one turn even for a peer continuously writing notifications.
 (library (cf rpc)
-  (export make-language-stream)
+  (export make-language-stream make-debug-stream)
   (import (chezscheme) (cf tools) (cf json) (cf navigator) (cf recovery))
 
-  (define (make-language-stream channel receive!)
+  (define (make-language-stream channel receive!) (make-stream channel receive! #f))
+  (define (make-debug-stream channel receive!) (make-stream channel receive! #t))
+  (define (make-stream channel receive! debug?)
+    (define (failure s) (error (if debug? 'dap 'lsp) s))
+    (define ended? #f)
     (define outgoing '())
     (define backlog '())
     (define queued 0)
@@ -21,10 +26,10 @@
     (define size #f)
     (define used 0)
     (define (send! object)
-      (let* ((text (string->utf8 (json-write (cons (cons "jsonrpc" "2.0") object))))
+      (let* ((text (string->utf8 (json-write (if debug? object (cons (cons "jsonrpc" "2.0") object)))))
              (header (string->utf8 (format "Content-Length: ~a\r\n\r\n" (bytevector-length text))))
              (total (+ queued (bytevector-length text) (bytevector-length header))))
-        (when (> total 16777216) (error 'lsp "Language server queue full"))
+        (when (> total 16777216) (failure "Protocol queue full"))
         (unless deadline (set! deadline (+ (milliseconds) 4500)))
         (set! backlog (cons text (cons header backlog)))
         (set! queued total)))
@@ -33,7 +38,7 @@
         (set! outgoing (reverse backlog))
         (set! backlog '()))
       (when (pair? outgoing)
-        (when (> (milliseconds) deadline) (error 'lsp "Language server input timed out"))
+        (when (> (milliseconds) deadline) (failure "Protocol input timed out"))
         (let* ((b (car outgoing)) (before offset) (next (tool-send! channel b offset)))
           (set! queued (- queued (- next offset)))
           (set! offset next)
@@ -47,7 +52,7 @@
           (> next before))))
     (define (header! c)
       (set! header-size (+ 1 header-size))
-      (when (> header-size 2048) (error 'lsp "Oversized header"))
+      (when (> header-size 2048) (failure "Oversized header"))
       (case c
         ((#\return) (void))
         ((#\newline)
@@ -55,7 +60,7 @@
            (set! line '())
            (cond
              ((prefix? length-header s)
-              (when size (error 'lsp "Duplicate Content-Length"))
+              (when size (failure "Duplicate Content-Length"))
               (let loop ((i (string-length length-header)))
                 (if (and (< i (string-length s)) (memv (string-ref s i) '(#\space #\tab)))
                     (loop (+ i 1))
@@ -63,10 +68,10 @@
                            (n (and (<= 1 (string-length digits) 7)
                                    (for-all (lambda (c) (char<=? #\0 c #\9)) (string->list digits))
                                    (string->number digits))))
-                      (unless (and (fixnum? n) (<= 1 n 4194304)) (error 'lsp "Invalid response size"))
+                      (unless (and (fixnum? n) (<= 1 n 4194304)) (failure "Invalid response size"))
                       (set! size n)))))
              ((string=? s "")
-              (unless size (error 'lsp "Missing Content-Length"))
+              (unless size (failure "Missing Content-Length"))
               (set! body (make-bytevector size))
               (set! header-size 0)))))
         (else (set! line (cons c line)))))
@@ -80,7 +85,10 @@
                 (when (= used size)
                   (let ((msg (json-read (tool-text body))))
                     (set! body #f) (set! size #f) (set! used 0)
-                    (unless (equal? "2.0" (field msg "jsonrpc")) (error 'lsp "Invalid JSON-RPC response"))
+                    (if debug?
+                        (unless (member (field msg "type") '("response" "event" "request"))
+                          (error 'dap "Invalid debug adapter message"))
+                        (unless (equal? "2.0" (field msg "jsonrpc")) (error 'lsp "Invalid JSON-RPC response")))
                     (receive! msg)))
                 (loop (+ i k)))
               (begin
@@ -90,16 +98,18 @@
       (let loop ((budget allowance))
         (let* ((sent? (and (positive? queued) (flush!)))
                (got (tool-read! channel input (bytevector-length input))))
-          (when (negative? got) (error 'lsp "Language server exited. Reconnect with C-c l r"))
+          (when (negative? got)
+            (if debug? (set! ended? #t) (error 'lsp "Language server exited. Reconnect with C-c l r")))
           (feed! got)
           (cond ((or body (positive? header-size))
                  (when (positive? got) (set! read-deadline (+ (milliseconds) 4500)))
                  (when (> (milliseconds) read-deadline)
-                   (error 'lsp "Incomplete language server response")))
+                   (failure "Incomplete protocol response")))
                 (else (set! read-deadline #f)))
-          (when (and (> budget 1) (or sent? (> got 0))) (loop (- budget 1))))))
+          (when (and (not ended?) (> budget 1) (or sent? (> got 0))) (loop (- budget 1))))))
     (lambda (op . args)
       (case op
         ((busy?) (or (positive? queued) read-deadline))
+        ((ended?) ended?)
         ((poll) (poll! (car args)))
         ((send) (send! (car args)))))))

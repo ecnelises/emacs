@@ -507,7 +507,40 @@ guarded separately per file, including the final replacement check.
 
 Compile with debugging information, for example
 `clang++ -g -std=c++20 main.cpp -o sample` in C-x p c.
-In a local document press C-c l b (M-x project-debug), choose the
+For integrated source debugging, set a breakpoint with F9 on a saved
+line, press F5 or `C-c l B`, select a trusted executable, and confirm
+the launch. A prefix prompts for arguments as a JSON array, for example
+`["--limit", "10", "file name"]`. This uses one local stdio Debug
+Adapter Protocol session. Install `lldb-dap` on PATH or Xcode on macOS.
+The fallback on other systems is a GDB build with a DAP interpreter.
+You can select an adapter per major mode in your trusted Scheme profile.
+
+```scheme
+(editor-debug-adapter! 'cpp "/usr/bin/xcrun" "lldb-dap" "--repl-mode" "variable")
+```
+
+F10 steps over a call, F11 steps in, Shift-F11 returns to the caller,
+and F5 continues. The selected execution line is highlighted. The editor
+follows project sources only if you stayed in place and the source still
+matches the saved version. Use `C-x C-a C-l` to return. If a saved file
+changed, review its breakpoints before another launch. Use
+`debug-clear-breakpoints` to reset the project's list. `debug-restart`
+checks the executable again. Use `debug-start` to choose a rebuilt binary.
+
+Under `C-x C-a`, use `l` to select a stack frame, `T` for threads, `v`
+for locals, `V` for scopes, `B` for breakpoints, `W` for watches and `o`
+for output. RET visits a location or expands a variable, `g` refreshes
+the view, and `q` goes back. Only use expressions and breakpoint
+conditions you trust. An adapter can evaluate them in the running
+process. Watches repeat at each stop until removed with
+`debug-remove-watch`. `C-x C-a q` terminates the program. This client
+launches local programs, declines adapter-initiated commands and does
+not attach to existing processes. Use the terminal route for programs
+that need interactive stdin or debugger-specific commands.
+Run `cmake --build --preset daily --target check-emacs-debug` to exercise
+the integrated debugger with a freshly compiled local C program.
+
+For a debugger terminal, press C-c l b (M-x project-debug), choose the
 trusted executable with the file minibuffer and press Return. The
 editor starts LLDB with --no-lldbinit, or GDB with -nx and auto-load
 disabled if LLDB is unavailable. It loads the target and waits for
@@ -516,7 +549,6 @@ your debugger commands. Neither debugger ships in the app.
 In LLDB try `breakpoint set --name main`, `run`, `next`, `frame variable`,
 `continue` and `quit`. C-] hides the PTY in Terminal and ⌘4 hides it in
 Cocoa. Choose the same executable from the same project to resume.
-The debugger has its own terminal. It has no graphical breakpoint pane.
 
 ### Live language server
 

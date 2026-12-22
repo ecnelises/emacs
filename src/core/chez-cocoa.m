@@ -2096,9 +2096,21 @@ cf_gui_next (unsigned char *result)
                 if (!option && !ctrl && !shift && host.window.firstResponder == v
                     && event.keyCode == 51 && [host.keyRoots containsObject:@"DEL"])
                   return publish_key (@"DEL", result, 45);
-                if (!option && !ctrl && !shift && host.window.firstResponder == v
-                    && (event.keyCode == 99 || event.keyCode == 118))
-                  return publish_key (event.keyCode == 99 ? @"F3" : @"F4", result, 45);
+                if (!option && !ctrl && host.window.firstResponder == v)
+                  {
+                    NSString *fn = nil;
+                    switch (event.keyCode)
+                      {
+                      case 99:  fn = @"F3"; break;
+                      case 118: fn = @"F4"; break;
+                      case 96:  fn = @"F5"; break;
+                      case 101: fn = @"F9"; break;
+                      case 109: fn = @"F10"; break;
+                      case 103: fn = @"F11"; break;
+                      }
+                    if (fn && shift) fn = [@"S-" stringByAppendingString:fn];
+                    if (fn && [host.keyRoots containsObject:fn]) return publish_key (fn, result, 45);
+                  }
                 if ((host.numericArgument || (host.recordingMacro && !shift))
                     && !option && !ctrl && host.window.firstResponder == v)
                   {

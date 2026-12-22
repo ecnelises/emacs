@@ -117,6 +117,11 @@ if(BUILD_TESTING)
     chez_workflow(git git --embedded)
     chez_workflow(language language --embedded)
     chez_workflow(code-actions code-actions --embedded)
+    chez_workflow(debug debug --embedded)
+    add_custom_target(check-emacs-debug
+      COMMAND "${CMAKE_COMMAND}" -E env REV_TEST_LLDB=1 "${CHEZ_TEST_PYTHON}"
+        "${PROJECT_SOURCE_DIR}/test/core/debug-workflow.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}"
+      DEPENDS emacs USES_TERMINAL VERBATIM)
     chez_workflow(coding coding --embedded)
     chez_workflow(motion motion --embedded)
     chez_workflow(smerge smerge --embedded)
