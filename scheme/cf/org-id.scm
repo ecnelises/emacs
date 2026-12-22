@@ -2,7 +2,7 @@
 ;; The ID index contains candidate filenames only. Re-read every candidate,
 ;; preferring live text, and verify its ID before opening a location.
 (library (cf org-id)
-  (export org-id-commands org-id-create org-id-visit (rename (uuid org-new-id) (remember org-index-id!)))
+  (export org-id-commands org-id-location org-id-create org-id-visit (rename (uuid org-new-id) (remember org-index-id!)))
   (import (chezscheme) (cf org-outline) (cf org-properties) (cf org-sources)
           (cf files) (cf json) (cf interactive) (cf orderless)
           (only (cf recovery) content-id) (only (cf runtime) buffer-value))
@@ -106,15 +106,17 @@
     (write-index ctx old (reverse out))
     (format "Indexed ~a Org IDs" (length out)))
 
-  (define (org-id-visit ctx id)
+  (define (org-id-location ctx id)
     (define hits '())
     (scan ctx id
       (lambda (key file slot rev point title)
         (set! hits (cons (cons (format "~a   ~a   ~a" title key file)
                                 (vector slot file rev point)) hits))))
     (when (null? hits) (error 'org-id "Org ID not found"))
-    (let* ((entry (if (and id (null? (cdr hits))) (cdar hits)
-                      (ctx 'pick "Org ID" (orderless-filter (reverse hits)))))
+    (if (and id (null? (cdr hits))) (cdar hits)
+        (ctx 'pick "Org ID" (orderless-filter (reverse hits)))))
+  (define (org-id-visit ctx id)
+    (let* ((entry (org-id-location ctx id))
            (slot (vector-ref entry 0)) (pos (vector-ref entry 3)))
       (if slot (ctx 'jump slot pos) (ctx 'visit-file-at (vector-ref entry 1) (vector-ref entry 2) pos))
       "Org ID"))

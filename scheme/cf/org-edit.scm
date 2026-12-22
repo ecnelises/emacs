@@ -2,7 +2,7 @@
 ;; A structural command submits one transaction. Selection ends are scalar
 ;; offsets, including for a backwards region or an unterminated last line.
 (library (cf org-edit)
-  (export org-edit-commands (rename (priority-edit org-priority-edit) (transpose org-transpose-text)))
+  (export org-edit-commands org-refile-entry (rename (priority-edit org-priority-edit) (transpose org-transpose-text)))
   (import (chezscheme) (cf org-outline) (cf org-startup) (cf org-log) (cf org-planning) (cf org-date-picker) (cf org-properties)
           (cf interactive) (cf org-note) (cf org-tags) (cf org-tree) (only (cf org-list-edit) org-insert-list-item!) (cf orderless)
           (only (cf registers) track! visit-mark) (only (cf runtime) buffer-value runtime-ref) (only (cf org-table) org-table-edit org-table-field?)
@@ -223,6 +223,11 @@
           (ctx 'apply (vector (vector from to replacement)) (map-point p) (map-point m))
           (when parent (track! 'org-last-refile (ctx 'buffer-id (ctx 'slot)) first))
           "Subtree updated")))
+
+  (define (org-refile-entry ctx rows head)
+    (if (current-prefix-argument)
+        (refile-elsewhere ctx rows head 'refile-other)
+        (reorder ctx rows head (org-pos rows head) #f 'refile)))
 
   (define (todo-prefix rows todo?)
     (if todo? (string-append " " (caar (org-task-keywords rows)) " ") " "))

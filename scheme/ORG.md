@@ -1013,9 +1013,21 @@ Use `t` for Task, `s` for Today, `d` for Deadline, `e` for Event, `n` for
 Note, `j` for Journal or `l` for Link. For an event, enter a date and time
 such as `+2 16:15` or just a time for today. Task templates use the first
 active keyword if the file has no TODO keyword.
-Edit at point and press `C-c C-c` to finish or
-`C-c C-k` to abort. With an active terminal selection use `C-c a c` or
-`M-x org-capture`.
+Edit at point. `C-c C-c` finishes and `C-c C-k` aborts. With a terminal
+selection use `C-c a c` or `M-x org-capture`. `M-x org-capture-string`
+prompts for initial text to use for `%i`. With `org-capture-mode` active,
+`C-c C-w` refiles the captured entry, including its descendants. A
+cancelled picker keeps the draft. Abort refuses to remove changes
+outside the capture. Use `org-capture-finalize` to release that guard
+after reviewing the file. Outside capture, `C-c C-k` cancels a log
+note or shows the current branches with archived subtrees folded.
+
+| Prefix | Capture action |
+| --- | --- |
+| `C-u C-c c` | Visit the template target without expanding the body. Missing headings can be created. |
+| `C-u C-u C-c c` | Visit the last finished capture, including one refiled into another open buffer. |
+| `M-0 C-c c` | Insert at point in this Org buffer at the current level. |
+| `M-1 C-c c` | Prompt for a capture date. |
 
 `C-c o` quickly enters a TODO or uses your profile templates. To put a task
 straight on today's agenda, use `C-c C-x t` (`org-capture-today`) and

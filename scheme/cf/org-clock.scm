@@ -2,7 +2,7 @@
 ;; Clocks live in the Org text. Re-scan it for every command, so an undo,
 ;; a reload or a hand-edited LOGBOOK never leaves a dangling timer.
 (library (cf org-clock)
-  (export org-clock-commands make-clock-poller clock-row org-clocks clock-start clock-end clock-duration
+  (export org-clock-commands org-clock-location make-clock-poller clock-row org-clocks clock-start clock-end clock-duration
           clock-label clock-minutes-on)
   (import (chezscheme) (cf interactive) (cf org-outline) (cf org-planning) (cf org-calendar) (cf org-clock-data)
           (cf org-clock-edit) (cf org-startup) (cf org-log)
@@ -154,6 +154,8 @@
     (unless cancel? (history! t (position t)) (runtime-set! 'org-last-clock-out now))
     (if cancel? "Clock cancelled" (string-append "Clock stopped  " (clock-label duration))))
 
+  (define (org-clock-location ctx)
+    (let ((t (one (active ctx)))) (values (ctx 'lookup-id (task-id t)) (position t))))
   (define (goto-clock ctx t)
     (let ((slot (ctx 'lookup-id (task-id t))))
       (unless (zero? (ctx 'scope slot)) (error 'org-clock "Widen the clock buffer first"))

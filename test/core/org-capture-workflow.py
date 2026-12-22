@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Default templates and declarative capture profiles, including abort."""
 from datetime import date
+import os
+from org_upstream import upstream
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -139,3 +141,134 @@ with TemporaryDirectory() as tmp:
         check(capture+b"tTwo"+finish, here)
         check(capture+b"bThree"+finish, here+"|   |\n|---|\n| Three |\n")
     print("Chronological date trees, Scheme targets and templates, regexps and table positions passed")
+
+    settings = r"""
+      (import (cf extensions))
+      (set-default! 'org-capture-templates
+        '(("i" "Inbox" entry (file+headline current "Inbox") "* %i%?")
+          ("a" "Ask" entry (file+headline current "Inbox") "* %^{Do not ask} %?")
+          ("m" "Make" entry (file+olp current "Work" "Today") "* %?")
+          ("p" "Plain" plain (file+regexp current "keyword") "%?")
+          ("s" "Store" entry default "* %i" :immediate-finish #t)
+          ("h" "Here" entry here "* Here %?")
+          ("w" "ID" entry (id "xyz") "* ID %?")
+          ("c" "Clock" entry (clock) "* Task %?")))
+    """
+    initial = "* Work\n* Inbox\n* Other\n"
+    last = mx+b"org-capture-goto-last-stored\r"
+    goto = mx+b"org-capture-goto-target\r"
+    string = mx+b"org-capture-string\r"
+    refile = b"\x03\x17"
+    with editor(path, initial, settings) as (send, check):
+        check(string+"中文 %U".encode()+b"\ri!"+finish,
+              "* Work\n* Inbox\n** 中文 %U!\n* Other\n")
+        check(top+b"0"+b"\x15\x15"+capture+b"\x05+",
+              "0* Work\n* Inbox\n** 中文 %U!+\n* Other\n")
+        check(undo+undo, "* Work\n* Inbox\n** 中文 %U!\n* Other\n")
+        check(top+last+b"\x05X", "* Work\n* Inbox\n** 中文 %U!X\n* Other\n")
+    with editor(path, initial, settings) as (send, check):
+        check(top+b"\x15"+capture+b"a\x05X", "* Work\n* InboxX\n* Other\n")
+        check(undo+goto+b"m\x05!", "* Work\n** Today!\n* Inbox\n* Other\n")
+    with editor(path, "* Work\nkeyword value\n", settings) as (send, check):
+        check(goto+b"p!", "* Work\nkeyword! value\n")
+    with editor(path, initial, settings) as (send, check):
+        check(string+b"fast\rs"+top+last+b"\x05!", initial+"* fast!\n")
+        check(top+capture+b"iDraft"+abort+b"yes\r"+top+last+b"\x05?", initial+"* fast!?\n")
+    with editor(path, initial, settings) as (send, check):
+        send(capture+b"iCapture"+refile, b"Refile under")
+        send(cancel, b"Cancelled")
+        check(refile+b"Work\r"+last+b"\x05!", "* Work\n** Capture!\n* Inbox\n* Other\n")
+        send(abort, b"Showing branches")
+    with editor(path, "* Work\n** Child\nbody\n* End\n", settings) as (send, check):
+        check(b"\x0e\x05"+b"\x1b0"+capture+b"iLocal"+finish,
+              "* Work\n** Child\n** Local\nbody\n* End\n")
+        check(top+capture+b"hStart"+finish, "* Here Start\n* Work\n** Child\n** Local\nbody\n* End\n")
+    with editor(path, "* Job\n:PROPERTIES:\n:ID: xyz\n:END:\n* End\n", settings) as (send, check):
+        check(capture+b"wLink"+finish, "* Job\n:PROPERTIES:\n:ID: xyz\n:END:\n** ID Link\n* End\n")
+        send(top+mx+b"org-clock-in\r", b"Clock started")
+        send(capture+b"cRunning"+finish+save, b"Saved")
+        assert path.read_text().endswith("** ID Link\n** Task Running\n* End\n")
+        send(mx+b"org-clock-cancel\r"+save, b"Saved")
+    with editor(path, "* Test\nkeyword\n", settings) as (send, check):
+        send(capture+b"pText"+refile, b"Only entry templates")
+        check(abort+b"yes\r", "* Test\nkeyword\n")
+    print("Capture destinations, at point, string, clock, ID, cancel and tracked refiles passed")
+
+    folder = root / "org"
+    folder.mkdir()
+    peer = folder / "peer.org"
+    peer.write_bytes(b"* Dest\r\n** Existing\r\n")
+    with editor(path, initial, settings) as (send, check):
+        send(capture+b"iMove\x15"+refile+b"Dest\r", b"Refiled to")
+        check(b"", initial)
+        check(last+b"!", "* Dest\r\n** Existing\r\n!** Move\r\n", peer)
+    peer.write_text("* External\n:PROPERTIES:\n:ID: xyz\n:END:\n")
+    with editor(path, initial, settings) as (send, check):
+        check(capture+b"wLink"+finish, "* External\n:PROPERTIES:\n:ID: xyz\n:END:\n** ID Link\n", peer)
+        assert path.read_text() == initial
+    with editor(path, initial, settings) as (send, check):
+        send(capture+b"iText"+top+b"X"+abort, b"Buffer changed outside capture")
+        send(mx+b"org-capture-finalize\r", b"Capture released")
+        check(b"", "X* Work\n* Inbox\n** Text\n* Other\n")
+
+    def mark(s, position):
+        return s[:position]+"!"+s[position:]
+
+    entry = "* Work\n* Inbox\n** 中文\n* Other\n"
+    stored = entry+"* Fast\n"
+    with editor(path, initial, settings) as (send, check):
+        check(string+"中文".encode()+b"\ri"+finish+last+b"!", mark(entry, 15))
+        check(undo+goto+b"i!", mark(entry, 7))
+        check(undo+string+b"Fast\rs"+last+b"!", mark(stored, 29))
+    at_point = "* Work\n** Child\nbody\n* End\n"
+    for pos, expected, offset in [
+        (15, "* Work\n** Child\n** Local\nbody\n* End\n", 16),
+        (11, "* Work\n** C\n** Local\nhild\nbody\n* End\n", 12),
+        (18, "* Work\n** Child\nbo\n** Local\ndy\n* End\n", 19),
+        (16, "* Work\n** Child\n** Local\nbody\n* End\n", 16),
+    ]:
+        with editor(path, at_point, settings) as (send, check):
+            check(b"\x06"*pos+b"\x1b0"+capture+b"iLocal"+finish+last+b"!", mark(expected, offset))
+    if "ORG_SOURCE" in os.environ:
+        reference = r"""(require 'org-capture)
+(let* ((file (make-temp-file "capture" nil ".org" "* Work\n* Inbox\n* Other\n"))
+       (org-capture-templates
+         (list (list "i" "Inbox" 'entry (list 'file+headline file "Inbox") "* %i%?" :immediate-finish t)
+               (list "s" "Store" 'entry (list 'file file) "* %i" :immediate-finish t)))
+       (org-log-done nil)
+       (org-adapt-indentation nil)
+       (org-blank-before-new-entry '((heading . nil)))
+       (org-capture-bookmark nil))
+  (unwind-protect
+      (progn
+        (org-capture-string "中文" "i")
+        (org-capture-goto-last-stored)
+        (princ (format "%d\n%s" (1- (point)) (buffer-string)))
+        (org-capture-goto-target "i")
+        (princ (format "%d\n" (1- (point))))
+        (org-capture-string "Fast" "s")
+        (org-capture-goto-last-stored)
+        (princ (format "%d\n%s" (1- (point)) (buffer-string))))
+    (delete-file file)))"""
+        assert upstream(root, "", reference) == f"15\n{entry}7\n29\n{stored}"
+        here = r"""(require 'org-capture)
+(let* ((file (make-temp-file "capture" nil ".org" "* Work\n** Child\nbody\n* End\n"))
+       (org-capture-templates '(("i" "Inbox" entry (here) "* Local" :immediate-finish t)))
+       (org-adapt-indentation nil)
+       (org-blank-before-new-entry '((heading . nil)))
+       (org-capture-bookmark nil))
+  (unwind-protect
+      (progn
+        (find-file file) (goto-char (point-min)) (forward-line 1) (end-of-line)
+        (org-capture 0 "i")
+        (org-capture-goto-last-stored)
+        (princ (format "%d\n%s" (1- (point)) (buffer-string))))
+    (delete-file file)))"""
+        for form, output in [
+            ("(end-of-line)", "16\n* Work\n** Child\n** Local\nbody\n* End\n"),
+            ("(forward-char 4)", "12\n* Work\n** C\n** Local\nhild\nbody\n* End\n"),
+            ("(forward-line 1) (forward-char 2)", "19\n* Work\n** Child\nbo\n** Local\ndy\n* End\n"),
+            ("(forward-line 1)", "16\n* Work\n** Child\n** Local\nbody\n* End\n"),
+        ]:
+            assert upstream(root, "", here.replace("(end-of-line)", form)) == output
+    print("GNU capture target and last stored positions, cross-file refile and outside-edit guards passed")

@@ -214,6 +214,10 @@ whose members extend its key.
 Types include `entry`, `plain`, `item`, `checkitem` and `table-line`.
 Other targets include `default`, `current`, `(file "…")` and
 `(file+olp+datetree "…" "Heading")`. Missing headings are created.
+Use `here` for insertion at point, `(id "…")` for a verified heading
+or `(clock)` for the one active clock in the open buffers. A prefix
+on [Org capture](ORG.md) can override a target or visit it without
+expanding the body.
 Date trees accept `:tree-type` followed by a list drawn from
 `(year quarter month week day)`. For example, `:tree-type (year week day)`
 uses ISO weeks. The symbols `month` and `week` abbreviate `(year month)`
