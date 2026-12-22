@@ -29,7 +29,7 @@ files = {
 }
 for name in ("chez", "petite.boot", "chez.boot"):
     files["runtime/" + name] = runtime / name
-for name in ("review.scm", "ssh-file.py", "evaluate.scm", "init.scm", "native.scm", "gui.scm", "tty.scm"):
+for name in ("review.scm", "ssh-file.py", "babel-python.py", "babel-ruby.rb", "evaluate.scm", "init.scm", "native.scm", "gui.scm", "tty.scm"):
     files["scheme/" + name] = source / name
 for module in sorted((source / "cf").glob("*.scm")):
     files["scheme/cf/" + module.name] = module

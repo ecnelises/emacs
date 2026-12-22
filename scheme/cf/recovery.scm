@@ -642,6 +642,10 @@
                  (check-label label)
                  (or (named label #f) (scratch! view #f label)))))
           ((auxiliary) (auxiliary (car args)))
+          ((mark-auxiliary-saved)
+           (let ((j (car args)))
+             (unless (auxiliary j) (error 'edit "Not a temporary editing buffer"))
+             (document-saved-set! (doc j) (view 'stamp j))))
           ((make-auxiliary)
            (apply
              (lambda (label contents request)

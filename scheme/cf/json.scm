@@ -37,7 +37,7 @@
                  (unless (null? (cdr rest)) (write-char #\,))
                  (loop (cdr rest))))
              (write-char #\}))
-            ((fixnum? x) (display x))
+            ((and (real? x) (finite? x) (or (inexact? x) (integer? x))) (display x))
             ((boolean? x) (display (if x "true" "false")))
             ((eq? x 'null) (display "null"))
             (else (error 'json-write "Invalid JSON value"))))

@@ -212,7 +212,9 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c C-x n` / `C-c C-x c` | Insert a sibling / child TODO |
 | `C-c C-x u` / `C-c C-x d` | Move the subtree up / down |
 | `C-c C-x l` / `C-c C-x r` | Promote / demote |
-| `C-c C-v e` / `C-c C-v k` / `C-c C-v t` | Execute a trusted block / clear results / extract to a new file |
+| `C-c '` in a source block | Edit in the block's language mode. Repeat to return, or use `C-c C-k` to abort |
+| `C-c C-v e` / `C-c C-v s` / `C-c C-v b` | Execute a trusted block / subtree / document |
+| `C-c C-v k` / `C-c C-v v` / `C-c C-v t` | Clear results / preview expansion / tangle files |
 
 See [Org](ORG.md) and [source blocks](WORKBENCH.md#org-source-blocks)
 before running code. See [remote files](DAILY.md#editing-an-ssh-file)

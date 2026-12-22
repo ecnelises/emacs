@@ -641,7 +641,7 @@
       (command "org-table-sum" "Copy a column sum." '#("C-c +") 'sum)
       (command "org-table-eval-formula" "Set a column formula, or a field with a prefix." '#("C-c =") 'formula)
       (command "org-table-apply-inline-formula" "Install a formula typed into a field." '#() 'inline)
-      (command "org-table-edit-formulas" "Edit all active formulas in a temporary buffer." '#("C-c '") 'edit-formulas)
+      (command "org-table-edit-formulas" "Edit all active formulas in a temporary buffer." '#() 'edit-formulas)
       (formula-command "org-table-fedit-ref-up" "Shift the field reference up." 'up)
       (formula-command "org-table-fedit-ref-down" "Shift the field reference down." 'down)
       (formula-command "org-table-fedit-ref-left" "Shift the field reference left." 'left)

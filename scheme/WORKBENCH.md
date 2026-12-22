@@ -306,15 +306,91 @@ It has access to your files and programs. Visiting, moving, saving and
 rendering blocks never run them. `C-g` stops a pending task. Side effects
 outside the editor cannot be undone.
 
+### Executing and editing blocks
+
+`C-c C-c` in a source block requests execution. `C-c '` opens the source
+in its language mode where available. In the temporary buffer, `C-x C-s`
+applies to the original **buffer**, `C-c '` applies and exits, and
+`C-c C-k` discards changes made since the last application. Save the Org
+document separately. A changed or closed source cannot be overwritten.
+
 Use `scheme`, `chez`, `chezscheme`, `python`, `python3`, `sh`, `shell`,
-`bash` or `ruby` with no header arguments. The interpreter receives the
-current in-memory source on stdin. Scheme also prints non-void values.
-Results replace only an adjacent `#+RESULTS:` section with colon-prefixed
-lines. `C-c C-v k` removes it. Both edits undo in one step. `C-c C-v t`
-extracts the current block to a path you choose and refuses existing
-destinations. The subset omits named results, tables, noweb, sessions,
-and document-specified commands. Execution accepts up to 262,144 source
-characters, 256 KiB of output and ten seconds.
+`bash` or `ruby`. Python and Ruby now default to Org's value behavior.
+For print-based examples specify `:results output`. In a non-session
+Python block use `return`. Shell captures stdout. Chez displays
+non-void results and explicit output by default. Use `:results output`
+to suppress non-void values. A new results section has a blank line
+before the marker. Existing adjacent sections keep their spacing.
+
+```org
+#+name: orders
+| Item  | Units |
+|-------+-------|
+| Paper |     4 |
+| Ink   |     2 |
+
+#+name: total
+#+begin_src python :var rows=orders price=3
+return sum(row[1] for row in rows) * price
+#+end_src
+
+#+RESULTS: total
+: 18
+```
+
+File and subtree `header-args` properties, language-specific variants,
+`#+HEADER` lines and block arguments supply defaults in that order.
+Variables accept numbers, quoted strings, JSON arrays and named
+tables. `:colnames no` keeps the first row when followed by a rule.
+`:noweb yes` expands named blocks and `:noweb-ref` groups without executing
+them. `:noweb tangle` and `:noweb eval` select a single use.
+`:eval never` and `:eval no` disable execution. `:dir` may name an
+existing relative directory under the local document directory.
+
+`C-c C-v` starts the following commands.
+
+| Key | Action |
+| --- | --- |
+| `n`, `p`, `u` | Next block, previous block, current block header |
+| `g`, `r` | Select a named block or a named result |
+| `I`, `j`, `v` | Inspect headers, add an argument, preview expanded code |
+| `e`, `s`, `b` | Execute the current block, subtree or buffer |
+| `l` | Load code into a named session without inserting results |
+| `k` | Remove this block's recognized results |
+| `t`, `f` | Tangle this document or another local file |
+
+All executable blocks in a batch require confirmation before the first
+starts. Results install in one undo group once every block succeeds.
+Named results can live elsewhere in the same document. Replace is the
+default. Options include `append`, `prepend`, `silent`, `verbatim`, `table`,
+`list`, `drawer`, `code` and `:wrap example`. Wrapped results require
+replacement. TAB on the results header folds or reveals its contents.
+For non-session code, `:cache yes` checks a Rev-specific digest of the
+request, working directory and headers. A prefix forces a fresh run.
+Changes to external input files do not invalidate that cache.
+
+`:session NAME` keeps an interpreter for the same document, language,
+directory and session name. Variables survive between blocks.
+`org-babel-initiate-session` starts it, `org-babel-stop-session` ends it.
+Closing the source, cancelling the request, a timeout or a child failure
+ends the session. Rejecting stale results does not undo interpreter state.
+The request limit is ten seconds and 256 KiB of output per block.
+
+### Tangling
+
+Set `:tangle yes` for a filename derived from the document and language,
+or `:tangle relative/path.py` for an existing subdirectory. Review each
+changed destination. All approvals and file checks precede the first
+write. Each file is saved individually. An I/O failure on a later file
+can leave earlier writes in place. `:padline no` suppresses blank lines
+between blocks. `:comments link` adds source references. A prefix selects
+the current block. With no targets, `C-c C-v t` retains single-block
+extraction to a new file. `org-babel-tangle-block` always uses this route.
+
+Document-specified interpreters, command lines, raw output, postprocessors,
+automatic directory creation, executable permissions and evaluating
+other blocks as arguments are outside this implementation. No program
+runs during expansion, export or tangling.
 
 ## GitHub and FreshRSS
 

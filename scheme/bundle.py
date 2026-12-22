@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(icon, resources / info["CFBundleIconFile"])
     for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "METAL.md", "REMOTE.md", "REMOTE-BENCH.md", "ORG.md", "review.scm", "EDITING-NOTES.md", "chez.boot",
-                 "petite.boot", "ssh-file.py", "evaluate.scm", "init.scm", "gui.scm", "tty.scm", "native.scm"):
+                 "petite.boot", "ssh-file.py", "babel-python.py", "babel-ruby.rb", "evaluate.scm", "init.scm", "gui.scm", "tty.scm", "native.scm"):
         shutil.copyfile(share / name, resources / name)
     if (share / "PCRE2-LICENCE.md").is_file():
         shutil.copyfile(share / "PCRE2-LICENCE.md", resources / "PCRE2-LICENCE.md")

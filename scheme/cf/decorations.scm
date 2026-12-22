@@ -5,7 +5,7 @@
   (export define-face! set-overlay! remove-overlay! overlays-at clear-overlays!
           display-stamp rebase-display! display-ranges reveal-point! reveal-range! clear-folds! fold-restorer
           fold-lines step-line visible-line fold-commands buffer-folds visible-target
-          merge-spans diagnostic-spans)
+          merge-spans diagnostic-spans display-container-ranges!)
   (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline) (cf org-startup)
           (cf display-state) (only (cf arguments) current-prefix-argument universal-prefix?)
           (only (cf org-font-lock) org-faces))
@@ -210,6 +210,14 @@
       (let-values (((marks old) (display-ranges id stamp scope)))
         (apply store! id stamp scope marks ranges saved)))
     message)
+  (define (display-container-ranges! ctx ranges action)
+    (define old (containers ctx))
+    (define hide? (case action ((hide) #t) ((show) #f)
+                    (else (not (for-all (lambda (r) (member r old)) ranges)))))
+    (define (keep xs) (remp (lambda (x) (member x ranges)) xs))
+    (let ((new (if hide? (append ranges (keep old)) (keep old))))
+      (set-visibility! ctx (merge-folds (keep (buffer-folds ctx)) new)
+                       (if hide? "Results folded" "Results visible") new)))
   (define (startup! ctx)
     (unless (eq? (ctx 'mode) 'org) (error 'org "Choose an Org buffer"))
     (let ((s (ctx 'view 'visible)))
@@ -318,6 +326,10 @@
       (cond
         ((and (eq? (ctx 'mode) 'org) (org-table-line? line) (ctx 'available? "org-table-next-field"))
          (ctx 'call "org-table-next-field"))
+        ((and (eq? (ctx 'mode) 'org) (null? request)
+              (starts? (string-downcase (trim-left line)) "#+results")
+              (ctx 'available? "org-babel-hide-result-toggle"))
+         (ctx 'call "org-babel-hide-result-toggle"))
         ((and (eq? (ctx 'mode) 'org) (null? request)
               (let ((s (trim-left line)))
                 (or (starts? s ":") (starts? s "#+")))

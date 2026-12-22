@@ -28,8 +28,8 @@ name check cannot detect. Only the GNU reference process runs Elisp.
 
 The third command compares names against Rev's bundled profile after a
 daily build. On December 22, the GNU process loaded 725 interactive
-`org-*` commands from the pinned tree. Rev registered 238 of the same
-names and lacked 487. Among them, 43 of 137 commands from org-agenda.el
+`org-*` commands from the pinned tree. Rev registered 264 of the same
+names and lacked 461. Among them, 43 of 137 commands from org-agenda.el
 and 62 of 74 from org-table.el had exact name matches. The
 [inventory script](../test/core/org-reference.py) lists the modules it
 requires. It includes their dependencies, filters out unloaded autoloads
@@ -44,7 +44,7 @@ unpacked 9.8.13 directory. Each case creates an isolated home.
 
 ```sh
 export GNU_EMACS ORG_SOURCE
-for suite in org-parity org-time org-links org-table; do
+for suite in org-parity org-time org-links org-table org-babel; do
   python3 "test/core/${suite}-workflow.py" --embedded out/daily/emacs out/daily/share/chez-emacs
 done
 ```
@@ -55,6 +55,9 @@ updates, eight repeating tasks and four multi-paragraph footnote operations,
 plus counts for eight agenda days. The footnote fixtures also run with CRLF.
 The table suite compares 24 additional formula buffers and nine structural
 operations, including absolute reference changes on row and column moves.
+The Babel suite runs 12 fixed examples with GNU Org and Rev. It uses only
+the trusted test sources in the repository and a temporary working directory.
+The Rev side also tests four persistent child interpreters and cancellation.
 Org normalizes month overflow. January 31, 2028 plus one month lands
 on March 2, 2028. Keep the literal expected buffers in CTest so local
 testing can run without GNU Emacs or a network connection.

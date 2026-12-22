@@ -25,9 +25,9 @@ with TemporaryDirectory(prefix="Chez worker ") as tmp:
     shell = '#+BEGIN_SRC sh\r\nprintf "hello\\n"\r\n#+END_SRC'
     with editor(notes, shell) as (send, check):
         send(run, b"Updated Org results")
-        check(b"", shell + "\r\n#+RESULTS:\r\n: hello\r\n")
+        check(b"", shell + "\r\n\r\n#+RESULTS:\r\n: hello\r\n")
         check(undo, shell)
-    for head, outcome in [("sh :eval never", b"without header arguments"),
+    for head, outcome in [("sh :eval never", b"Execution disabled by :eval"),
                           ("elisp", b"Unsupported block language")]:
         with editor(notes, f"#+begin_src {head}\ntouch no\n#+end_src") as (send, _):
             send(babel + b"e", outcome)

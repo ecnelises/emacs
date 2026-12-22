@@ -719,7 +719,7 @@ with that release loaded under `-Q`. They check each line start with
 | Tables | Named remote references stay in the current document. Full symbolic Calc, units, arbitrary Lisp, the external constants catalog, table.el and some formula debugging and display commands remain outside the implementation. |
 | Tasks | Bulk prompts and clock-out use the minibuffer. Habit history is textual and does not include every color or scoring rule. Arbitrary agenda skip functions are unavailable. |
 | Capture | Scheme procedures supply dynamic targets and date hierarchies. Captures stay editable in their destination and require a separate save. |
-| Other modules | Beamer export, publishing, full export backends and extended Babel sessions remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
+| Other modules | Beamer export, publishing, full export backends, Library of Babel calls and language-specific session consoles remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
 
 File options and templates are data. Rev Emacs extensions use Chez
 Scheme. The editor does not load Elisp init files or evaluate capture forms.
