@@ -14,7 +14,13 @@ Use `M-X` for mode-specific commands. Pause after a prefix such as
 | Switch or create in another window | C-x 4 b | C-x 4 b |
 | Return to the most recently used buffer | C-x b RET | C-x b RET |
 | Cycle between buffers | C-x ← / C-x → | C-x ← / C-x → |
-| List open buffers | C-x C-b | C-x C-b |
+| Ibuffer / quick picker | C-x C-b / C-c w l | C-x C-b / C-c w l |
+| Replace visited file | C-x C-v | C-x C-v |
+| Choose encoding for open / reload / save | C-x RET C-f / r / f | C-x RET C-f / r / f |
+| New frame / next frame | C-x 5 2 / C-x 5 o | C-x 5 2 / C-x 5 o |
+| Close frame / close others | C-x 5 0 / C-x 5 1 | C-x 5 0 / C-x 5 1 |
+| Visit file / buffer in a new frame | C-x 5 f / C-x 5 b | C-x 5 f / C-x 5 b |
+| Finish a waiting client's file | C-x # | C-x # |
 | Select a major mode | M-x org-mode, c-mode, c++-mode, etc. | ⌥X or the Modes menu |
 | Restore automatic mode selection | M-x normal-mode | ⌥X normal-mode |
 | Reindent C family line or selection | TAB or C-M-\ | TAB or ⌃⌥\ |
@@ -117,9 +123,10 @@ In a prompt `C-g` cancels just that prompt.
 - **Dired** accepts `n`/`p` for next/previous, `^` for parent and Tab
   to expand a local directory. `/` jumps to a match, `l` limits the listing
   and `L` clears that filter. Use `s` to sort and `(` to see permissions.
-  Use `m`/`u` to mark/unmark files, `M` to mark all visible files, `t`
-  to invert marks, `U` to clear. `C` copies and `R` moves. File operations
-  change disk immediately and cannot be undone. `?` lists
+  Use `m`/`u` to mark/unmark files, `*` to mark all visible files, `t`
+  to invert marks, `U` to clear. `C` copies and `R` moves. `C-x C-q` edits
+  names, `M` changes permissions, `Z` handles gzip. Use `d` then `x` to
+  trash files, `z` to undo a rename batch or trash. `?` lists
   [directory actions](WORKBENCH.md#files-and-git).
 
 - Terminal mouse reporting is on by default. Click to position, drag

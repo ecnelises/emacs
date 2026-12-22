@@ -15,7 +15,10 @@ foreach(input scheme.h libkernel.a libz.a liblz4.a petite.boot chez.boot)
   endif()
 endforeach()
 
+add_executable(emacsclient lib-src/rev-emacsclient.cpp)
+target_link_libraries(emacsclient PRIVATE emacs_core)
 add_executable(emacs src/core/chez-main.cpp ${chez_native_sources})
+add_dependencies(emacs emacsclient)
 chez_syntax(emacs)
 target_include_directories(emacs PRIVATE "${machine}")
 set_target_properties(emacs PROPERTIES ENABLE_EXPORTS ON CXX_EXTENSIONS OFF)
@@ -81,7 +84,7 @@ foreach(notice LICENSE NOTICE)
     configure_file("${machine}/../../../${notice}" "${chez_share}/Chez-${notice}" COPYONLY)
   endif()
 endforeach()
-install(TARGETS emacs RUNTIME DESTINATION bin)
+install(TARGETS emacs emacsclient RUNTIME DESTINATION bin)
 # Install the current manifest only. A reused build tree can contain
 # libraries from a previous checkout or an older optional profile.
 foreach(source IN LISTS chez_resources ITEMS COPYING petite.boot chez.boot)
@@ -135,6 +138,8 @@ if(BUILD_TESTING)
     chez_workflow(kmacro kmacro --embedded)
     chez_workflow(regexp regexp --embedded)
     chez_workflow(structure structure --embedded)
+    chez_workflow(files files --embedded)
+    chez_workflow(server server --embedded)
     if(TARGET emacs-remote)
       function(chez_remote_workflow name script)
         add_test(NAME core.${name} COMMAND "${CHEZ_TEST_PYTHON}"
@@ -180,7 +185,7 @@ if(APPLE)
     add_custom_command(OUTPUT ${bundle_outputs}
       COMMAND "${CHEZ_BUNDLE_PYTHON}" "${PROJECT_SOURCE_DIR}/scheme/bundle.py"
         "$<TARGET_FILE:emacs>" "${chez_share}" "${bundle_icon}"
-      DEPENDS emacs scheme/bundle.py "${bundle_icon}" ${bundle_inputs} VERBATIM)
+      DEPENDS emacs emacsclient scheme/bundle.py "${bundle_icon}" ${bundle_inputs} VERBATIM)
     add_custom_target(package-emacs DEPENDS ${bundle_outputs})
     # The Ninja clean tool alone cannot remove a non-empty directory.
     set_property(TARGET package-emacs PROPERTY ADDITIONAL_CLEAN_FILES "${bundle_app}")

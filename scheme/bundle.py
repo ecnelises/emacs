@@ -33,8 +33,13 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
     resources = contents / "Resources"
     (contents / "MacOS").mkdir(parents=True)
     (resources / "cf").mkdir(parents=True)
-    shutil.copyfile(exe, contents / "MacOS/emacs")
-    (contents / "MacOS/emacs").chmod(0o755)
+    for binary in (exe, exe.with_name("emacsclient")):
+        destination = contents / "MacOS" / binary.name
+        shutil.copyfile(binary, destination)
+        destination.chmod(0o755)
+        if binary != exe:
+            subprocess.run(["/usr/bin/codesign", "--force", "-s", "-", "--timestamp=none", destination],
+                           check=True)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(icon, resources / info["CFBundleIconFile"])
     for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "METAL.md", "REMOTE.md", "REMOTE-BENCH.md", "ORG.md", "review.scm", "EDITING-NOTES.md", "chez.boot",

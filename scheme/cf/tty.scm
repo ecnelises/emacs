@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tty)
-  (export with-terminal tty-size tty-key tty-width make-tty-shell-reader tty-mouse!
+  (export tty-reset! with-terminal tty-size tty-key tty-width make-tty-shell-reader tty-mouse!
           mouse? mouse-action mouse-x mouse-y mouse-shift?)
   (import (chezscheme))
 
@@ -19,10 +19,12 @@
   (define data (make-bytevector 8192))
   (define index 0)
   (define limit 0)
+  (define (tty-reset!)
+    (set! index 0) (set! limit 0) (set! tracking? #f))
   (define (with-terminal thunk)
     (dynamic-wind
       (lambda ()
-        (set! index 0) (set! limit 0) (set! tracking? #f)
+        (tty-reset!)
         (when (zero? (start)) (error 'tty "requires an interactive terminal")))
       thunk finish))
 

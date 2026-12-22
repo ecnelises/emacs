@@ -12,6 +12,25 @@ binding without executing it. Type q to leave Help. Open another file.
 The command still works through M-x stamp. The local key and line number
 override stayed in the first document.
 
+## Files and sessions
+
+The profile uses Scheme. To migrate `(global-auto-revert-mode 1)` and
+`(desktop-save-mode 1)` from init.el, put these settings after the
+profile's defaults. Both are off initially.
+
+~~~scheme
+(import (cf extensions))
+(set-default! 'global-auto-revert-mode #t)
+(set-default! 'auto-revert-interval 2)
+(set-default! 'desktop-save-mode #t)
+(mode-hook! 'org (lambda (path) (set-local! 'auto-revert-mode #f)))
+~~~
+
+For the equivalent of `(server-start)`, use the `--server` launch option
+or `M-x server-start` in an existing session. See [local clients](DAILY.md#local-clients).
+Use `C-c w l` for the former quick buffer list. Dired's mark-all key is
+now `*`, freeing `M` for permissions.
+
 ## From experiment to profile
 
 The live evaluator starts with the active profile plus (cf extensions).

@@ -19,7 +19,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "src/nsmetal.m", "src/nsmetal.h", "src/nsglyphatlas.m", "src/nsglyphatlas.h",
                  "src/nsglyphmasks.inc",
                  "src/nsframescene.mm", "scheme/METAL.md", "scheme/REMOTE.md", "scheme/REMOTE-BENCH.md", "scheme/ORG.md",
-                 "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
+                 "lib-src/emacs-remote.cpp", "lib-src/rev-emacsclient.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/RevEmacs.icns",
                  "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EXTENSIONS.md", "scheme/review.scm", "scheme/EDITING-NOTES.md", "scheme/ssh-file.py", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm",
@@ -80,6 +80,8 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
             assert {p.name for p in (location / "cf").glob("*.scm")} == expected
         assert (bundle / "Contents/Resources/editor.fasl").is_file()
         assert (home / "moved prefix/share/chez-emacs/editor.fasl").is_file()
+        for client in (bundle / "Contents/MacOS/emacsclient", home / "moved prefix/bin/emacsclient"):
+            assert b"Rev Emacs client" in run([client, "--version"], capture_output=True, check=True).stdout
         host = [binary, "--batch"]
         tty = ["--embedded", binary, bundle / "Contents/Resources"]
     else:

@@ -116,7 +116,8 @@ Return accepts the first match, including Workbench, visited Dired
 directories and recent files. Use `C-j` to take the name literally or
 choose **Create buffer**. Neither picker writes a file until you save.
 Use `C-x C-b` for a list of documents, or for `consult-buffer` when
-viewing a page. `C-x →` and `C-x ←` cycle through documents.
+viewing a page. The document list uses Ibuffer. `C-c w l` brings up
+the shorter picker while editing. `C-x →` and `C-x ←` cycle through documents.
 
 ### Development tools
 
@@ -385,7 +386,14 @@ collapses a subdirectory inline. Use `?` for actions.
 | `s` | Sort by name, time or size in either direction, or by extension. Directories come first. |
 | `g` | Refresh from disk. A changed mark displays `* !`. Check the change, unmark and mark again. |
 | `m` / `u` | Toggle a file mark / remove it, then advance. |
-| `M` / `t` | Mark all visible regular files / invert their marks. |
+| `*` / `t` | Mark all visible regular files / invert their marks. |
+| `%` | Mark filenames matching a regular expression. |
+| `C-x C-q` or `W` | Edit the visible filenames in Wdired. |
+| `M` | Set octal permissions on selected files. |
+| `Z` | Write a gzip copy or unpack a .gz file, keeping the source. |
+| `d` / `x` | Flag a file, then move flagged files to .rev-trash after confirmation. |
+| `D` | Move the marked files or current file to .rev-trash after confirmation. |
+| `z` | Reverse a Wdired rename or trash operation in this directory. |
 | `U` | Clear all marks in this Dired root, including hidden marks. |
 | `C` / `R` | Copy / rename a single file, or copy / move several marked files into an existing directory. |
 | `+` | Create a directory. |
@@ -395,16 +403,27 @@ Operations use visible marks. If all marks are hidden, reveal or clear
 them first. With no marks, `C` and `R` use the current file. The target
 path is relative to the Dired root even on an expanded row. Symlinks
 are listed with `@`. Use Find file to follow a link explicitly. Dired
-omits special files and never deletes files.
+omits special files. Trash lives inside this directory, with a private
+subdirectory per batch. It survives restarts and uses disk space until
+you remove it yourself.
 
-To copy a set of files, type `l`, enter terms, then press `M C`.
+Wdired presents one name per row for regular files directly in the
+listing root. Keep the same number of lines. Press `C-c C-c` or `C-x C-s`
+to review and apply the renames, or `C-c C-k` to cancel. The editor checks
+file versions again after confirmation. Staging inside the root allows
+swaps. If another writer prevents rollback, the error identifies the
+staging directory. In Dired, `z` consults the last 32 rename or trash
+batches in this session. Close affected files before renaming or moving
+them to trash.
+
+To copy a set of files, type `l`, enter terms, then press `* C`.
 Choose a local directory with Tab completion and confirm with `yes`.
 Each file keeps its basename. Duplicate names, existing destinations
 and changed sources stop the batch before publication if detected
 during review. The editor checks again after confirmation. Each file
 publishes separately. If a later operation fails, completed files stay
 in place and the remaining files stay marked. Check the destination
-before retrying. Editor undo does not reverse file operations.
+before retrying. Ordinary buffer undo does not reverse file operations.
 
 `C-c ; e` lists context actions. `copy-file` copies saved bytes,
 `rename-file` moves a closed, owned, single-link file on the same

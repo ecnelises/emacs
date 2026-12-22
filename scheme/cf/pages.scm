@@ -5,7 +5,7 @@
 (library (cf pages)
   (export make-pages)
   (import (chezscheme) (cf hooks) (cf files) (cf navigator) (cf orderless) (cf minibuffer)
-          (cf actions) (cf kmacro) (cf workbench-history) (cf interactive) (cf special)
+          (cf actions) (cf directory-edit) (cf buffer-regexp) (cf kmacro) (cf workbench-history) (cf interactive) (cf special)
           (only (cf runtime) runtime-ref) (cf org-agenda) (only (cf recovery) content-id))
 
   (define (short path)
@@ -36,6 +36,11 @@
     ;; retains its listing. Marking a row does not re-stat its neighbors.
     (define mark-tables (make-hashtable string-hash string=?))
     (define filters (make-hashtable string-hash string=?))
+    (define flags (make-hashtable string-hash string=?))
+    (define (deletions root)
+      (or (hashtable-ref flags root #f)
+          (let ((h (make-hashtable string-hash string=?)))
+            (hashtable-set! flags root h) h)))
     (define entries '())
     (define stamps #f)
     (define hidden? #t)
@@ -115,6 +120,7 @@
                      "describe-command" "apropos-command" "list-command-history")))
     (define (allowed? name)
       (or (not page)
+          (and (dir) (directory-key name))
           (agenda-command name)
           (help? name)
           (and (current-special)
@@ -125,7 +131,11 @@
                               (loop (+ i 1)))))))
           (member name '("reload-profile" "find-file" "dired" "dired-jump" "workbench-open-workbench" "workbench-find-file"
                          "workbench-scratch" "consult-buffer" "switch-to-buffer" "new-buffer"
-                         "switch-to-buffer-other-window" "scratch-buffer"
+                         "switch-to-buffer-other-window" "scratch-buffer" "ibuffer" "list-buffers"
+                         "desktop-save" "desktop-read" "desktop-remove" "desktop-save-mode"
+                         "server-start" "server-mode" "server-stop" "server-status" "server-edit"
+                         "make-frame-command" "make-frame" "other-frame" "delete-frame" "delete-other-frames"
+                         "find-file-other-frame" "switch-to-buffer-other-frame"
                          "consult-recent-file" "workbench-open-notes"
                          "workbench-project-find-file" "project-find-file" "project-dired" "project-list-buffers"
                          "project-switch-to-buffer" "consult-org-agenda" "org-agenda-today" "org-agenda-week"
@@ -150,6 +160,7 @@
         (error 'page "Read-only. Press q to return to the document"))
       (record-command! name)
       (cond
+        ((and (dir) (directory-key name)) => dired-key)
         ((agenda-command name) =>
          (lambda (command)
            (if (equal? command "org-save-all-org-buffers")
@@ -381,7 +392,7 @@
                        (if (zero? (hashtable-size marks)) ""
                            (format "   ~a marked" (hashtable-size marks)))))
       (build! root title
-              (format "RET open   ^ up   TAB subtree   / jump   l filter   m mark   s ~a   . ~a   g refresh   ? actions   q return"
+              (format "RET open   ^ up   TAB subtree   / jump   l filter   s ~a   . ~a   m mark   W edit   d flag   x trash   ? actions   q return"
                       order (if hidden? "all" "visible"))
               preferred
               (lambda (add)
@@ -397,7 +408,9 @@
                         (when mark (set! shown (+ 1 shown)))
                         (add (if (vector-ref entry 1) 3 2)
                              (string-append
-                               (cond ((not mark) "") ((equal? mark stamp) "* ") (else "* ! "))
+                               (cond ((hashtable-ref (deletions root) file #f)
+                                      => (lambda (old) (if (equal? stamp old) "D " "D ! ")))
+                                     ((not mark) "") ((equal? mark stamp) "* ") (else "* ! "))
                                (if (and match? (not (equal? (path-parent file) root)))
                                    (string-append path (if (vector-ref entry 1) "/" ""))
                                    (vector-ref entry 2)))
@@ -471,9 +484,9 @@
                => (lambda (stamp) (hashtable-set! marks file stamp)))
               ((eqv? key #\m) (error 'dired "Select a regular file"))))
       (case key
-        ((#\U) (hashtable-clear! marks))
+        ((#\U) (hashtable-clear! marks) (hashtable-clear! (deletions (dir))))
         ((#\M #\t) (vector-for-each mark-one! (targets)))
-        (else (when (target) (mark-one! (target)))))
+        (else (when (target) (hashtable-delete! (deletions (dir)) (target)) (mark-one! (target)))))
       (let ((message (directory-page! (dir) (target))))
         (when (memv key '(#\m #\u)) (select! (+ index 1)))
         message))
@@ -513,13 +526,63 @@
                     (guard (e (else (void))) (refresh!)))
                   (raise c)))
         (let ((message (run))) (refresh!) message)))
+    (define (directory-operation op)
+      (define root (dir))
+      (define mark (marks-of root))
+      (define flagged (deletions root))
+      (define state (case op ((wdired) stamps) ((flagged) flagged) (else mark)))
+      (define selected
+        (filter values (map (lambda (p)
+                              (let ((stamp (hashtable-ref state p #f))) (and stamp (cons p stamp))))
+                            (vector->list (targets)))))
+      (define batch
+        (cond ((eq? op 'undo) '())
+              ((pair? selected) selected)
+              ((positive? (hashtable-size state)) (error 'dired "All marks hidden. Reveal them or use U first"))
+              ((eq? op 'flagged) (error 'dired "No files flagged for deletion"))
+              ((and (target) (hashtable-ref stamps (target) #f))
+               => (lambda (v) (list (cons (target) v))))
+              (else (error 'dired "Select a regular file"))))
+      (define (run)
+        (invoke (directory-edit-action (if (eq? op 'flagged) 'trash op) root batch (target)) 1))
+      (if (eq? op 'wdired) (leave-on-success run)
+          (let ((message (run)))
+            (for-each (lambda (e) (hashtable-delete! mark (car e)) (hashtable-delete! flagged (car e))) batch)
+            (refresh!)
+            message)))
     (define (dired-key key)
       (case key
+        ((#\g) (refresh!))
+        ((#\W) (directory-operation 'wdired))
+        ((#\D) (directory-operation 'trash))
+        ((#\M) (directory-operation 'chmod))
+        ((#\Z) (directory-operation 'compress))
+        ((#\x) (directory-operation 'flagged))
+        ((#\z) (directory-operation 'undo))
+        ((#\d)
+         (let* ((p (target)) (stamp (and p (hashtable-ref stamps p #f))))
+           (unless stamp (error 'dired "Select a regular file"))
+           (hashtable-delete! (marks-of (dir)) p)
+           (hashtable-set! (deletions (dir)) p stamp)
+           (directory-page! (dir) p)
+           (select! (+ index 1))
+           "Flagged for deletion. x to move to .rev-trash"))
+        ((#\%)
+         (let ((q (invoke (session-command "dired-regexp" "" '#()
+                            (lambda (ctx) (ctx 'prompt "Mark names matching regexp: "))) 1)))
+           (vector-for-each
+             (lambda (p)
+               (let ((s (path-last p)) (stamp (hashtable-ref stamps p #f)))
+                 (when (and stamp (regexp-find q s 0 (string-length s) #f))
+                   (hashtable-set! (marks-of (dir)) p stamp))))
+             (targets))
+           (directory-page! (dir) (target))))
         ((#\n) (select! (+ index 1))) ((#\p) (select! (- index 1)))
         ((#\f) (activate!)) ((#\^) (jump!))
         ((#\.) (set! hidden? (not hidden?)) (refresh!))
         ((#\() (set! details? (not details?)) (refresh!))
-        ((#\m #\u #\U #\M #\t) (mark! key))
+        ((#\m #\u #\U #\t) (mark! key))
+        ((#\*) (mark! #\M))
         ((#\l #\L) (limit! (eqv? key #\L)))
         ((#\C) (file-action 'copy)) ((#\R) (file-action 'rename)) ((#\+) (file-action 'mkdir))
         ((#\s)
@@ -544,7 +607,10 @@
                                ("Toggle dotfiles" . #\.) ("Sort" . #\s) ("Copy marked or current file" . #\C)
                                ("Move marked or rename current file" . #\R) ("Create directory" . #\+)
                                ("Limit to terms" . #\l) ("Clear filter" . #\L)
-                               ("Mark visible files" . #\M) ("Invert marks" . #\t) ("Clear marks" . #\U))))))
+                               ("Edit directory names" . #\W) ("Move to .rev-trash" . #\D)
+                               ("Permissions" . #\M) ("Compress or decompress" . #\Z)
+                               ("Undo rename or trash" . #\z) ("Mark names by regexp" . #\%)
+                               ("Mark visible files" . #\*) ("Invert marks" . #\t) ("Clear marks" . #\U))))))
         (else "Dired is read-only. Press ? for actions")))
     (define (key! key)
       (let ((saved (and (dir) (assoc (dir) directories))))
@@ -594,6 +660,9 @@
         ((call) (call (car args)))
         ((visit) (visit! (car args)))
         ((home) (home!)) ((scratch) (scratch!)) ((jump) (jump!))
+        ((directory-key)
+         (unless (dir) (error 'dired "Open Dired first"))
+         (dired-key (car args)))
         ((directory)
          (let ((path (read-visit! "Dired" #t)))
            (if (native-ssh-path? path) (open! path) (directory! path #f))))

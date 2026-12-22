@@ -175,6 +175,8 @@ cf_ui_test (void)
   [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(NSTimer *timer) {
     static int step = -2, attempts;
     static NSTextView *pane;
+    static NSWindow *original, *second;
+    static NSUInteger anchor;
     static NSFont *fixed;
     static CGFloat column;
     static NSRect promptFrame;
@@ -186,6 +188,7 @@ cf_ui_test (void)
     for (NSWindow *candidate in NSApp.windows)
       if ([candidate.title hasSuffix:@"daily.org"] || find (candidate.contentView, @"ChezModeLine"))
         { w = candidate; break; }
+    if (original) w = original;
     if (!w) return;
     NSTextView *v = (NSTextView *)w.firstResponder;
     NSTextView *bar = find (w.contentView, @"ChezModeLine");
@@ -1066,10 +1069,52 @@ cf_ui_test (void)
             key (w, @"\t", 48, 0);
           }
       }
-    else
+    else if (step == 110)
       {
         REQUIRE (!w.documentEdited && hasInk (v, @"First body", v.textColor));
         REQUIRE (NSMaxY (lineAt (v, @"Review 本周", NO)) == NSMinY (lineAt (v, @"First body", NO)));
+        original = w;
+        anchor = v.selectedRange.location;
+        key (w, @"x", 7, ctrl);
+        key (w, @"5", 23, 0);
+        key (w, @"2", 19, 0);
+      }
+    else if (step == 111)
+      {
+        for (NSWindow *candidate in NSApp.windows)
+          if (candidate != original && find (candidate.contentView, @"ChezModeLine"))
+            second = candidate;
+        if (!second) return;
+        NSTextView *other = (NSTextView *)second.firstResponder;
+        REQUIRE (other != v && other.editable && [other.string isEqual:v.string]);
+        REQUIRE (other.selectedRange.location == anchor && [second.title isEqual:original.title]);
+        key (second, @"b", 11, ctrl);
+        key (second, @"y", 16, 0);
+      }
+    else if (step == 112)
+      {
+        NSTextView *other = (NSTextView *)second.firstResponder;
+        REQUIRE (original.documentEdited && second.documentEdited && [v.string isEqual:other.string]);
+        REQUIRE (v.selectedRange.location == anchor + 1 && other.selectedRange.location == anchor);
+        key (original, @"z", 6, cmd);
+      }
+    else if (step == 113)
+      {
+        REQUIRE (!original.documentEdited && !second.documentEdited);
+        REQUIRE ([v.string isEqual:((NSTextView *)second.firstResponder).string]);
+        [original performClose:nil];
+      }
+    else if (step == 114)
+      {
+        REQUIRE (!original.visible && second.visible && second.delegate);
+        original = second;
+        key (second, @"x", 7, ctrl);
+        key (second, @"5", 23, 0);
+        key (second, @"o", 31, 0);
+      }
+    else
+      {
+        REQUIRE ([bar.string containsString:@"Only one frame"]);
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

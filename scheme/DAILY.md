@@ -17,7 +17,7 @@ call. No external theme package is needed.
 ## Daily editor
 
 From the checkout, build the native editor with CMake 3.25+, Ninja,
-C and C++23 compilers and a matching Chez development installation.
+C and C++23 compilers, zlib, iconv and a matching Chez development installation.
 The preset uses `out/local/chezscheme/10.4.1/bin/chez` if present,
 then looks for `chez` or `chezscheme` on PATH. To select another
 installation add `-DEMACS_CHEZ_EXECUTABLE=/path/to/chez`. Set
@@ -208,6 +208,26 @@ for a list of open files and drafts. In profiles binding `consult-buffer`
 to `C-x b`, `RET` accepts the selected match and `C-j` uses the typed
 name even when there are partial matches.
 
+`C-x C-b` opens Ibuffer in a document. Move with `n` and `p`, visit with
+`RET` or `o`, or press `q` to return. Use `G` for major mode groups, `s`
+to cycle sort order and `g` to refresh. Filter names with `/`, modes with
+`%`, paths with `M-x ibuffer-filter-by-filename`. Filters use regular
+expressions. Save or reload a filter with `F` or `L` and clear it with
+`.`. Mark with `m`, unmark with `u`, invert with `t`, clear with `U` and
+mark modified buffers with `*`. Use `S` to save or `D` to close the marked
+buffers. Use `d` and then `x` to close flagged buffers. A dirty close needs
+confirmation. `C-c w l` retains the simple document picker.
+
+`C-x C-v` replaces the visited file. `M-x revert-buffer` reloads a local
+file as an undoable edit. Use `M-x auto-revert-mode` for the current
+buffer or `M-x global-auto-revert-mode` to watch clean local files during
+idle time. Dirty or narrowed buffers keep their contents. A conflicting
+save still checks the original bytes. To read an explicit encoding, use
+`C-x RET C-f` for a new visit or `C-x RET r` to reread the current file.
+`C-x RET f` sets the encoding of the next save. Choose UTF-8, UTF-16LE,
+UTF-16BE, GBK, GB18030, Big5, Shift_JIS, EUC-JP, Latin-1 or CP1252.
+The editor rejects conversions that lose information.
+
 `C-x b RET` offers `*scratch*` when the current file is the only
 buffer. Killing the final document also leaves a fresh scratch buffer.
 Scratch starts in Scheme mode. Other named buffers start in Fundamental
@@ -244,6 +264,38 @@ the scroll wheel. Typing returns to the live viewport. Alternate-screen
 programs receive the shifted page keys directly. Use the separate [build commands](#compile-test-and-run-without-compileel)
 for retained logs and jumping to errors.
 
+## Local clients
+
+Start a service with `M-x server-start` or an interactive launch such as
+`emacs --gui --server=work`. The bundle includes its client beside the
+editor in `Contents/MacOS`. The installed prefix includes both in `bin`.
+For a standalone terminal service, use the following commands.
+
+~~~sh
+out/daily/emacs -nw --daemon=work
+out/daily/emacsclient -s work --ping
+out/daily/emacsclient -s work -t +12:3 notes.org
+out/daily/emacsclient -s work --shutdown
+~~~
+
+Use `--fg-daemon` to stay in the foreground under a supervisor. A Cocoa
+daemon starts hidden. A file visit or `-c` presents a window. A terminal
+daemon accepts one attached `-t` client at a time. `C-x C-c` detaches it
+and leaves open buffers in memory. A later attachment can resume them.
+GUI and terminal hosts are separate. Both handle file visits from the
+command line, including `-n` to return after opening, `-c` for a new frame
+and `+LINE[:COLUMN]` before each file. Both coordinates start at one.
+Use `C-x #` to finish each waiting file. Confirm saving if prompted.
+Killing a visited buffer releases its waiting clients. Daemon shutdown
+refuses to discard changed documents.
+
+`M-x server-status` shows the socket and waiter count. The default
+socket is `/tmp/rev-emacs-UID/server`. Pick another local name with
+`REV_EMACS_SOCKET_NAME` or `-s NAME` on the client. GNU emacsclient can
+also send file requests with `-s` and the absolute socket path. Remote
+connections, arbitrary environment settings and `--eval` are unsupported.
+`M-x server-stop` stops a service started in an interactive editor.
+
 ## Workspaces and window history
 
 Use the Workbench `C-c w` prefix or the Cocoa Window menu. Press
@@ -251,6 +303,9 @@ Use the Workbench `C-c w` prefix or the Cocoa Window menu. Press
 
 | Operation | Terminal | Cocoa |
 | --- | --- | --- |
+| New / next frame | C-x 5 2 / C-x 5 o | New / Other Frame |
+| File / buffer in another frame | C-x 5 f / C-x 5 b | C-x 5 f / C-x 5 b |
+| Close frame / close other frames | C-x 5 0 / C-x 5 1 | Close Frame / Close Other Frames |
 | Mirror the active pane below | C-x 2 or C-c w s | ⌘2 |
 | Show the next buffer on the first split | C-c w 2 | C-c w 2 |
 | Mirror the active pane on the right | C-c w v or C-x 3 | ⌘3 |
@@ -271,6 +326,16 @@ frame predating a split initializes the new view from the recorded
 cursor. Layout history remembers up to 32 split trees and their focused
 pane. Restoring a removed view can initialize its cursor from the
 buffer. Restored layouts start with equal divider proportions.
+
+Frames are separate Cocoa windows or switchable terminal layouts. Up
+to 32 frames share a workspace, with independent tabs, split trees and
+selections. `M-x desktop-save` records local file paths, encodings,
+empty named buffers, frames, tabs, splits and point and mark in visible
+panes. `desktop-read` restores them in this session and skips unavailable
+files. `desktop-remove` forgets the saved layout. `desktop-save-mode`
+enables saving on exit. To restore automatically when starting with no
+files, enable it in your profile. The desktop contains no document text
+or undo history. Recover unsaved edits separately with `--recover`.
 
 There is no fixed buffer count. Available memory, file handles and
 draft locks still constrain a session. Split commands allow 128 visible
@@ -1240,7 +1305,7 @@ Give UTF-8 paths for any initial buffers, including new files.
 | M-w / C-w / C-k / C-y | Copy / cut / kill to end of line / yank from the session kill ring |
 | C-x C-f | Complete a path, visit a new file or open Dired |
 | C-x 2 / C-x o / C-x 1 | Split above and below / focus the other pane / keep only this pane |
-| C-x C-b | List buffers. Move with arrows or C-p / C-n, select with RET, cancel with C-g |
+| C-x C-b | Ibuffer. Move with n / p, select with RET, return with q |
 | C-x b | Switch or create by name. Empty RET selects the previous buffer |
 | C-x → / C-x ← | Cycle forward or backward through open buffers |
 | C-_ or C-x u / C-M-_ | Grouped undo / redo across the workspace |

@@ -24,7 +24,9 @@ set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPEND
 target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(UNIX)
-  set(chez_native_sources src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-job.cpp
+  find_package(Iconv REQUIRED)
+  find_package(ZLIB REQUIRED)
+  set(chez_native_sources src/core/chez-server.cpp src/core/chez-codec.cpp src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-job.cpp
                           src/core/chez-terminal.cpp src/core/chez-syntax.cpp src/core/chez-actions.cpp
                           src/core/chez-regexp.cpp)
   # Keep standalone packages relocatable. Grammars are loaded only from
@@ -48,6 +50,10 @@ if(UNIX)
     endif()
   endif()
   function(chez_syntax target)
+    target_link_libraries(${target} PRIVATE Iconv::Iconv ZLIB::ZLIB)
+    if(APPLE)
+      target_link_libraries(${target} PRIVATE "-framework CoreFoundation")
+    endif()
     if(chez_has_pcre)
       target_compile_definitions(${target} PRIVATE CHEZ_PCRE2)
       target_include_directories(${target} PRIVATE "${CHEZ_PCRE_INCLUDE}")

@@ -10,6 +10,7 @@
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <zlib.h>
 
 namespace {
 struct File
@@ -111,7 +112,7 @@ try
           return -3;
         return result (exclusive_rename (from, to));
       }
-    if (op != 0)
+    if (op != 0 && op != 3 && op != 4)
       return -1;
 
     File input {open (from, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)};
@@ -127,17 +128,43 @@ try
       const char *path;
       ~Cleanup () { unlink (path); }
     } cleanup {temp.c_str ()};
+    // Use descriptors for gzip too. Keep the source intact until the user
+    // explicitly chooses to remove it. Publish only after a complete stream.
+    struct Stream
+    {
+      gzFile stream = nullptr;
+      ~Stream () { if (stream) gzclose (stream); }
+    } gzip;
+    if (op != 0)
+      {
+        int fd = dup (op == 3 ? output.fd : input.fd);
+        if (fd < 0) return -1;
+        gzip.stream = gzdopen (fd, op == 3 ? "wb" : "rb");
+        if (!gzip.stream) { close (fd); return -1; }
+        if (op == 4 && gzdirect (gzip.stream)) return -4;
+      }
     // Copy only the reviewed length, even if another writer keeps appending.
-    off_t left = st.st_size;
-    while (left > 0)
+    off_t left = st.st_size, expanded = 0;
+    while (left > 0 || op == 4)
       {
         char buf[65536];
-        ssize_t n = read (input.fd, buf, left < off_t (sizeof buf) ? size_t (left) : sizeof buf);
+        ssize_t n = op == 4 ? gzread (gzip.stream, buf, sizeof buf)
+          : read (input.fd, buf, left < off_t (sizeof buf) ? size_t (left) : sizeof buf);
+        if (op == 4)
+          {
+            if (!n && gzeof (gzip.stream)) break;
+            if (n <= 0 || (expanded += n) > 256 * 1024 * 1024) return -4;
+          }
         if (n < 0 && errno == EINTR)
           continue;
         if (n <= 0)
           return -2;
-        left -= n;
+        if (op != 4) left -= n;
+        if (op == 3)
+          {
+            if (gzwrite (gzip.stream, buf, static_cast<unsigned> (n)) != n) return -1;
+            continue;
+          }
         for (ssize_t at = 0; at < n; )
           {
             ssize_t wrote = write (output.fd, buf + at, n - at);
@@ -148,6 +175,12 @@ try
             at += wrote;
           }
       }
+    if (gzip.stream)
+      {
+        auto status = gzclose (gzip.stream);
+        gzip.stream = nullptr;
+        if (status != Z_OK) return -4;
+      }
     // The new file is private. Preserve the owner's executable bit.
     if (fchmod (output.fd, 0600 | (st.st_mode & S_IXUSR)) || fsync (output.fd))
       return -1;
@@ -156,3 +189,14 @@ try
     return result (link (temp.c_str (), to));
   }
 catch (...) { return -1; }
+
+extern "C" int
+cf_file_chmod (const char *path, int mode, const unsigned char *expected) noexcept
+{
+  if (mode < 0 || mode > 0777) return -1;
+  File f {open (path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)};
+  struct stat st {};
+  if (f.fd < 0 || fstat (f.fd, &st) || !matches (st, expected)) return -2;
+  if (st.st_nlink != 1 || st.st_uid != geteuid ()) return -3;
+  return fchmod (f.fd, mode) == 0 ? 1 : -1;
+}

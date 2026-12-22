@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Local file requests. A nonblocking, bounded reader on the editor's own
+// thread never waits on an incomplete command or an idle client.
+#include "chez-socket.h"
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <sys/file.h>
+#include <poll.h>
+
+extern "C" int cf_tty_begin ();
+extern "C" void cf_tty_end ();
+extern "C" void cf_tty_detached (int);
+
+namespace {
+using namespace rev;
+using clock_type = std::chrono::steady_clock;
+fd listener, lease, saved_input, saved_output, startup;
+std::string path, failure;
+dev_t device;
+ino_t inode;
+unsigned sequence, attached;
+
+struct client
+{
+  unsigned id = 0;
+  fd channel, terminal;
+  std::string request;
+  bool dispatched = false;
+  clock_type::time_point deadline;
+  void finish (const char *message)
+  {
+    if (!id) return;
+    if (id == attached)
+      {
+        cf_tty_end ();
+        dup2 (saved_input.value, 0);
+        dup2 (saved_output.value, 1);
+        saved_input.reset ();
+        saved_output.reset ();
+        cf_tty_detached (1);
+        attached = 0;
+      }
+    std::string response = *message ? "-error " + quote (message) + "\n"
+                                    : "-emacs-pid " + std::to_string (getpid ()) + "\n";
+    send (channel.value, response.data (), response.size (), MSG_NOSIGNAL);
+    channel.reset ();
+    terminal.reset ();
+    id = 0;
+    request.clear ();
+    dispatched = false;
+  }
+  bool read_more ()
+  {
+    char data[8192];
+    iovec iov {data, sizeof data};
+    alignas (cmsghdr) char control[CMSG_SPACE (sizeof (int))] {};
+    msghdr msg {};
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = control;
+    msg.msg_controllen = sizeof control;
+    ssize_t n = recvmsg (channel.value, &msg, 0);
+    if (n < 0 && (errno == EAGAIN || errno == EINTR || errno == EWOULDBLOCK)) return false;
+    bool valid = n > 0 && !(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
+    if (n >= 0)
+      for (cmsghdr *c = CMSG_FIRSTHDR (&msg); c; c = CMSG_NXTHDR (&msg, c))
+        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
+          for (size_t i = 0; i + sizeof (int) <= c->cmsg_len - CMSG_LEN (0); i += sizeof (int))
+            {
+              int tty;
+              std::memcpy (&tty, CMSG_DATA (c) + i, sizeof tty);
+              if (terminal.value == -1 && isatty (tty)
+                  && (fcntl (tty, F_GETFL) & O_ACCMODE) == O_RDWR && !fcntl (tty, F_SETFD, FD_CLOEXEC))
+                terminal.reset (tty);
+              else
+                { close (tty); valid = false; }
+            }
+    if (!valid || request.size () + n > 256 * 1024 || std::memchr (data, 0, n))
+      { finish ("Invalid request"); return false; }
+    request.append (data, n);
+    auto end = request.find ('\n');
+    if (end == std::string::npos) return false;
+    if (end + 1 != request.size () || !end)
+      { finish ("One command per connection"); return false; }
+    request.pop_back ();
+    return true;
+  }
+};
+std::array<client, 32> clients;
+
+void unlink_owned ()
+{
+  struct stat info {};
+  if (!path.empty () && !lstat (path.c_str (), &info)
+      && info.st_dev == device && info.st_ino == inode && S_ISSOCK (info.st_mode))
+    unlink (path.c_str ());
+  path.clear ();
+}
+
+bool nonblocking (int socket)
+{
+  return socket >= 0 && !fcntl (socket, F_SETFD, FD_CLOEXEC)
+         && !fcntl (socket, F_SETFL, O_NONBLOCK);
+}
+}
+
+extern "C" {
+void cf_server_notify_fd (int channel)
+{
+  if (fcntl (channel, F_SETFD, FD_CLOEXEC) == 0 && rev::same_user (channel))
+    startup.reset (channel);
+}
+
+void cf_server_ready (const char *message)
+{
+  if (startup.value < 0) return;
+  send (startup.value, message, std::strlen (message), MSG_NOSIGNAL);
+  startup.reset ();
+}
+
+void
+cf_server_stop ()
+{
+  for (auto &c : clients) c.finish ("Editor server stopped");
+  listener.reset ();
+  unlink_owned ();
+  lease.reset ();
+}
+
+const char *
+cf_server_start (const char *name)
+{
+  if (listener.value >= 0) return "Server already running";
+  try
+    {
+      const auto addr = rev::endpoint (name, true);
+      std::string lock = addr.sun_path;
+      lock.insert (lock.rfind ('/') + 1, ".");
+      lock += ".lock";
+      lease.reset (open (lock.c_str (), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600));
+      struct stat st {};
+      if (lease.value < 0 || fstat (lease.value, &st) || !S_ISREG (st.st_mode)
+          || st.st_uid != geteuid () || flock (lease.value, LOCK_EX | LOCK_NB))
+        throw std::runtime_error ("Server name is in use");
+      // Keep the lock until the socket is removed, including on startup
+      // failures. Never replace a symlink, plain file, or a live server.
+      if (!lstat (addr.sun_path, &st))
+        {
+          rev::fd probe (socket (AF_UNIX, SOCK_STREAM, 0));
+          if (!S_ISSOCK (st.st_mode) || st.st_uid != geteuid () || !nonblocking (probe.value)
+              || !connect (probe.value, reinterpret_cast<const sockaddr *> (&addr), sizeof addr)
+              || errno != ECONNREFUSED || unlink (addr.sun_path))
+            throw std::runtime_error ("Existing socket path cannot be used");
+        }
+      listener.reset (socket (AF_UNIX, SOCK_STREAM, 0));
+      if (!nonblocking (listener.value)
+          || bind (listener.value, reinterpret_cast<const sockaddr *> (&addr), sizeof addr)
+          || lstat (addr.sun_path, &st))
+        throw std::runtime_error ("Cannot bind local editor socket");
+      path = addr.sun_path;
+      device = st.st_dev;
+      inode = st.st_ino;
+      if (chmod (path.c_str (), 0600) || listen (listener.value, 16))
+        throw std::runtime_error ("Cannot listen on local editor socket");
+      static const int registered = std::atexit (cf_server_stop);
+      if (registered) throw std::runtime_error ("Cannot register server cleanup");
+      return "";
+    }
+  catch (const std::exception &e)
+    {
+      failure = e.what ();
+      cf_server_stop ();
+      return failure.c_str ();
+    }
+}
+
+const char *cf_server_path () { return path.c_str (); }
+
+int
+cf_server_poll (unsigned char *bytes, size_t size)
+{
+  if (listener.value < 0) return 0;
+  auto now = clock_type::now ();
+  for (auto &c : clients)
+    {
+      if (!c.id)
+        {
+          int peer = accept (listener.value, nullptr, nullptr);
+          if (peer < 0) break;
+          if (!nonblocking (peer) || !rev::same_user (peer))
+            { close (peer); continue; }
+          c.channel.reset (peer);
+          if (!++sequence) ++sequence;
+          c.id = sequence;
+          c.deadline = now + std::chrono::seconds (10);
+        }
+    }
+  for (auto &c : clients)
+    if (c.id && !c.dispatched)
+      {
+        if (now > c.deadline) { c.finish ("Incomplete request"); continue; }
+        if (!c.read_more ()) continue;
+        if (c.request.size () + 4 > size) { c.finish ("Request too large"); continue; }
+        std::memcpy (bytes, &c.id, 4);
+        std::memcpy (bytes + 4, c.request.data (), c.request.size ());
+        c.dispatched = true;
+        int length = c.request.size ();
+        c.request.clear ();
+        return length;
+      }
+  return 0;
+}
+
+int
+cf_server_attach (unsigned id)
+{
+  if (attached || !id) return 0;
+  for (auto &c : clients)
+    if (c.id == id && c.terminal.value >= 0)
+      {
+        saved_input.reset (fcntl (0, F_DUPFD_CLOEXEC, 3));
+        saved_output.reset (fcntl (1, F_DUPFD_CLOEXEC, 3));
+        if (saved_input.value < 0 || saved_output.value < 0) return 0;
+        attached = id;
+        cf_tty_detached (0);
+        if (dup2 (c.terminal.value, 0) < 0 || dup2 (c.terminal.value, 1) < 0
+            || !cf_tty_begin ())
+          { c.finish ("Cannot attach terminal"); return 0; }
+        return 1;
+      }
+  return 0;
+}
+
+int
+cf_server_connected (unsigned id)
+{
+  for (auto &c : clients)
+    if (id && c.id == id)
+      {
+        pollfd p {c.channel.value, POLLIN, 0};
+        return poll (&p, 1, 0) <= 0;
+      }
+  return 0;
+}
+
+void
+cf_server_finish (unsigned id, const char *error)
+{
+  for (auto &c : clients) if (id && c.id == id) c.finish (error);
+}
+}

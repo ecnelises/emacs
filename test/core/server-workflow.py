@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Isolated local clients, private sockets, and a real detachable PTY."""
+import os
+import pty
+import select
+import socket
+import stat
+import subprocess
+import termios
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from editor_pty import exe, editor, save
+
+client = exe.with_name("emacsclient")
+finish = b"\x18#"
+quit_editor = b"\x18\x03"
+
+
+def mx(name):
+    return b"\x1bx" + name.encode() + b"\r"
+
+
+def call(*args, ok=True):
+    result = subprocess.run([client, "-s", name, *args], cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=6)
+    assert (result.returncode == 0) == ok, (args, result)
+    return result.stdout if ok else result.stderr
+
+
+@contextmanager
+def waiting(*args):
+    with subprocess.Popen([client, "-s", name, *args], cwd=root, env=env) as child:
+        try:
+            yield child
+            assert child.wait(timeout=5) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+@contextmanager
+def attached(*args):
+    master, slave = pty.openpty()
+    baseline = termios.tcgetattr(slave)
+    pending = b""
+
+    def send(keys, target):
+        nonlocal pending
+        if keys:
+            os.write(master, keys)
+        until = time.monotonic() + 6
+        while target not in pending:
+            if not select.select([master], [], [], max(0, until - time.monotonic()))[0]:
+                raise AssertionError((target, pending[-500:]))
+            pending += os.read(master, 65536)
+        match, pending = pending.split(target, 1)
+        return match
+
+    try:
+        with subprocess.Popen([client, "-s", name, "-t", *args], cwd=root, env=env,
+                              stdin=slave, stdout=slave, stderr=slave) as child:
+            try:
+                send(b"", b"\x1b[?1049h")
+                yield send
+                send(b"", b"\x1b[?1049l")
+                assert child.wait(timeout=2) == 0
+                after = termios.tcgetattr(slave)
+                # Darwin sets PENDIN when the driver returns to canonical
+                # input. It clears on the next read, even after tcsetattr.
+                after[3] &= ~getattr(termios, "PENDIN", 0)
+                baseline[3] &= ~getattr(termios, "PENDIN", 0)
+                assert after == baseline, (baseline, after)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    name = "rev-test-" + root.name
+    env = dict(HOME=tmp, XDG_CONFIG_HOME=tmp, PATH="/usr/bin:/bin", LC_ALL="en_US.UTF-8",
+               CHEZ_EDITOR_STATE="off", REV_EMACS_SOCKET_NAME=name)
+    a = root / "one.txt"
+    b = root / "文 & space.txt"
+    c = root / "-three.txt"
+    b.write_text("first\n中文tail\n")
+    c.write_text("ok")
+    with editor(a, "start", REV_EMACS_SOCKET_NAME=name) as (send, check):
+        send(mx("server-start"), b"Server listening at")
+        socket_path = Path(call("--ping").decode().split(" pid ")[0])
+        assert socket_path.is_socket() and stat.S_IMODE(socket_path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(socket_path.parent.stat().st_mode) == 0o700
+        assert b"Only a daemon" in call("--shutdown", ok=False)
+        with socket.socket(socket.AF_UNIX) as blocked:
+            blocked.connect(str(socket_path))
+            blocked.sendall(b"-file /unfinished")
+            call("-n", "-c", "+2:5", b)
+            send(b"", b"Client file")
+            check(b"!", "first\n中文!tail\n", b)
+            blocked.sendall(b" -eval invalid\n")
+            assert b"-error " in blocked.recv(1024)
+        with waiting("+1:3", b, "+1:2", c) as first:
+            send(b"", b"Client file")
+            with waiting(b) as second:
+                send(b"", b"Client file")
+                send(b"!" + finish, b"Save changes")
+                send(b"no\r", b"Client still waiting")
+                assert second.poll() is None
+                send(finish + b"yes\r", b"Next client file")
+                assert first.poll() is None
+            assert b.read_text() == "fi!rst\n中文!tail\n"
+            check(b"B", "oBk", c)
+            send(finish, b"Client finished")
+        with waiting(c):
+            send(b"", b"Client file")
+            send(b"\x18k", b"Buffer closed")
+        if "REV_TEST_GNU_CLIENT" in os.environ:
+            subprocess.run([os.environ["REV_TEST_GNU_CLIENT"], "-s", socket_path, "-n", "+1:3", b.name],
+                           timeout=5, cwd=root, env=env, check=True)
+            send(b"", b"Client file")
+            check(b"G", "fiG!rst\n中文!tail\n", b)
+        send(mx("server-stop"), b"Server stopped")
+        assert not socket_path.exists()
+        call("--ping", ok=False)
+    # A plain file must survive startup, even after an earlier server exited.
+    socket_path.write_text("untouched")
+    daemon = [exe, "-nw", "-Q", "--daemon=" + name]
+    try:
+        result = subprocess.run(daemon, cwd=root, env=env, capture_output=True, timeout=8)
+        assert result.returncode != 0 and socket_path.read_text() == "untouched", result
+    finally:
+        socket_path.unlink()
+    with socket.socket(socket.AF_UNIX) as stale:
+        stale.bind(str(socket_path))
+    subprocess.run(daemon, cwd=root, env=env, check=True, timeout=8)
+    try:
+        assert b" pid " in call("--ping")
+        other = subprocess.run(daemon, cwd=root, env=env, timeout=8, capture_output=True)
+        assert other.returncode != 0 and b"in use" in other.stderr
+        call("-n", "+1:2", a)
+        with attached() as send:
+            send(b"", b"Client file")
+            send(b"X" + mx("server-status"), b"Server /tmp/rev-emacs-")
+            assert b"Unsaved" in call("--shutdown", ok=False)
+            assert b"requires a terminal" in call("-t", ok=False)
+            send(quit_editor, b"\x1b[0m")
+        assert a.read_text() == "start"
+        with attached(a) as send:
+            send(b"", b"sXtart")
+            send(save, b"Saved")
+            send(finish, b"\x1b[0m")
+        assert a.read_text() == "sXtart"
+    finally:
+        if socket_path.exists():
+            try:
+                call("--shutdown")
+            except (AssertionError, subprocess.TimeoutExpired):
+                # The failing step can leave a changed but recoverable buffer.
+                with attached(a) as send:
+                    send(save, b"Saved")
+                    send(finish, b"\x1b[0m")
+                call("--shutdown")
+    end = time.monotonic() + 3
+    while socket_path.exists() and time.monotonic() < end:
+        time.sleep(.02)
+    assert not socket_path.exists()
+    socket_path.with_name("." + name + ".lock").unlink(missing_ok=True)
+print("Server, client waiting, frames, daemon, terminal detach and reconnect passed")

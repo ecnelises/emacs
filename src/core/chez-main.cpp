@@ -6,12 +6,58 @@
 #include <string_view>
 #include <vector>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <cerrno>
 #ifdef __APPLE__
 # include <mach-o/dyld.h>
 #endif
 #include "scheme.h"
 
 namespace fs = std::filesystem;
+
+extern "C" void cf_tty_detached (int);
+extern "C" void cf_server_notify_fd (int);
+
+// Spawn before building the Scheme heap. The parent returns only after
+// the child has loaded the profile and bound its private server socket.
+static int
+background (const fs::path &exe, int argc, const char **argv, int index)
+{
+  int pair[2];
+  if (socketpair (AF_UNIX, SOCK_STREAM, 0, pair))
+    throw std::runtime_error ("Cannot create startup channel");
+  std::string foreground = "--fg-daemon" + std::string (argv[index] + 8);
+  std::string notify = "--daemon-notify=" + std::to_string (pair[1]);
+  std::vector<char *> args {const_cast<char *> (exe.c_str ()), notify.data ()};
+  for (int i = 1; i < argc; ++i)
+    args.push_back (i == index ? foreground.data () : const_cast<char *> (argv[i]));
+  args.push_back (nullptr);
+  auto pid = fork ();
+  if (pid < 0) throw std::runtime_error ("Cannot fork daemon");
+  if (!pid)
+    {
+      close (pair[0]);
+      int dev = open ("/dev/null", O_RDWR);
+      if (setsid () < 0 || dev < 0 || dup2 (dev, 0) < 0 || dup2 (dev, 1) < 0 || dup2 (dev, 2) < 0)
+        _exit (1);
+      if (dev > 2) close (dev);
+      execv (exe.c_str (), args.data ());
+      _exit (1);
+    }
+  close (pair[1]);
+  char reply[512];
+  pollfd p {pair[0], POLLIN, 0};
+  int result;
+  do result = poll (&p, 1, 30000); while (result < 0 && errno == EINTR);
+  ssize_t n = result > 0 ? read (pair[0], reply, sizeof reply) : 0;
+  close (pair[0]);
+  if (n <= 0 || reply[0] != '/')
+    throw std::runtime_error (n > 0 ? std::string (reply, n) : "Daemon failed to start");
+  std::cout << "Rev Emacs daemon " << pid << " at " << std::string (reply, n) << '\n';
+  return 0;
+}
 
 static fs::path
 executable (const char *argv0)
@@ -32,6 +78,7 @@ static void
 usage (std::ostream &out)
 {
   out << "Usage: emacs [-nw | --gui | --batch] [-Q | --scheme-init=FILE] [--recover] [--] [FILE ...]\n"
+         "       emacs [-nw | --gui] [--server[=NAME] | --daemon[=NAME] | --fg-daemon[=NAME]]\n"
          "       emacs --script FILE [ARG ...]\n"
          "  -nw, --tty   edit in the current terminal\n"
          "  --gui        open the Cocoa editor on macOS\n"
@@ -56,7 +103,9 @@ try
     std::string mode = bundle ? "gui" : "tty";
 #endif
     const char *profile = nullptr;
-    bool recover = false;
+    bool recover = false, server = false, daemon = false;
+    int background_index = 0, notify = -1;
+    std::string server_name = "server";
     std::vector<const char *> args {argv[0]};
     fs::path script;
     int i = 1;
@@ -78,6 +127,21 @@ try
         else if (opt == "--gui") mode = "gui";
         else if (opt == "--batch") mode = "native";
         else if (opt == "--recover") recover = true;
+        else if (i == 1 && opt.starts_with ("--daemon-notify="))
+          notify = std::stoi (argv[i] + 16);
+        else if (opt == "--server" || opt.starts_with ("--server=")
+                 || opt == "--daemon" || opt.starts_with ("--daemon=")
+                 || opt == "--fg-daemon" || opt.starts_with ("--fg-daemon="))
+          {
+            if (server) throw std::runtime_error ("Choose a single server option");
+            server = true;
+            daemon = !opt.starts_with ("--server");
+            if (opt.starts_with ("--daemon")) background_index = i;
+            if (auto at = opt.find ('='); at != std::string_view::npos)
+              server_name = opt.substr (at + 1);
+            else if (const char *name = std::getenv ("REV_EMACS_SOCKET_NAME"))
+              server_name = name;
+          }
         else if (opt == "-Q") profile = "";
         else if (opt.starts_with ("--scheme-init=") && opt.size () > 14)
           profile = argv[i] + 14;
@@ -89,6 +153,22 @@ try
             usage (std::cerr);
             return 2;
           }
+      }
+    if (server && (mode == "native" || !script.empty ()))
+      throw std::runtime_error ("Server needs an interactive editor");
+    if (background_index) return background (exe, argc, argv, background_index);
+    if (notify >= 0)
+      {
+        if (!daemon || notify < 3) throw std::runtime_error ("Invalid startup channel");
+        cf_server_notify_fd (notify);
+      }
+    unsetenv ("REV_EMACS_START_SERVER");
+    unsetenv ("REV_EMACS_DAEMON");
+    if (server) setenv ("REV_EMACS_START_SERVER", server_name.c_str (), 1);
+    if (daemon)
+      {
+        setenv ("REV_EMACS_DAEMON", mode.c_str (), 1);
+        if (mode == "tty") cf_tty_detached (1);
       }
     if (script.empty ())
       {

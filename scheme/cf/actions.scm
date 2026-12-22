@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Contextual actions share the registered commands with M-x and the menu.
 (library (cf actions)
-  (export action-commands directory-action directory-batch)
+  (export action-commands directory-action directory-batch
+          (rename (resolve directory-destination) (publish! publish-file!)))
   (import (chezscheme) (cf interactive) (cf files) (cf git) (cf navigator)
           (cf orderless) (cf hooks))
 

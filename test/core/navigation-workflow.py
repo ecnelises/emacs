@@ -101,7 +101,7 @@ with TemporaryDirectory() as tmp:
     link = folder / "linked"
     link.symlink_to(a)
     into = b"copies\r"
-    marks = b"l.bin !skip\rM"
+    marks = b"l.bin !skip\r*"
     with editor(source, "origin", CHEZ_EDITOR_STATE=str(root / "state")) as (send, check):
         send(dired + b"batch\r", b"Dired   ~/batch")
         listing = send(b"", b"linked@   link")
@@ -131,7 +131,7 @@ with TemporaryDirectory() as tmp:
         # Refresh does not silently transfer the old mark to a new version.
         send(b"g", b"* ! b ")
         send(b"C" + into, b"Source file changed")
-        send(b"UM", b"2 visible marked")
+        send(b"U*", b"2 visible marked")
         send(b"C" + into + b"yes\r", b"Copied 2 files")
         assert (copies / a.name).read_bytes() == b"\x00\xff"
         assert (copies / a.name).stat().st_mode & 0o777 == 0o700
@@ -150,20 +150,59 @@ with TemporaryDirectory() as tmp:
     with editor(source, "origin") as (send, check):
         send(dired + b"batch\r/copies\r\t", b"a.bin")
         send(b"/moved\r\t", b"b ")
-        send(b"la.bin\rM", b"2 visible marked")
+        send(b"la.bin\r*", b"2 visible marked")
         send(b"C..\r", b"Duplicate destination name")
         assert not (root / "a.bin").exists()
         send(b"q", b"Cancelled")
     (root / "another-link").hardlink_to(copies / b.name)
     with editor(source, "origin") as (send, check):
-        send(dired + b"batch/copies\rM", b"2 visible marked")
+        send(dired + b"batch/copies\r*", b"2 visible marked")
         send(b"R..\r", b"Rename requires an owned file with one link")
         assert (copies / a.name).is_file() and not a.exists()
         send(b"q", b"Cancelled")
     # Moving an open source would break the workspace's file identity.
     with editor(moves / a.name, "open") as (send, check):
-        send(jump + b"M", b"2 visible marked")
+        send(jump + b"*", b"2 visible marked")
         send(b"R..\r", b"already open")
         assert (moves / a.name).read_bytes() == b"open" and not a.exists()
         send(b"q", b"Cancelled")
 print("Dired metadata, persistent filters, marks, batch copy and guarded move passed")
+
+with TemporaryDirectory() as tmp:
+    import gzip
+    root=Path(tmp)
+    folder=root/"group"
+    folder.mkdir()
+    a,b=folder/"alpha",folder/"bravo"
+    a.write_text("first")
+    b.write_text("second")
+    start,finish,abort=b"\x18\x11",b"\x03\x03",b"\x03\x0b"
+    with editor(root/"main.txt","keep", CHEZ_EDITOR_STATE=str(root/"state")) as (send,check):
+        send(dired+b"group\r"+start,b"Wdired. Edit filenames")
+        send(b"\x18hbravo\ralpha"+finish,b"Rename 2 file")
+        send(b"yes\r",b"Renamed 2 files")
+        assert a.read_text()=="second" and b.read_text()=="first"
+        send(b"zyes\r", b"Restored original names")
+        assert a.read_text()=="first" and b.read_text()=="second"
+        send(b"W\x18hbravo\rbravo"+finish,b"Destination already exists")
+        send(abort,b"Directory edits cancelled")
+        send(b"W\x18hnew-a\rnew-b"+finish,b"Rename 2 file")
+        b.write_text("outside")
+        send(b"yes\r", b"Source changed")
+        assert b.read_text()=="outside" and a.read_text()=="first" and not (folder/"new-a").exists()
+        send(abort,b"Directory edits cancelled")
+        send(b"/alpha\rM600\ryes\r",b"Changed permissions on 1 file")
+        assert a.stat().st_mode & 0o777 == 0o600
+        send(b"/alpha\rZyes\r",b"Wrote copies of 1 file")
+        assert gzip.decompress((folder/"alpha.gz").read_bytes())==a.read_bytes()
+        send(b"/bravo\rd",b"Flagged for deletion")
+        send(b"xno\r",b"Cancelled")
+        assert b.exists() and not (folder/".rev-trash").exists()
+        send(b"xyes\r",b"Moved 1 files to .rev-trash")
+        assert not b.exists() and list((folder/".rev-trash").glob("*/bravo"))
+        send(b"zyes\r",b"Restored original names")
+        assert b.read_text()=="outside"
+        send(b"/alpha.gz\rZ",b"Destination already exists")
+        send(b"q", b"Cancelled")
+        check(b"!", "!keep")
+    assert not list(folder.glob(".rev-rename*"))

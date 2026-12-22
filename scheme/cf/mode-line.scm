@@ -27,7 +27,7 @@
         ((selection) (if (and mark (not (= point mark))) (format "~a selected" (abs (- point mark))) ""))
         ((tabs) (panes 'tab-status))
         ((buffers) (format "~a/~a" (+ slot 1) (workspace 'count)))
-        ((encoding) "UTF-8")
+        ((encoding) (workspace 'coding slot))
         (else field)))
     (fold-left (lambda (s field)
                  (let ((value (segment field)))

@@ -861,9 +861,9 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"2 matches")
         tty.send(b"\x1f\x1b\x1f" + save + b"\x18\x02")
         tty.expect(b"Buffers")
-        tty.send(b"\x0e\x07")
-        tty.expect(b"Cancelled")
-        tty.send(b"\x18\x02\x1b[B\r" + save + quit_keys)
+        tty.send(b"\x0eq")
+        tty.expect(b"Buffer list closed")
+        tty.send(b"\x18\x02\x0e\r" + save + quit_keys)
     assert a.read_bytes() == b"Aleft  OK"
     assert late.read_bytes() == b"OK"
 

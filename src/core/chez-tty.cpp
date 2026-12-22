@@ -22,7 +22,7 @@
 
 namespace {
 termios saved;
-bool active;
+bool active, detached;
 bool mouse;
 
 bool
@@ -157,9 +157,12 @@ cf_tty_end ()
     }
 }
 
+void cf_tty_detached (int enabled) { detached = enabled; }
+
 int
 cf_tty_begin ()
 {
+  if (detached) return 1;
   if (active || !isatty (1) || tcgetattr (0, &saved))
     return 0;
   static const int registered = std::atexit (cf_tty_end);
@@ -203,6 +206,11 @@ int cf_tty_width (unsigned ch) { return emacs_vt_scalar_width (ch); }
 int
 cf_tty_read (unsigned char *buf, int capacity, int timeout)
 {
+  if (detached)
+    {
+      poll (nullptr, 0, timeout < 0 || timeout > 50 ? 50 : timeout);
+      return 0;
+    }
   pollfd p {0, POLLIN, 0};
   int ready = poll (&p, 1, timeout);
   if (!ready || (ready < 0 && errno == EINTR))

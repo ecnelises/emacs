@@ -184,6 +184,21 @@ try
   }
 catch (...) { return -2; }
 
+// Restore a saved selection after layout has assigned the pane to its
+// document. The active point and mark are held by the writer in Scheme.
+int
+cf_text_restore_peer (Draft *d, uint64_t id, size_t point, ptrdiff_t mark) noexcept
+try
+  {
+    auto it = d->others.find (id);
+    if (it == d->others.end ()) return 0;
+    if (point > d->length () || mark > ptrdiff_t (d->length ())) return -1;
+    auto origin = d->start ();
+    it->second = d->track (point + origin, mark < 0 ? -1 : mark + ptrdiff_t (origin));
+    return 1;
+  }
+catch (...) { return -1; }
+
 ptrdiff_t
 cf_text_peer_position (Draft *d, uint64_t id, int mark) noexcept
 {

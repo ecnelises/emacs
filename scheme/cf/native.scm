@@ -18,6 +18,7 @@
   (define restrict! (foreign-procedure "cf_text_restrict" (void* size_t size_t int) int))
   (define point (foreign-procedure "cf_text_point" (void*) size_t))
   (define pane (foreign-procedure "cf_text_panes" (void* u8* size_t iptr) iptr))
+  (define restore-peer (foreign-procedure "cf_text_restore_peer" (void* unsigned-64 size_t iptr) int))
   (define peer-position (foreign-procedure "cf_text_peer_position" (void* unsigned-64 int) iptr))
   (define splice (foreign-procedure "cf_text_splice" (void* void* u8*) int))
   (define edit-bounds (foreign-procedure "cf_text_edit_bounds" (void* void* u8*) void))
@@ -244,6 +245,7 @@
       ;; The normal transaction and hooks still run for every input event.
       (define typing #f)
       (define join-typing? (make-parameter #f))
+      (define reverting? (make-parameter #f))
       (define (type! d name a b s)
         (define n (string-length s))
         (define before (stamp d))
@@ -414,9 +416,9 @@
             ;; A reviewed batch uses the same transaction and undo frame
             ;; as multi-buffer replace. Slots are resolved by the caller
             ;; immediately before submitting, never by the server.
-            ((apply-many apply-peers format-many)
+            ((apply-many apply-peers format-many revert-many)
              (let* ((name (car args)) (plans (cadr args)) (ids (map car plans))
-                    (format? (eq? op 'format-many)))
+                    (format? (memq op '(format-many revert-many))))
                (unless (and (pair? plans) (or format? (eq? op 'apply-peers) (assv focus plans))
                             (let loop ((xs ids))
                               (or (null? xs) (and (not (memv (car xs) (cdr xs))) (loop (cdr xs))))))
@@ -429,7 +431,8 @@
                                 (or (not format?) (= (vector-length (cdr plan)) 1)))
                      (error 'native "Invalid or narrowed document in batch")))
                  plans)
-               (invoke-slots
+               (parameterize ((reverting? (eq? op 'revert-many)))
+                 (invoke-slots
                  (cons (vector name "" '#() '#("review"))
                        (lambda (views params)
                          (vector-for-each
@@ -437,7 +440,7 @@
                            views (list->vector ids))
                          '#()))
                  '() (and file-at (file-at (if format? (car ids) focus)))
-                 void (list->vector ids) (and format? plans))))
+                 void (list->vector ids) (and format? plans)))))
             ((apply)
              (let ((name (car args)) (edits (cadr args)) (p (caddr args)) (m (cadddr args)))
                (invoke
@@ -477,8 +480,20 @@
              (sync-layout! current (car args))
              (set! layout (car args)))
             ((pane-selection)
-             (let* ((id (car args)) (p (peer-position d id 0)) (m (peer-position d id 1)))
-               (if (negative? p) (selection) (values p (and (>= m 0) m)))))
+             (let* ((id (car args)) (i (if (pair? (cdr args)) (cadr args) focus))
+                    (doc (vector-ref (car current) i))
+                    (p (peer-position doc id 0)) (m (peer-position doc id 1)))
+               (if (negative? p) (values (point doc) (vector-ref (cdr current) i))
+                   (values p (and (>= m 0) m)))))
+            ((restore-selection)
+             (let* ((i (car args)) (id (cadr args)) (doc (writable current i))
+                    (clamp (lambda (x) (min (size doc) (max 0 (- x (origin doc))))))
+                    (p (clamp (caddr args))) (m (and (cadddr args) (clamp (cadddr args)))))
+               (unless (memv id (cdr (assv i layout))) (error 'desktop "Unknown pane"))
+               (case (restore-peer doc id p (or m -1))
+                 ((0) (check (move doc p)) (vector-set! (cdr current) i m))
+                 ((1) (void))
+                 (else (error 'desktop "Invalid saved position")))))
             ((slot) focus)
             ((point)
              (let ((doc (vector-ref (car current) (car args))))
@@ -677,7 +692,7 @@
                          (error 'native "invalid mark"))))
                     (else (error 'native "invalid result")))
                   (when changed
-                    (check-writable! draft slots)
+                    (unless (reverting?) (check-writable! draft slots))
                     (vector-for-each (lambda (slot) (vector-set! marks slot #f)) slots))
                   (when (or (not targets) (memv focus (vector->list targets)))
                     (vector-set! marks focus mark))

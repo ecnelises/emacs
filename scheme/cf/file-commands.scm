@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf file-commands)
   (export file-commands)
-  (import (chezscheme) (cf interactive) (cf arguments) (cf files))
+  (import (chezscheme) (cf interactive) (cf arguments) (cf files) (cf runtime))
 
   ;; The file may have changed since the visitor opened it. Show the
   ;; current on-disk version here. The writer repeats its own checks.
@@ -34,7 +34,7 @@
                     ((#\.) (save (cons i picked)))
                     ((#\q #\Q #\return #\newline) (save picked))
                     ((#\x7 #\esc) (error 'save "Cancelled. No files saved"))
-                    ((#\d) (ask (difference (or (load-text path) "") (ctx 'buffer-text i))))
+                    ((#\d) (ask (difference (or (ctx 'disk-text i) "") (ctx 'buffer-text i))))
                     (else (ask "y save, n skip, ! all, . last, q stop, d diff. ")))))))))
 
   (define (insert-file ctx)
@@ -45,8 +45,41 @@
       (ctx 'remember-mark end)
       (format "Inserted ~a characters" (string-length s))))
 
+  (define (discard? ctx)
+    (unless (or (not (ctx 'dirty? (ctx 'slot)))
+                (ctx 'confirm (format "Discard unsaved edits in ~a?" (ctx 'buffer-name (ctx 'slot)))))
+      (error 'file "Cancelled. Buffer kept")))
+  (define (encoding ctx) (coding-name (ctx 'prompt "Coding system (UTF-8, GBK, Big5, Shift_JIS, ...): ")))
+  (define (toggle-auto global?)
+    (lambda (ctx)
+      (let* ((global (buffer-value 'global-auto-revert-mode))
+             (value (if global? global (buffer-value 'auto-revert-mode global)))
+             (on? (if (current-prefix-argument) (positive? (ctx 'argument)) (not value))))
+        (if global? (set-default! 'global-auto-revert-mode on?) (set-local! 'auto-revert-mode on?))
+        (format "~aAuto Revert ~a" (if global? "Global " "") (if on? "on" "off")))))
   (define (file-commands)
-    (list (counted-command "save-some-buffers" "Choose which changed files to save. With prefix save all."
+    (list
+      (session-command "find-alternate-file" "Visit a file in place of this buffer." '#("C-x C-v")
+        (lambda (ctx)
+          (let ((path (ctx 'read-file "Find alternate file")))
+            (discard? ctx) (ctx 'alternate path))))
+      (session-command "find-file-with-coding-system" "Decode a file using a named coding system." '#("C-x RET C-f")
+        (lambda (ctx)
+          (let* ((codec (encoding ctx)) (file (ctx 'read-file "Find file")))
+            (ctx 'open-coded file codec) (format "Opened as ~a" codec))))
+      (session-command "revert-buffer" "Reread the visited file as an undoable edit." '#()
+        (lambda (ctx)
+          (if (ssh-path? (ctx 'path)) (ctx 'project 'remote-revert)
+              (begin (discard? ctx) (ctx 'revert #f)))))
+      (session-command "revert-buffer-with-coding-system" "Reread this file with a coding system." '#("C-x RET r")
+        (lambda (ctx) (let ((name (encoding ctx))) (discard? ctx) (ctx 'revert name))))
+      (session-command "set-buffer-file-coding-system" "Choose a lossless file encoding." '#("C-x RET f")
+        (lambda (ctx) (ctx 'set-coding (encoding ctx))))
+      (session-command "describe-current-coding-system" "Display the coding system used on save." '#()
+        (lambda (ctx) (format "Buffer file coding system: ~a" (ctx 'coding (ctx 'slot)))))
+      (counted-command "auto-revert-mode" "Watch this local file for external changes." '#() (toggle-auto #f))
+      (counted-command "global-auto-revert-mode" "Watch clean local files for changes." '#() (toggle-auto #t))
+      (counted-command "save-some-buffers" "Choose which changed files to save. With prefix save all."
             '#("C-x s") save-some)
           (session-command "save-all-buffers" "Save every changed file without querying." '#()
             (lambda (ctx) 'save-all))

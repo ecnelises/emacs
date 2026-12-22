@@ -10,12 +10,7 @@
 
   ;; Includes device, inode, size and change times. A missing path is valid
   ;; for a destination or a tracked deletion. Never treat a link as missing.
-  (define (regular-file-stamp path)
-    (define read-stamp (foreign-procedure "cf_file_stamp" (string u8*) int))
-    (define bytes (make-bytevector 56))
-    (case (read-stamp path bytes)
-      ((1) bytes) ((0) #f)
-      (else (error 'file "Expected a regular file without symlinks"))))
+  (define regular-file-stamp file-version)
 
   (define (check-buffer-path! ctx path closed? expected)
     (define alias? (foreign-procedure "cf_file_alias" (string u8*) int))

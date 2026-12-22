@@ -20,6 +20,7 @@
 @interface CFEditingWindow : NSObject
   <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
 @property NSWindow *window;
+@property int frameID;
 @property NSTextView *view;
 @property NSMutableDictionary<NSNumber *, NSScrollView *> *panes;
 @property NSString *tree;
@@ -45,7 +46,11 @@
 @property BOOL pasted, composed;
 @end
 
-static CFEditingWindow *host;
+// Scheme owns frame lifetimes. The active host consumes input, while
+// passive painting temporarily points host at another frame on this thread.
+static CFEditingWindow *host, *applicationHost;
+static NSMutableDictionary<NSNumber *, CFEditingWindow *> *frames;
+static int pendingFrame, closingFrame;
 
 // A prefix is still being read by the document. This overlay must not
 // become first responder, intercept a click, or modify the text storage.
@@ -412,7 +417,8 @@ rgb (unsigned value)
 - (void)viewportMoved:(NSNotification *)note
 {
   [super viewportMoved:note];
-  host.scrolled = YES;
+  if ([self.window.delegate isKindOfClass:CFEditingWindow.class])
+    ((CFEditingWindow *)self.window.delegate).scrolled = YES;
 }
 
 int cf_gui_scrolled (void)
@@ -584,8 +590,8 @@ void cf_gui_scroll_to (int pane, size_t index)
   return range.length;
 }
 
-- (BOOL)layoutManager:(NSLayoutManager *)manager shouldSetLineFragmentRect:(NSRectPointer)rect
-  lineFragmentUsedRect:(NSRectPointer)used baselineOffset:(CGFloat *)offset
+- (BOOL)layoutManager:(NSLayoutManager *)manager shouldSetLineFragmentRect:(inout NSRectPointer)rect
+  lineFragmentUsedRect:(inout NSRectPointer)used baselineOffset:(inout CGFloat *)offset
        inTextContainer:(NSTextContainer *)container forGlyphRange:(NSRange)range
 {
   if (!self.inlinePictures.count || !range.length) return NO;
@@ -738,17 +744,27 @@ void cf_gui_scroll_to (int pane, size_t index)
 }
 - (BOOL)windowShouldClose:(NSWindow *)sender
 {
-  self.action = 1;
+  if (frames.count == 1 && getenv ("REV_EMACS_DAEMON"))
+    [sender orderOut:nil];
+  else if (frames.count > 1)
+    closingFrame = self.frameID;
+  else
+    host.action = 1;
   return NO;
+}
+- (void)windowDidBecomeKey:(NSNotification *)note
+{
+  if (self != host && frames[@(self.frameID)] && !getenv ("CHEZ_EDITOR_TEST_BACKGROUND"))
+    pendingFrame = self.frameID;
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
 {
-  self.action = 1;
+  host.action = 1;
   return NSTerminateCancel;
 }
 - (void)request:(NSMenuItem *)sender
 {
-  self.action = (int)sender.tag;
+  host.action = (int)sender.tag;
 }
 - (void)textStorage:(NSTextStorage *)storage
   didProcessEditing:(NSTextStorageEditActions)mask
@@ -785,7 +801,7 @@ static void
 command (NSMenu *menu, NSString *title, NSString *key, NSInteger tag)
 {
   NSMenuItem *item = [menu addItemWithTitle:title action:@selector(request:) keyEquivalent:key];
-  item.target = host;
+  item.target = applicationHost;
   item.tag = tag;
 }
 
@@ -874,6 +890,65 @@ cf_gui_layout (const char *tree, int focus, int balance)
     }
 }
 
+static void
+create_window (BOOL testing)
+{
+  NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+    | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable;
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect (0, 0, 860, 600)
+                                                styleMask:style
+                                                  backing:NSBackingStoreBuffered defer:NO];
+  host.window = window;
+  window.releasedWhenClosed = NO;
+  window.delegate = host;
+  window.contentMinSize = NSMakeSize (360, 180);
+  [window center];
+  if (frames.count > 1)
+    [window setFrameOrigin:NSMakePoint (window.frame.origin.x + 22 * (frames.count % 6),
+                                        window.frame.origin.y - 22 * (frames.count % 6))];
+  host.split = [[NSSplitView alloc] initWithFrame:NSMakeRect (0, 28, 860, 572)];
+  host.split.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  host.split.vertical = NO;
+  [window.contentView addSubview:host.split];
+  NSTextView *v = host.view = new_pane ();
+  host.panes = [@{@1: v.enclosingScrollView} mutableCopy];
+  host.tree = @"1";
+  host.status = [[CFMetalTextView alloc] initWithFrame:NSMakeRect (0, 0, 860, 28)];
+  host.status.identifier = @"ChezModeLine";
+  host.status.editable = NO;
+  host.status.selectable = NO;
+  host.status.allowsUndo = NO;
+  host.status.textContainerInset = NSMakeSize (10, 4);
+  host.status.textContainer.widthTracksTextView = YES;
+  host.status.textContainer.maximumNumberOfLines = 1;
+  host.status.textContainer.lineBreakMode = NSLineBreakByTruncatingTail;
+  host.status.accessibilityLabel = @"Mode line";
+  host.status.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+  [window.contentView addSubview:host.status];
+  v.textStorage.delegate = host;
+  [host acknowledge];
+  [window makeFirstResponder:v];
+  if (frames.count == 1 && getenv ("REV_EMACS_DAEMON")) return;
+  [window makeKeyAndOrderFront:nil];
+  if (testing) [window orderBack:nil];
+  else [NSApp activateIgnoringOtherApps:YES];
+}
+
+void
+cf_gui_present (int visible)
+{
+  @autoreleasepool
+    {
+      if (!visible)
+        [host.window orderOut:nil];
+      else if (!getenv ("CHEZ_EDITOR_TEST_BACKGROUND"))
+        {
+          [host.window makeKeyAndOrderFront:nil];
+          [NSApp activateIgnoringOtherApps:YES];
+        }
+    }
+}
+
 int
 cf_gui_open (void)
 {
@@ -882,7 +957,9 @@ cf_gui_open (void)
       if (host || !NSThread.isMainThread)
         return 0;
       [NSApplication sharedApplication];
-      host = [CFEditingWindow new];
+      applicationHost = host = [CFEditingWindow new];
+      host.frameID = 1;
+      frames = [@{@1: host} mutableCopy];
       host.files = [NSMutableArray new];
       NSApp.delegate = host;
       // The opt-in AppKit probe posts events to its own window. Do not
@@ -923,41 +1000,66 @@ cf_gui_open (void)
       host.commands = submenu (@"Scheme");
       [NSApp finishLaunching];
 
-      NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-        | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable;
-      NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect (0, 0, 860, 600)
-                                                    styleMask:style
-                                                      backing:NSBackingStoreBuffered defer:NO];
-      host.window = window;
-      window.releasedWhenClosed = NO;
-      window.delegate = host;
-      window.contentMinSize = NSMakeSize (360, 180);
-      [window center];
-      host.split = [[NSSplitView alloc] initWithFrame:NSMakeRect (0, 28, 860, 572)];
-      host.split.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-      host.split.vertical = NO;
-      [window.contentView addSubview:host.split];
-      NSTextView *v = host.view = new_pane ();
-      host.panes = [@{@1: v.enclosingScrollView} mutableCopy];
-      host.tree = @"1";
-      host.status = [[CFMetalTextView alloc] initWithFrame:NSMakeRect (0, 0, 860, 28)];
-      host.status.identifier = @"ChezModeLine";
-      host.status.editable = NO;
-      host.status.selectable = NO;
-      host.status.allowsUndo = NO;
-      host.status.textContainerInset = NSMakeSize (10, 4);
-      host.status.textContainer.widthTracksTextView = YES;
-      host.status.textContainer.maximumNumberOfLines = 1;
-      host.status.textContainer.lineBreakMode = NSLineBreakByTruncatingTail;
-      host.status.accessibilityLabel = @"Mode line";
-      host.status.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
-      [window.contentView addSubview:host.status];
-      v.textStorage.delegate = host;
-      [host acknowledge];
-      [window makeFirstResponder:v];
-      [window makeKeyAndOrderFront:nil];
-      if (testing) [window orderBack:nil];
-      else [NSApp activateIgnoringOtherApps:YES];
+      create_window (testing);
+      return 1;
+    }
+}
+
+static void
+close_frame (CFEditingWindow *frame)
+{
+  frame.view.textStorage.delegate = nil;
+  frame.window.delegate = nil;
+  [frame.window close];
+  frame.window = nil;
+  frame.view = nil;
+  frame.panes = nil;
+  frame.status = nil;
+  frame.sidebar = nil;
+  frame.split = nil;
+}
+
+int
+cf_gui_frame (int operation, int identifier)
+{
+  @autoreleasepool
+    {
+      NSNumber *key = @(identifier);
+      CFEditingWindow *frame = frames[key];
+      BOOL testing = getenv ("CHEZ_EDITOR_TEST_BACKGROUND") != NULL;
+      if (operation == 2)
+        {
+          if (!frame || frame == host) return 0;
+          if (pendingFrame == identifier) pendingFrame = 0;
+          if (closingFrame == identifier) closingFrame = 0;
+          [frames removeObjectForKey:key];
+          close_frame (frame);
+        }
+      else if (operation == 1 && !frame)
+        {
+          frame = [CFEditingWindow new];
+          frame.frameID = identifier;
+          frame.files = applicationHost.files;
+          frame.groups = applicationHost.groups;
+          frame.commands = applicationHost.commands;
+          frame.keyRoots = host.keyRoots;
+          frame.rightKeyRoots = host.rightKeyRoots;
+          frame.syntaxColors = host.syntaxColors;
+          frames[key] = host = frame;
+          pendingFrame = 0;
+          create_window (testing);
+        }
+      else
+        {
+          if (!frame) return 0;
+          host = frame;
+          if (operation == 1)
+            {
+              pendingFrame = 0;
+              if (!testing && !host.window.isKeyWindow)
+                [host.window makeKeyAndOrderFront:nil];
+            }
+        }
       return 1;
     }
 }
@@ -1028,10 +1130,11 @@ cf_gui_close (void)
   @autoreleasepool
     {
       cf_gui_page_close ();
-      host.window.delegate = nil;
-      [host.window close];
+      for (CFEditingWindow *frame in frames.allValues) close_frame (frame);
       NSApp.delegate = nil;
-      host = nil;
+      frames = nil;
+      applicationHost = host = nil;
+      pendingFrame = closingFrame = 0;
     }
 }
 
@@ -1728,7 +1831,7 @@ cf_gui_next (unsigned char *result)
         NSNumber *clicked = nil;
         if (responder != v && [responder isKindOfClass:CFCodeView.class])
           clicked = [host.panes allKeysForObject:((NSTextView *) responder).enclosingScrollView].firstObject;
-        if ((host.action || clicked) && v.hasMarkedText)
+        if ((host.action || clicked || pendingFrame || closingFrame) && v.hasMarkedText)
           [v unmarkText];
         if (!v.hasMarkedText)
           {
@@ -1768,6 +1871,21 @@ cf_gui_next (unsigned char *result)
                 [(CFCodeView *)responder publishSelection:fields];
                 memcpy (result, fields, sizeof fields);
                 return 11;
+              }
+            // Flush any pending replacement before changing the editor's
+            // active writer. Only Scheme may discard a frame's pane tree.
+            if (!host.action && (closingFrame || pendingFrame))
+              {
+                int action = closingFrame ? 63 : 62;
+                int identifier = closingFrame ?: pendingFrame;
+                if (closingFrame) closingFrame = 0;
+                else pendingFrame = 0;
+                if (frames[@(identifier)] && (action == 63 || identifier != host.frameID))
+                  {
+                    uint64_t fields[] = {identifier, 0, 0, 0, 0};
+                    memcpy (result, fields, sizeof fields);
+                    return action;
+                  }
               }
             if (host.files.count && !host.action)
               {
@@ -1812,6 +1930,19 @@ cf_gui_next (unsigned char *result)
           {
             [NSApp postEvent:event atStart:YES];
             continue;
+          }
+        if (event.window && event.window != host.window
+            && (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeKeyDown
+                || event.type == NSEventTypeRightMouseDown)
+            && [event.window.delegate isKindOfClass:CFEditingWindow.class])
+          {
+            int target = ((CFEditingWindow *)event.window.delegate).frameID;
+            if (frames[@(target)])
+              {
+                pendingFrame = target;
+                [NSApp postEvent:event atStart:YES];
+                continue;
+              }
           }
         // Some input sources report lower-case key equivalents even
         // with Shift held. Dispatch history and reload explicitly.
@@ -1974,16 +2105,19 @@ cf_gui_metal (int mode)
       if (mode >= 0 && mode <= 2)
         {
           CFMetalTextView.rendererMode = mode;
-          for (NSScrollView *scroll in host.panes.allValues)
+          for (CFEditingWindow *frame in frames.allValues)
             {
-              [(CFMetalTextView *)scroll.documentView applyRendererMode];
-              if ([scroll.verticalRulerView isKindOfClass:CFLineRuler.class])
-                ((CFLineRuler *)scroll.verticalRulerView).metalFailed = NO;
-              scroll.verticalRulerView.needsDisplay = YES;
+              [frame.status applyRendererMode];
+              [(CFMetalTextView *)frame.sidebar.documentView applyRendererMode];
+              for (NSScrollView *scroll in frame.panes.allValues)
+                {
+                  [(CFMetalTextView *)scroll.documentView applyRendererMode];
+                  if ([scroll.verticalRulerView isKindOfClass:CFLineRuler.class])
+                    ((CFLineRuler *)scroll.verticalRulerView).metalFailed = NO;
+                  scroll.verticalRulerView.needsDisplay = YES;
+                }
             }
-          [host.status applyRendererMode];
           [page applyRendererMode];
-          [(CFMetalTextView *)host.sidebar.documentView applyRendererMode];
         }
       return CFMetalTextView.rendererMode;
     }
