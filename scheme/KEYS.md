@@ -190,6 +190,13 @@ In a prompt `C-g` cancels just that prompt.
 | `C-x p O` / `C-x p K` / `C-x p l` | Build output / stop job / source diagnostics |
 | `M-g n` / `M-g p` or `C-x p n` / `C-x p P` | Next / previous build or test diagnostic |
 | `C-x p R` | Verify or reload a remote file, with confirmation for unsaved changes |
+| `C-x v d` / `C-x v =` / `C-x v D` | Git status / file patch / repository patch |
+| `C-x v i` / `C-x v v` / `C-x v u` | Stage file / next action / restore HEAD in the buffer |
+| `C-x v l` / `C-x v L` / `C-x v h` / `C-x v g` | File / repository / region history / annotate |
+| `C-x v ~` / `C-x v s` / `C-x v r` | Inspect revision / create tag / check out tag or branch |
+| `C-x v b c` / `C-x v b s` / `C-x v b l` / `C-x v b L` | Create / switch branch / file or repository history on another branch |
+| `C-x v w w` / `C-x v m` | Visit file in another worktree / merge a local branch |
+| `C-x v I` / `C-x v O` / `C-x v +` / `C-x v P` | Incoming / outgoing / fast-forward from upstream / push |
 | `C-g` | Cancel the newest background request when back in the editor |
 | `C-c a a` / `C-c a t` / `C-c a m` / `C-c a s` | [Agenda](ORG.md#agenda), open tasks, tags or search |
 | `C-c a n` / `C-c a #` | Calendar with open tasks / stuck projects |

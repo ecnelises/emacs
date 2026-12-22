@@ -777,8 +777,41 @@ files, removed lines, headers, binary files and sources over 2 MiB are
 preview-only in diffs. Submodule changes are skipped. Each query has a
 two-second, 2 MiB and 50,000-row limit. Queries run independently of a
 build and request no optional Git locks. Use [Git actions](WORKBENCH.md#files-and-git)
-to stage or unstage paths and commit the reviewed index. There are no
-network commands. Local Git hooks still run.
+to stage or unstage paths and commit the reviewed index. Git hooks,
+filters and signing settings still apply.
+
+`C-x v =` opens the file patch. The initial hunk follows point. Use
+`n`, `p` and Return to navigate, `s` to stage the current hunk, `u` to
+unstage a hunk in `git-diff-staged`, `g` to refresh and `q` to return.
+`C-x v D` shows the whole repository for review. Stage new paths,
+renames, deletions and mode changes at file level with `C-x v v`.
+On a staged file this key reviews **all** staged changes before commit.
+Use `git-commit` to finish a merge whose result matches the current tree.
+
+`C-x v l` shows file history, `C-x v L` the last 500 repository
+commits. Use Return for the commit, `f` for a file revision, `w` for
+the full object ID and `q` to go back. `C-x v g` annotates the live
+buffer, including unsaved lines. Press `o` to visit the annotated line.
+`C-x v u` replaces the buffer with HEAD as a single undoable edit.
+Save separately to publish it to disk.
+
+Create a branch with `C-x v b c`, switch with `C-x v b s`, or use
+`C-x v w w` to visit the same file in another local worktree.
+Branch changes require clean, widened buffers and a clean tracked
+worktree. `git-stash` saves tracked changes including the index.
+`git-stash-apply` restores the selected entry and retains the stash.
+`C-x v m` can fast-forward or prepare a merge for review. Resolve
+conflicts with Smerge, save and use `git-mark-resolved` on each file.
+Use Git in a terminal to abort a merge or to finish complex operations.
+
+Network operations are explicit. `git-fetch` fetches branches from a
+selected configured remote. `C-x v +` fetches the current upstream and
+only fast-forwards a clean tree. `C-x v P` pushes the confirmed commit to
+that upstream without force or additional tags. Configure tracking and
+authentication in Git first. These commands run in the background.
+Switching documents or editing discards a stale result and prevents a
+pending fast-forward. Check Git status after cancellation, as a transfer
+may already have completed.
 
 ### Reusing copied text
 

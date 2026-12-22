@@ -528,8 +528,11 @@ before retrying. Ordinary buffer undo does not reverse file operations.
 filesystem, and `make-directory` creates one
 directory. Review the path before confirming. Existing destinations are
 refused. `C-c g` shows local Git status and diffs. Stage and unstage
-operate on files. The editor checks for changes to the selected path and
-rejects file/directory conflicts where Git could include other paths. `git-commit` includes the entire reviewed index.
+operate on files or on one reviewed text hunk. The editor checks for
+changes to the selected path and index and rejects file/directory
+conflicts where Git could include other paths. `git-commit` includes the
+entire reviewed index. See [Git workflows](DAILY.md#reviewing-git-changes)
+for branch switching, conflict resolution, stash, fetch, pull and push.
 Use trusted repositories because Git hooks, filters and signing policy
 still apply. Editor undo does not reverse filesystem or Git operations.
 

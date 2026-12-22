@@ -3,7 +3,7 @@
 (library (cf actions)
   (export action-commands directory-action directory-batch
           (rename (resolve directory-destination) (publish! publish-file!)))
-  (import (chezscheme) (cf interactive) (cf files) (cf git) (cf navigator)
+  (import (chezscheme) (cf interactive) (cf files) (cf git) (cf git-patch) (cf git-history) (cf git-branch) (cf navigator)
           (cf orderless) (cf hooks))
 
   (define (here ctx) (path-parent (absolute-path (ctx 'path))))
@@ -154,7 +154,10 @@
           ("File  Rename file" . "rename-file") ("File  Make directory" . "make-directory"))
         (if (git-root (here ctx))
             '(("Git  Status and diff" . "workbench-git-status") ("Git  Stage file" . "git-stage")
-              ("Git  Unstage file" . "git-unstage") ("Git  Commit staged changes" . "git-commit")) '())))
+              ("Git  Unstage file" . "git-unstage") ("Git  Commit staged changes" . "git-commit")
+              ("Git  File history" . "vc-print-log") ("Git  Annotate lines" . "vc-annotate")
+              ("Git  Switch branch" . "git-switch-branch") ("Git  Merge branch" . "vc-merge")
+              ("Git  Worktree hunks" . "git-diff") ("Git  Index hunks" . "git-diff-staged")) '())))
     (ctx 'call (ctx 'pick (if region? "Selection actions" "Actions")
                  (orderless-filter (filter (lambda (row) (ctx 'available? (cdr row))) rows)))))
 
@@ -168,13 +171,22 @@
     (define (git name doc op)
       (session-command name doc '#()
         (lambda (ctx) (git-write ctx op))))
-    (list
+    (append (git-patch-commands) (git-history-commands) (git-branch-commands)
+     (list
       (session-command "workbench-act" "Choose an action for the selection, file or repository."
                        '#("C-c ; e" "C-; e" "C-.") context-actions)
       (file "copy-file" "Copy saved bytes to a new private file." 'copy)
       (file "rename-file" "Move a closed file without replacing an existing entry." 'rename)
       (file "make-directory" "Create a directory under an existing parent." 'mkdir)
+      (session-command "vc-dir" "Inspect repository status." '#("C-x v d")
+        (lambda (ctx) (ctx 'project 'git ctx)))
+      (session-command "vc-next-action" "Stage this file or review the staged commit." '#("C-x v v")
+        (lambda (ctx) (git-next ctx 'next)))
+      (session-command "vc-register" "Stage the saved file." '#("C-x v i")
+        (lambda (ctx) (git-next ctx 'register)))
+      (session-command "git-mark-resolved" "Verify and stage the saved resolution." '#()
+        (lambda (ctx) (git-next ctx 'resolve)))
       (git "git-stage" "Select a worktree change to stage." 'stage)
       (git "git-unstage" "Return one staged change to the worktree." 'unstage)
-      (git "git-commit" "Review and commit the entire Git index." 'commit)))
+      (git "git-commit" "Review and commit the entire Git index." 'commit))))
 )

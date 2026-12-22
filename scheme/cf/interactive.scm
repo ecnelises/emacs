@@ -115,7 +115,7 @@
                  (with-buffer (workspace 'id j) (mode-name (workspace 'mode j))
                    (lambda () (set-mode! 'smerge-mode #t))))))
             ((auxiliary) (workspace 'auxiliary (if (pair? args) (car args) i)))
-            ((make-auxiliary refresh-auxiliary)
+            ((make-auxiliary make-auxiliary-other refresh-auxiliary)
              (when (eq? op 'refresh-auxiliary)
                (unless (and (workspace 'auxiliary i) (not (workspace 'dirty? i)))
                  (error 'refresh "Finish editing the results first")))
@@ -134,7 +134,9 @@
                          (set-local! 'auto-fill-mode #f)
                          (set-local! 'abbrev-mode #f))
                        (for-each (lambda (entry) (local-set-key! (car entry) (cdr entry))) keys)))
-                   (project 'visit j start)
+                   (if (eq? op 'make-auxiliary-other)
+                       (begin (project 'window 'other-buffer j) (view 'seek start #f))
+                       (project 'visit j start))
                    label))
                args))
             ((finish-auxiliary save-auxiliary)
@@ -157,7 +159,10 @@
                      (project 'window 'close)
                      (when target
                        (let ((j (workspace 'lookup target)))
-                         (when j (project 'visit j (caddr args)))))
+                         (when j
+                           (let-values (((start size) (view 'bounds j)))
+                             (project 'visit j (and (caddr args)
+                               (max 0 (min size (- (caddr args) start)))))))))
                      (when (pair? (cdddr args)) (pages 'open (cadddr args)))))))
             ((count) (workspace 'count))
             ((buffer-order) (project 'buffer-order))
@@ -172,6 +177,22 @@
             ((buffer-text saved-content coding disk-text) (workspace op (car args)))
             ((set-coding) (submit!) (workspace 'set-coding i (car args)))
             ((revert) (submit!) (workspace 'revert i (car args) #f))
+            ((refresh-files)
+             ;; Only after an explicit external worktree operation. A removed,
+             ;; unreadable, modified or narrowed file keeps its live text.
+             (submit!)
+             (let ((skipped 0))
+               (for-each
+                 (lambda (id)
+                   (let ((j (workspace 'lookup id)))
+                     (when j
+                       (guard (e (else (set! skipped (+ skipped 1))))
+                         (workspace 'revert j #f #t)
+                         (when (member (workspace 'path j) (cadr args))
+                           (with-buffer id (mode-name (workspace 'mode j))
+                             (lambda () (set-mode! 'smerge-mode #t))))))))
+                 (car args))
+               skipped))
             ((open-coded) (submit!) (project 'visit (apply workspace 'open-coded args) #f))
             ((alternate)
              (submit!)
@@ -319,7 +340,9 @@
                                        definition references index back script stop output next-error previous-error
                                        remote-revert remote-disconnect))
                (error 'session "Unknown project action"))
-             (submit!)
+             ;; The Git chooser can delegate to a review buffer, which
+             ;; submits its own action once the user chooses a hunk.
+             (unless (eq? (car args) 'git) (submit!))
              (case (car args)
                ((directory) (if (pair? (cdr args)) (pages 'open (cadr args)) (pages 'jump)))
                ((project-dir) (pages 'open (project 'project-dir)))
