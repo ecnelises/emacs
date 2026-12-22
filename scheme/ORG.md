@@ -648,6 +648,39 @@ history marks today with `!`, the scheduled day with `+` and recorded
 state changes with `*`. Adjust the window with
 `org-habit-preceding-days` and `org-habit-following-days`.
 
+### Attachments
+
+In Org, `C-c C-a` opens the attachment menu. Use `a` for the configured
+method, `c` copy, `m` move, `l` hard link, `y` symbolic link, `b` open
+buffer contents, `n` new text file, `u` confirmed HTTPS download and
+`z` rescan. Use `O` to visit a text attachment, `F` for Dired and
+`o` or `f` for the system application. Open Dired from an Org heading
+and run `org-attach-dired-to-subtree` on marked files to attach a group.
+`d` and `D` move one or all files into that folder's private
+`.rev-trash`. The text undo history only covers the Org document.
+
+`s` sets the DIR property and `S` removes it. Neither moves existing
+files. Lookup prefers DIR, then ATTACH_DIR, then the heading ID. By
+default new links have the form `[[attachment:photo.jpg]]`. Use
+`org-insert-last-stored-link` or follow with `C-c C-o`. Default ID
+storage is `data/ab/cdef` beside the document for ID `abcdef`.
+Timestamp folders and the short-ID fallback are recognized on lookup.
+The editor rejects duplicate destinations, directory symlinks, remote
+Org buffers and attachment names with path components. The URL action
+accepts an explicit HTTPS URL, checks the response code, follows no
+redirects and limits output to 16 MiB. Loading an Org file never
+downloads an attachment.
+
+```scheme
+(set-default! 'org-attach-id-dir "data/")
+(set-default! 'org-attach-method 'cp)     ; cp, mv, ln or lns
+(set-default! 'org-attach-preferred-new-method 'id) ; id, dir or ask
+(set-default! 'org-attach-use-inheritance 'selective)
+(set-default! 'org-attach-auto-tag "ATTACH")
+(set-default! 'org-attach-store-link-p 'attached)
+(set-default! 'org-attach-dir-relative #t)
+```
+
 ### Task clocks
 
 Use `C-c C-x C-i` to start or switch tasks. The old and new CLOCK
@@ -706,7 +739,7 @@ sorting, translated headers and archive scopes remain outside this subset.
 
 ### Quick pickers
 
-Use `C-c a o` for open TODOs, `C-c A` for today and `C-c C-a` for today
+Use `C-c a o` for open TODOs, `C-c A` for today and `C-c a w` for today
 plus the next six days. The calendar includes outstanding tasks today
 and projects fixed intervals into the week. A restart interval (`.+`)
 has no further dates until completion. A schedule and deadline on the

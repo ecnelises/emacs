@@ -216,7 +216,8 @@ In a prompt `C-g` cancels just that prompt.
 | `C-g` | Cancel the newest background request when back in the editor |
 | `C-c a a` / `C-c a t` / `C-c a m` / `C-c a s` | [Agenda](ORG.md#agenda), open tasks, tags or search |
 | `C-c a n` / `C-c a #` | Calendar with open tasks / stuck projects |
-| `C-c a o` / `C-c A` / `C-c C-a` | Quick pickers for tasks, today or next seven days |
+| `C-c C-a` in Org | Manage attachments, follow `attachment:` links with `C-c C-o` |
+| `C-c a o` / `C-c A` / `C-c a w` | Quick pickers for tasks, today or next seven days |
 | `C-c [` / `C-c ]` | Include this Org file in the agenda / remove it |
 | `C-c C-x C-i` / `C-c C-x C-o` / `C-c C-x C-j` | Start / stop / jump to a task clock |
 | `C-c c` / `C-c a c` / `M-x org-capture` | Capture with templates. Use `C-c a c` for a selection. `C-c C-c` finishes, `C-c C-k` aborts |

@@ -2,7 +2,7 @@
 (library (cf org)
   (export org-commands)
   (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-startup) (cf org-time) (cf org-note) (cf org-statistics) (cf org-archive) (cf org-archive-file) (cf org-edit) (cf org-list) (cf org-list-edit)
-          (cf org-table) (cf org-sheet) (cf org-export) (cf org-footnote) (cf org-sort) (cf org-clock) (cf org-clock-edit) (cf org-dynamic) (cf org-clock-report) (cf org-capture) (cf org-links)
+          (cf org-table) (cf org-sheet) (cf org-export) (cf org-footnote) (cf org-sort) (cf org-clock) (cf org-clock-edit) (cf org-dynamic) (cf org-clock-report) (cf org-capture) (cf org-links) (cf org-attach)
           (only (cf extensions) define-minor-mode! minor-mode-set-key!) (only (cf org-formula) org-formula-line?)
           (only (cf org-log) task-settings) (only (cf org-calendar) advance-day)
           (only (cf runtime) buffer-value runtime-ref runtime-set!)
@@ -201,7 +201,7 @@
       (org-sort-commands require-org) (org-clock-commands with-outline) (clock-edit-commands with-outline)
       (org-dynamic-commands with-outline (list clocktable-writer))
       (org-capture-commands require-org path templates (toggle 'auto))
-      (org-link-commands require-org with-outline)
+      (org-link-commands require-org with-outline) (org-attachment-commands with-outline)
       (list
         (session-command "org-mode-restart" "Reapply Org mode, hooks and file settings." '#()
           (lambda (ctx) (require-org ctx) (ctx 'call "org-mode")))

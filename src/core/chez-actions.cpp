@@ -104,8 +104,29 @@ try
     if (op == 2)
       return result (mkdir (to, 0777));
     struct stat st {};
-    if (lstat (from, &st) || !matches (st, expected))
+    if (lstat (from, &st))
       return -2;
+    // Relocate a reviewed attachment to private trash, including the
+    // link itself when it is a symlink. Never follow or modify its target.
+    if (op == 7)
+      {
+        unsigned char now[56];
+        stamp (st, now);
+        if ((!S_ISREG (st.st_mode) && !S_ISLNK (st.st_mode))
+            || std::memcmp (now, expected, sizeof now))
+          return -2;
+        if (st.st_uid != geteuid ())
+          return -3;
+        return result (exclusive_rename (from, to));
+      }
+    if (!matches (st, expected))
+      return -2;
+    if (op == 5 || op == 6)
+      {
+        if (op == 5 && st.st_uid != geteuid ())
+          return -3;
+        return result (op == 5 ? link (from, to) : symlink (from, to));
+      }
     if (op == 1)
       {
         if (st.st_nlink != 1 || st.st_uid != geteuid ())

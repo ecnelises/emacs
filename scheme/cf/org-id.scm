@@ -2,7 +2,7 @@
 ;; The ID index contains candidate filenames only. Re-read every candidate,
 ;; preferring live text, and verify its ID before opening a location.
 (library (cf org-id)
-  (export org-id-commands org-id-create org-id-visit)
+  (export org-id-commands org-id-create org-id-visit (rename (uuid org-new-id) (remember org-index-id!)))
   (import (chezscheme) (cf org-outline) (cf org-properties) (cf org-sources)
           (cf files) (cf json) (cf interactive) (cf orderless)
           (only (cf recovery) content-id) (only (cf runtime) buffer-value))

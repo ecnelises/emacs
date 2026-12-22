@@ -26,7 +26,7 @@ mark = b"\x03,m"
 schedule, deadline, tags = b"\x03\x13", b"\x03\x04", b"\x03\x11"
 today, agenda = b"\x03A", b"\x03ao"
 todo = b"\x03\x14"
-week = b"\x03\x01"
+week = b"\x03aw"
 refile = b"\x03\x17"
 insert_link, open_link = b"\x03\x0c", b"\x03\x0f"
 

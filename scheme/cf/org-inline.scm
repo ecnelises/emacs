@@ -3,7 +3,7 @@
 ;; line so point, incremental search, selection and IME all address source.
 (library (cf org-inline)
   (export org-inline-index org-table-display! make-org-inline-reader)
-  (import (chezscheme) (cf org-calendar) (cf org-bracket) (cf org-outline) (cf org-entities) (cf org-math) (cf cells) (cf runtime))
+  (import (chezscheme) (cf org-calendar) (cf org-bracket) (cf org-attach-path) (cf org-outline) (cf org-entities) (cf org-math) (cf cells) (cf runtime))
 
   (define (image-path target)
     (let* ((path (if (starts? target "file:") (substring target 5 (string-length target)) target))
@@ -15,7 +15,7 @@
                    '(".png" ".jpg" ".jpeg" ".gif" ".webp" ".tif" ".tiff" ".heic" ".bmp"))
            path)))
 
-  (define (scan-line s links? entities? time? images? math? emit)
+  (define (scan-line s links? entities? time? images? math? resolve emit)
     (define n (string-length s))
     (define (at i) (and (< i n) (string-ref s i)))
     (define (pair-at? i c) (and (eqv? (at i) c) (eqv? (at (+ i 1)) c)))
@@ -34,7 +34,7 @@
              (when b
                (when (or links? images?)
                  (let* ((target (substring s a b)) (sep (find-string target "][" 0))
-                        (text (if sep (+ a sep 2) a)) (path (and images? (not sep) (image-path target))))
+                        (text (if sep (+ a sep 2) a)) (path (and images? (not sep) (resolve target))))
                    (cond (path (emit i (+ b 2) path 'image))
                          ((and links? (< text b)) (emit i text "") (emit b (+ b 2) "")))))
                (loop (+ b 2)))))
@@ -159,6 +159,9 @@
       (when multiline (set! spans (append spans (hashtable-ref multiline start '()))))
       (when (and (or links? entities? time? images? math?) (not (starts? (trim-left (row-body r)) "# ")))
         (scan-line (row-body r) links? entities? time? images? math?
+                   (lambda (s) (if (starts? s "attachment:")
+                                   (let ((p (attachment-preview rows i (substring s 11 (string-length s)))))
+                                     (and p (image-path p))) (image-path s)))
                    (lambda (a b s . image) (set! found (cons (vector a b s (and (pair? image) (car image))) found)))))
       (let ((items
              (if (null? spans) (reverse found)

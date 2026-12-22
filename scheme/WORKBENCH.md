@@ -271,7 +271,7 @@ for folding, repeaters, table editing, links and moving a subtree.
 | Key | Action |
 | --- | --- |
 | `C-c A` | Review overdue items, today's deadlines and scheduled tasks due by today |
-| `C-c C-a` | Show the next seven days and jump to the source heading |
+| `C-c a w` (`C-c C-a` outside Org) | Show the next seven days and jump to the source heading |
 | `C-c C-s` / `C-c C-d` | Set the schedule / deadline |
 | `C-c C-q` | Replace heading tags |
 | `C-c C-x n` / `C-c C-x c` | Insert a sibling TODO / a child TODO |

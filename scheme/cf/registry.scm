@@ -523,7 +523,7 @@
         (lambda (key)
           (when (exists (lambda (h) (equal? (vector-ref (car h) 0) (cadr key))) entries)
             (mode-default-key! 'org (car key) (cadr key))))
-        '(("RET" "org-return") ("M-RET" "org-meta-return") ("C-RET" "org-insert-heading-respect-content")
+        '(("C-c C-a" "org-attach") ("RET" "org-return") ("M-RET" "org-meta-return") ("C-RET" "org-insert-heading-respect-content")
           ("M-S-RET" "org-insert-todo-heading-or-item") ("C-S-RET" "org-insert-todo-heading-respect-content")
           ("S-up" "org-shiftup") ("S-down" "org-shiftdown")
           ("S-left" "org-shiftleft") ("S-right" "org-shiftright")

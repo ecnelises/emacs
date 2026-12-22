@@ -173,5 +173,5 @@
       (session-command "org-agenda-today" "Open today's appointments and outstanding TODOs."
                        '#("C-c A") (lambda (ctx) (tasks ctx files preview? 'today)))
       (session-command "org-agenda-week" "Today and six days ahead, including repeated tasks."
-                       '#("C-c C-a") (lambda (ctx) (tasks ctx files preview? 'week))))))
+                       '#("C-c C-a" "C-c a w") (lambda (ctx) (tasks ctx files preview? 'week))))))
 )

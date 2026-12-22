@@ -250,6 +250,7 @@
             ((save-selected)
              (submit!)
              (workspace 'save-selected (lambda args (apply project 'submit-task args)) (car args)))
+            ((directory-selection) (pages 'directory-selection))
             ((read-file) (pages 'read-file (car args)))
             ((read-directory) (pages 'read-directory (car args)))
             ((page-value) #f)
@@ -401,6 +402,12 @@
             ((apply)
              (submit!)
              (apply view 'apply name args))
+            ((apply-and-open)
+             ;; Publish the text and guarded file creation before visiting
+             ;; the new file. Never point a pane at a half-written draft.
+             (submit!)
+             (apply view 'apply name (cdr args))
+             (pages 'open (car args)))
             ((transfer)
              (submit!)
              (apply
