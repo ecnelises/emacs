@@ -21,6 +21,7 @@
   (define peer-position (foreign-procedure "cf_text_peer_position" (void* unsigned-64 int) iptr))
   (define splice (foreign-procedure "cf_text_splice" (void* void* u8*) int))
   (define edit-bounds (foreign-procedure "cf_text_edit_bounds" (void* void* u8*) void))
+  (define join-edits! (foreign-procedure "cf_text_join_edits" (void* void*) void))
   (define convert (foreign-procedure "cf_text_convert" (void* size_t int) iptr))
   (define move (foreign-procedure "cf_text_move" (void* size_t) int))
   (define read-into (foreign-procedure "cf_text_read_range" (void* size_t size_t u8* size_t int) iptr))
@@ -234,6 +235,27 @@
     (let ((current #f) (past '()) (future '()) (live #t) (busy #f)
           (focus 0) (count (vector-length texts))
           (file-at #f) (id-at #f) (layout '()))
+      ;; Keep at most twenty adjacent self-inserts in one undo group.
+      ;; The normal transaction and hooks still run for every input event.
+      (define typing #f)
+      (define join-typing? (make-parameter #f))
+      (define (type! d name a b s)
+        (define n (string-length s))
+        (define before (stamp d))
+        (define plain? (and (= (point d) a b) (not (vector-ref (cdr current) focus))
+                            (<= 1 n 20)
+                            (not (exists (lambda (c) (eq? (char-general-category c) 'Cc)) (string->list s)))))
+        (define prior (and plain? typing (eq? (car typing) current)
+                           (eqv? (cadr typing) focus) (= (caddr typing) a)
+                           (<= (+ (cadddr typing) n) 20) (cadddr typing)))
+        (set! typing #f)
+        (parameterize ((join-typing? prior))
+          (if (equal? name "gui-edit") (run name a b s) (run "insert-text" s)))
+        ;; Stepping over an electric closer moves point without an edit.
+        ;; The next insert must not absorb an unrelated undo frame.
+        (let ((after (vector-ref (car current) focus)))
+          (when (and plain? (not (= before (stamp after))) (= (point after) (+ a n)))
+            (set! typing (list current focus (+ a n) (+ (or prior 0) n))))))
       (define (writable frame i)
         (let ((d (vector-ref (car frame) i)))
           (if (zero? (shared d)) d
@@ -274,9 +296,10 @@
         (sync-layout! frame layout))
       (define (ready)
         (unless (and live current (not busy)) (error 'native "closed or busy editor")))
-      (define (text i)
+      (define (text i . limit)
         (ready)
-        (let ((d (vector-ref (car current) i))) (read-range d 0 (total d) #t)))
+        (let ((d (vector-ref (car current) i)))
+          (read-range d 0 (if (pair? limit) (min (car limit) (total d)) (total d)) #t)))
       (define (selection)
         (ready)
         (values (point (vector-ref (car current) focus)) (vector-ref (cdr current) focus)))
@@ -350,6 +373,15 @@
           (for-each (lambda (f) (release (vector-ref (car f) removed))) old)
           (for-each drop discarded)
           focus))
+      ;; Active selections are pane state. Retain inactive marks by
+      ;; buffer, and never reuse their coordinates in a different scope.
+      (define (marks-for id d)
+        (let ((row (assq id (runtime-ref 'mark-rings))))
+          (if (and row (= (cadr row) (scope d))) (cddr row) '())))
+      (define (set-marks! id d positions)
+        (runtime-set! 'mark-rings
+          (cons (cons* id (scope d) positions)
+                (remp (lambda (row) (eq? id (car row))) (runtime-ref 'mark-rings)))))
       ;; Look up the live draft on every query. Do not expose a foreign
       ;; address to the front end, even across undo and buffer switches.
       (define (view op . args)
@@ -357,6 +389,23 @@
         (let ((d (if (memq op '(narrow widen seek)) (writable current focus)
                      (vector-ref (car current) focus))))
           (case op
+            ((undo-boundary) (set! typing #f))
+            ((remember-mark saved-mark pop-mark)
+             (let* ((id (and id-at (id-at focus))) (marks (marks-for id d)))
+               (case op
+                 ((remember-mark)
+                  (let ((p (car args)))
+                    (unless (and (fixnum? p) (<= 0 p (size d))) (error 'mark "Invalid mark"))
+                    (let ((next (cons p (remv p marks))))
+                      (set-marks! id d (if (> (length next) 16) (list-head next 16) next)))))
+                 ((saved-mark) (and (pair? marks) (car marks)))
+                 (else
+                  (when (null? marks) (error 'mark "Mark ring is empty"))
+                  (let ((next (if (and (= (car marks) (point d)) (pair? (cdr marks)))
+                                  (append (cdr marks) (list (car marks))) marks)))
+                    (set-marks! id d (append (cdr next) (list (car next))))
+                    (car next))))))
+            ((typing) (apply type! d args))
             ;; A reviewed batch uses the same transaction and undo frame
             ;; as multi-buffer replace. Slots are resolved by the caller
             ;; immediately before submitting, never by the server.
@@ -439,7 +488,10 @@
              (let ((m (vector-ref (cdr current) focus)) (p (point d)))
                (unless (and m (not (= m p))) (error 'narrow "Select a nonempty region"))
                (check (restrict! d (min m p) (max m p) 0))
-               (vector-set! (cdr current) focus #f)))
+               ;; Interactive narrowing leaves the region active. Convert
+               ;; its anchor into the new, relative coordinate space.
+               (vector-set! (cdr current) focus
+                 (and (pair? args) (eq? (car args) 'keep-region) (- m (min m p))))))
             ((widen) (widen! d (cdr current) focus))
             ((append) (append-buffer! (car args) (if (null? (cdr args)) 0 (cadr args))))
             ((close) (close-buffer! (car args)))
@@ -498,21 +550,48 @@
           (error 'native "invalid buffer slot" slot))
         (set! focus slot))
       (define (track-ranges! next)
-        (when (and id-at (pair? (runtime-ref 'decorations)))
+        (when (and id-at (or (pair? (runtime-ref 'decorations)) (pair? (runtime-ref 'mark-rings))))
           (do ((i 0 (+ i 1))) ((= i count))
             (let ((before (vector-ref (car current) i)) (after (vector-ref next i)))
               (when (and (not (= (stamp before) (stamp after)))
-                         (= (scope before) (scope after)) (display-stamp (id-at i)))
+                         (= (scope before) (scope after))
+                         (or (display-stamp (id-at i)) (pair? (marks-for (id-at i) before))))
                 (let ((fields (make-bytevector 24)))
                   (edit-bounds before after fields)
                   (let ((a (bytevector-u64-native-ref fields 0))
                         (b (bytevector-u64-native-ref fields 8))
                         (end (bytevector-u64-native-ref fields 16)))
-                    (rebase-display! (id-at i) (stamp before) (scope before) (stamp after)
-                                     a b end (vector-ref (line-info before b #t) 3)))))))))
+                    (let ((marks (marks-for (id-at i) before)))
+                      (when (pair? marks)
+                        (set-marks! (id-at i) after
+                          (map (lambda (p) (cond ((<= p a) p) ((>= p b) (+ p (- end b))) (else a)))
+                               marks))))
+                    (when (display-stamp (id-at i))
+                      (let ((line (line-info before b #t)))
+                        (rebase-display! (id-at i) (stamp before) (scope before) (stamp after)
+                          a b end (vector-ref line 3) (delay (read-range before 0 (size before)))
+                          (lambda (old new)
+                            (let ((from (vector-ref line 2))
+                                  (to (vector-ref (line-info after new #t) 2)))
+                              (values from (read-range before from old)
+                                      to (read-range after to new))))))))))))))
+      ;; Check only buffers whose contents change. This covers a sibling
+      ;; touched by a batch or a history operation as well as direct input.
+      (define (check-writable! target slots)
+        (when id-at
+          (vector-for-each
+            (lambda (i)
+              (unless (= (stamp (vector-ref (car current) i)) (stamp (vector-ref target i)))
+                (let ((id (id-at i)))
+                  (with-buffer id (mode-name (buffer-edit-mode id (file-at i)))
+                    (lambda ()
+                      (when (buffer-value 'buffer-read-only)
+                        (error 'edit "Buffer is read-only (C-x C-q to edit)")))))))
+            slots)))
       (define (undo)
         (ready)
         (when (null? past) (error 'native "nothing to undo"))
+        (check-writable! (caar past) (list->vector (iota count)))
         (restore-pane! (car past))
         (track-ranges! (caar past))
         (set! future (cons current future))
@@ -520,6 +599,7 @@
       (define (redo)
         (ready)
         (when (null? future) (error 'native "nothing to redo"))
+        (check-writable! (caar future) (list->vector (iota count)))
         (restore-pane! (car future))
         (track-ranges! (caar future))
         (set! past (cons current past))
@@ -534,8 +614,8 @@
       (define (invoke-slots entry params path precommit targets format-plans)
         (define (commit!) (edit-slots entry params path precommit targets format-plans))
         (if (not path) (commit!)
-            (let ((mode (mode-for-file path))
-                  (id (and id-at (id-at (if format-plans (caar format-plans) focus)))))
+            (let* ((id (and id-at (id-at (if format-plans (caar format-plans) focus))))
+                   (mode (buffer-edit-mode id path)))
               (parameterize ((current-edit-mode mode))
                 (with-buffer id (mode-name mode) (lambda () (with-runtime commit!)))))))
       (define (edit-slots entry params path precommit targets format-plans)
@@ -577,6 +657,7 @@
                          (error 'native "invalid mark"))))
                     (else (error 'native "invalid result")))
                   (when changed
+                    (check-writable! draft slots)
                     (vector-for-each (lambda (slot) (vector-set! marks slot #f)) slots))
                   (vector-set! marks focus mark)
                   ;; Formatting may target a dirty sibling while the active
@@ -604,7 +685,11 @@
                   (if changed
                       (begin
                         (for-each drop future) (set! future '())
-                        (set! past (cons current past))
+                        (if (and (join-typing?) (pair? past))
+                            (begin
+                              (join-edits! (vector-ref (car current) focus) (vector-ref draft focus))
+                              (drop current))
+                            (set! past (cons current past)))
                         (when (> (length past) 64)
                           (drop (list-ref past 64))
                           (set-cdr! (list-tail past 63) '())))

@@ -11,10 +11,10 @@ import zipfile
 exe, share, icon = map(Path, sys.argv[1:])
 output = exe.parent
 info = {
-    "CFBundleIdentifier": "local.emacs.chez",
+    "CFBundleIdentifier": "com.ecnelises.emacs",
     "CFBundlePackageType": "APPL",
-    "CFBundleName": "Chez Emacs",
-    "CFBundleDisplayName": "Chez Emacs",
+    "CFBundleName": "Rev Emacs",
+    "CFBundleDisplayName": "Rev Emacs",
     "CFBundleExecutable": "emacs",
     "CFBundleShortVersionString": "31.1",
     "CFBundleVersion": "31.1.1",
@@ -28,7 +28,7 @@ info = {
     }],
 }
 with tempfile.TemporaryDirectory(dir=output) as tmp:
-    app = Path(tmp) / "Chez Emacs.app"
+    app = Path(tmp) / (info["CFBundleName"] + ".app")
     contents = app / "Contents"
     resources = contents / "Resources"
     (contents / "MacOS").mkdir(parents=True)
@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
     shutil.copyfile(exe, contents / "MacOS/emacs")
     (contents / "MacOS/emacs").chmod(0o755)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-    shutil.copyfile(icon, resources / "Emacs.icns")
+    shutil.copyfile(icon, resources / info["CFBundleIconFile"])
     for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "METAL.md", "REMOTE.md", "REMOTE-BENCH.md", "ORG.md", "review.scm", "EDITING-NOTES.md", "chez.boot",
                  "petite.boot", "ssh-file.py", "evaluate.scm", "init.scm", "gui.scm", "tty.scm", "native.scm"):
         shutil.copyfile(share / name, resources / name)
@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
     subprocess.run(["/usr/bin/codesign", "--force", "-s", "-", "--timestamp=none", app],
                    check=True)
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict", app], check=True)
-    archive = Path(tmp) / "ChezEmacs.zip"
+    archive = Path(tmp) / "RevEmacs.zip"
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
         for file in sorted(app.rglob("*")):
             if file.is_file():

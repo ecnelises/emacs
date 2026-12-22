@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf display)
   (export make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
-          org-terminal-window theme-appearance theme-rgb theme-tty)
+          org-terminal-window org-window-start theme-appearance theme-rgb theme-tty)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose)
           (only (cf org-font-lock) make-org-fontifier make-org-context))
   (define (focus-range view p mode)
@@ -16,12 +16,22 @@
   (define (gutter? mode) (positive? (gutter-style mode)))
   (define (adjust-display! ctx op)
     (define options (display-options))
+    (define (default name index)
+      (cond ((assq name (runtime-ref 'defaults)) => cdr) (else (vector-ref options index))))
     (case op
       ((theme toggle) (choose-theme! ctx op))
       ((numbers)
        (let ((show? (not (gutter? (ctx 'mode)))))
          (set-local! 'display-line-numbers show?)
          (if show? "Line numbers on" "Line numbers off")))
+      ((global-numbers)
+       (let ((on? (not (memq (default 'display-line-numbers 1) '(#t absolute relative)))))
+         (set-default! 'display-line-numbers on?)
+         (if on? "Default line numbers on" "Default line numbers off")))
+      ((global-syntax)
+       (let ((on? (not (default 'syntax-highlighting 2))))
+         (set-default! 'syntax-highlighting on?)
+         (if on? "Default syntax colors on" "Default syntax colors off")))
       ((relative)
        (let ((relative? (not (= 2 (gutter-style (ctx 'mode))))))
          (set-local! 'display-line-numbers (if relative? 'relative 'absolute))
@@ -63,6 +73,7 @@
   ;; inside a group reuses the scan. A folded outline can show many groups
   ;; at once, so collect the actual visible groups in both front ends.
   (define (group row) (quotient row 96))
+  (define (org-window-start group) (max 0 (* (- group 2) 96)))
   (define (org-terminal-window view top bottom folds)
     (and (> (view 'size) 32768)
          (let loop ((v top) (out '()))
@@ -87,7 +98,7 @@
           (let loop ((groups window) (start #f) (end #f) (out '()))
             (if (null? groups)
                 (apply vector-append (reverse (if start (cons (scan start end) out) out)))
-                (let ((a (max 0 (* (- (car groups) 2) 96)))
+                (let ((a (org-window-start (car groups)))
                       (b (min last (- (* (+ (car groups) 3) 96) 1))))
                   (if (and start (> a (+ end 1)))
                       (loop (cdr groups) a b (cons (scan start end) out))
@@ -103,7 +114,7 @@
              (base (if data (syntax-styles data) '#())))
         (if (and (not org?) (null? marks) (not items)) base
             (let* ((id (workspace 'id i)) (stamp (view 'stamp i)) (scope (view 'scope))
-                   (k (list id stamp scope org? syntax? styles window))
+                   (k (list id stamp scope (mode-name (workspace 'mode i)) syntax? styles window))
                    (hit (find (lambda (v) (and (equal? k (vector-ref v 0)) (eq? marks (vector-ref v 1))
                                                (eq? items (vector-ref v 2)))) cache)))
               (if hit (vector-ref hit 3)

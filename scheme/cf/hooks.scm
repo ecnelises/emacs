@@ -9,7 +9,7 @@
           focus-unit! focus-unit install-theme! theme-writer
           editor-formatter! editor-server! editor-remote-server! editor-remote-helper! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
-          editor-mode! mode-for-file mode-name mode-indent mode-comment current-edit-mode)
+          editor-mode! registered-modes mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme))
 
   ;; Publish a complete profile only after loading and validation succeed.
@@ -33,7 +33,20 @@
 
   (define-record-type mode (fields name comment indent))
   (define plain (make-mode 'text #f 0))
+  (define fundamental (make-mode 'fundamental #f 0))
   (define current-edit-mode (make-parameter plain))
+
+  ;; The command registry is built while a new profile is still staged.
+  ;; Use its last declaration for each name, just as suffix matching does.
+  (define (registered-modes)
+    (let loop ((rules (registry-modes (or (staged) live))) (seen '()))
+      (if (null? rules)
+          (fold-left (lambda (modes mode)
+                       (if (assq (mode-name mode) modes) modes
+                           (cons (cons (mode-name mode) mode) modes)))
+                     seen (list plain fundamental))
+          (let* ((mode (cdar rules)) (name (mode-name mode)))
+            (loop (cdr rules) (if (assq name seen) seen (cons (cons name mode) seen)))))))
 
   (define (editor-mode! name suffixes comment indent)
     (unless (and (symbol? name) (pair? suffixes) (list? suffixes)
@@ -49,24 +62,31 @@
               (cons (cons (string->immutable-string suffix) mode) (registry-modes (staged)))))
           suffixes))))
 
-  ;; Predicates match a path without reading the document. They participate
-  ;; in exactly the same precedence order as the suffix declarations.
-  (define (editor-file-mode! name matches? comment indent)
+  ;; Check the path first. A rule for an ambiguous extension can also
+  ;; request a bounded sample of a document already in the workspace.
+  (define (editor-file-mode! name matches? comment indent . content)
     (unless (and (symbol? name) (procedure? matches?)
                  (bitwise-bit-set? (procedure-arity-mask matches?) 1)
+                 (or (null? content)
+                     (and (null? (cdr content)) (procedure? (car content))
+                          (bitwise-bit-set? (procedure-arity-mask (car content)) 1)))
                  (or (not comment) (and (string? comment) (> (string-length comment) 0)))
                  (fixnum? indent) (<= 0 indent 16))
       (error 'editor-file-mode! "Expected mode, path predicate, comment prefix and indent"))
     (when (staged)
-      (registry-modes-set! (staged)
-        (cons (cons matches? (make-mode name (and comment (string->immutable-string comment)) indent))
-              (registry-modes (staged))))))
+      (let ((test (lambda (path sample)
+                    (and (matches? path)
+                         (or (null? content) (and sample ((car content) (force sample))))))))
+        (registry-modes-set! (staged)
+          (cons (cons test (make-mode name (and comment (string->immutable-string comment)) indent))
+                (registry-modes (staged)))))))
 
-  (define (mode-for-file path)
+  (define (mode-for-file path . prefix)
     (let* ((n (string-length path))
+           (sample (and (pair? prefix) (delay (string->immutable-string ((car prefix))))))
            (rule (find (lambda (rule)
                          (let ((s (car rule)))
-                           (if (procedure? s) (s (string->immutable-string path))
+                           (if (procedure? s) (s (string->immutable-string path) sample)
                                (let ((i (- n (string-length s))))
                                  (and (>= i 0) (string-ci=? s (substring path i n)))))))
                        (registry-modes live))))
@@ -213,11 +233,12 @@
           ((cdr entry) (string->immutable-string name) (string->immutable-string path) point)))
       (registry-hooks live)))
 
-  (define (notify-file event path value)
-    (let ((arg (delay (if (string? value) (string->immutable-string value) value))))
+  (define (notify-file event path value . active)
+    (let ((mode (if (pair? active) (car active) (mode-for-file path)))
+          (arg (delay (if (string? value) (string->immutable-string value) value))))
       (for-each
         (lambda (entry)
           (when (eq? (car entry) event)
-            (parameterize ((current-edit-mode (mode-for-file path)))
+            (parameterize ((current-edit-mode mode))
               ((cdr entry) (string->immutable-string path) (force arg)))))
         (registry-hooks live)))))

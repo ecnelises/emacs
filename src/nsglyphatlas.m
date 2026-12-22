@@ -102,7 +102,7 @@ enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
 - (void)beginFrame
 {
   [direct beginFrame];
-  _outlineGlyphs = _bitmapGlyphs = _rasterizedMasks = 0;
+  _outlineGlyphs = _bitmapGlyphs = _rasterizedMasks = _hintedMasks = 0;
   allocations = waveAllocations = 0;
   _glyphDraws = _backdropPixels = _colorGlyphs = 0;
   marginBudget = fillBudget = 256 * 1024;
@@ -136,6 +136,7 @@ enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
   if (!direct) return YES;
   if (![direct encode:command]) return NO;
   _rasterizedMasks = direct->rasterized;
+  _hintedMasks = direct->hinted;
   return YES;
 }
 

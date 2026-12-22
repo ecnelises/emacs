@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Direct Metal text. Core Text supplies outlines in the selected fallback
-   font. The CPU flattens curves into edges, never a view-sized bitmap.
-   The GPU evaluates nonzero winding over eight subscanlines per pixel,
-   integrating the horizontal overlap of each crossing analytically.
+   font. Small glyphs on 1x displays use the system's grid fitting.
+   The CPU flattens other curves into edges, never a view-sized bitmap.
+   The GPU integrates each directed edge over the pixel square. This
+   gives horizontal strokes continuous coverage even at small sizes.
    All positions, including glyph phase, are in backing pixels. */
 static NSString *const maskShader =
   @"#include <metal_stdlib>\n"
@@ -12,18 +13,26 @@ static NSString *const maskShader =
   " device const float4 *edges [[buffer(1)]], device uchar *atlas [[buffer(2)]],\n"
   " uint r [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]) {\n"
   " Row row = rows[r];\n"
-  " float4 a = float(row.y) + float4(.0625f,.3125f,.5625f,.8125f);\n"
-  " float4 b = a + .125f;\n"
+  " float y = float(row.y);\n"
   " for (uint x = lane; x < row.width; x += 32) {\n"
-  "   float4 u = 0, v = 0;\n"
+  "   float area = 0;\n"
   "   for (uint i = row.first; i < row.first + row.count; ++i) {\n"
   "     float4 e = edges[i];\n"
-  "     if (max(e.x,e.y) <= a.x || min(e.x,e.y) > b.w) continue;\n"
-  "     float dx = e.z - float(x);\n"
-  "     u += (step(e.x,a)-step(e.y,a))*saturate(fma(a-e.x,e.w,dx));\n"
-  "     v += (step(e.x,b)-step(e.y,b))*saturate(fma(b-e.x,e.w,dx));\n"
+  "     float2 ends = clamp(e.xy, y, y+1.0f);\n"
+  "     float dy = ends.y - ends.x;\n"
+  "     if (dy == 0) continue;\n"
+  "     float2 t = fma(ends-e.x, float2(e.w), float2(e.z-float(x)));\n"
+  "     float l = min(t.x,t.y), r = max(t.x,t.y);\n"
+  "     if (r <= 0) continue;\n"
+  "     if (l >= 1) { area += dy; continue; }\n"
+  // Mean of saturate(x) on [l,r]. The part inside the pixel is a
+  // trapezoid, and any part to its right is a full-height rectangle.
+  "     float a = max(l,0.0f), b = min(r,1.0f);\n"
+  "     float mean = (a+b)*0.5f;\n"
+  "     if (l < 0 || r > 1) mean = ((b-a)*mean + (r-b)) / (r-l);\n"
+  "     area += mean * dy;\n"
   "   }\n"
-  "   float coverage = dot(saturate(abs(u))+saturate(abs(v)),float4(.125f));\n"
+  "   float coverage = saturate(abs(area));\n"
   "   atlas[row.offset+x] = uchar(round(coverage * 255));\n"
   " }\n"
   "}\n"
@@ -92,7 +101,7 @@ midpoint (CGPoint a, CGPoint b)
 }
 
 /* De Casteljau subdivision until the control polygon differs from a
-   straight segment by less than 1/16 of a backing pixel. */
+   straight segment by less than 1/32 of a backing pixel. */
 static void
 mask_curve (struct mask_path *path, CGPoint b, CGPoint c, CGPoint d, unsigned depth)
 {
@@ -100,7 +109,7 @@ mask_curve (struct mask_path *path, CGPoint b, CGPoint c, CGPoint d, unsigned de
   CGPoint a = path->here;
   CGFloat x = MAX (fabs (3*b.x-2*a.x-d.x), fabs (3*c.x-2*d.x-a.x));
   CGFloat y = MAX (fabs (3*b.y-2*a.y-d.y), fabs (3*c.y-2*d.y-a.y));
-  if (!depth || MAX (x,y) < 3./16)
+  if (!depth || MAX (x,y) < 3./32)
     {
       mask_line (path, d);
       return;
@@ -149,7 +158,7 @@ mask_element (void *opaque, const CGPathElement *element)
 @public
   id font;
   CGFloat scale;
-  BOOL italic, color;
+  BOOL italic, color, fit;
   NSMutableDictionary<NSNumber *, NSNumber *> *slots;
   NSMutableData *quads;
 }
@@ -172,14 +181,24 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
   id rgb;
   NSMutableArray<EmacsMaskFace *> *faces;
   EmacsMaskFace *recent;
+  CGContextRef fitContext;
+  CGGlyph fitIDs[capacity];
+  CGPoint fitPositions[capacity];
+  struct quad fitRects[capacity];
+  unsigned fitCount, fitX, fitY, fitHeight;
   NSMutableData *edges, *rows, *images, *uploads, *scratchEdges;
-  NSUInteger used, written, entries, hits, misses, rasterized;
+  NSUInteger used, written, entries, hits, misses, rasterized, hinted;
   uint64_t scanWork;
   BOOL encoded;
 }
 @end
 
 @implementation EmacsMaskCache
+- (void)dealloc
+{
+  if (fitContext) CGContextRelease (fitContext);
+}
+
 - (instancetype)initWithDevice:(id<MTLDevice>)device space:(CGColorSpaceRef)space
 {
   if (!(self = [super init])) return nil;
@@ -239,7 +258,7 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
       written = used = entries = 0;
     }
   edges.length = rows.length = uploads.length = images.length = 0;
-  hits = misses = rasterized = scanWork = 0;
+  hits = misses = rasterized = hinted = scanWork = 0;
   encoded = NO;
 }
 
@@ -259,10 +278,47 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
   face->italic = italic;
   face->font = (__bridge id)font;
   face->color = (CTFontGetSymbolicTraits (font) & kCTFontColorGlyphsTrait) != 0;
+  /* Core Text fits small stems to the 1x pixel grid. Avoid building an
+     unfitted path just to measure them. Synthetic italic still needs the
+     shear in our outline transform. */
+  if (scale == 1 && CTFontGetSize (font) < 20 && !italic && !face->color)
+    {
+      NSNumber *format = CFBridgingRelease (CTFontCopyAttribute (font, kCTFontFormatAttribute));
+      face->fit = format.integerValue != kCTFontFormatBitmap;
+    }
   face->slots = [NSMutableDictionary dictionary];
   face->quads = [NSMutableData data];
   [faces addObject:face];
   return recent = face;
+}
+
+/* Draw one font's new glyphs together on a reusable 64 KiB alpha surface.
+   The destinations are byte offsets because images can grow while staging. */
+- (BOOL)flushFittedGlyphs:(CTFontRef)font
+{
+  if (!fitCount) return YES;
+  if (!fitContext)
+    {
+      fitContext = CGBitmapContextCreate (NULL, maskSide, maskSide, 8, maskSide,
+                                         NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+      if (!fitContext) return NO;
+      CGContextSetShouldSmoothFonts (fitContext, false);
+      CGContextSetAllowsFontSubpixelPositioning (fitContext, true);
+      CGContextSetShouldSubpixelQuantizeFonts (fitContext, false);
+    }
+  unsigned height = fitY + fitHeight;
+  CGContextClearRect (fitContext, CGRectMake (0, maskSide - height, maskSide, height));
+  CTFontDrawGlyphs (font, fitIDs, fitPositions, fitCount, fitContext);
+  const unsigned char *source = CGBitmapContextGetData (fitContext);
+  unsigned char *dest = images.mutableBytes;
+  for (unsigned i = 0; i < fitCount; ++i)
+    {
+      struct quad q = fitRects[i];
+      for (unsigned y = 0; y < q.height; ++y)
+        memcpy (dest + q.offset + y * q.width, source + (q.y + y) * maskSide + q.x, q.width);
+    }
+  fitCount = fitX = fitY = fitHeight = 0;
+  return YES;
 }
 
 - (BOOL)addGlyph:(struct emacs_scene_glyph)g face:(EmacsMaskFace *)face quad:(struct quad *)q
@@ -272,7 +328,8 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
   CGFloat phase = (CGFloat)g.phase / EMACS_GLYPH_PHASES;
   CGAffineTransform transform = CGAffineTransformMake (scale, 0, face->italic ? .2*scale : 0,
                                                         -scale, phase, 0);
-  CGPathRef outline = face->color ? NULL : CTFontCreatePathForGlyph (font, g.glyph, &transform);
+  CGPathRef outline = face->color || face->fit
+    ? NULL : CTFontCreatePathForGlyph (font, g.glyph, &transform);
   CGRect bounds;
   if (outline)
     bounds = CGPathGetPathBoundingBox (outline);
@@ -330,23 +387,54 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
     }
   else
     {
-      /* Bitmap-only fallback, including color emoji. This small upload
-         belongs to one glyph and is reused across frames and positions. */
+      /* A hinted outline and a bitmap-only font share the same small
+         upload path. Only a color glyph needs four bytes per pixel. */
       unsigned offset = images.length, stride = q->width * (face->color ? 4 : 1);
       [images increaseLengthBy:bytes];
-      unsigned char *data = (unsigned char *)images.mutableBytes + offset;
-      CGContextRef ctx = CGBitmapContextCreate (data, q->width, q->height, 8, stride,
-        face->color ? (__bridge CGColorSpaceRef)rgb : NULL,
-        face->color ? kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host
-                    : (CGBitmapInfo)kCGImageAlphaOnly);
-      if (!ctx) return NO;
-      CGContextScaleCTM (ctx, scale, scale);
-      CGPoint pos = {(phase - q->x) / scale, (q->height + q->y) / scale};
-      CTFontDrawGlyphs (font, &g.glyph, &pos, 1, ctx);
-      CGContextRelease (ctx);
-      struct mask_upload copy = {offset, q->offset, bytes};
-      [uploads appendBytes:&copy length:sizeof copy];
-      q->offset |= face->color ? colorMask : bitmapMask;
+      if (face->fit)
+        {
+          if (fitX + q->width > maskSide)
+            {
+              fitY += fitHeight;
+              fitX = fitHeight = 0;
+            }
+          if ((fitCount == capacity || fitY + q->height > maskSide)
+              && ![self flushFittedGlyphs:font]) return NO;
+          fitIDs[fitCount] = g.glyph;
+          fitPositions[fitCount] = (CGPoint){phase + fitX - q->x, maskSide - (int)fitY + q->y};
+          fitRects[fitCount++] = (struct quad){fitX, fitY, offset, q->width, q->height};
+          fitX += q->width;
+          fitHeight = MAX (fitHeight, q->height);
+          ++rasterized;
+          ++hinted;
+        }
+      else
+        {
+          unsigned char *data = (unsigned char *)images.mutableBytes + offset;
+          CGContextRef ctx = CGBitmapContextCreate (data, q->width, q->height, 8, stride,
+            face->color ? (__bridge CGColorSpaceRef)rgb : NULL,
+            face->color ? kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host
+                        : (CGBitmapInfo)kCGImageAlphaOnly);
+          if (!ctx) return NO;
+          CGContextScaleCTM (ctx, scale, scale);
+          CGPoint pos = {(phase - q->x) / scale, (q->height + q->y) / scale};
+          CTFontDrawGlyphs (font, &g.glyph, &pos, 1, ctx);
+          CGContextRelease (ctx);
+        }
+      /* Adjacent masks need one blit, even for a page of CJK text.
+         A GPU-generated mask in between starts a new range. */
+      struct mask_upload *last = uploads.length
+        ? (struct mask_upload *)uploads.mutableBytes + uploads.length / sizeof *last - 1 : NULL;
+      if (last && last->to + last->length == q->offset
+          && last->from + last->length == offset)
+        last->length += bytes;
+      else
+        {
+          struct mask_upload copy = {offset, q->offset, bytes};
+          [uploads appendBytes:&copy length:sizeof copy];
+        }
+      if (!face->fit)
+        q->offset |= face->color ? colorMask : bitmapMask;
     }
   used += bytes;
   return YES;
@@ -357,6 +445,7 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
 {
   EmacsMaskFace *face = [self face:font scale:scale italic:italic];
   if (!face || encoded || !glyphs || !count || count > 65536) return NO;
+  fitCount = fitX = fitY = fitHeight = 0;
   for (NSUInteger i = 0; i < count; ++i)
     {
       struct emacs_scene_glyph g = glyphs[i];
@@ -374,7 +463,7 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
           ++entries;
         }
     }
-  return YES;
+  return !fitCount || [self flushFittedGlyphs:font];
 }
 
 - (BOOL)encode:(id<MTLCommandBuffer>)command

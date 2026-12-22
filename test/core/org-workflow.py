@@ -149,7 +149,7 @@ with TemporaryDirectory() as folder:
         send(schedule + b"2026-02-29\r", b"Expected YYYY-MM-DD")
         send(deadline + cancel, b"cancelled")
         scheduled = original.replace("2026-01-02 Fri", "2028-02-29 Tue")
-        check(b"\x13body\r" + schedule + b"2028-02-29\r", scheduled)
+        check(b"\x13body\n" + schedule + b"2028-02-29\r", scheduled)
         check(undo, original)
         check(redo, scheduled)
         assigned = scheduled.replace(":old:", ":dev:中文:@home:")
@@ -195,7 +195,7 @@ with TemporaryDirectory() as folder:
     changed = original.replace("Old", "新 值")
     assigned = changed.replace("  :end:", "  :ID: 123\r\n  :end:")
     with editor(path, original) as (send, check):
-        send(b"\x13Body\r" + prop, b"Property 1/3")
+        send(b"\x13Body\n" + prop, b"Property 1/3")
         send(b"own", b"Add OWN")
         check(b"\x0e\r" + "新 值\r".encode(), changed)  # Partial completion.
         check(prop + b"id\r123\r", assigned)  # Must not replace CUSTOM_ID.
@@ -222,14 +222,14 @@ with TemporaryDirectory() as folder:
     original = "* DONE\tTask :home:\r\n:PROPERTIES:\r\n:ID: abc\r\n:END:\r\nbody"
     with editor(path, original) as (send, check):
         send(priority + b"a1\r", b"Choose A, B, C")
-        check(b"\x13body\r" + priority + b"b\r", original.replace("Task", "[#B] Task"))
+        check(b"\x13body\n" + priority + b"b\r", original.replace("Task", "[#B] Task"))
         check(priority + b"A\r", original.replace("Task", "[#A] Task"))
         check(priority + b"-\r", original)
         check(undo + b"!", original.replace("Task", "[#A] Task").replace("body", "!"))
     with editor(path, "* TODO [#B] [#A] Oops\n") as (send, check):
         send(priority, b"Malformed or duplicate Org priority")
     with editor(path, "* Topic") as (send, check):
-        check(b"\x13Topic\r" + priority + b"c\r!", "* [#C] !")
+        check(b"\x13Topic\n" + priority + b"c\r!", "* [#C] !")
         check(undo + undo, "* Topic")
 
     # A supplied time or repeater changes that component only. Completing
@@ -290,14 +290,14 @@ with TemporaryDirectory() as folder:
         check(undo, table)
         check(redo, aligned)
         send(outline + b"b", b"First table field")
-        check(outline + b"f" + outline + b"fX", aligned.replace("😀", "X😀"))
+        check(b"\t" + outline + b"f" + outline + b"fX", aligned.replace("😀", "X😀"))
         check(undo + outline + b"bQ", aligned.replace("A", "QA"))
         check(undo + outline + b"f" + outline + b"f" + outline + b"fZ",
               aligned + "\r\n| Z     |   |")
         check(undo + undo, aligned)
 
     with editor(path, "| a | b|\n| 1 |\nOther") as (send, check):
-        check(b"\x03-", "| a | b |\n|---+---|\n| 1 |   |\nOther")
+        check(b"\x03-", "| a | b|\n|---+--|\n| 1 |\nOther")
         check(outline + b"i!", "| a | b |\n| !  |   |\n|---+---|\n| 1 |   |\nOther")
         check(undo + undo + undo, "| a | b|\n| 1 |\nOther")
 
@@ -378,7 +378,7 @@ with TemporaryDirectory() as folder:
     original = "中文 😀\r\n* TODO [#A] 目标 :work:\r\n"
     linked = "[[*目标][中文 😀]]\r\n* TODO [#A] 目标 :work:\r\n"
     with editor(path, original) as (send, check):
-        check(b"\x13" + "中文 😀\r".encode() + insert_link + "*目标\r\r".encode(), linked)
+        check(b"\x13" + "中文 😀\n".encode() + insert_link + "*目标\r\r".encode(), linked)
         check(undo, original)
         check(redo + open_link + todo, linked.replace("TODO", "DONE"))
 

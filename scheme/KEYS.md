@@ -2,16 +2,25 @@
 
 `C-` means Control. In a terminal, `M-f` means Meta-f or Escape followed
 by f. Modified arrows require a terminal that sends xterm-style sequences.
-In Cocoa use Option with the arrows. ⌥S and ⌥G start the `M-s` and `M-g`
+In Cocoa, left Option acts as Meta. Right Option remains available for
+symbols and dead keys. ⌥S and ⌥G start the `M-s` and `M-g`
 prefixes. To run a named command use `M-x` (⌥X on Cocoa) or ⌘⇧P.
 
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
-| Move to a word start or end | M-← / M-→ or M-b / M-f | ⌥← / ⌥→ |
-| Move to a paragraph start or end | M-↑ / M-↓ | ⌥↑ / ⌥↓ |
+| Switch or create by name | C-x b | C-x b or ⌘B |
+| Return to the most recently used buffer | C-x b RET | C-x b RET |
+| Cycle between buffers | C-x ← / C-x → | C-x ← / C-x → |
+| List open buffers | C-x C-b | C-x C-b |
+| Select a major mode | M-x org-mode, c-mode, c++-mode, etc. | ⌥X or the Modes menu |
+| Restore automatic mode selection | M-x normal-mode | ⌥X normal-mode |
+| Reindent C family line or selection | TAB or C-M-\ | TAB or ⌃⌥\ |
+| Add or visit a comment, or toggle selected lines | M-; | ⌥; |
+| Move to a word start or end | M-← / M-→ or M-b / M-f | ⌥B / ⌥F or ⌥← / ⌥→ |
+| Move to a paragraph start or end | M-{ / M-} or M-↑ / M-↓ | ⌥⇧[ / ⌥⇧] or ⌥↑ / ⌥↓ |
 | Extend by word or paragraph | Meta + Shift + arrow | ⌥⇧ + arrow |
 | Extend by character or line | Shift + arrow | ⇧ + arrow |
-| Beginning or end of accessible text | M-< / M-> | ⌘↑ / ⌘↓ |
+| Beginning or end of accessible text | M-< / M-> | ⌥⇧, / ⌥⇧. or ⌘↑ / ⌘↓ |
 | Advance the mark by a word | M-@ | `mark-word` |
 | Swap the moving end and anchor | C-x C-x | C-x C-x |
 | Select sentence or paragraph | C-c , . / C-c , a | C-c , . / C-c , a |
@@ -19,13 +28,45 @@ prefixes. To run a named command use `M-x` (⌥X on Cocoa) or ⌘⇧P.
 | Transpose neighboring words | M-t | `transpose-words` |
 | Undo and redo | C-x u / C-x r | ⌘Z / ⌘⇧Z or C-x u / C-x r |
 
+## Shared editing commands
+
+| Keys | Effect |
+| --- | --- |
+| C-f / C-b, C-n / C-p | Move by grapheme or visible line. Cocoa tracks screen position across wraps. |
+| C-a / C-e, M-m | Beginning of line, end of line, first nonblank character |
+| C-v / M-v | Scroll one screen forward or backward |
+| C-u 3 C-f, M-3 M-f | Move three characters or three words |
+| C-u C-u, M-- | Supply a count of sixteen or a negative argument |
+| C-SPC, C-x C-x, C-u C-SPC | Set the mark, exchange point and mark, revisit an earlier mark |
+| C-x h | Mark the entire accessible buffer with point at the start |
+| C-x n n / C-x n w | Narrow to the selected region or widen. The selection stays active until C-g. |
+| C-s / C-r | Start or repeat a forward or backward incremental search |
+| C-s RET / C-r RET | Enter the whole query before starting the search |
+| RET / C-j in search | Resume after the match (before it for reverse search) / keep the match selected |
+| C-g in search | Remove a failing suffix, or cancel a successful search and restore folds and point |
+| M-% / M-x replace-string | Confirm individual changes / replace all from point or within the active region |
+| C-k, M-d, M-DEL, C-w | Kill to line end, forward word, backward word, or region. Consecutive kills combine. |
+| M-w, C-y, M-y | Copy the region, yank, or browse the kill ring |
+| M-u / M-l / M-c, C-x C-u / C-x C-l | Uppercase, lowercase or capitalize words, or change case in the region |
+| C-o, C-t, M-SPC, C-x C-o | Open a line, transpose characters, normalize horizontal space, delete blank lines |
+| C-q TAB, C-q 1 0 1 | Insert one literal tab or octal character 101 (A) |
+| C-x C-q | Toggle read-only status for this buffer |
+
+Press C-g to discard a pending count. C-u alone supplies four.
+M-x accepts a leading count on commands that support it, for example
+M-x 3 forward-char RET. Bracketed paste bypasses pairing and indentation.
+In `M-%` press `y` or Space to replace, `n` or Delete to skip, `!` for the
+rest, `.` for this one and stop, or `q` to finish. Undo with `C-x u`.
+
 **Try it.** Start at the beginning of `one two three`. Move one word
 right, extend one word right, press `C-x C-x`, then extend one word left.
 Typing `X` replaces the first two words and leaves `X three`. Undo once
 to restore the text and selection. Clear the mark with `C-g`. Movement
 and selection alone preserve the redo history.
 
-Word commands include letters, numbers, underscores and combining accents.
+Word commands keep combining accents with their base letters. In text
+and Org, an apostrophe stays inside a word. An underscore separates
+words except in Markdown. Han and Latin text have separate word boundaries.
 Paragraphs stop at blank lines, Markdown ATX headings and Org headings.
 The sentence selector recognizes adjacent Chinese sentences and closing
 quotes. Sentence and paragraph selection share the focus highlighter's
@@ -107,7 +148,12 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c a` / `C-c A` / `C-c C-a` | All open tasks / today / next seven days |
 | `C-c o` / `C-c C-x t` | Capture with a template / capture a task for today |
 | `TAB` / `S-TAB` | Cycle an Org subtree / the whole outline, or move between table fields |
+| M-RET / M-S-RET | Insert a heading or list item / a TODO or checkbox item |
+| C-RET / C-S-RET | Insert a sibling heading / TODO after the entire subtree in Cocoa |
+| C-c C-n / C-c C-p | Next / previous visible heading in Org or Outline |
+| C-c C-f / C-c C-b / C-c C-u | Next sibling / previous sibling / parent heading |
 | `C-c C-c` / `C-c -` | Toggle a checkbox or align a table / insert a table separator |
+| `RET` / `M-RET` in a table field | Move down in this column / split the field into the row below |
 | `C-c C-t` / `C-c C-w` | Change task state / refile within this document |
 | `C-c C-l` / `C-c C-o` | Insert / follow an Org link |
 | `C-c C-s` / `C-c C-d` / `C-c C-q` | Schedule / deadline / tags |

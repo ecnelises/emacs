@@ -77,8 +77,8 @@
 
   ;; A formatter runs at save only inside a directory explicitly named
   ;; by a trusted profile. Compare resolved parents, with a slash boundary.
-  (define (save-formatter raw)
-    (let* ((mode (mode-name (mode-for-file raw)))
+  (define (save-formatter raw . active)
+    (let* ((mode (mode-name (if (pair? active) (car active) (mode-for-file raw))))
            (dirs (editor-tool 'save-format mode)))
       (and (pair? dirs)
            (let ((path (absolute-path raw)))

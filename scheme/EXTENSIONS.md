@@ -1,4 +1,4 @@
-# Extending Chez Emacs while it runs
+# Extending Rev Emacs while it runs
 
 Open a document, or press q to leave Workbench. Press M-: (Option-Shift-; on
 a US Mac keyboard) or C-c z : and enter this single line.
@@ -91,6 +91,39 @@ writes, process launches, arbitrary Scheme mutation or an operation already
 submitted through the low-level context. Keep effects at the end of a
 command and keep mode hooks small.
 
+## Major modes
+
+Each mode declared with `editor-mode!` or `editor-file-mode!` in the
+startup profile gets an interactive command. For example, add the
+following after `(editor-defaults!)`, reload with `C-c , R`, and run
+`M-x demo-mode`.
+
+```scheme
+(import (cf hooks) (cf extensions))
+(editor-mode! 'demo '(".demo") "//" 2)
+(mode-hook! 'demo
+  (lambda (path) (set-local! 'display-line-numbers #t)))
+(mode-hook! 'cpp
+  (lambda (path) (set-local! 'display-line-numbers 'relative)))
+```
+
+Use the Scheme symbol in hooks and mode maps. For example, translate
+`c++-mode-hook` to `(mode-hook! 'cpp ...)` and `org-mode-hook` to
+`(mode-hook! 'org ...)`. Keep `(org-commands)` in the package list for
+Org editing. `M-x emacs-lisp-mode` selects the `elisp` editing rules.
+Extensions run in Chez Scheme.
+
+Selecting a major mode clears the old local settings, keys and display
+ranges before running the new hooks. If a hook fails, the previous
+mode and settings remain active. A file hook for `mode-activated`
+receives `'change` for an explicit mode switch. Use `(current-major-mode)`
+for the active symbol and `(mode-for-file path)` for automatic selection.
+
+An optional fifth argument to `editor-file-mode!` can refine a path
+match using the first 65,536 characters of an open document. It runs
+only after the path predicate matches. A path-only lookup skips rules
+that need document text. Later declarations still take precedence.
+
 ## Commands and keymaps
 
 - Define an interactive procedure with define-interactive or call
@@ -140,6 +173,10 @@ Closing the document releases its local map.
 | display-line-numbers | #f, #t, 'absolute, 'relative or 'code |
 | display-line-numbers-width | Minimum digit width, 1 through 12 |
 | syntax-highlighting | #t or #f, subject to language and size limits |
+| electric-pair-mode, electric-indent-mode | Boolean, both enabled by default |
+| indent-tabs-mode | Boolean, initially #f. Controls plain text tab stops |
+| buffer-read-only | Boolean, initially #f except in special mode. Also protects undo and redo |
+| ns-option-modifier | `'meta` (default) or `'none` for native Option text input |
 | mode-line-format | `'auto` or a list of field names and literal strings |
 | variable-pitch-font | Proportional font family for Cocoa, initially `"IBM Plex Sans"` |
 | cursor-type | `'bar`, `'box` or `'hbar` in the direct Metal editor |
@@ -275,6 +312,31 @@ recent pending local tool. A successful profile reload stops pending
 tasks. Undo and cancellation cannot reverse external side effects.
 
 ## Porting a personal setup
+
+Import `(cf extensions)` in your trusted `init.scm` and put the overrides
+after `(editor-defaults!)`. Reload with `C-c , R`.
+
+```scheme
+(import (cf extensions))
+;; Optional. Leave Option available for native macOS symbols.
+(set-default! 'ns-option-modifier 'none)
+(mode-hook! 'cpp
+  (lambda (path) (set-local! 'electric-pair-mode #f)))
+(mode-hook! 'org
+  (lambda (path) (set-local! 'display-line-numbers 'relative)))
+```
+
+The default left Option key supplies Meta. Right Option can still enter
+symbols. If you choose `'none`, use ⌘⇧P for commands. Explicit Scheme
+key bindings take priority. In keyboard tests and macros that expect a
+selected search result, replace `C-s text RET` with `C-s text C-j`.
+To repeat a search in a macro, use `C-s C-s RET`. The old `C-s RET`
+sequence now reads a complete search string in the minibuffer.
+Interactive narrowing preserves the selection. Add `C-g` after `C-x n n`
+when a macro should insert at point instead of replacing the region.
+To override Org's handling of Return, use
+`(mode-set-key! 'org "RET" 'newline-indent)` for ordinary newlines.
+For changes to subtree and table command names, see [Org](ORG.md).
 
 | Older Elisp idiom | Chez equivalent in this fork |
 | --- | --- |

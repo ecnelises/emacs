@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Keep matching and candidate identity identical in both interactive hosts.
 (library (cf orderless)
-  (export orderless-filter orderless-matcher path-filter)
+  (export orderless-filter orderless-matcher path-filter display-label)
   (import (chezscheme) (cf daily))
 
   (define (components s)
@@ -30,7 +30,7 @@
     (let ((label (if (> (string-length s) 260) (string-append (substring s 0 259) "…")
                      (string-copy s))))
       (do ((i 0 (+ i 1))) ((= i (string-length label)) label)
-        (when (char<? (string-ref label i) #\space) (string-set! label i #\space)))))
+        (when (eq? 'Cc (char-general-category (string-ref label i))) (string-set! label i #\space)))))
 
   ;; File queries prefer an exact basename, a basename prefix, and a
   ;; contiguous path fragment, in that order. Fall back to an ordered
@@ -62,22 +62,23 @@
                 (let ((k ((car rest) s base)))
                   (and k (loop (cdr rest) (max rank k))))))))))
 
-  (define (path-filter rows) (make-filter rows path-rank 4 car))
+  (define (path-filter rows) (make-filter rows path-rank 4 car 200))
   (define orderless-filter
     (case-lambda
       ((rows) (orderless-filter rows car))
-      ((rows search-key)
+      ((rows search-key) (orderless-filter rows search-key 200))
+      ((rows search-key limit)
        (make-filter rows
          (lambda (query)
            (let ((match? (orderless-matcher query)))
-             (lambda (s) (and (match? s) 0)))) 1 search-key))))
+             (lambda (s) (and (match? s) 0)))) 1 search-key limit))))
 
   ;; Each row pairs a label with an opaque value. Two identical labels
   ;; can refer to different lines or buffers. Return a bounded display
   ;; window while matching against all rows and the full, unclipped text.
   ;; A caller may include additional searchable fields such as message
   ;; text without displaying that text in a summary row.
-  (define (make-filter rows compile ranks search-key)
+  (define (make-filter rows compile ranks search-key limit)
     (define entries
       (list->vector (map (lambda (r) (cons (string-foldcase (search-key r)) r)) rows)))
     (lambda (query)
@@ -86,18 +87,18 @@
       (define buckets (make-vector ranks '()))
       (define counts (make-vector ranks 0))
       (define (add! rank e)
-        (when (< (vector-ref counts rank) 200)
+        (when (< (vector-ref counts rank) limit)
           (vector-set! buckets rank (cons (cdr e) (vector-ref buckets rank)))
           (vector-set! counts rank (+ 1 (vector-ref counts rank))))
         (set! hits (+ hits 1)))
       (if (string=? query "")
           (begin
-            (do ((i 0 (+ i 1))) ((= i (min 200 (vector-length entries))))
+            (do ((i 0 (+ i 1))) ((= i (min limit (vector-length entries))))
               (add! 0 (vector-ref entries i)))
             (set! hits (vector-length entries)))
           (vector-for-each
             (lambda (e) (let ((rank (score (car e)))) (when rank (add! rank e)))) entries))
-      (let* ((n (min hits 200)) (labels (make-vector n)) (targets (make-vector n)) (i 0))
+      (let* ((n (min hits limit)) (labels (make-vector n)) (targets (make-vector n)) (i 0))
         (vector-for-each
           (lambda (bucket)
             (for-each

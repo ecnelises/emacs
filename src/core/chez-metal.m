@@ -326,7 +326,20 @@ static int requested = -1;
   enabled = CFMetalTextView.rendererMode != 0;
   verify = CFMetalTextView.rendererMode == 2;
   if (enabled) self.wantsLayer = YES;
+  // During background layout TextKit repeatedly grows a long document
+  // below the viewport. The Metal sublayer covers only the visible area.
+  // Repaint for content and viewport changes, not every new line group.
+  self.layerContentsRedrawPolicy = enabled && !verify
+    ? NSViewLayerContentsRedrawOnSetNeedsDisplay : NSViewLayerContentsRedrawDuringViewResize;
   self.needsDisplay = YES;
+}
+
+- (void)setFrameSize:(NSSize)size
+{
+  NSSize old = self.visibleRect.size;
+  [super setFrameSize:size];
+  if (canvas && !NSEqualSizes (old, self.visibleRect.size))
+    [self setNeedsDisplayInRect:self.visibleRect];
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
@@ -480,6 +493,7 @@ static int requested = -1;
       canvas = nil;
       enabled = NO;
       failed = YES;
+      self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
       self.needsDisplay = YES;
       return;
     }

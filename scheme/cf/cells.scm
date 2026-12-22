@@ -20,7 +20,7 @@
 
   (define (cell s i x)
     (let* ((c (string-ref s i)) (code (char->integer c)) (n (emoji-length s i)))
-      (cond ((= code 9) (let ((w (- 4 (modulo x 4)))) (values w (make-string w #\space) (+ i 1))))
+      (cond ((= code 9) (let ((w (- 8 (modulo x 8)))) (values w (make-string w #\space) (+ i 1))))
             ((or (< code 32) (<= 127 code 159)) (values 1 "·" (+ i 1)))
             (else
              (let loop ((j (+ i (max 1 n))))

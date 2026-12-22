@@ -35,7 +35,9 @@ struct emacs_fill_stats
            encoder:(id<MTLRenderCommandEncoder>)encoder;
 @property (readonly) NSUInteger outlineGlyphs;
 @property (readonly) NSUInteger bitmapGlyphs;
+/* Newly rasterized outline masks. The hinted subset used Core Text. */
 @property (readonly) NSUInteger rasterizedMasks;
+@property (readonly) NSUInteger hintedMasks;
 /* Encode one ordered run into a BGRA8Unorm render pass.  On failure
    nothing has been drawn and the caller can use the original run.
    Color fonts retain premultiplied CoreText colors and ignore tint.  */

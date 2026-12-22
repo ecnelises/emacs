@@ -3,11 +3,17 @@
 #import <Cocoa/Cocoa.h>
 
 static void
-key (NSWindow *w, NSString *s, int code, NSEventModifierFlags flags)
+textKey (NSWindow *w, NSString *text, NSString *s, int code, NSEventModifierFlags flags)
 {
   [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
       modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber
-      context:nil characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:code] atStart:NO];
+      context:nil characters:text charactersIgnoringModifiers:s isARepeat:NO keyCode:code] atStart:NO];
+}
+
+static void
+key (NSWindow *w, NSString *s, int code, NSEventModifierFlags flags)
+{
+  textKey (w, s, s, code, flags);
 }
 
 static id
@@ -36,6 +42,35 @@ ready (NSView *v)
   NSDictionary *stats = [v valueForKey:@"metalMetrics"];
   return [stats[@"direct"] boolValue] && [stats[@"readbacks"] integerValue] > 0
     && ![stats[@"failed"] boolValue];
+}
+
+static NSFontTraitMask
+traits (NSTextView *v, NSString *token)
+{
+  NSUInteger at = [v.string rangeOfString:token].location;
+  NSFont *font = [v.textStorage attribute:NSFontAttributeName atIndex:at effectiveRange:NULL];
+  return [NSFontManager.sharedFontManager traitsOfFont:font];
+}
+
+static NSRect
+lineAt (NSTextView *v, NSString *token, BOOL hidden)
+{
+  NSLayoutManager *layout = v.layoutManager;
+  NSUInteger at = [v.string rangeOfString:token].location;
+  NSUInteger glyph = [layout glyphIndexForCharacterAtIndex:at];
+  if (hidden != !!([layout propertyForGlyphAtIndex:glyph] & NSGlyphPropertyNull))
+    { NSLog (@"Unexpected visibility of %@", token); exit (3); }
+  return [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+}
+
+static NSPoint
+glyphPosition (NSTextView *v, NSUInteger index)
+{
+  NSLayoutManager *layout = v.layoutManager;
+  NSUInteger glyph = [layout glyphIndexForCharacterAtIndex:index];
+  NSRect fragment = [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+  return NSMakePoint (NSMinX (fragment) + [layout locationForGlyphAtIndex:glyph].x,
+                      NSMinY (fragment));
 }
 
 // Sample the exact glyph bounds, so all-one-color draws cannot pass
@@ -69,6 +104,26 @@ hasInk (NSTextView *v, NSString *token, NSColor *color)
   return NO;
 }
 
+// A four-digit number reaches the left half of the gutter. A single
+// digit does not. Sample the actual frame, not cumulative glyph counts.
+static BOOL
+longLabel (NSRulerView *ruler, NSTextView *v, NSRect line)
+{
+  NSPoint p = [ruler convertPoint:NSMakePoint (0, NSMinY (line) + v.textContainerOrigin.y) fromView:v];
+  NSDictionary *stats = [ruler valueForKey:@"metalMetrics"];
+  NSInteger width = [stats[@"width"] integerValue], height = [stats[@"height"] integerValue];
+  NSData *bytes = [ruler valueForKey:@"metalReadback"];
+  if (!width || !height || bytes.length != 4 * width * height) return NO;
+  CGFloat scale = v.window.backingScaleFactor;
+  NSInteger top = MAX (0, floor (p.y * scale));
+  NSInteger end = MIN (height, ceil ((p.y + NSHeight (line)) * scale));
+  const unsigned char *pixels = bytes.bytes;
+  for (NSInteger y = top; y < end; ++y)
+    for (NSInteger x = 0; x < width / 2; ++x)
+      if (abs (pixels[4 * (y * width + x)] - pixels[0]) > 20) return YES;
+  return NO;
+}
+
 // Optional images contain only this test fixture.
 static void
 capture (NSView *v, NSString *name)
@@ -83,6 +138,26 @@ capture (NSView *v, NSString *name)
   CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
   CGImageRef image = CGImageCreate (width, height, 8, 32, width*4, space,
      kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, data, NULL, false, kCGRenderingIntentDefault);
+  // The native field editor is a sibling of the Metal surface. Include
+  // its actual pixels at its window position, without capturing the desktop.
+  NSTextField *field = find (v, @"ChezMinibuffer");
+  NSTextView *editor = (NSTextView *)field.currentEditor;
+  if (editor.string.length)
+    {
+      NSRect bounds = editor.visibleRect;
+      NSBitmapImageRep *input = [editor bitmapImageRepForCachingDisplayInRect:bounds];
+      [editor cacheDisplayInRect:bounds toBitmapImageRep:input];
+      NSRect rect = [v convertRect:bounds fromView:editor];
+      if (v.isFlipped) rect.origin.y = NSHeight (v.bounds) - NSMaxY (rect);
+      CGContextRef context = CGBitmapContextCreate (NULL, width, height, 8, 0, space,
+          kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+      CGContextDrawImage (context, CGRectMake (0, 0, width, height), image);
+      CGContextScaleCTM (context, v.window.backingScaleFactor, v.window.backingScaleFactor);
+      CGContextDrawImage (context, rect, input.CGImage);
+      CGImageRelease (image);
+      image = CGBitmapContextCreateImage (context);
+      CGContextRelease (context);
+    }
   NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
   NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
   if (![png writeToFile:[dir stringByAppendingPathComponent:name] options:NSDataWritingWithoutOverwriting error:nil])
@@ -101,7 +176,11 @@ cf_ui_test (void)
     static NSTextView *pane;
     static NSFont *fixed;
     static CGFloat column;
-    if (++attempts > 85) { NSLog (@"UI timeout at %d", step); exit (2); }
+    static NSRect promptFrame;
+    const NSEventModifierFlags ctrl = NSEventModifierFlagControl;
+    const NSEventModifierFlags meta = NSEventModifierFlagOption;
+    const NSEventModifierFlags cmd = NSEventModifierFlagCommand;
+    if (++attempts > 165) { NSLog (@"UI timeout at %d", step); exit (2); }
     NSWindow *w = nil;
     for (NSWindow *candidate in NSApp.windows)
       if ([candidate.title hasSuffix:@"daily.org"] || find (candidate.contentView, @"ChezModeLine"))
@@ -127,7 +206,7 @@ cf_ui_test (void)
                                   @"Implementation", @"Review\n", @"Finish"])
           {
             NSColor *ink = attribute (v, token, NSForegroundColorAttributeName);
-            REQUIRE (ink && [attribute (v, token, NSStrokeWidthAttributeName) doubleValue] < 0);
+            REQUIRE (ink && (traits (v, token) & NSBoldFontMask));
             REQUIRE (hasInk (v, token, ink));
             [colors addObject:ink];
           }
@@ -136,8 +215,10 @@ cf_ui_test (void)
                                   @":CUSTOM_ID:", @"weekly", @"SCHEDULED:", @"<2026", @"literal", @"code~"])
           REQUIRE (attribute (v, token, NSForegroundColorAttributeName)
                    && hasInk (v, token, attribute (v, token, NSForegroundColorAttributeName)));
-        REQUIRE ([attribute (v, @"bold", NSStrokeWidthAttributeName) doubleValue] < 0);
-        REQUIRE (attribute (v, @"italic", NSObliquenessAttributeName));
+        REQUIRE (traits (v, @"bold") & NSBoldFontMask);
+        REQUIRE (traits (v, @"italic") & NSItalicFontMask);
+        REQUIRE (!(traits (v, @"First body") & (NSBoldFontMask | NSItalicFontMask)));
+        REQUIRE (hasInk (v, @"正文内容", v.textColor) && hasInk (v, @"First body", v.textColor));
         REQUIRE (attribute (v, @"strike", NSStrikethroughStyleAttributeName));
         REQUIRE (attribute (v, @"underlined", NSUnderlineStyleAttributeName));
         REQUIRE (attribute (v, @"返回文档", NSUnderlineStyleAttributeName));
@@ -170,11 +251,28 @@ cf_ui_test (void)
         REQUIRE (v.isFieldEditor && field.currentEditor == v);
         REQUIRE ([field.font.familyName isEqual:fixed.familyName]);
         REQUIRE ([v.font.familyName isEqual:fixed.familyName]);
+        NSTextField *prompt = [mini valueForKey:@"prompt"];
+        REQUIRE ([prompt.font isEqual:field.font]);
+        if (step == 2) promptFrame = prompt.frame;
+        else
+          {
+            REQUIRE (NSEqualRects (promptFrame, prompt.frame));
+            REQUIRE ([v.string isEqualToString:@"daily"]);
+            NSLayoutManager *manager = v.layoutManager;
+            [manager ensureLayoutForTextContainer:v.textContainer];
+            NSRect line = [manager lineFragmentRectForGlyphAtIndex:0 effectiveRange:NULL];
+            NSPoint glyph = [manager locationForGlyphAtIndex:0];
+            glyph.y += NSMinY (line) + v.textContainerOrigin.y;
+            CGFloat baseline = NSMinY (prompt.frame) + prompt.lastBaselineOffsetFromBottom;
+            CGFloat delta = fabs ([mini convertPoint:glyph fromView:v].y - baseline) * w.backingScaleFactor;
+            NSLog (@"Find file baseline difference: %g backing pixels", delta);
+            REQUIRE (delta <= 1);
+          }
         REQUIRE (row.attributedTitle.length > 0);
         NSFont *face = [row.attributedTitle attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
         REQUIRE ([face.familyName isEqual:fixed.familyName] && face.pointSize == fixed.pointSize);
         capture (mini, step == 2 ? @"find.png" : @"filtered.png");
-        if (step == 2) [v insertText:@"d" replacementRange:v.selectedRange];
+        if (step == 2) [v insertText:@"daily" replacementRange:v.selectedRange];
         else key (w, @"g", 5, NSEventModifierFlagControl);
       }
     else if (step == 4)
@@ -208,12 +306,15 @@ cf_ui_test (void)
     else if (step == 8)
       {
         REQUIRE (v == pane && !w.documentEdited && [v.string hasPrefix:@"#+TITLE:"]);
-        [v scrollRangeToVisible:[v.string rangeOfString:@"Remote end"]];
+        [v scrollRangeToVisible:[v.string rangeOfString:@"Remote end :far:\nFar body\n\n\n* Peer heading\nAnother body"]];
       }
     else if (step == 9)
       {
         NSColor *ink = attribute (v, @"Remote end", NSForegroundColorAttributeName);
         if (!ink || !ready (v) || !hasInk (v, @"Remote end", ink)) return;
+        REQUIRE (hasInk (v, @"Far body", v.textColor) && hasInk (v, @"Another body", v.textColor));
+        REQUIRE (traits (v, @"Review 本周") & NSBoldFontMask);
+        REQUIRE (attribute (v, @"Review 本周", NSForegroundColorAttributeName));
         REQUIRE (v.selectedRange.location < 1024 && !w.documentEdited);
         capture (v, @"scroll.png");
         [v scrollPoint:NSZeroPoint];
@@ -284,11 +385,519 @@ cf_ui_test (void)
         key (w, @"x", 7, NSEventModifierFlagControl);
         key (w, @"=", 24, 0);
       }
-    else
+    else if (step == 19)
       {
         NSLog (@"Character at point %@", bar.string);
         REQUIRE ([bar.string containsString:@"U+1F600"] && [bar.string containsString:@"Emoji"]);
-        REQUIRE (!w.documentEdited);
+        v.selectedRange = NSMakeRange ([v.string rangeOfString:@"* TODO"].location, 0);
+      }
+    else if (step == 20 || step == 21 || step == 22 || step == 23)
+      {
+        BOOL folded = step == 21;
+        BOOL children = step == 22;
+        NSRect head = lineAt (v, @"Review 本周", NO);
+        NSRect body = lineAt (v, @"First body", folded);
+        REQUIRE (!w.documentEdited && NSMinY (body) == (folded ? NSMinY (head) : NSMaxY (head)));
+        if (!folded) REQUIRE (hasInk (v, @"First body", v.textColor) && hasInk (v, @"正文内容", v.textColor));
+        if (folded || children)
+          {
+            REQUIRE (!attribute (v, @"返回文档", NSUnderlineStyleAttributeName));
+            REQUIRE (!attribute (v, @"strike", NSStrikethroughStyleAttributeName));
+            NSRect peer = lineAt (v, @"Peer heading", NO);
+            NSRect prev = folded ? head : lineAt (v, @"Remote end", NO);
+            REQUIRE (NSMaxY (prev) == NSMinY (peer));
+            REQUIRE (hasInk (v, @"Peer heading", attribute (v, @"Peer heading", NSForegroundColorAttributeName)));
+            REQUIRE (hasInk (v, @"Another body", v.textColor));
+            if (children) REQUIRE (NSMinY (lineAt (v, @"Far body", YES)) == NSMinY (prev));
+            if (folded)
+              {
+                static int move;
+                if (move == 0)
+                  {
+                    ++move;
+                    key (w, @"\uf701", 125, NSEventModifierFlagFunction);
+                    return;
+                  }
+                if (move == 1)
+                  {
+                    REQUIRE (v.selectedRange.location == [v.string rangeOfString:@"* Peer heading"].location);
+                    ++move;
+                    key (w, @"\uf700", 126, NSEventModifierFlagFunction);
+                    return;
+                  }
+                REQUIRE (v.selectedRange.location == [v.string rangeOfString:@"* TODO"].location);
+                NSRulerView *ruler = v.enclosingScrollView.verticalRulerView;
+                capture (ruler, @"fold-numbers.png");
+                REQUIRE (!longLabel (ruler, v, head) && longLabel (ruler, v, peer));
+              }
+            capture (v, folded ? @"fold.png" : @"children.png");
+          }
+        else REQUIRE (attribute (v, @"返回文档", NSUnderlineStyleAttributeName));
+        if (step < 23) key (w, @"\t", 48, 0);
+        else [v setNeedsDisplayInRect:NSMakeRect (15, 15, 50, 9)];
+      }
+    else if (step == 24)
+      {
+        REQUIRE (hasInk (v, @"First body", v.textColor) && hasInk (v, @"正文内容", v.textColor));
+        key (w, @"\t", 48, 0);
+      }
+    else if (step == 25 || step == 29)
+      {
+        REQUIRE (v == pane && !w.documentEdited);
+        if (step == 25) REQUIRE (NSMaxY (lineAt (v, @"Review 本周", NO)) == NSMinY (lineAt (v, @"Peer heading", NO)));
+        else REQUIRE (!v.string.length && [bar.string containsString:@"cpp"]);
+        key (w, @"x", 7, NSEventModifierFlagControl);
+        key (w, @"b", 11, 0);
+      }
+    else if (step == 26 || step == 28 || step == 30 || step == 32 || step == 34 || step == 36)
+      {
+        if (!v.isFieldEditor) return;
+        NSString *answer = step == 26 ? @"计划 draft.org" : step == 28 ? @"c++-mode" :
+          step == 30 ? @"" : step == 32 ? @"org-show-all" : step == 34 ? @"text-mode" : @"org-mode";
+        if (answer.length) [v insertText:answer replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 27 || step == 31 || step == 33 || step == 35)
+      {
+        REQUIRE (v == pane && !w.documentEdited);
+        if (step == 27)
+          {
+            REQUIRE ([w.title isEqual:@"计划 draft.org"] && !v.string.length);
+            REQUIRE ([bar.string containsString:@"fundamental"]);
+          }
+        else if (step == 31)
+          {
+            static int visit;
+            if (visit == 1)
+              {
+                REQUIRE ([w.title isEqual:@"计划 draft.org"] && [bar.string containsString:@"cpp"]);
+                ++visit;
+                key (w, @"x", 7, NSEventModifierFlagControl);
+                key (w, @"\uf702", 123, NSEventModifierFlagFunction);
+                return;
+              }
+            REQUIRE ([w.title hasSuffix:@"daily.org"]);
+            lineAt (v, @"First body", YES);
+            REQUIRE (NSMaxY (lineAt (v, @"Review 本周", NO)) == NSMinY (lineAt (v, @"Peer heading", NO)));
+            REQUIRE (hasInk (v, @"Another body", v.textColor));
+            if (visit == 0)
+              {
+                ++visit;
+                key (w, @"x", 7, NSEventModifierFlagControl);
+                key (w, @"\uf703", 124, NSEventModifierFlagFunction);
+                return;
+              }
+          }
+        else
+          {
+            REQUIRE (hasInk (v, @"First body", v.textColor) && hasInk (v, @"正文内容", v.textColor));
+            if (step == 35)
+              {
+                REQUIRE (!(traits (v, @"Review 本周") & NSBoldFontMask));
+                REQUIRE (!attribute (v, @"Review 本周", NSForegroundColorAttributeName));
+              }
+          }
+        key (w, @"x", 7, NSEventModifierFlagOption);
+      }
+    else if (step == 37 || step == 45)
+      {
+        REQUIRE (v == pane && !w.documentEdited);
+        if (step == 37)
+          {
+            REQUIRE ([bar.string containsString:@"org"]);
+            REQUIRE (traits (v, @"Review 本周") & NSBoldFontMask);
+            REQUIRE (hasInk (v, @"First body", v.textColor) && hasInk (v, @"正文内容", v.textColor));
+          }
+        else REQUIRE (!v.string.length);
+        key (w, @"x", 7, NSEventModifierFlagControl);
+        key (w, @"b", 11, 0);
+      }
+    else if (step == 38 || step == 46)
+      {
+        if (!v.isFieldEditor) return;
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 39)
+      {
+        REQUIRE (v == pane && [bar.string containsString:@"cpp"] && !v.string.length);
+        [v insertText:@"int f() {\nreturn 1;\n}" replacementRange:v.selectedRange];
+      }
+    else if (step == 40)
+      {
+        v.selectedRange = NSMakeRange ([v.string rangeOfString:@"return"].location, 0);
+        key (w, @"\t", 48, 0);
+      }
+    else if (step == 41)
+      {
+        REQUIRE ([v.string isEqualToString:@"int f() {\n  return 1;\n}"]);
+        REQUIRE (hasInk (v, @"return", attribute (v, @"return", NSForegroundColorAttributeName)));
+        key (w, @";", 41, NSEventModifierFlagOption);
+      }
+    else if (step >= 42 && step <= 44)
+      {
+        if (step == 42) REQUIRE ([v.string containsString:@" // \n"]);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+      }
+    else if (step == 47)
+      {
+        REQUIRE (v == pane && [bar.string containsString:@"org"]);
+        v.selectedRange = NSMakeRange (NSMaxRange ([v.string rangeOfString:@":work:计划:"]), 0);
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 48)
+      {
+        REQUIRE ([v.string containsString:@":work:计划:\n\n正文内容"]);
+        [v insertText:@"新增正文 New paragraph" replacementRange:v.selectedRange];
+      }
+    else if (step == 49)
+      {
+        REQUIRE ([v.string containsString:@":work:计划:\n新增正文 New paragraph\n正文内容"]);
+        REQUIRE (traits (v, @"Review 本周") & NSBoldFontMask);
+        REQUIRE (!(traits (v, @"New paragraph") & (NSBoldFontMask | NSItalicFontMask)));
+        REQUIRE (!attribute (v, @"新增正文", NSForegroundColorAttributeName));
+        REQUIRE (hasInk (v, @"新增正文", v.textColor) && hasInk (v, @"New paragraph", v.textColor));
+        REQUIRE (NSMaxY (lineAt (v, @"Review 本周", NO)) == NSMinY (lineAt (v, @"新增正文", NO)));
+        REQUIRE (NSMaxY (lineAt (v, @"新增正文", NO)) == NSMinY (lineAt (v, @"First body", NO)));
+        capture (v, @"new-body.png");
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+      }
+    else if (step == 50 && w.documentEdited)
+      {
+        REQUIRE ([v.string containsString:@":work:计划:\n\n正文内容"]);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+      }
+    else if (step <= 51)
+      {
+        REQUIRE (v == pane && !w.documentEdited && [v.string containsString:@":work:计划:\n正文内容"]);
+        REQUIRE (hasInk (v, @"First body", v.textColor) && hasInk (v, @"正文内容", v.textColor));
+        [v scrollRangeToVisible:[v.string rangeOfString:@"Remote end :far:\nFar body"]];
+        step = 51;
+      }
+    else if (step == 52)
+      {
+        NSColor *ink = attribute (v, @"Remote end", NSForegroundColorAttributeName);
+        if (!ink || !ready (v) || !hasInk (v, @"Remote end", ink)) return;
+        v.selectedRange = NSMakeRange ([v.string rangeOfString:@"** Remote end"].location, 2);
+      }
+    else if (step == 53)
+      {
+        REQUIRE ([[v.string substringWithRange:v.selectedRange] isEqualToString:@"**"]);
+        [v insertText:@"普通" replacementRange:v.selectedRange];
+      }
+    else if (step == 54)
+      {
+        REQUIRE (w.documentEdited && [v.string containsString:@"普通 Remote end"]);
+        REQUIRE (!(traits (v, @"Remote end") & NSBoldFontMask));
+        REQUIRE (!attribute (v, @"Remote end", NSForegroundColorAttributeName));
+        REQUIRE (hasInk (v, @"普通 Remote end", v.textColor) && hasInk (v, @"Far body", v.textColor));
+        REQUIRE (traits (v, @"Review 本周") & NSBoldFontMask);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+      }
+    else if (step == 55)
+      {
+        REQUIRE (v == pane && !w.documentEdited && [v.string containsString:@"** Remote end"]);
+        REQUIRE (v.selectedRange.location == [v.string rangeOfString:@"** Remote end"].location);
+        REQUIRE (traits (v, @"Remote end") & NSBoldFontMask);
+        REQUIRE (hasInk (v, @"Remote end", attribute (v, @"Remote end", NSForegroundColorAttributeName)));
+        key (w, @"x", 7, NSEventModifierFlagControl);
+        key (w, @"b", 11, 0);
+      }
+    else if (step == 56)
+      {
+        if (!v.isFieldEditor) return;
+        [v insertText:@"draft" replacementRange:v.selectedRange];
+        key (w, @"j", 38, NSEventModifierFlagControl);
+      }
+    else if (step == 57)
+      {
+        REQUIRE (v == pane && !v.string.length && !w.documentEdited);
+        REQUIRE ([w.title isEqualToString:@"draft"] && [bar.string containsString:@"fundamental"]);
+        [v insertText:@"one two three\n你好abc\n12345678\n" replacementRange:v.selectedRange];
+      }
+    else if (step == 58)
+      {
+        REQUIRE (w.documentEdited && v.selectedRange.location == v.string.length);
+        key (w, @"<", 43, meta | NSEventModifierFlagShift);
+      }
+    else if (step == 59)
+      {
+        REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (0, 0)));
+        key (w, @"u", 32, ctrl);
+        key (w, @"3", 20, 0);
+        key (w, @"f", 3, ctrl);
+      }
+    else if (step == 60)
+      {
+        REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (3, 0)));
+        key (w, @"s", 1, ctrl);
+      }
+    else if (step == 61 || step == 64)
+      {
+        if (!v.isFieldEditor) return;
+        [v insertText:step == 61 ? @"two" : @"one" replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 62)
+      {
+        NSLog (@"Search accepted: %@ %@ %@", v.class, NSStringFromRange (v.selectedRange), bar.string);
+        REQUIRE (v == pane && NSEqualRanges (v.selectedRange, NSMakeRange (7, 0)));
+        key (w, @"z", 6, 0);
+      }
+    else if (step == 63)
+      {
+        REQUIRE ([v.string hasPrefix:@"one twoz three"]);
+        key (w, @"z", 6, cmd);
+        key (w, @"r", 15, ctrl);
+      }
+    else if (step == 65)
+      {
+        REQUIRE (v == pane && [v.string hasPrefix:@"one two three"]);
+        REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (0, 0)));
+        key (w, @"f", 3, meta);
+        key (w, @"f", 3, meta);
+        key (w, @"b", 11, meta);
+      }
+    else if (step == 66)
+      {
+        REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (4, 0)));
+        key (w, @"(", 25, NSEventModifierFlagShift);
+        key (w, @")", 29, NSEventModifierFlagShift);
+      }
+    else if (step == 67)
+      {
+        REQUIRE ([v.string hasPrefix:@"one ()two"] && v.selectedRange.location == 6);
+        key (w, @"z", 6, cmd);
+        key (w, @"q", 12, ctrl);
+      }
+    else if (step == 68)
+      {
+        if (!v.isFieldEditor) return;
+        key (w, @"\t", 48, 0);
+      }
+    else if (step == 69)
+      {
+        REQUIRE (v == pane && [v.string hasPrefix:@"one \ttwo"]);
+        key (w, @"z", 6, cmd);
+        key (w, @">", 47, meta | NSEventModifierFlagShift);
+      }
+    else if (step == 70)
+      {
+        REQUIRE (v.selectedRange.location == v.string.length && [v.string hasPrefix:@"one two"]);
+        key (w, @"a", 0, 0);
+        key (w, @"b", 11, 0);
+        key (w, @"c", 8, 0);
+      }
+    else if (step == 71)
+      {
+        REQUIRE ([v.string hasSuffix:@"\nabc"]);
+        key (w, @"z", 6, cmd);
+      }
+    else if (step == 72)
+      {
+        REQUIRE ([v.string hasSuffix:@"12345678\n"]);
+        v.selectedRange = NSMakeRange ([v.string rangeOfString:@"你好"].location + 2, 0);
+      }
+    else if (step == 73) key (w, @"n", 45, ctrl);
+    else if (step == 74)
+      {
+        NSUInteger source = [v.string rangeOfString:@"你好"].location + 2;
+        NSUInteger dest = v.selectedRange.location;
+        CGFloat goal = glyphPosition (v, source).x;
+        REQUIRE (NSLocationInRange (dest, [v.string rangeOfString:@"12345678"]));
+        REQUIRE (glyphPosition (v, dest).x <= goal + .02 && glyphPosition (v, dest + 1).x > goal);
+        key (w, @"p", 35, ctrl);
+      }
+    else if (step == 75)
+      {
+        REQUIRE (v.selectedRange.location == [v.string rangeOfString:@"你好"].location + 2);
+        NSString *words = [@"word " stringByPaddingToLength:500 withString:@"word " startingAtIndex:0];
+        [v insertText:[@"\tq\n123456789\n" stringByAppendingString:words]
+           replacementRange:NSMakeRange (0, v.string.length)];
+      }
+    else if (step == 76)
+      {
+        REQUIRE ([v.string hasPrefix:@"\tq\n123456789\nword "]);
+        v.selectedRange = NSMakeRange (1, 0);
+      }
+    else if (step == 77) key (w, @"n", 45, ctrl);
+    else if (step == 78)
+      {
+        REQUIRE (v.selectedRange.location == 11);
+        v.selectedRange = NSMakeRange (15, 0);
+      }
+    else if (step == 79) key (w, @"n", 45, ctrl);
+    else if (step == 80)
+      {
+        NSPoint start = glyphPosition (v, 15);
+        REQUIRE (v.selectedRange.location < v.string.length);
+        NSPoint end = glyphPosition (v, v.selectedRange.location);
+        REQUIRE (end.y > start.y && fabs (end.x - start.x) < 1);
+        key (w, @"p", 35, ctrl);
+      }
+    else if (step == 81)
+      {
+        REQUIRE (v.selectedRange.location == 15);
+        key (w, @"z", 6, cmd);
+      }
+    else if (step == 82)
+      {
+        REQUIRE ([v.string hasPrefix:@"one two three\n你好abc\n"]);
+        key (w, @"z", 6, cmd);
+      }
+    else if (step == 83)
+      {
+        REQUIRE (!v.string.length && !w.documentEdited);
+        key (w, @"u", 32, ctrl);
+        key (w, @"3", 20, 0);
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 84)
+      {
+        REQUIRE ([v.string isEqualToString:@"\n\n\n"]);
+        key (w, @"z", 6, cmd);
+      }
+    else if (step == 85)
+      {
+        REQUIRE (!v.string.length && !w.documentEdited);
+        key (w, @":", 41, meta | NSEventModifierFlagShift);
+      }
+    else if (step == 86)
+      {
+        if (!v.isFieldEditor) return;
+        [v insertText:@"(begin (set-local! 'ns-option-modifier 'none) "
+                       "(local-set-key! \"M-f\" 'beginning-of-buffer))"
+           replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 87)
+      {
+        REQUIRE (v == pane && !v.string.length);
+        textKey (w, @"≈", @"x", 7, meta);
+        textKey (w, @"ß", @"s", 1, meta);
+        textKey (w, @"©", @"g", 5, meta);
+        textKey (w, @"ƒ", @"f", 3, meta);
+      }
+    else if (step == 88)
+      {
+        REQUIRE (v == pane && [v.string isEqualToString:@"≈ß©"] && !v.selectedRange.location);
+        key (w, @"z", 6, cmd);
+        key (w, @"c", 8, ctrl);
+        key (w, @"z", 6, 0);
+        key (w, @":", 41, NSEventModifierFlagShift);
+      }
+    else if (step == 89)
+      {
+        if (!v.isFieldEditor) return;
+        [v insertText:@"(kill-local-variable! 'ns-option-modifier)" replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 90)
+      {
+        REQUIRE (v == pane && !v.string.length && !w.documentEdited);
+        key (w, @"x", 7, meta);
+      }
+    else if (step == 91)
+      {
+        if (!v.isFieldEditor) return;
+        [v insertText:@"special-mode" replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 92)
+      {
+        REQUIRE (v == pane && !v.editable && [bar.string containsString:@"special"]);
+        key (w, @"x", 7, ctrl);
+        key (w, @"q", 12, ctrl);
+      }
+    else if (step == 93)
+      {
+        REQUIRE (v.editable);
+        key (w, @"x", 7, ctrl);
+        key (w, @"q", 12, ctrl);
+      }
+    else if (step == 94)
+      {
+        REQUIRE (!v.editable && !w.documentEdited);
+        key (w, @"q", 12, 0);
+      }
+    else if (step == 95)
+      {
+        REQUIRE (v == pane && v.editable && [w.title hasSuffix:@"daily.org"]);
+        key (w, @"<", 43, meta | NSEventModifierFlagShift);
+        key (w, @"s", 1, ctrl);
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 96)
+      {
+        if (!v.isFieldEditor) return;
+        [v insertText:@"First" replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 97)
+      {
+        REQUIRE (v == pane && !w.documentEdited);
+        REQUIRE (v.selectedRange.location == NSMaxRange ([v.string rangeOfString:@"First"]));
+        key (w, @"%", 23, meta | NSEventModifierFlagShift);
+      }
+    else if (step == 98 || step == 99)
+      {
+        if (!v.isFieldEditor) return;
+        [v insertText:step == 98 ? @"body" : @"section" replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 100 || step == 101)
+      {
+        if (!v.isFieldEditor) return;
+        REQUIRE ([[pane.string substringWithRange:pane.selectedRange] isEqualToString:@"body"]);
+        if (step == 100) key (w, @"y", 16, 0);
+        else key (w, @"q", 12, 0);
+      }
+    else if (step == 102)
+      {
+        REQUIRE (v == pane && w.documentEdited && [v.string containsString:@"First section line."]);
+        REQUIRE ([v.string containsString:@"Far body"] && !v.selectedRange.length);
+        key (w, @"z", 6, cmd);
+      }
+    else if (step == 103)
+      {
+        REQUIRE (v == pane && !w.documentEdited && [v.string containsString:@"First body line."]);
+        v.selectedRange = NSMakeRange ([v.string rangeOfString:@"Review 本周"].location + 6, 0);
+      }
+    else if (step == 104) key (w, @"\t", 48, 0);
+    else if (step == 105)
+      {
+        key (w, @"e", 14, 0);
+        key (w, @"d", 2, 0);
+      }
+    else if (step >= 106 && step <= 109)
+      {
+        BOOL edited = step == 106 || step == 108;
+        NSString *title = edited ? @"Reviewed 本周" : @"Review 本周";
+        REQUIRE (w.documentEdited == edited && [v.string containsString:title]);
+        NSRect group = lineAt (v, title, NO);
+        NSRect peer = lineAt (v, @"Peer heading", NO);
+        REQUIRE (NSMinY (lineAt (v, @"First body", YES)) == NSMinY (group));
+        REQUIRE (NSMaxY (group) == NSMinY (peer));
+        REQUIRE (hasInk (v, @"Peer heading", attribute (v, @"Peer heading", NSForegroundColorAttributeName)));
+        if (edited)
+          {
+            if (step == 106) capture (v, @"fold-edit.png");
+            key (w, @"z", 6, cmd);
+          }
+        else if (step == 107)
+          {
+            key (w, @"x", 7, ctrl);
+            key (w, @"r", 15, 0);
+          }
+        else
+          {
+            key (w, @"\t", 48, 0);
+            key (w, @"\t", 48, 0);
+          }
+      }
+    else
+      {
+        REQUIRE (!w.documentEdited && hasInk (v, @"First body", v.textColor));
+        REQUIRE (NSMaxY (lineAt (v, @"Review 本周", NO)) == NSMinY (lineAt (v, @"First body", NO)));
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise editing via the PTY and assert both saved bytes and point.
+
+A suffix character records the final insertion position. No Scheme test
+profile, in-process command dispatch or mock text view is involved.
+"""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from editor_pty import cancel, editor, undo
+
+
+def mx(name):
+    return b"\x1bx" + name.encode() + b"\r"
+
+
+start, end, exchange = b"\x1b<", b"\x1b>", b"\x18\x18"
+arg, mark, word, kill, yank = b"\x15", b"\x00", b"\x1bf", b"\x1bd", b"\x19"
+forward, back, down, eol, delete = b"\x06", b"\x02", b"\x0e", b"\x05", b"\x04"
+search, reverse = b"\x13", b"\x12"
+switch, readonly = b"\x18b", b"\x18\x11"
+source = "one two three\nnext line\n"
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    text = root / "notes.txt"
+
+    def edit(keys, expect, initial=source, suffix="txt"):
+        with editor(root / ("sample." + suffix), initial) as (_, check):
+            check(keys, expect)
+
+    edit(arg + b"3" + forward + b"!", "one! two three\nnext line\n")
+    edit(mx("3 forward-char") + b"!", "one! two three\nnext line\n")
+    edit(arg + b"3\x1bxforward-char\r!", "one! two three\nnext line\n")
+    edit(arg + b"3aa", "aaaa" + source)
+    edit(arg + b"3\r!", "\n\n\n!" + source)
+    edit(arg + arg + b"z", "z" * 16 + source)
+    edit(b"\x1b3" + word + arg + b"-2" + word + b"!", "one !two three\nnext line\n")
+    edit(arg + b"2" + cancel + b"z", "z" + source)
+    edit(arg + b"100001" + forward + b"z", "z" + source)
+    edit(b"\x18hZ", "Z")
+    edit(b"abc" + undo, source)
+    edit(mark + word + b"\x1bw" + exchange + b"Z", "Z two three\nnext line\n")
+    edit(mark + forward * 2 + cancel + exchange + b"Z", "Ze two three\nnext line\n")
+    edit(mark + word + cancel + arg + mark + b"!", "!" + source)
+    region = forward + mark + forward * 2
+    narrow, widen = b"\x18nn", b"\x18nw"
+    edit(region + narrow + b"X" + widen, "aXde", "abcde")
+    edit(region + narrow + cancel + b"X" + widen, "abcXde", "abcde")
+    edit(region + narrow + widen + b"X", "aXde", "abcde")
+    edit(region + exchange + narrow + widen + b"X", "aXde", "abcde")
+    edit(region + narrow + back + widen + b"X", "aXcde", "abcde")
+    edit(word + end + exchange + b"!", "one!")
+    edit(forward + delete + b"!", "a\u0301!🇨🇳x", "a\u0301👨‍👩‍👧‍👦🇨🇳x")
+    edit(forward * 2 + down + b"!", "你好abc\n1234!5678\n", "你好abc\n12345678\n")
+    edit(forward + down + b"!", "\tX\n12345678!9", "\tX\n123456789")
+    edit(forward * 3 + down * 2 + b"!", "abc\nx\nabc!d", "abc\nx\nabcd")
+    edit(b"\x1bu\x1bc\x1bl", "HELLO_World-test", "hello_wORLD-TEST")
+    edit(b"\t", " " * 8 + source)
+    edit(b"\x11\t", "\t" + source)
+    edit(b"\x11\x01", "\x01" + source)
+    edit(b"\x11101", "A" + source)
+    edit(arg + b"2\x11(", "((" + source)
+    edit(eol + forward + b"!", "aa\r\n!bb\r\n", "aa\r\nbb\r\n")
+    edit(kill * 2 + yank, source)
+    edit(word * 2 + b"\x1b\x7f" * 2 + yank, source)
+    edit(kill + b"\x0b" + yank, source)
+    edit(kill + forward + back + kill + yank, " two three\nnext line\n")
+    edit(arg + b"3" + delete + yank + forward + exchange + b"!", "!two three\nnext line\n")
+    edit(b"\x0b\x0b" + yank, source)
+    edit(search + b"two\r!", "one two! three\nnext line\n")
+    edit(search + b"two\r" + forward + exchange + b"!", "!three\nnext line\n")
+    edit(search + b"two\n!", "one ! three\nnext line\n")
+    edit(search + b"two" + cancel + b"!", "!" + source)
+    edit(search + b"twoZ" + cancel + b"\r!", "one two! three\nnext line\n")
+    edit(search + b"twoZ\r!", "one two! three\nnext line\n")
+    edit(end + reverse + b"two\r!", "one !two three\nnext line\n")
+    edit(search + b"two" + search + b"\r!", "Two two!", "Two two")
+    edit(search + b"TWO\r!", "two TWO!", "two TWO")
+    edit(search + b"two" + search * 2 + b"\r!", "one two! three\nnext line\n")
+    edit(search + b"\rtwo\r!", "one two! three\nnext line\n")
+    edit(end + reverse + b"\rtwo\r!", "one !two three\nnext line\n")
+    edit(search + b"\rtwoZ\r!", "!" + source)
+    edit(search + b"\rtwo" + cancel + b"!", "!" + source)
+    edit(mx("search-forward") + b"TWO\r!", "one two! three\nnext line\n")
+    edit(end + mx("search-backward") + b"TWO\r!", "one !two three\nnext line\n")
+    print("Counts, marks, Unicode navigation, kill ring, incremental search and undo passed")
+
+    many = "foo Foo FOO food foo\nnext\n"
+    replace = mx("replace-string")
+    query = b"\x1b%foo\rbar\r"
+    edit(replace + b"foo\rbar\r!", "bar Bar BAR bard bar!\nnext\n", many)
+    edit(replace + b"FOO\r\r!", "foo Foo ! food foo\nnext\n", many)
+    edit(mark + forward * 8 + replace + b"foo\rX\r!", "X X! FOO food foo\nnext\n", many)
+    edit(mark + forward * 8 + query + b"n!", "foo Bar FOO food foo\nnext\n", many)
+    edit(query + b"yn!", "bar Foo BAR bard bar\nnext\n", many)
+    edit(query + b" n.", "bar Foo BAR food foo\nnext\n", many)
+    edit(query + b"ynq!", "bar Foo FOO! food foo\nnext\n", many)
+    edit(query + b"y" + cancel, "bar Foo FOO food foo\nnext\n", many)
+    edit(query + b"y!" + undo, "bar Foo FOO food foo\nnext\n", many)
+    edit(query + b"!" + undo, many, many)
+    edit(replace + b"aa\raaa\r", "aaaaaaa", "aaaaa")
+    edit(mx("query-replace") + "你好\r早上好\r!".encode(), "早上好 👨‍👧 早上好", "你好 👨‍👧 你好")
+    edit(replace + b"12345\rabc\r", "x" * 8190 + "abc", "x" * 8190 + "12345")
+    edit(mark + word + narrow + replace + b"foo\rbar\r" + widen, "bar foo", "foo foo")
+    with editor(text, many) as (send, check):
+        other = root / "other.txt"
+        other.write_text("foo")
+        send(b"\x18\x06other.txt\r" + end + replace + b"foo\rnew\r", b"Replaced 0 occurrences")
+        check(start + replace + b"foo\rnew\r", "new", other)
+        check(switch + b"\r", many)
+        check(switch + b"other.txt\r" + undo, "foo", other)
+    print("Forward, reverse and query replacement, case, region, cancellation and undo passed")
+
+    edit(b"(\r\tcode", "(\n code\n )", "", "scm")
+    edit(eol + b"\r", "(define (foo x)\n  ", "(define (foo x)", "scm")
+    edit(eol + b"\r", "(foo bar\n     ", "(foo bar", "scm")
+    edit(down + b"\t\t", "if ok:\n    pass\n", "if ok:\npass\n", "py")
+    edit(down + b"\t", "(\n    a\n)", "(\n   a\n)", "py")
+    edit(eol + b"{\rreturn 0;\r}", "int main() {\n  return 0;\n  \n}", "int main() ", "cpp")
+    edit(forward + b")!", "()!", "()", "c")
+    edit(b"(\x7f", "", "", "c")
+    edit(mark + word + b"(", "(one) two", "one two", "c")
+    edit(b"\x1b[200~(\x1b[201~", "(", "", "c")
+    edit(mx("electric-pair-mode") + b"(", "(", "", "c")
+    profile = """(import (cf extensions))
+(set-default! 'ns-option-modifier 'none)
+(mode-hook! 'cpp (lambda (path) (set-local! 'electric-pair-mode #f)))
+"""
+    with editor(root / "hook.cpp", "", extra=profile) as (_, check):
+        check(b"(", "(")
+    with editor(root / "other.c", "", extra=profile) as (_, check):
+        check(b"(", "()")
+    edit(down + b"\t", "int main() {\r\n  return 0;\r\n}\r\n",
+         "int main() {\r\nreturn 0;\r\n}\r\n", "c")
+    print("Mode indentation, pairing, skipping existing closers and literal paste passed")
+
+    org = "* Alpha\nbody\n** Beta\nsub\n* Next\nrest\n"
+    edit(b"\t" + eol + forward * 2 + b"!", org.replace("* Next", "!* Next"), org, "org")
+    edit(b"\t" + eol + delete, org, org, "org")
+    edit(b"\t" + forward * 3 + b"X\x01" + down + b"!",
+         org.replace("Alpha", "AXlpha").replace("* Next", "!* Next"), org, "org")
+    edit(b"\t" + forward * 3 + b"X" + undo + b"\x01" + down + b"!", org.replace("* Next", "!* Next"), org, "org")
+    # Identical adjacent letters cannot be positioned by a textual diff.
+    for history in (undo, undo + b"\x18r"):
+        titles = "* aaaa\nbody\n* Peer\n"
+        expected = titles if history == undo else titles.replace("aaaa", "aaaaaa")
+        edit(b"\t" + forward * 3 + b"aa" + history + b"\x01" + down + b"!",
+             expected.replace("* Peer", "!* Peer"), titles, "org")
+    edit(b"(" + b"\x06\x02)x" + undo, "()", "", "cpp")
+    edit(forward + b"\r!", org.replace("* Alpha\n", "* Alpha\n!\n"), org, "org")
+    edit(forward + b"\x1b\r!", org.replace("* Alpha\n", "* Alpha\n* !\n"), org, "org")
+    for heading in (forward + b"\x1b\r", eol + mx("org-insert-heading")):
+        edit(b"\t" + heading + b"\x01" + down * 3 + b"!",
+             org.replace("* Alpha\n", "* Alpha\n* \n").replace("sub\n", "!sub\n"), org, "org")
+    edit(b"\t" + down + b"\x1bb!", org.replace("sub\n", "sub!\n"), org, "org")
+    edit(b"\t\x0b", "\n* Next\nrest\n", org, "org")
+    edit(b"\t\x0b" + yank, org, org, "org")
+    edit(b"\t\x03\x0e!", org.replace("* Next", "!* Next"), org, "org")
+    edit(b"\x03\x0e\x03\x15!", "!" + org, org, "org")
+    edit(b"\x03\x06!", org.replace("* Next", "!* Next"), org, "org")
+    edit(b"\t" + search + b"sub" + cancel + down + b"!", org.replace("* Next", "!* Next"), org, "org")
+    edit(b"\t" + search + b"sub\r!", org.replace("sub", "sub!"), org, "org")
+    edit(b"\x03\x14" * 3, org, org, "org")
+    literal = "#+begin_src text\n* literal\nbody\n#+end_src\n* Head\n"
+    edit(down + b"\t", literal, literal, "org")
+    edit(down + eol + b"\r", "* H\n  - task\n    ", "* H\n  - task", "org")
+    edit(down + eol + b"\x1b\r", "* H\n  - [X] done\n  - ", "* H\n  - [X] done", "org")
+    edit(down + eol + b"\x1b\r", "* H\n1. first\n2. \n3. next\n", "* H\n1. first\n2. next\n", "org")
+    edit(down + forward * 4 + b"\x1b\r", "* H\r\n- it\r\n- em\r\n", "* H\r\n- item\r\n", "org")
+    edit(mx("org-table-align"), "| 甲 |  值 |\n|  1 | 123 |\n", "| 甲|值|\n|1|123|\n", "org")
+    edit(forward * 2 + b"\r!", "| a | b |\n| !  |   |\n|---+---|\n| c | d |\n",
+         "| a | b |\n|---+---|\n| c | d |\n", "org")
+    edit(forward * 6 + b"\r!", "| a | b |\n|   | !  |\n", "| a | b |", "org")
+    edit(forward * 2 + b"\x1b\r", "| n       | value |\n| ame aaa |   123 |\n",
+         "|name|value|\n|aaa|123|\n", "org")
+    edit(forward * 2 + b"\r", "| 甲 | 乙 |\r\n|    |    |\r\n", "|甲|乙|\r\n", "org")
+    edit(forward * 2 + b"\x1b\r" + undo, "|name|value|\r\n", "|name|value|\r\n", "org")
+    edit(down + forward * 2 + b"\r", "#+begin_src text\n|a\nb|cd|\n#+end_src\n",
+         "#+begin_src text\n|ab|cd|\n#+end_src\n", "org")
+    print("Org fold boundaries, heading movement, search, TODO, list and table editing passed")
+
+    patch = "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-a\n+b\n--- a/b\n+++ b/b\n@@ -2 +2 @@\n-c\n+d\n"
+    edit(b"\x1bn\x1bn\x1bp!", patch.replace("@@ -1", "!@@ -1"), patch, "diff")
+    edit(b"\x1bn\x1bN!", patch.replace("--- a/b", "!--- a/b"), patch, "diff")
+    with editor(text, source) as (send, check):
+        send(readonly, b"Buffer is read-only")
+        send(b"a", b"Buffer is read-only")
+        send(cancel + delete, b"Buffer is read-only")
+        send(readonly, b"Buffer is writable")
+        check(b"z", "z" + source)
+        send(readonly, b"Buffer is read-only")
+        send(undo, b"Buffer is read-only")
+        send(readonly, b"Buffer is writable")
+        check(undo, source)
+        send(switch + b"preview\r", b"New buffer: preview")
+        send(mx("special-mode"), b"Major mode: special")
+        send(b"X", b"Buffer is read-only")
+        send(b"q", b"Previous buffer")
+        check(b"q", "q" + source)
+    print("Diff navigation, read-only edits and undo, special-mode q and buffer isolation passed")

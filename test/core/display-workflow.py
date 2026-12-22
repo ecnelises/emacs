@@ -29,7 +29,7 @@ with TemporaryDirectory() as tmp:
         rolled = send(b"\t", b"Subtree folded")
         assert "…".encode() in rolled and b"* Next" in rolled and b"Child" not in rolled
         children = send(b"\t", b"Showing children")
-        assert b"** Child" in children and b"child text" not in children
+        assert b"body" in children and b"** Child" in children and b"child text" not in children
         assert b"child text" in send(b"\t", b"Subtree expanded")
         send(b"\x1b[Z", b"Org overview")
         send(b"\x1b[Z", b"All headings")
@@ -39,7 +39,7 @@ with TemporaryDirectory() as tmp:
         check(undo, source)
         # A search may move point inside a hidden subtree. It must
         # reveal the match without adding an undo step or editing bytes.
-        revealed = send(b"\x13child text\r", b"Match 1/1")
+        revealed = send(b"\x1b<\x13child text\n", b"Match 1/1")
         assert b"\x1b[7mchild text" in revealed
         assert path.read_bytes() == source.encode()
         send(cancel + b"\x1bxorg-show-all\r", b"All text visible")

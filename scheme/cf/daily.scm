@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf daily)
-  (export daily-commands daily-bindings command literal-scanner)
+  (export daily-commands daily-bindings command literal-scanner (rename (comment toggle-line-comment)))
   (import (chezscheme) (cf peer) (cf editor) (cf lines))
 
   ;; Input: active mark or null, followed by command parameters.
@@ -93,8 +93,12 @@
 
   ;; Compile the KMP prefix table once per invocation. Each scan keeps
   ;; its own state across bounded reads, including matches across pages.
-  (define (literal-scanner needle)
-    (let* ((len (string-length needle)) (table (make-vector len 0)))
+  (define (literal-scanner pattern . options)
+    ;; Simple character folding keeps every reported position in the
+    ;; original buffer's scalar coordinate space, including across pages.
+    (let* ((fold? (and (pair? options) (car options)))
+           (needle (if fold? (list->string (map char-foldcase (string->list pattern))) pattern))
+           (len (string-length needle)) (table (make-vector len 0)))
       (define (advance k ch)
         (cond ((char=? ch (string-ref needle k)) (+ k 1))
               ((zero? k) 0)
@@ -112,7 +116,8 @@
                               ((procedure? v) (v offset limit))
                               (else (editor-query v 'read offset limit)))))
                 (do ((i 0 (+ i 1))) ((= i (string-length s)))
-                  (set! k (advance k (string-ref s i)))
+                  (let ((ch (string-ref s i)))
+                    (set! k (advance k (if fold? (char-foldcase ch) ch))))
                   (when (= k len)
                     (let ((end (+ offset i 1)))
                       (visit (- end len) end)

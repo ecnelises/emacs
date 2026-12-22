@@ -58,7 +58,12 @@ def stub():
             if Path("record").exists():
                 assert uri.lower().startswith(Path.cwd().as_uri().lower() + "/")
                 if method.endswith("didOpen"):
-                    assert language == doc["languageId"]
+                    if Path("languages").exists():
+                        assert uri not in versions
+                        with Path("languages").open("a") as log:
+                            print(doc["languageId"], file=log)
+                    else:
+                        assert language == doc["languageId"]
                     assert uri.endswith(".rkt" if racket else ".c")
                     if racket:
                         send(dict(method="textDocument/publishDiagnostics",
@@ -181,9 +186,8 @@ with tempfile.TemporaryDirectory() as tmp:
                XDG_CACHE_HOME=str(root / "cache"), CHEZ_EDITOR_STATE=str(root / "state"))
     profile = root / "test.scm"
     env["CHEZ_EDITOR_PROFILE"] = str(profile)
-    profile.write_text(default + "\n(editor-server! 'c \"python3\" "
-                       + json.dumps(str(Path(__file__).resolve()), ensure_ascii=False)
-                       + ' "--stub")\n')
+    stub_path = json.dumps(str(Path(__file__).resolve()), ensure_ascii=False)
+    profile.write_text(default + f"\n(editor-server! 'c \"python3\" {stub_path} \"--stub\")\n")
     outside = root / "outside.c"
     current, other = repo / "file.c", repo / "other.c"
     for source in (outside, current, other):
@@ -212,8 +216,8 @@ with tempfile.TemporaryDirectory() as tmp:
         send(lsp + b"Rcorrect\r", b"Review rename")
         send(b"\r", b"Rename cancelled")
         send(save_all, b"Saved 0 buffers")
-        send(b"\x18b\x18k", b"Buffer closed")
-        send(b"\x18b" + lsp + b"Rclosecheck\r", b"Apply 2 edits in 2 files")
+        send(b"\x18\x1b[C\x18k", b"Buffer closed")
+        send(b"\x18\x1b[C" + lsp + b"Rclosecheck\r", b"Apply 2 edits in 2 files")
         other.write_text("square + external")
         send(b"\x0e\r", b"changed on disk")
         send(save_all, b"Saved 0 buffers")
@@ -246,7 +250,7 @@ with tempfile.TemporaryDirectory() as tmp:
     program.write_text("#lang racket\nsquare")
     original_path = env["PATH"]
     env["PATH"] = str(racket.parent) + os.pathsep + original_path
-    cycle = b"\x18b"
+    cycle = b"\x18\x1b[C"
     connect = lsp + b"s"
     hover = lsp + b"h"
     ready = b"ready  1 documents"
@@ -306,6 +310,25 @@ with tempfile.TemporaryDirectory() as tmp:
     env["PATH"] = original_path
     print("Project/argv isolation, Racket adapter, late completion, restart and reload passed")
 
+    # A mode change can keep the same path, document stamp and server.
+    # The server must still see a close/open pair with a new language ID.
+    config = profile.read_text()
+    aliases = [f"(editor-server! '{mode} \"python3\" {stub_path} \"--stub\" \"updated\")\n"
+               for mode in ("cpp", "objc", "objcpp")]
+    profile.write_text(config + "".join(aliases))
+    languages = first / "languages"
+    languages.touch()
+    with editor(first / "main.c") as send:
+        send(connect, ready)
+        pid = newest(first)
+        for mode_command in ("c++-mode", "objc-mode", "objc++-mode", "normal-mode"):
+            send(b"\x1bx" + mode_command.encode() + b"\r" + hover, f"first/c {pid}".encode())
+        assert languages.read_text().splitlines() == ["c", "cpp", "objective-c", "objective-cpp", "c"]
+        send(save_all, b"Saved 0 buffers")
+    assert_reaped(pid)
+    profile.write_text(config)
+    print("Mode changes reopen unchanged files in the same language server")
+
     # Opening a ninth project cannot evict an active connection. Closing
     # its last source removes a session after an idle grace period.
     projects = [root / f"p{i}" for i in range(9)]
@@ -361,10 +384,10 @@ with tempfile.TemporaryDirectory() as tmp:
         with editor(main, header) as send:
             send(lsp + b"s", b"clangd ready  2 documents")
             send(lsp + b"n", b"No server diagnostics")
-            send(b"\x18b" + lsp + b"n", b"No server diagnostics")
+            send(b"\x18\x1b[C" + lsp + b"n", b"No server diagnostics")
             send(b"BAD" + lsp + b"n", b"Unknown type name")
             send(b"\x1f" + lsp + b"n", b"No server diagnostics")
-            send(b"\x18b\x13square\r\x07\x02", b"Match 1/1")
+            send(b"\x18\x1b[C\x13square\r\x07\x02", b"Match 1/1")
             # Index publication may lag the first diagnostics.
             for _ in range(15):
                 rows = send(lsp + b"Rsquared\r", b"Review rename")
@@ -387,7 +410,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sibling.write_text("")
     profile.write_text(default + "\n(automatic-completion! #t)\n")
     with editor(source, sibling) as send:
-        send(b"\x18b(define alpha-sibling 3)\x18balph", "alpha-中文  1/3".encode())
+        send(b"\x18\x1b[C(define alpha-sibling 3)\x18\x1b[Calph", "alpha-中文  1/3".encode())
         send(b"\x1b[Z", b"alpha-next  2/3")
         send(b"\x1b[Z", b"alpha-sibling  3/3")
         send(b"\t" + save_all, b"Saved 2 buffers")

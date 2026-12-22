@@ -59,15 +59,8 @@
     (map (lambda (s) (cons (string-append "Recent  " s) s)) (ctx 'recent)))
 
   (define (buffers ctx)
-    (jump ctx "Buffers"
-      (append
-        (map (lambda (i)
-               (cons (format "~a ~a ~a" (if (ctx 'dirty? i) "*" "-")
-                             (ctx 'buffer-mode i) (ctx 'buffer-path i))
-                     (cons i #f)))
-             (iota (ctx 'count)))
-        (ctx 'page-list)
-        (guard (c (else '())) (recent ctx)))))
+    (switch-buffer ctx "Buffers"
+      (append (ctx 'page-list) (guard (c (else '())) (recent ctx)))))
 
   (define (line-entries ctx slots)
     (define out '())
@@ -75,7 +68,7 @@
     (define size 0)
     (for-each
       (lambda (i)
-        (let* ((name (if (null? (cdr slots)) "" (string-append (path-last (ctx 'buffer-path i)) ":")))
+        (let* ((name (if (null? (cdr slots)) "" (string-append (ctx 'buffer-name i) ":")))
                (n (ctx 'visible-size i)))
           (set! size (+ size n))
           (when (> size 4194304) (error 'consult "Over 4M characters. Narrow or search one buffer"))

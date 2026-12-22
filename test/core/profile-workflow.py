@@ -100,6 +100,14 @@ with TemporaryDirectory() as tmp:
         send(b"q", b"Cancelled")
     assert original == (history.read_bytes(), projects.read_bytes())
 
+    # The user's Workbench startup should allow activating a major mode
+    # in the untitled document without first finding the scratch action.
+    with editor(start=b"Workbench") as send:
+        send(b"\x1bxorg-mode\r", b"Major mode: org")
+        send(b"\x1bxcc-mode\rc++-mode\r", b"Major mode: cpp")
+        send(b"\x18btest buffer\r", b"New buffer: test buffer")
+        send(b"\x18b\r", b"1/2")
+
     # Startup without a file opens the dashboard. Cancel to edit an untitled script.
     new = root / "new.sh"
     with editor(start=b"Workbench") as send:
@@ -151,7 +159,8 @@ with TemporaryDirectory() as tmp:
     with editor("-Q", plain) as send:
         send(insert_script + select_all + b"\x1bw", b"Copied")
         send(b"# appended" + save, b"Saved")
-    assert plain.read_bytes() == script + b"# appended"
+    # mark-whole-buffer leaves point at the beginning. Copy deactivates the mark.
+    assert plain.read_bytes() == b"# appended" + script
     assert not plain.stat().st_mode & 0o111
 
     # Respect stty erase on terminals that produce ^H for Backspace.

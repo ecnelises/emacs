@@ -56,7 +56,12 @@
                (let ((here (line i)))
                  (if (and here (if backward? (< (vector-ref here 0) p)
                                    (> (vector-ref here 1) p)))
-                     (walk line i count direction here)
+                     (let ((edge (walk line i count direction here)))
+                       (cond ((memq mode '(markdown org)) edge)
+                             ((= edge 0) 0)
+                             (backward?
+                              (vector-ref (view 'line-at (- edge 1)) 2))
+                             (else (vector-ref (view 'line-at edge) 3))))
                      (loop (+ i direction)))))))))
 
   ;; Western punctuation requires following space or end of paragraph.

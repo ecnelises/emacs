@@ -1,9 +1,10 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Span coordinates are Unicode scalars. No project code is evaluated.
 (library (cf syntax)
-  (export code-mode? language-index language-name-at analyze-source syntax-styles
+  (export code-mode? c-modes c-source-mode c-structure comment-start
+          language-index language-name-at analyze-source syntax-styles
           syntax-backend syntax-issue syntax-definitions)
-  (import (chezscheme) (cf source))
+  (import (chezscheme) (cf source) (cf document-syntax))
 
   (define-record-type syntax-data (fields backend styles definitions identifiers issue))
   (define syntax-backend syntax-data-backend)
@@ -12,10 +13,18 @@
   (define syntax-definitions syntax-data-definitions)
 
   (define (code-mode? mode)
-    (memq mode '(scheme racket elisp c cpp go gomod python rust ruby shell swift javascript
+    (memq mode '(scheme racket elisp lisp conf perl sql xml prog c cpp objc objcpp java csharp idl pike awk
+                 go gomod python rust ruby shell swift javascript
                  typescript json jsonc yaml typst cmake dockerfile make toml llvm mir tablegen
-                 ssh-config)))
-  (define (lisp-mode? mode) (memq mode '(scheme racket elisp)))
+                 ssh-config asm cperl diff lisp-interaction outline fortran f90 pascal sgml
+                 latex plain-tex rst verilog tcl makefile-gmake conf-space js-json)))
+  (define (lisp-mode? mode) (memq mode '(scheme racket elisp lisp lisp-interaction)))
+  (define (grammar mode)
+    (case mode
+      ((cperl) 'perl) ((conf-space) 'conf) ((sgml) 'xml) ((makefile-gmake) 'make)
+      ((js-json) 'json) ((lisp-interaction) 'elisp) ((f90) 'fortran)
+      (else mode)))
+  (define c-modes '(c cpp objc objcpp java csharp idl pike awk))
   (define (id-char? c)
     (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\$))))
   (define (language-name-at mode s p)
@@ -38,7 +47,9 @@
            (let* ((bytes (string->utf8 s)) (sz (bytevector-length bytes))
                   (capacity (min 131072 (+ 16 (string-length s))))
                   (out (make-bytevector (* 12 capacity)))
-                  (n ((force parser) dir (if (eq? mode 'shell) "bash" (symbol->string mode))
+                  (n ((force parser) dir (case mode
+                                           ((shell) "bash") ((csharp) "c_sharp")
+                                           ((objcpp) "cpp") (else (symbol->string mode)))
                        bytes sz out capacity)))
              (and (>= n 0)
                   (do ((i 0 (+ i 12))) ((= i (* 12 n)) #t)
@@ -57,12 +68,53 @@
       "var" "void" "when" "while" "with" "yield"))
   (define heads '("class" "def" "defun" "enum" "fn" "func" "function" "interface" "module"
                   "namespace" "struct" "trait" "type"))
-  (define (lex mode s emit)
+  (define (lex mode s emit . literals-only)
     (define n (string-length s))
     (define lisp? (lisp-mode? mode))
-    (define semicolon? (or lisp? (eq? mode 'llvm)))
-    (define hash? (memq mode '(python shell ruby yaml cmake make dockerfile toml mir ssh-config)))
-    (define slash? (not (or semicolon? hash?)))
+    (define semicolon? (or lisp? (memq mode '(llvm asm))))
+    (define cpp? (memq mode '(cpp objcpp)))
+    (define digit-separators? (memq mode '(c cpp objc objcpp)))
+    (define hash? (memq mode '(python shell ruby awk perl conf yaml cmake make dockerfile toml mir ssh-config tcl)))
+    (define slash? (not (or semicolon? hash? (memq mode '(sql xml fortran json)))))
+    (define local-words
+      (case mode
+        ((asm) '("add" "adr" "adrp" "and" "b" "beq" "bne" "bl" "call" "cmp" "dec" "inc" "jmp"
+                 "ld" "ldr" "ldp" "lea" "li" "mov" "mul" "nop" "pop" "push" "ret" "stp" "str" "sub" "xor"))
+        ((perl) '("sub" "my" "our" "local" "use" "require" "foreach" "package" "elsif" "die" "print" "say"))
+        ((fortran) '("program" "subroutine" "function" "contains" "module" "end" "implicit" "none"
+                     "use" "integer" "real" "double" "precision" "character" "logical" "parameter"
+                     "write" "read" "print" "call" "do" "if" "then" "else" "endif" "stop" "return"))
+        ((pascal) '("program" "unit" "begin" "end" "procedure" "function" "type" "uses" "integer"
+                    "record" "array" "of" "var" "const" "if" "then" "else" "for" "to" "repeat" "until"))
+        ((verilog) '("module" "endmodule" "always" "always_ff" "always_comb" "wire" "reg" "logic" "assign"
+                     "input" "output" "inout" "initial" "posedge" "negedge" "parameter" "localparam"
+                     "begin" "end" "generate" "endgenerate" "case" "endcase" "task" "endtask"))
+        ((tcl) '("set" "unset" "proc" "namespace" "variable" "global" "puts" "foreach" "expr" "switch"
+                 "elseif" "upvar" "uplevel" "package" "require" "source" "catch"))
+        ((make) '("include" "define" "endef" "ifdef" "ifndef" "ifeq" "ifneq" "endif" "override"
+                  "export" "unexport" "wildcard" "shell" "foreach" "patsubst" "call" "eval"))
+        (else '())))
+    (define declarations
+      (case mode
+        ((fortran) '("program" "subroutine" "function" "module"))
+        ((pascal) '("program" "unit" "procedure" "function"))
+        ((tcl) '("proc")) ((perl) '("sub" "package"))
+        ((verilog) '("module" "task")) ((elisp lisp) '("defmacro" "defvar" "defcustom" "defconst"))
+        (else '())))
+    (define (keyword? word)
+      (or (member word keywords)
+          (and (pair? local-words) (member (string-downcase word) local-words))
+          (and (memq mode c-modes)
+               (member word '("auto" "bool" "char" "constexpr" "consteval" "default" "delete"
+                              "double" "explicit" "extends" "final" "float" "friend" "implements"
+                              "long" "noexcept" "nullptr" "operator" "override" "protected" "short"
+                              "signed" "sizeof" "super" "template" "this" "typename" "union"
+                              "unsigned" "using" "virtual" "volatile")))
+          (and (eq? mode 'sql)
+               (member (string-downcase word)
+                       '("select" "as" "from" "where" "and" "or" "not" "null" "in" "is" "join"
+                         "left" "right" "on" "create" "table" "delete" "insert" "into" "values"
+                         "update" "set" "drop" "alter" "with" "order" "group" "by" "limit" "having")))))
     (define (at i) (and (< i n) (string-ref s i)))
     (define (word? c)
       (or (id-char? c) (and lisp? (memv c '(#\- #\! #\? #\* #\+ #\/ #\: #\> #\< #\=)))))
@@ -77,33 +129,84 @@
     (define stack '())
     (define issue #f)
     (define (problem i msg) (unless issue (set! issue (cons i msg))))
+    ;; A C++ raw literal may contain quotes, comments and entire lines
+    ;; of code. Only a matching )delimiter" (up to 16 d-chars) ends it.
+    (define (raw-end start)
+      (define r (case (at start)
+                  ((#\R) start)
+                  ((#\u) (+ start (if (eqv? (at (+ start 1)) #\8) 2 1)))
+                  ((#\U #\L) (+ start 1))
+                  (else #f)))
+      (and r (eqv? (at r) #\R) (eqv? (at (+ r 1)) #\")
+           (or (zero? start) (not (id-char? (at (- start 1)))))
+           (let scan ((i (+ r 2)))
+             (let ((ch (at i)))
+               (cond ((or (not ch) (> i (+ r 18)) (char-whitespace? ch) (memv ch '(#\) #\\))) #f)
+                     ((char=? ch #\()
+                      (let* ((end (string-append ")" (substring s (+ r 2) i) "\""))
+                             (pos (find-string s end (+ i 1))))
+                        (if pos (+ pos (string-length end))
+                            (begin (problem start "Unterminated raw string") n))))
+                     (else (scan (+ i 1))))))))
     (let loop ((i 0) (prev #f))
       (let* ((c (at i)) (j (+ 1 i)) (d (at j)))
         (cond
           ((not c) (or issue (and (pair? stack) (cons (cdar stack) "Unclosed delimiter"))))
           ((char-whitespace? c) (loop j prev))
           ((or (and semicolon? (eqv? c #\;)) (and hash? (eqv? c #\#))
+               (and (eq? mode 'fortran) (eqv? c #\!))
+               (and (eq? mode 'asm) (or (and (eqv? c #\#) (not (and d (char-numeric? d))))
+                                        (and (eqv? c #\/) (eqv? d #\/))))
+               (and (eq? mode 'conf) (eqv? c #\;))
+               (and (eq? mode 'sql) (eqv? c #\-) (eqv? d #\-))
                (and slash? (eqv? c #\/) (eqv? d #\/)))
            (let ((end (or (find-string s "\n" j) n))) (emit i end 3) (loop end prev)))
-          ((or (and slash? (eqv? c #\/) (eqv? d #\*))
+          ((and (eq? mode 'pascal) (or (eqv? c #\{) (and (eqv? c #\() (eqv? d #\*))))
+           (let* ((token (if (eqv? c #\{) "}" "*)")) (end (find-string s token j)))
+             (unless end (problem i "Unterminated Pascal comment"))
+             (let ((stop (if end (+ end (string-length token)) n)))
+               (emit i stop 3) (loop stop prev))))
+          ((and (eq? mode 'xml) (eqv? c #\<) (eqv? d #\!)
+                (eqv? (at (+ i 2)) #\-) (eqv? (at (+ i 3)) #\-))
+           (let ((end (find-string s "-->" (+ i 4))))
+             (unless end (problem i "Unterminated XML comment"))
+             (let ((end (if end (+ end 3) n))) (emit i end 3) (loop end prev))))
+          ((or (and (or slash? (eq? mode 'sql)) (eqv? c #\/) (eqv? d #\*))
                (and lisp? (eqv? c #\#) (eqv? d #\|)))
            (let ((end (find-string s (if lisp? "|#" "*/") (+ j 1))))
              (unless end (problem i "Unterminated comment"))
              (let ((end (if end (+ end 2) n))) (emit i end 3) (loop end prev))))
           ((and lisp? (eqv? c #\#) (eqv? d #\\)) (loop (+ i 3) #f))
-          ((or (eqv? c #\") (and (not lisp?) (memv c '(#\' #\x60))))
+          ((and cpp? (raw-end i)) =>
+           (lambda (end) (emit i end 2) (loop end #f)))
+          ;; C23 and C++14 use apostrophes inside numbers. Keep them
+          ;; distinct from character literals such as u8'X'.
+          ((and digit-separators? (char-numeric? c)
+                (or (zero? i) (not (id-char? (at (- i 1))))))
+           (let number ((k j))
+             (cond ((and (< k n) (id-char? (at k))) (number (+ k 1)))
+                   ((and (eqv? (at k) #\') (< (+ k 1) n) (id-char? (at (+ k 1))))
+                    (number (+ k 2)))
+                   (else (when (null? literals-only) (emit i k 4)) (loop k #f)))))
+          ((or (eqv? c #\") (and (not lisp?) (not (memq mode '(verilog xml json make tcl)))
+                                  (memv c '(#\' #\x60))))
            (let* ((w (if (and (eq? mode 'python) (eqv? c d) (eqv? c (at (+ j 1)))) 3 1))
                   (end (quoted (+ i w) c w)))
              (unless end (problem i "Unterminated string"))
              (emit i (or end n) 2) (loop (or end n) #f)))
+          ((pair? literals-only) (loop j #f))
           ((word? c)
            (let* ((end (let next ((k j)) (if (and (< k n) (word? (at k))) (next (+ k 1)) k)))
                   (word (substring s i end))
                   (definition? (or (member prev heads)
+                                   (and prev (pair? declarations) (member (string-downcase prev) declarations))
+                                   (and (memq mode '(asm make)) (eqv? (at end) #\:))
                                    (and (memq mode '(javascript typescript swift)) (member prev '("const" "let" "var")))
-                                   (and (memq mode '(c cpp)) (null? stack) prev
+                                   (and (memq mode c-modes) (null? stack) prev
                                         (eqv? (at (skip end)) #\()))))
-             (emit i end (cond ((char-numeric? c) 4) ((member word keywords) 1)
+             (emit i end (cond ((char-numeric? c) 4)
+                               ((and (eq? mode 'xml) (> i 0) (memv (at (- i 1)) '(#\< #\/))) 1)
+                               ((keyword? word) 1)
                                (definition? 5) (else 7)))
              (loop end word)))
           (else
@@ -115,6 +218,53 @@
                       (problem i "Unexpected closing delimiter"))))
            (loop j (and (eqv? c #\*) prev)))))))
 
+  ;; Preserve offsets but mask delimiters, labels and embedded newlines
+  ;; inside comments and strings. Indentation can recognize a continuation
+  ;; by testing the preceding LF without a second lexer.
+  (define (c-structure mode text . mark-comments)
+    (define out (string-copy text))
+    (lex (grammar mode) text
+      (lambda (a b kind)
+        (let ((mask (if (and (= kind 3) (pair? mark-comments) (car mark-comments)) #\x1 #\nul)))
+          (do ((i a (+ i 1))) ((= i b)) (string-set! out i mask)))) #t)
+    out)
+
+  (define (comment-start mode text)
+    (call/cc
+      (lambda (found)
+        (lex (grammar mode) text (lambda (a b k) (when (= k 3) (found a))) #t)
+        #f)))
+
+  ;; Header names alone often cannot distinguish the languages. Use the
+  ;; lexer so "class" in a comment or a string is not a C++ declaration.
+  (define (c-source-mode text)
+    (define prev #f)
+    (define (next i)
+      (and (< i (string-length text))
+           (let ((c (string-ref text i)))
+             (if (memv c '(#\tab #\space)) (next (+ i 1)) c))))
+    (call/cc
+      (lambda (found)
+        (lex 'cpp text
+          (lambda (a b kind)
+            (unless (memv kind '(2 3))
+              (let ((word (substring text a b)) (after (next b)))
+                (when (or (member word '("constexpr" "noexcept" "decltype" "static_cast" "nullptr"))
+                          (and (member word '("namespace" "class" "using" "typename"))
+                               after (or (char-alphabetic? after) (char=? after #\_)))
+                          (and (equal? word "namespace") (eqv? after #\{))
+                          (and (equal? word "template") (eqv? after #\<))
+                          (and (or (equal? prev "struct") (equal? word "final")) (eqv? after #\:))
+                          ;; Match the complete header. <string.h> and
+                          ;; <string> are very different signals here.
+                          (and (equal? prev "include") (> a 0) (char=? #\< (string-ref text (- a 1)))
+                               (< b (string-length text)) (char=? #\> (string-ref text b))
+                               (member word '("iostream" "string" "string_view" "vector" "tuple"
+                                              "map" "memory" "set" "unordered_map" "unordered_set"))))
+                  (found 'cpp))
+                (set! prev word)))))
+        'c)))
+
   (define (analyze-source mode s)
     (define spans '()) (define defs '()) (define ids '()) (define issue #f)
     (define (emit a b k)
@@ -124,8 +274,11 @@
           (set! ids (cons id ids))
           (when (= k 5) (set! defs (cons id defs)))))
       (unless (or (= k 7) (= a b)) (set! spans (cons (vector a b k) spans))))
-    (let ((native? (parse mode s emit)))
-      (unless native? (set! issue (lex mode s emit)))
+    (let ((native? (parse (grammar mode) s emit)))
+      (unless native?
+        (if (memq mode '(diff outline rst latex plain-tex))
+            (document-styles mode s emit)
+            (set! issue (lex (grammar mode) s emit))))
       (when (eq? mode 'scheme)
         (let-values (((names refs problem) (scheme-index s #f)))
           (set! defs (reverse names)) (set! issue problem)))

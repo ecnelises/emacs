@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from editor_pty import editor, scheme, undo
 
 
-key, switch = b"\x03j", b"\x18b"
+key, switch = b"\x03j", b"\x18\x1b[C"
 toggle = b"\x1bxtry-mode\r"
 
 

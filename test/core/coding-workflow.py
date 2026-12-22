@@ -75,7 +75,13 @@ with tempfile.TemporaryDirectory() as tmp:
         ("BUILD" python) ("BUILD.blade" python) ("go.mod" gomod)
         ("Dockerfile.dev" dockerfile) ("lib.rkt" racket)
         ("a/.ssh/config" ssh-config) ("a/.ssh/config.d/host.conf" ssh-config)
-        ("other/config.d/host.conf" text) ("example.ll" llvm)
+        ("other/config.d/host.conf" conf) ("other/config.d/unknown" text)
+        ("example.ll" llvm) ("main.c" c) ("api.h" c) ("main.C" cpp)
+        ("main.cc" cpp) ("api.hh" cpp) ("api.H" cpp) ("api.hxx" cpp)
+        ("app.m" objc) ("app.mm" objcpp) ("Example.java" java)
+        ("Example.cs" csharp) ("rule.awk" awk) ("main.pike" pike) ("types.idl" idl)
+        ("query.sql" sql) ("example.xml" xml) ("script.pl" perl)
+        ("startup.lisp" lisp) ("init.el" elisp) ("notes.org" org)
         ("t.td" tablegen) ("task.mir" mir) ("x.jsonc" jsonc)
         ("app.cjs" javascript) ("app.mts" typescript) ("env.toml" toml)))))
 ''')
@@ -114,7 +120,7 @@ with tempfile.TemporaryDirectory() as tmp:
 '''
     profile.write_text(startup + configure)
     with editor(first, second, outside) as send:
-        send(b"a\x18bb\x18bc" + all_files, b"Saved 3 buffers")
+        send(b"a\x18\x1b[Cb\x18\x1b[Cc" + all_files, b"Saved 3 buffers")
         assert [p.read_text() for p in (first, second, outside)] == ["AABC\n", "BABC\n", "cabc\n"]
         # The active buffer was not a target. One undo reverses both formatters.
         profile.write_text(startup)
@@ -129,7 +135,7 @@ with tempfile.TemporaryDirectory() as tmp:
   "if test \"$1\" = second.cmake; then cat; exit 7; else tr A-Z a-z; fi" "format" "%b")
 ''')
     with editor(first, second) as send:
-        send(b"\x01X\x18b\x01Y" + all_files, b"exited 7")
+        send(b"\x01X\x18\x1b[C\x01Y" + all_files, b"exited 7")
         assert [p.read_text() for p in (first, second)] == ["AABC\n", "BABC\n"]
         profile.write_text(startup)
         send(reload_keys, b"Reloaded Scheme")
@@ -169,7 +175,7 @@ with tempfile.TemporaryDirectory() as tmp:
     first.write_text("abc")
     second.write_text("xyz")
     with editor(first, second) as send:
-        send(b"a\x18bb" + all_files, b"Format on save running")
+        send(b"a\x18\x1b[Cb" + all_files, b"Format on save running")
         send(b"c", b"Stale format discarded")
         assert first.read_text() == "abc" and second.read_text() == "xyz"
         send(all_files, b"Format on save running")

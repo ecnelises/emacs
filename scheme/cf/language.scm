@@ -57,7 +57,7 @@
       (else result)))
 
   (define-record-type document
-    (fields id path uri (mutable stamp) (mutable version) (mutable diagnostics)))
+    (fields id path uri mode (mutable stamp) (mutable version) (mutable diagnostics)))
   (define-record-type request
     (fields id op doc deliver (mutable answer)))
 
@@ -94,7 +94,7 @@
     (define (refresh!)
       (let* ((slots (iota (workspace 'count)))
              (current (map (lambda (i) (list (workspace 'id i) (workspace 'path i)
-                                              (view 'scope i) (view 'stamp i)
+                                              (view 'scope i) (view 'stamp i) (mode-name (workspace 'mode i))
                                               (remote-directory (workspace 'id i)))) slots)))
         (unless (equal? current previous)
           (hashtable-clear! groups)
@@ -188,7 +188,8 @@
             (filter
               (lambda (doc)
                 (let ((file (assq (document-id doc) files)))
-                  (or (and file (equal? (cadr file) (document-path doc)))
+                  (or (and file (equal? (cadr file) (document-path doc))
+                           (eq? (caddr file) (document-mode doc)))
                       (begin
                         (notify "textDocument/didClose"
                           (json-object "textDocument" (json-object "uri" (document-uri doc))))
@@ -200,12 +201,14 @@
                      (stamp (cadddr file)) (d (find-path path)))
                 (cond
                   ((not d)
-                   (let ((doc (make-document id path (uri path) stamp (next!) #f)))
+                   (let ((doc (make-document id path (uri path) mode stamp (next!) #f)))
                      (set! docs (cons doc docs))
                      (notify "textDocument/didOpen"
                        (json-object "textDocument"
                          (json-object "uri" (document-uri doc)
-                           "languageId" (symbol->string mode)
+                           "languageId" (case mode
+                                          ((objc) "objective-c") ((objcpp) "objective-cpp")
+                                          ((shell) "shellscript") (else (symbol->string mode)))
                            "version" (document-version doc)
                            "text" (text (workspace 'lookup id)))))))
                   ((not (eqv? stamp (document-stamp d)))

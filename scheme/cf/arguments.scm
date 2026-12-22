@@ -1,0 +1,68 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+(library (cf arguments)
+  (export make-argument-reader current-prefix-argument repeat-input argument-keys self-inserting? read-quoted)
+  (import (chezscheme))
+  ;; #f distinguishes "no argument" from an explicit one for C-k, etc.
+  (define current-prefix-argument (make-parameter #f))
+  ;; A typed key may invoke electric editing. Pasted or programmatically
+  ;; inserted text must always go through unchanged.
+  (define self-inserting? (make-parameter #f))
+  (define argument-keys '("C-u" "M--" "M-0" "M-1" "M-2" "M-3" "M-4" "M-5" "M-6" "M-7" "M-8" "M-9"))
+  (define limit 100000)
+  ;; C-q accepts a literal control key, an input-method commit, or up to
+  ;; three octal digits. It never runs electric pairing or indentation.
+  (define (read-quoted read-one count)
+    (let loop ((digits ""))
+      (let* ((s (read-one (string-append "C-q " digits)))
+             (octal? (and (= (string-length s) 1) (char<=? #\0 (string-ref s 0) #\7))))
+        (define (character digits) (string (integer->char (string->number digits 8))))
+        (cond (octal?
+               (let ((more (string-append digits s)))
+                 (if (< (string-length more) 3) (loop more)
+                     (repeat-input (character more) count))))
+              ((string=? digits "") (repeat-input s count))
+              (else (string-append (repeat-input (character digits) count)
+                                   (if (string=? s "\r") "" s)))))))
+  (define (repeat-input s n)
+    (let ((width (string-length s)))
+      (unless (and (<= 0 n limit) (<= (* width n) 4194304))
+        (error 'argument "Invalid or excessive repetition count"))
+      (let ((out (make-string (* n width))))
+        (do ((i 0 (+ i 1))) ((= i n) out)
+          (string-copy! s 0 out (* i width) width)))))
+  (define (make-argument-reader)
+    (define factor #f) (define negative #f) (define number #f)
+    (define (clear!) (set! factor #f) (set! negative #f) (set! number #f))
+    (define (value) (* (if negative -1 1) (or number (and negative 1) factor)))
+    (define (consume token)
+      (cond
+        ((equal? token "C-u")
+         (if (or number negative) (set! factor 'done)
+             (set! factor (min (+ limit 1) (* 4 (or factor 1)))))
+         #t)
+        ((and token (or (member token argument-keys) (and factor (not (eq? factor 'done))
+                                                          (= (string-length token) 1))))
+         (let ((c (string-ref token (- (string-length token) 1))))
+           (cond ((char<=? #\0 c #\9)
+                  (set! factor 1)
+                  ;; Keep consuming excess digits. They must never leak into the document.
+                  (set! number (min (+ limit 1) (+ (* (or number 0) 10) (- (char->integer c) 48))))
+                  #t)
+                 ((and (char=? c #\-) (not number))
+                  (set! factor 1) (set! negative (not negative)) #t)
+                 (else #f))))
+        (else #f)))
+    (lambda (op . args)
+      (case op
+        ((active?) factor)
+        ((clear) (clear!))
+        ((take)
+         (and factor
+              (let ((n (value)))
+                (clear!)
+                (when (> (abs n) limit) (error 'argument "Prefix argument exceeds 100000"))
+                n)))
+        ((key)
+         (and (consume (car args))
+              (if (> (abs (value)) limit) "Argument too large (C-g to cancel)"
+                  (format "Argument: ~a" (value)))))))))

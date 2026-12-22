@@ -60,14 +60,19 @@ and settings in the profile. Configure with
 
 ### macOS application
 
+With Python 3 and the Chez license and notice files, the daily build
+includes Rev Emacs (`com.ecnelises.emacs`). The app embeds
+`nextstep/Cocoa/RevEmacs.icns`. The build needs no local icon directory.
+To build just the package or check it separately, use the targets below.
+
 ```sh
 cmake --build --preset daily --target package-emacs
 cmake --build --preset daily --target check-emacs-package
 cmake --build --preset daily --target check-emacs-gui
-open "out/daily/Chez Emacs.app"
+open "out/daily/Rev Emacs.app"
 ```
 
-`out/daily/ChezEmacs.zip` contains the complete application for the
+`out/daily/RevEmacs.zip` contains the complete application for the
 build architecture. It is locally ad hoc signed and unnotarized. Move the
 whole app and customize a separate profile to keep its signature valid.
 The package check rebuilds from a subset without `lisp/`, moves the
@@ -96,7 +101,7 @@ Chez script run from the repository root.
 The checkout contains `scheme/cf/*.scm` libraries. `scheme/tty.scm`,
 `scheme/gui.scm` and `scheme/native.scm` start the PTY, AppKit and batch
 front ends. Installed builds keep these together under `share/chez-emacs`
-or `Chez Emacs.app/Contents/Resources`. Edit your profile outside the
+or `Rev Emacs.app/Contents/Resources`. Edit your profile outside the
 build tree so a rebuild cannot replace it. Preserve an existing
 personal file. With no file it uses the bundled profile. Only load trusted
 Scheme. An explicit `--scheme-init=FILE` takes precedence over
@@ -158,9 +163,9 @@ server is started when visiting a file.
 
 Start without arguments under the bundled profile for a recoverable
 untitled buffer. From Workbench, press `s` to reach scratch. Open two
-UTF-8 files with `C-x C-f` or ⌘O. Select a word with `C-s` or ⌘F.
+UTF-8 files with `C-x C-f` or ⌘O. Select a word with `C-s word C-j` or ⌘F.
 Replace it throughout the open buffers with `C-c , r` or ⌘R, then
-confirm. Inspect both using `C-x b` or ⌘]. A single `C-x u` or ⌘Z
+confirm. Inspect both using `C-x b RET` or ⌘]. A single `C-x u` or ⌘Z
 undoes the group. Redo with `C-x r` or ⌘⇧Z and save all. The workspace
 grows as files open. See [window history](#workspaces-and-window-history)
 for layouts, project switching and the limits on visible panes.
@@ -168,6 +173,8 @@ for layouts, project switching and the limits on visible panes.
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
 | New untitled buffer | C-x N | ⌘N |
+| Switch or create by name | C-x b | C-x b or ⌘B |
+| Next or previous buffer | C-x → or C-x ← | C-x → or C-x ← |
 | Save, prompting for an untitled path | C-x C-s | ⌘S |
 | Save as a new file | C-x C-w | ⌘⇧S |
 | Save all changed named files | C-x s | ⌘⌥S |
@@ -176,6 +183,15 @@ for layouts, project switching and the limits on visible panes.
 | Project shell | C-x p s or C-c t, C-c T, C-c e | ⌘4 |
 | Hide the shell | C-] | ⌘4 |
 | Reload personal Scheme | C-c , R | ⌘⇧R |
+
+Type `C-x b notes RET` to switch to `notes` or create an empty buffer
+in Fundamental mode. The name belongs to this session. No file is
+visited, even for a name such as `notes.org`. Use `C-x C-s` to choose
+a file on first save. Duplicate file basenames get suffixes such as
+`<2>`. Press `C-x b RET` to go back to the last buffer. Use `C-x C-b`
+for a list of open files and drafts. In profiles binding `consult-buffer`
+to `C-x b`, `RET` accepts the selected match and `C-j` uses the typed
+name even when there are partial matches.
 
 Type part of a command name to filter as you go. An exact name ranks
 first. Press Return on an empty prompt to browse commands or enter
@@ -249,8 +265,58 @@ rejects missing files. With `CHEZ_EDITOR_STATE=off` use in-memory history.
 
 ## Language tools
 
+### Major modes
+
+`M-x` lists every major mode registered by the active profile. Try
+`org-mode`, `text-mode`, `fundamental-mode`, `scheme-mode`, `emacs-lisp-mode`,
+`sh-mode`, `python-mode`, `js-mode`, `makefile-mode` or `markdown-mode`.
+Selecting a mode changes editing behavior and highlighting for the
+current buffer without changing its text or file name. `normal-mode`
+or `set-auto-mode` restores file-name rules. A profile reload keeps an
+explicit mode while its declaration exists. Save As applies the new
+path's rules. See [custom modes](EXTENSIONS.md#major-modes).
+
+Use `M-x cc-mode` for a C family picker or run `c-mode`, `c++-mode`,
+`objc-mode`, `objc++-mode`, `java-mode`, `csharp-mode`, `awk-mode`,
+`idl-mode` or `pike-mode` directly. For a `.h` file the default profile
+checks the first 65,536 characters for C++ declarations or includes,
+excluding comments and strings. Run `c-or-c++-mode` to repeat this
+check on accessible text. `c-ts-mode`
+and `c++-ts-mode` use the same configured parser as their ordinary
+counterparts. Check the active backend with `C-c l i`.
+
+In C family modes, `TAB` reindents the current line or the selected
+lines. `C-M-\` also reindents a region. The scanner tracks nested
+delimiters, unbraced conditionals and switch labels. C++ rules also
+cover member initializer lists, lambdas, chained calls and stream
+operators. The scanner masks quoted strings and comments and looks back up to
+32,768 characters for context. For project-specific formatting use
+`C-c l f` with a configured formatter. Use `M-;` to add or visit a
+comment on the current line or toggle comments on a selection.
+
+`M-x` includes every major mode registered by the active profile.
+`diff-mode` binds `M-n` / `M-p` to hunk navigation and `M-N` / `M-P`
+to file navigation. `outline-mode` supports heading navigation and
+folding. `special-mode` makes the current buffer read-only and binds
+`q` to return to another buffer. `C-x C-q` toggles read-only status.
+`M-x normal-mode` restores file-based mode selection. Language modes
+provide editing rules and syntax support independently of external
+language servers and compilers. `lisp-interaction-mode` edits Lisp
+source. The extension and evaluation language is Chez Scheme.
+
+`RET` and `TAB` use a bounded indentation context in Lisp modes.
+Python `TAB` uses the preceding nonblank line and block delimiters.
+The default pair mode inserts matching delimiters, surrounds selections
+and skips an existing closer. Press `C-q` before a literal character.
+Toggle these behaviors in the current buffer with `M-x electric-pair-mode`
+and `M-x electric-indent-mode`. `M-x indent-tabs-mode` switches plain
+text Tab between spaces and a literal tab. See [keys](KEYS.md).
+
+### Syntax and indexing
+
 The project index, references, completion and `M-g i` use the current
-source language. Scheme retains its form scanner. C and C++ share a
+source language. Scheme retains its form scanner. C, C++ and their
+Objective-C counterparts share a
 lookup domain. Project-wide diagnostics and the definition list can
 include multiple languages. The fallback scanner recognizes common
 declarations, strings, comments and delimiter errors. Lexical matches
@@ -363,7 +429,7 @@ after `(editor-defaults!)`. Try `C-c l h` and `C-c l .` in a trusted
 `.rkt` project. This uses the common Chez LSP client. Racket XP's
 macro-expansion annotations and tail-position overlays are unavailable.
 
-Switch buffers with `C-x b` or ⌘]. Unsaved changes synchronize on idle
+Switch buffers with `C-x b RET` or ⌘]. Unsaved changes synchronize on idle
 and before requests. The editor handles UTF-16 positions and keeps
 diagnostics per document. `C-c l n` needs a server that publishes
 diagnostics. Hover shows the first returned text. Definition uses the
@@ -383,7 +449,7 @@ Place point on the identifier, press `C-c l R` and enter its new name.
 Check the proposed locations and file count. The default choice is
 Cancel. Select **Apply** and press Return to publish all edits in one
 undo group. Closed targets open as buffers. Review unsaved changes with
-`C-x b` or ⌘], undo with `C-x u` or ⌘Z, or save all with `C-x s` or ⌘⌥S.
+`C-x b RET` or ⌘], undo with `C-x u` or ⌘Z, or save all with `C-x s` or ⌘⌥S.
 
 Coverage depends on the server's index. The default clangd rule disables
 background indexing and may return just one file. For a trusted C or
@@ -576,15 +642,42 @@ jump and C-g in the terminal or Escape on Cocoa to cancel. C-p, C-n and
 C-u move up, move down and clear the terminal filter. Point stays put
 until you choose. M-, or ⌘Y returns to the previous location.
 
-The picker counts all matches and shows the first 200. It searches full
-labels even when the display clips a long line. Line searches respect
+The line picker counts all matches and shows the first 200. The
+`M-x` picker lets you browse the entire command list. The pickers search
+full labels even when the display clips a long line. Line searches respect
 narrowing, skip empty lines and jump to the beginning of the chosen line.
 Narrow first if the total exceeds 4,194,304 characters or 100,000 nonempty
 lines. Workbench aliases include `M-g g` for go to line, `M-g e` for
 Scheme structural diagnostics, `M-s r` for project literal search and
 `C-c d` for duplicate. Project search uses the built-in scanner.
 
-C-s, ⌘F and `find-next` show `Match k/total` for literal matches in the
+`C-s` and `C-r` search incrementally forward and backward. A lowercase
+query ignores case. An uppercase character requests an exact case match.
+Press the same key again to advance, and once more after a failed repeat
+to wrap. `RET` leaves point at the forward end or backward start of the
+match. `C-j` keeps the match selected for a cut, narrow or replacement.
+`C-g` removes a failing suffix. Cancelling a successful search restores
+point, the prior selection and the original folds. After a successful
+search, `C-x C-x` exchanges point with the saved starting position.
+
+Press `C-s RET` or `C-r RET` for a separate prompt that waits for the
+full query. Press `C-s C-s` or `C-r C-r` to reuse the last search
+immediately. `M-x search-forward` and `M-x search-backward` perform a
+case-insensitive literal search.
+
+Use `M-%` (`query-replace`) to review literal replacements, or `M-x
+replace-string` to perform them together. Both start at point and stop
+at the end of accessible text. With an active region they operate on
+that region only. With lowercase search text, `foo` to `bar` also
+changes `Foo` to `Bar` and `FOO` to `BAR`. A capital in the search text
+requests an exact match. An empty replacement deletes matches.
+Answer `y` or Space to replace one, `n` or Delete to skip, `.` to
+replace and stop, `!` to replace the remaining matches, or `q` to
+finish. `C-g` stops the review and leaves accepted changes in place.
+One undo reverts one answer, including the whole batch accepted by
+`!`. For a review across open buffers use `M-x replace` instead.
+
+`C-s`, `C-r`, ⌘F and `find-next` show `Match k/total` for literal matches in the
 accessible text. Counts refresh after edits, undo, buffer switches and
 narrowing. The counter stops at 10,000 matches and displays `10000+`
 when more exist. It skips buffers with over 4,194,304 accessible characters.
@@ -609,8 +702,8 @@ view. The first fraction or percentage in the heading updates with that
 edit. Counts include list items up to the next heading. Parent headings
 and parent checkboxes do not roll up child counts. List markers include
 `-`, `+`, indented `*`, `2)` and `a.`. The scanner skips source blocks,
-dynamic blocks, property drawers and logbooks. Headings cycle between
-TODO and DONE. Capture appends a top-level TODO and leaves it unsaved.
+dynamic blocks, property drawers and logbooks. Headings cycle through
+TODO, DONE and no keyword. Capture appends a top-level TODO and leaves it unsaved.
 
 Archive asks for confirmation and writes a copy to `archive.org` beside
 the source. It groups entries under `* 2026` and `** 2026 March`, for
@@ -944,7 +1037,7 @@ it or press Escape to cancel. Confirmations still use dialogs.
 | --- | --- |
 | ⌘O or C-x C-f | Complete a path, visit a new file or open Dired |
 | ⌘2 / ⌘⇧E / ⌘1 | Split above and below / focus the other pane / keep only this pane |
-| ⌘B | Choose an open buffer from a list with unsaved markers |
+| ⌘B | Switch buffers or create one by typing a new name |
 | ⌘] | Cycle through open buffers |
 | ⌘S | Save the displayed buffer using the same guarded writer as the terminal |
 | ⌘Z / ⌘⇧Z | Undo / redo one workspace group |
@@ -1019,13 +1112,17 @@ Give UTF-8 paths for any initial buffers, including new files.
 | C-a / C-e | Start or end of line |
 | C-SPC, then move | Extend a selection from the mark |
 | C-g / C-l | Cancel selection or prompt / repaint |
-| C-s, then RET | Select the next literal match, wrapping once. An empty query repeats. |
+| C-s / C-r | Search forward or backward. Accept with RET, select with C-j |
+| C-u 3 C-f / M-3 M-f | Move three characters / three words |
+| C-q TAB | Insert a literal tab |
+| C-x C-q | Toggle buffer read-only status |
 | C-x h | Select the entire buffer |
 | M-w / C-w / C-k / C-y | Copy / cut / kill to end of line / yank from the session kill ring |
 | C-x C-f | Complete a path, visit a new file or open Dired |
 | C-x 2 / C-x o / C-x 1 | Split above and below / focus the other pane / keep only this pane |
 | C-x C-b | List buffers. Move with arrows or C-p / C-n, select with RET, cancel with C-g |
-| C-x b | Cycle to the next buffer |
+| C-x b | Switch or create by name. Empty RET selects the previous buffer |
+| C-x → / C-x ← | Cycle forward or backward through open buffers |
 | C-_ or C-x u / C-x r | Grouped undo / redo across the workspace |
 | C-c , R | Reload the Scheme profile without losing edits |
 | C-c , h | Show the editing shortcuts |
@@ -1049,11 +1146,12 @@ edits. History retains changes to surviving buffers, including the
 surviving part of grouped edits. Undo never reopens a closed buffer.
 On Cocoa, ⌘W quits when only one buffer remains. Use ⌘Q to quit all.
 
-For example, search with C-s, type a word and press RET. Cut with C-w,
-switch buffers with C-x b and insert with C-y. Save both with C-x s. The asterisk marks a revision different from the last save.
+For example, search with C-s, type a word and press C-j. Cut with C-w,
+switch buffers with C-x b RET and insert with C-y. Save both with C-x s.
+The asterisk marks a revision different from the last save.
 Bracketed paste inserts one undoable edit, including literal control bytes.
-Regular printable bytes arriving in a single read may also share one undo
-step. Undo and redo retain at most 64 groups.
+Consecutive ordinary typing shares undo steps until a command, a change of
+position or the typing group limit. Undo and redo retain at most 64 groups.
 
 The viewport renders visible slices and updates changed rows. Long lines
 scroll horizontally at point. Widths use the core VT scalar tables and
@@ -1113,8 +1211,8 @@ explicit [connect command](#language-tools).
 | C-c , w | Scheme → wrap-form | Wrap selection in parentheses or insert an empty pair |
 | C-c , S | Scheme → splice-form | Remove the enclosing Scheme list delimiters |
 | C-c , > or < | Scheme → shift-right or shift-left | Shift current or selected lines one level |
-| TAB | TAB | In code, insert spaces to the next scalar column stop or indent selected lines |
-| RET | Return | In code, copy leading whitespace and adjust for the current line |
+| TAB | TAB | Apply the mode's indentation rules or advance to the next tab stop |
+| RET | Return | Insert a line break with mode-specific indentation |
 
 For example, in a .scm file search for a symbol in a nested expression.
 Select its enclosing form, narrow, wrap it, then insert a function name
@@ -1183,8 +1281,9 @@ These examples use the same (cf hooks) import as the file hooks below.
 ```
 
 The last matching suffix wins, case-insensitively. Use #f to prompt for
-the comment prefix and 0 to leave Return and Tab on the ordinary text
-path. The allowed width is 0–16. Rules take effect in already open files.
+the comment prefix and 0 for ordinary Return and Tab handling unless
+the mode has its own key binding. The allowed width is 0–16. Reloading
+applies new rules to buffers that use automatic mode selection.
 Use mode-name, mode-comment and mode-indent on (current-edit-mode) inside
 a command or file hook. A workspace command runs with the focused mode.
 
@@ -1223,7 +1322,7 @@ how to reject a save without changing the buffer.
 | Event | Second argument after path | When it runs |
 | --- | --- | --- |
 | visit | Disk text or #f for a new file | Once before adding a buffer, before draft recovery |
-| mode-activated | `visit`, `reload` or `save-as` | Validate the destination mode using `(current-edit-mode)` before accepting it |
+| mode-activated | `visit`, `change`, `reload` or `save-as` | Validate the destination mode using `(current-edit-mode)` before accepting it |
 | before-save | Proposed text | Before the guarded file write |
 | after-save | Saved text | After the file and saved revision are updated and draft cleanup succeeds |
 | before-close | Boolean indicating unsaved edits | After any discard confirmation, before removing a buffer |

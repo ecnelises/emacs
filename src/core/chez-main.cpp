@@ -67,7 +67,7 @@ try
           { ++i; break; }
         if (opt == "--version")
           {
-            std::cout << "Emacs 31.1 (Chez " VERSION ", " MACHINE_TYPE ")\n";
+            std::cout << "Rev Emacs 31.1 (Chez " VERSION ", " MACHINE_TYPE ")\n";
             return 0;
           }
         if (opt == "-h" || opt == "--help")

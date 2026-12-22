@@ -207,7 +207,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Terminal   C-] editor")
         tty.send(b"v=Alpha; echo $$ > first; printf 'first-%s\\n' ready\r")
         tty.expect(b"first-ready")
-        tty.send(b"\x1d\x18b\x18pcecho SECOND\r")
+        tty.send(b"\x1d\x18\x1b[C\x18pcecho SECOND\r")
         tty.expect(b"compile exited 0")
         tty.send(b"\x18po")
         tty.expect(b"SECOND")
@@ -215,7 +215,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Terminal   C-] editor")
         tty.send(b"echo $$ > second; printf 'second-%s\\n' ready\r")
         tty.expect(b"second-ready")
-        tty.send(b"\x1d\x18b\x18pk")
+        tty.send(b"\x1d\x18\x1b[C\x18pk")
         tty.expect(b"Job stopped")
         tty.send(b"\x03t")
         tty.expect(b"Terminal   C-] editor")
@@ -406,7 +406,8 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(home) as tty:
         tty.send(b"\x03n\x03oPlan\r" + save)
         tty.expect(b"Saved")
-        tty.send(b"\x13Plan\r\x03c\x07\x13TODO\r\x03c")
+        # C-j keeps the match selected. Start at BOL for each search.
+        tty.send(b"\x01\x13Plan\n\x03c\x07\x01\x13TODO\n\x03c")
         tty.expect(b"Copied")
         tty.expect(b"Copied")
         config.write_text(original_profile + "\n(kill-ring-limit! 1)\n")
@@ -448,11 +449,11 @@ with tempfile.TemporaryDirectory() as tmp:
     clips.write_text("alpha\n蓝色😀\n")
     scratch.write_text("!")
     with editor(clips, scratch) as tty:
-        tty.send(b"\x13alpha\r\x03c")
+        tty.send(b"\x13alpha\n\x03c")
         tty.expect(b"Copied")
-        tty.send(b"\x07\x13" + "蓝色😀".encode() + b"\r\x03x")
+        tty.send(b"\x07\x13" + "蓝色😀".encode() + b"\n\x03x")
         tty.expect(b"Cut")
-        tty.send(b"\x1f\x18b\x03v\x1by")
+        tty.send(b"\x1f\x18\x1b[C\x03v\x1by")
         tty.expect(b"Kill ring 1/2")
         tty.send(b"ALPHA\r")
         tty.expect(b"Yanked")
@@ -692,11 +693,11 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(counter) as tty:
         tty.send(b"\x13a\r")
         tty.expect(b"Match 1/3")
-        tty.send(b"\x13\r")
+        tty.send(b"\x13\n")
         tty.expect(b"Match 2/3")
-        tty.send(b"\x18nn\x13\r")
+        tty.send(b"\x18nn\x13\n")
         tty.expect(b"Match 1/1")
-        tty.send(b"\x18nwX\x13\r")
+        tty.send(b"\x18nwX\x13\x13\r")
         tty.expect(b"Match 2/2")
         tty.send(b"\x1f\x1bxfind-next\ra\r")
         tty.expect(b"Match 3/3")
@@ -737,7 +738,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(a, b) as tty:
         tty.send(prefix + b"t" + prefix + b"d" + prefix + b"rred\rblue\ryes\r")
         tty.expect(b"3 matches")
-        tty.send(b"\x1f\x18r" + save + b"\x18b" + save)
+        tty.send(b"\x1f\x18r" + save + b"\x18\x1b[C" + save)
         tty.expect(b"Saved")
         tty.expect(b"Saved")
         tty.send(quit_keys)
@@ -811,9 +812,9 @@ with tempfile.TemporaryDirectory() as tmp:
     a.write_bytes("left 中 right".encode())
     b.write_bytes(b"!")
     with editor(a, b) as tty:
-        tty.send(b"\x13" + "中".encode() + b"\r\x17" + save + b"\x18b\x19")
+        tty.send(b"\x13" + "中".encode() + b"\n\x17" + save + b"\x18\x1b[C\x19")
         tty.expect(b"Cut")
-        tty.send(b"\x13\r\x1bw\x19" + save)
+        tty.send(b"\x13\n\x1bw\x19" + save)
         tty.expect(b"Copied")
         tty.expect(b"Saved")
         tty.send(quit_keys)
@@ -823,7 +824,7 @@ with tempfile.TemporaryDirectory() as tmp:
     shared = Path(tmp, "shared")
     shared.write_text("😀 cat\n" + "line\n" * 20 + "end")
     with editor(shared) as tty:
-        tty.send(b"\x13cat\r\x182")
+        tty.send(b"\x13cat\n\x182")
         tty.expect(b"C-x o other pane")
         # Move only the top point, then edit before the bottom selection.
         tty.send(b"\x07\x01A\x18oB\x18o\x1f\x18r")
@@ -833,7 +834,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Repeating split mirrors the current file with other files open.
     with editor(a, b) as tty:
-        tty.send(b"\x01\x182\x182\x05\x18oX\x18b")
+        tty.send(b"\x01\x182\x182\x05\x18oX\x18\x1b[C")
         tty.expect(b"Chez - 2/2")
         tty.send(b"\x18oY\x181" + save + quit_keys)
     assert a.read_bytes() == b"Xleft  rightY"
@@ -883,6 +884,26 @@ with tempfile.TemporaryDirectory() as tmp:
         r = subprocess.run([*command, *args], capture_output=True, timeout=3)
         assert r.returncode and marker in r.stderr, r.stderr
 
+    # Names that look like paths still have independent scratch locks.
+    # A crash must neither drop their text nor write it to those paths.
+    named = Path(tmp, "new name.org")
+    other = Path(tmp, "other name.txt")
+    with editor(a, crash=True) as tty:
+        tty.send(b"\x18b" + bytes(named) + b"\n")
+        tty.expect(b"New buffer:")
+        tty.send(b"one\x18b" + bytes(other) + b"\n")
+        tty.expect(b"New buffer:")
+        tty.send(b"two\x18b\r")
+        wait_for_drafts([b"one", b"two"])
+    assert not named.exists() and not other.exists()
+    for destination, expected in ((named, b"one"), (other, b"two")):
+        with editor("--recover") as tty:
+            tty.send(save + bytes(destination) + b"\r")
+            tty.expect(b"Saved")
+            tty.send(quit_keys)
+        assert destination.read_bytes() == expected
+    assert not drafts()
+
     # Scratch is never backed by a similarly named file in the cwd.
     first = Path(tmp, "scratch.scm")
     second = Path(tmp, "scratch two.txt")
@@ -903,7 +924,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Save untitled buffers first")
         tty.send(save + bytes(second) + b"\r")
         tty.expect(b"Saved")
-        tty.send(b"2\x18b\x05!" + b"\x18s")
+        tty.send(b"2\x18\x1b[C\x05!" + b"\x18s")
         tty.expect(b"Saved 2 buffers")
         tty.send(b"\x18\x17" + bytes(third) + b"\r")
         tty.expect(b"Saved")
@@ -912,7 +933,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert first.read_text() == "中!" and second.read_text() == "two2"
     assert third.read_text() == "中!x" and not drafts()
     with editor(first, second) as tty:
-        tty.send(b"1\x18b3")
+        tty.send(b"1\x18\x1b[C3")
         second.write_text("changed")
         tty.send(b"\x18s")
         tty.expect(b"No files saved")
@@ -998,13 +1019,13 @@ with tempfile.TemporaryDirectory() as tmp:
     scope = Path(tmp, "scope")
     scope.write_text("xx 😀xx xx")
     with editor(scope, crash=True) as tty:
-        tty.send(b"\x13" + "😀xx".encode() + b"\r\x18nn")
+        tty.send(b"\x13" + "😀xx".encode() + b"\n\x18nn")
         tty.expect(b"C-x n w to widen")
         tty.send(prefix + b"rxx\rZ\ryes\r")
         tty.expect(b"1 matches")
         wait_for_drafts(["xx 😀Z xx".encode()])
     with editor("--recover", scope) as tty:
-        tty.send(b"\x13" + "😀Z".encode() + b"\r\x18nn\x18h" + b"ok" + save)
+        tty.send(b"\x1b<\x13" + "😀Z".encode() + b"\n\x18nn\x18h" + b"ok" + save)
         tty.expect(b"Saved")
         assert scope.read_text() == "xx ok xx"
         tty.send(b"\x18nw")
@@ -1042,7 +1063,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert a.read_bytes() == b"outside" and len(drafts()) == 2
     a.write_bytes(b"abc")
     with editor("--recover", a, b) as tty:
-        tty.send(save + b"\x18b\x1f")
+        tty.send(save + b"\x18\x1b[C\x1f")
         tty.expect(b"Saved")
         wait_for_drafts([])
         tty.send(quit_keys)
@@ -1139,7 +1160,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Chez - 2/2")
         tty.send(close_key)
         tty.expect(b"keep open")
-        tty.send(b"\x01B\x18b\x01A\x18s")
+        tty.send(b"\x01B\x18\x1b[C\x01A\x18s")
         tty.expect(b"Save All stopped. 1/2 saved.")
         assert place.read_text() == "AQZYoutside" and b.read_text() == "abc"
         profile.write_text(source)
@@ -1155,11 +1176,13 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(code) as tty:
         tty.send(b"\x13inner\r" + prefix + b"e\x18nn")
         tty.expect(b"C-x n w to widen")
-        tty.send(b"\x01" + prefix + b"/" + save)
+        # Narrowing preserves the region. Clear it before editing the line
+        # so undo restores a caret and the later RET inserts at that point.
+        tty.send(b"\x07\x01" + prefix + b"/" + save)
         tty.expect(b"Saved")
         assert code.read_text() == "(outer ;; (inner 1))"
         tty.send(b"\x1f\x18nw\x05\r(\r\tcode" + save + quit_keys)
-    assert code.read_text() == "(outer (inner 1))\n(\n    code"
+    assert code.read_text() == "(outer (inner 1))\n(\n code\n )"
 
     # Fail *after* the grouped command has staged both documents.
     # Redo must still be available and no staged region can escape.
@@ -1180,7 +1203,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"duplicate disabled")
         tty.send(b"b\x1f" + prefix + b"r" + b"a\rX\ryes\r")
         tty.expect(b"reject grouped edit")
-        tty.send(b"\x18r" + prefix + b"/" + save + b"\x18b" + prefix + b"/" + save)
+        tty.send(b"\x18r" + prefix + b"/" + save + b"\x18\x1b[C" + prefix + b"/" + save)
         tty.expect(b"Saved")
         tty.expect(b"Saved")
         profile.write_text(source + """
@@ -1240,7 +1263,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"definition  1")
         tty.send(b"cube\x1b,")
         tty.expect(b"Previous location")
-        tty.send(b"\x13square\rcube\x1b.")
+        tty.send(b"\x13square\ncube\x1b.")
         tty.expect(b"definition  1")
         tty.send(save + b"\x1b," + save)
         tty.expect(b"Saved")
@@ -1476,7 +1499,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(entry) as tty:
         tty.send(b"\x0e\x05\x1b/")
         tty.expect(b"calc-square")
-        tty.send(b" 7))\x13calc-square\r\x1b.")
+        tty.send(b" 7))\x01\x13calc-square\n\x1b.")
         tty.expect(b"definition  1")
         tty.send(b"\x1b,")
         tty.expect(b"Previous location")

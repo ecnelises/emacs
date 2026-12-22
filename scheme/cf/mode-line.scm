@@ -3,7 +3,7 @@
 ;; must not call arbitrary editing procedures during redisplay.
 (library (cf mode-line)
   (export mode-line-text character-info)
-  (import (chezscheme) (only (cf hooks) mode-name))
+  (import (chezscheme) (only (cf hooks) mode-name) (only (cf runtime) buffer-value))
   (define (character-info view p)
     (if (>= p (view 'size)) "End of buffer"
         (let* ((s (view 'read p (+ p 1))) (ch (string-ref s 0))
@@ -14,9 +14,11 @@
   (define (mode-line-text items workspace panes view slot point mark line count column)
     (define (segment field)
       (case field
-        ((buffer) (path-last (workspace 'path slot)))
-        ((path) (workspace 'path slot))
-        ((modified) (if (workspace 'dirty? slot) "**" "--"))
+        ((buffer) (workspace 'name slot))
+        ((path) (workspace 'label slot))
+        ((modified) (if (buffer-value 'buffer-read-only)
+                        (if (workspace 'dirty? slot) "RO*" "RO")
+                        (if (workspace 'dirty? slot) "**" "--")))
         ((mode) (symbol->string (mode-name (workspace 'mode slot))))
         ((scope) (if (zero? (view 'scope)) "" "Narrow"))
         ((position) (format "~a:~a" (+ line 1) (+ column 1)))

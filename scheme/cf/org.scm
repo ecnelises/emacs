@@ -77,14 +77,14 @@
                   (loop (+ i 1) (if (if (= i item) (not ok) ok) (+ done 1) done) (+ total 1)))
                 (loop (+ i 1) done total))))))
 
-  (define (toggle-box ctx rows i parents col)
+  (define (toggle-box ctx rows i parents col p)
     (let* ((row (vector-ref rows i)) (pos (+ (row-start row) col))
            (next (if (checked? row col) " " "X"))
            (edit (vector pos (+ pos 1) next))
            (count (and (pair? parents) (update-count rows (car parents) i)))
            (delta (if count (+ (string-length (vector-ref count 2))
                                (- (vector-ref count 0) (vector-ref count 1))) 0)))
-      (ctx 'apply (if count (vector count edit) (vector edit)) (+ pos delta -1) #f)
+      (ctx 'apply (if count (vector count edit) (vector edit)) (+ p delta) #f)
       (if (equal? next "X") "Checked" "Unchecked")))
 
   (define (todo ctx rows parents p)
@@ -93,7 +93,7 @@
            (title (org-title row))
            (old (or (org-task-state title) ""))
            (next (cond ((equal? old "TODO") "DONE")
-                       ((equal? old "DONE") "TODO")
+                       ((equal? old "DONE") "")
                        ((= i (row-level row)) " TODO")
                        (else "TODO "))))
       (let ((edits (and (equal? old "TODO") (org-repeat-edits rows (heading parents) (current-date)))))
@@ -109,10 +109,13 @@
                      p edits)))
               (ctx 'apply (list->vector edits) point #f)
               "Repeated TODO")
-            (begin
-              (ctx 'apply (vector (vector at (+ at (string-length old)) next))
-                   (if (and (>= p at) (equal? old "")) (+ p (string-length next)) p) #f)
-              (trim-right (trim-left next)))))))
+            (let* ((end (if (string=? next "") (+ (row-start row) (skip-space s (+ i 4)))
+                            (+ at (string-length old))))
+                   (point (cond ((< p at) p)
+                                ((>= p end) (+ p (- at end) (string-length next)))
+                                (else (min p (+ at (string-length next)))))))
+              (ctx 'apply (vector (vector at end next)) point #f)
+              (if (string=? next "") "TODO state cleared" (trim-right (trim-left next))))))))
 
   (define (toggle op)
     (lambda (ctx)
@@ -123,7 +126,7 @@
             (cond ((and hit (not (and col (<= (abs (- hit (row-start row) col)) 1)))) "")
                   ((and (eq? op 'auto) (org-table-line? (row-body row)))
                    (org-table-edit ctx rows i p 'align))
-                  ((and col (not (eq? op 'todo))) (toggle-box ctx rows i parents col))
+                  ((and col (not (eq? op 'todo))) (toggle-box ctx rows i parents col p))
                   ((or (eq? op 'todo) (and (eq? op 'auto) (> (row-level row) 0)))
                    (todo ctx rows parents p))
                   (else (error 'org "Place point on a checkbox or heading"))))))))
@@ -132,7 +135,7 @@
     (with-outline ctx
       (lambda (rows i p parents)
         (let ((j (heading parents)))
-          (ctx 'apply '#() (org-pos rows (org-end rows j)) (org-pos rows j))
+          (ctx 'apply '#() (org-pos rows j) (org-pos rows (org-end rows j)))
           "Org subtree"))))
 
   (define (timestamp code now)
@@ -235,10 +238,10 @@
                          '#("C-c C-c" "s-RET") (toggle 'auto))
         (session-command "org-toggle-checkbox" "Toggle a list checkbox and refresh its count."
                          '#("mouse-1") (toggle 'box))
-        (session-command "org-todo" "Toggle TODO and DONE on the enclosing heading."
+        (session-command "org-todo" "Cycle the enclosing heading through TODO, DONE and no state."
                          '#("C-c C-t" "s-T") (toggle 'todo))
         (session-command "org-mark-subtree" "Select the current heading and its children."
-                         '#("C-c , m") mark-subtree)
+                         '#("C-c , m" "C-c @") mark-subtree)
         (session-command "org-archive-subtree-by-month" "Archive this subtree by year and month."
                          '#("C-c $" "C-c C-x C-s" "s-A") (lambda (ctx) (archive ctx file)))
         (session-command "org-capture-today" "Capture a new TODO scheduled for today."

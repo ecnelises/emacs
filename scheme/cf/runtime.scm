@@ -2,13 +2,13 @@
 ;; The running editor has one extension registry. Its spine is persistent.
 ;; A failed profile, live evaluation or mode hook cannot partially publish it.
 (library (cf runtime)
-  (export with-runtime fresh-runtime with-buffer activate-buffer! forget-buffer!
+  (export with-runtime fresh-runtime with-buffer activate-buffer! forget-buffer! buffer-edit-mode explicit-buffer-modes
           runtime-ref runtime-set! current-major-mode editor-buffer-id
           set-default! mode-default! set-local! kill-local-variable! local-variable?
           buffer-value variable-source variable-names mode-hook!
           minor-modes active-minor-modes mode-enabled? set-mode!
           global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
-          binding-layers key-source user-key? user-roots validate-bindings! effective-commands)
+          binding-layers key-source user-key? user-roots command-roots validate-bindings! effective-commands)
   (import (chezscheme) (cf hooks))
 
   (define state (make-parameter '()))
@@ -40,7 +40,7 @@
     (for-each (lambda (field)
                 (when (assq id (runtime-ref field))
                   (runtime-set! field (remq (assq id (runtime-ref field)) (runtime-ref field)))))
-              '(locals local-keys decorations)))
+              '(locals local-keys decorations major-modes mark-rings)))
   (define (major name)
     (unless (symbol? name) (error 'major-mode "Expected a mode symbol"))
     name)
@@ -48,15 +48,31 @@
     (unless (and (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 1))
       (error 'mode-hook! "Expected a procedure taking the file path"))
     (table! 'hooks (major mode) (append (table 'hooks mode) (list proc))))
-  (define (activate-buffer! id path event)
-    (with-runtime
-      (lambda ()
-        (with-buffer id (mode-name (mode-for-file path))
-          (lambda ()
-            (notify-file 'mode-activated path event)
-            (for-each (lambda (proc) (proc (string->immutable-string path)))
-                      (table 'hooks (current-major-mode)))
-            (validate-bindings!))))))
+  ;; Resolve once at activation. Editing a header must never change its
+  ;; mode implicitly or rescan it on every key press and redraw.
+  (define (buffer-edit-mode id path)
+    (cond ((and id (assq id (runtime-ref 'major-modes))) => cddr)
+          (else (mode-for-file path))))
+  (define (explicit-buffer-modes)
+    (map (lambda (row) (cons (car row) (mode-name (cddr row))))
+         (filter cadr (runtime-ref 'major-modes))))
+  (define (activate-buffer! id path event mode explicit?)
+    (let ((old (assq id (runtime-ref 'major-modes))))
+      (with-runtime
+        (lambda ()
+          ;; Mode changes are one transaction, including hook-installed
+          ;; keys and settings. A rejected mode leaves the old buffer intact.
+          (when (or (eq? event 'change)
+                    (and old (not (eq? (mode-name (cddr old)) (mode-name mode)))))
+            (forget-buffer! id))
+          (table! 'major-modes id (cons explicit? mode))
+          (parameterize ((current-edit-mode mode))
+            (with-buffer id (mode-name mode)
+              (lambda ()
+                (notify-file 'mode-activated path event mode)
+                (for-each (lambda (proc) (proc (string->immutable-string path)))
+                          (table 'hooks (current-major-mode)))
+                (validate-bindings!))))))))
 
   (define (minor-modes) (runtime-ref 'minors))
   (define (validate name value)
@@ -65,8 +81,10 @@
                  (case name
                    ((display-line-numbers) (memq value '(code absolute relative #f #t)))
                    ((display-line-numbers-width) (and (fixnum? value) (<= 1 value 12)))
-                   ((syntax-highlighting) (boolean? value))
+                   ((syntax-highlighting electric-indent-mode electric-pair-mode indent-tabs-mode buffer-read-only)
+                    (boolean? value))
                    ((cocoa-renderer) (memq value '(appkit metal verify auto)))
+                   ((ns-option-modifier) (memq value '(meta none)))
                    ((cursor-type) (memq value '(bar box hbar)))
                    ((variable-pitch-font) (and (string? value) (< 0 (string-length value) 256)
                                                 (not (exists control? (string->list value)))))
@@ -99,6 +117,11 @@
           (list 'profile (cons 'display-line-numbers (vector-ref (display-options) 1))
                 '(display-line-numbers-width . 1)
                 '(cocoa-renderer . auto)
+                '(ns-option-modifier . meta)
+                '(electric-indent-mode . #t)
+                '(electric-pair-mode . #t)
+                '(indent-tabs-mode . #f)
+                '(buffer-read-only . #f)
                 '(cursor-type . bar)
                 '(variable-pitch-font . "IBM Plex Sans")
                 '(mode-line-format . auto)
@@ -166,7 +189,15 @@
     (fold-left (lambda (roots row)
                  (let ((token (root (car row))))
                    (if (member token roots) roots (cons token roots))))
-               '() (apply append (map cdr (binding-layers)))))
+               '() (apply append (map cdr (remp (lambda (layer) (eq? (car layer) 'profile))
+                                                (binding-layers))))))
+  (define (command-roots entries)
+    (let ((seen (make-hashtable string-hash string=?)))
+      (for-each (lambda (h)
+                  (vector-for-each (lambda (k) (hashtable-set! seen (root k) #t))
+                                   (vector-ref (car h) 2)))
+                entries)
+      (vector->list (hashtable-keys seen))))
   (define (user-key? key)
     (exists (lambda (layer)
               (exists (lambda (row) (and (<= (string-length key) (string-length (car row)))
@@ -179,9 +210,9 @@
   (define (all-commands) (append (runtime-ref 'commands) (runtime-ref 'base)))
   (define validated #f)
   (define (validate-bindings!)
-    (unless (eq? validated (state))
+    (unless (eq? validated (binding-state))
       (check-bindings!)
-      (set! validated (state))))
+      (set! validated (binding-state))))
   (define (check-bindings!)
     (let ((keys (append (runtime-ref 'global-keys)
                         (apply append (map cdr (runtime-ref 'local-keys)))
@@ -226,7 +257,8 @@
   (define cache #f)
   (define (binding-state)
     ;; Moving display ranges on a splice must not rebuild the menu.
-    (if (and (pair? (state)) (eq? 'decorations (caar (state)))) (cdr (state)) (state)))
+    (let loop ((rest (state)))
+      (if (and (pair? rest) (memq (caar rest) '(decorations mark-rings))) (loop (cdr rest)) rest)))
   (define (effective-commands base id mode)
     (if (and cache (eq? base (vector-ref cache 0)) (eq? (binding-state) (vector-ref cache 1))
              (eq? id (vector-ref cache 2)) (eq? mode (vector-ref cache 3)))

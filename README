@@ -26,10 +26,14 @@ scheme.h, libkernel.a, liblz4.a, libz.a, petite.boot and chez.boot.
     out/daily/emacs -nw notes.txt
     out/daily/emacs --gui notes.txt
 
-On macOS, build the self-contained application with
-cmake --build --preset daily --target package-emacs and open
-"out/daily/Chez Emacs.app".  Omit file names for a blank buffer.
-In a fresh checkout, make builds the same daily executable.
+On macOS with Python 3 and the Chez distribution notices, the daily
+build also creates "out/daily/Rev Emacs.app" and out/daily/RevEmacs.zip.
+In a fresh checkout, make builds the same daily editor.
+
+Use C-x b to switch or create a buffer by name.  Press Return with
+an empty name to return to the previous buffer.  Use M-x org-mode,
+c-mode or c++-mode to select a major mode, and M-x normal-mode to
+restore automatic selection.  See scheme/KEYS.md for other shortcuts.
 
 The personal startup file is $XDG_CONFIG_HOME/emacs/init.scm or
 ~/.config/emacs/init.scm.  If absent, init.ss still works in that directory.

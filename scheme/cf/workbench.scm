@@ -30,7 +30,7 @@
         (map (lambda (row) (cons (string-append "Action  " (car row)) (cons 'call (cdr row))))
              (filter (lambda (row) (ctx 'page-available? (cdr row))) actions))
         (map (lambda (i)
-               (cons (format "Buffer ~a ~a" (if (ctx 'dirty? i) "*" " ") (ctx 'buffer-path i))
+               (cons (format "Buffer ~a ~a" (if (ctx 'dirty? i) "*" " ") (ctx 'buffer-label i))
                      (cons 'buffer i))) slots)
         (map (lambda (s) (cons (string-append "Project  " s) (cons 'project s))) projects)
         (map (lambda (s) (cons (string-append "Recent  " s) (cons 'recent s))) recent)))

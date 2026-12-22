@@ -1,4 +1,4 @@
-# Org in Chez Emacs
+# Org in Rev Emacs
 
 Open a UTF-8 `.org` or `.org_archive` file. Use `M-g i` to find a
 heading, `C-c C-t` to change task state, and `C-c C-c` to toggle a
@@ -51,18 +51,50 @@ characters, it colors groups of 96 lines in each visible pane, with
 two extra groups on either side. A first jump into unseen text scans
 the intervening block delimiters. The editor remembers the open block
 at regular intervals and reuses the unchanged prefix after edits.
+In Cocoa, scrolling keeps fonts on previously visited headings. This
+avoids laying out the whole document again to color the next screen.
 Buffers and narrowed regions have independent checkpoints. Narrowing
 starts a new parse at the first accessible line. Single lines longer
 than 262,144 characters are left plain.
 
 ## Outline visibility
 
-Press `TAB` on a heading to fold it, show its direct children and then
-expand it. `S-TAB` cycles the document through a top-level overview, all
+Open an Org file or use `M-x org-mode` in any editable buffer. The initial
+view shows the text beneath each heading. Press `TAB` on a heading to
+fold its subtree. Press it again to show the parent's own text and its
+direct child headings, then once more to reveal the full subtree.
+Headings with no children alternate between folded and expanded.
+`S-TAB` cycles the document through a top-level overview, all
 headings and all text. `M-x org-show-all` reveals everything directly.
 Inside a table, `TAB` and `S-TAB` move forward and backward by field.
-Editing a heading reveals its folded body. Saving as a file with a
-different major mode also clears folds. Neither operation discards text.
+Editing inside a folded title keeps its subtree folded. Editing at its
+end reveals the section. Removing the heading prefix exposes the body.
+Saving under a different major mode clears folds. In all cases the
+document retains its text.
+
+`C-c C-n` and `C-c C-p` move between visible headings. `C-c C-f`
+and `C-c C-b` move between siblings, and `C-c C-u` moves to the parent.
+`C-c @` marks the subtree, with point at the start. Searching inside a
+fold reveals the path to the match. Cancelling restores the old outline.
+On a folded heading, `C-k` includes hidden text in the kill ring.
+`C-d` at the start of a fold reveals text before a subsequent deletion.
+
+`M-RET` splits a heading or inserts a list item at point. At a folded
+heading's ellipsis it keeps the children folded. Use `M-x org-insert-heading`
+there to reveal the inherited body. Numbered lists renumber following
+siblings at the same depth. `M-S-RET` inserts
+a TODO heading or an unchecked item. `RET` continues body indentation,
+including the space occupied by the list marker. Use `C-RET` or `C-S-RET`
+in Cocoa to insert a heading or TODO after the subtree. The corresponding
+commands are `org-insert-heading-respect-content` and
+`org-insert-todo-heading-respect-content`. `C-c C-t` cycles through
+TODO, DONE and no keyword.
+
+`org-promote-subtree` promotes in place. `C-c C-x l` keeps the previous
+placement after the parent's other children under the name
+`org-promote-subtree-after-siblings`. `C-c C-x c` runs
+`org-append-todo-subheading`. Use `M-x org-insert-todo-subheading`
+to insert at point instead.
 
 ## Links
 
@@ -99,12 +131,15 @@ When a command changes the table, `C-x u` undoes it as a single edit.
 | Keys | Command | Effect |
 | --- | --- | --- |
 | `C-c C-c` | `org-table-align` | Align this table and keep point in the current field. |
+| `RET` in a field | `org-return` | Move down in the same column. Insert a row before a rule or at the table end. |
+| `M-RET` in a field | `org-meta-return` | Split at point and prepend the remainder to the field below. |
 | `C-c C-x f` | `org-table-next-field` | Align, skip separator lines and append a row if necessary. |
 | `C-c C-x b` | `org-table-previous-field` | Return to the previous field. |
-| `C-c C-x i` | `org-table-insert-row` | Insert a row below point. |
+| `M-x org-table-insert-row` | `org-table-insert-row` | Insert a row above point. |
+| `C-c C-x i` | `org-table-insert-row-below` | Insert a row below point. |
 | `C-c -` | `org-table-insert-hline` | Insert a separator below point. |
 
-Alignment uses terminal display widths for CJK text, combining marks and
+Numeric columns align to the right. Alignment uses terminal display widths for CJK text, combining marks and
 emoji. Proportional fonts in Cocoa can have different pixel widths. Use
 `\vert{}` to write a literal vertical bar. Embedded tabs inside fields are
 rejected. Lines inside source blocks, examples or drawers are protected.

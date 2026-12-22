@@ -107,12 +107,16 @@ Select options in one `editor-options!` call. `keep-selection` keeps the selecti
 after `M-w`. Clipboard programs run on explicit terminal copy, cut
 or paste. `executable-scripts` requests owner-only execute permission
 for a newly saved shebang script. Drafts and existing files keep their
-normal permissions. To bind the buffer picker to `C-x b`, replace
+normal permissions. To include pages and recent files in `C-x b`, replace
 `(consult-commands)` in the package list with
 `(bind-command (consult-commands) "consult-buffer" "C-x b")`.
-In a document the bundled profile cycles buffers on `C-x b` and lists
-documents on `C-x C-b`. On a page both keys open `consult-buffer`, which
-also lists Workbench, visited Dired directories and recent files.
+Both pickers accept new buffer names. With the bundled `switch-to-buffer`,
+typing a new name and pressing Return creates a draft. With `consult-buffer`,
+Return accepts the first match, including Workbench, visited Dired
+directories and recent files. Use `C-j` to take the name literally or
+choose **Create buffer**. Neither picker writes a file until you save.
+Use `C-x C-b` for a list of documents, or for `consult-buffer` when
+viewing a page. `C-x →` and `C-x ←` cycle through documents.
 
 ### Development tools
 
@@ -158,7 +162,7 @@ leaves the last working commands in place.
 | `C-c o` | Choose a template and enter a title from any buffer. |
 | `C-c a` | Filter TODOs by file, title, tags or the planning line. |
 | `C-c C-c` | Toggle the checkbox or task at point. |
-| `C-c C-t` | Toggle TODO and DONE on the enclosing heading. |
+| `C-c C-t` | Cycle TODO, DONE and no keyword on the enclosing heading. |
 | `C-c $` | Archive a subtree under its year and month. |
 | `M-s l` / `M-s L` | Filter lines in this buffer or all open buffers. |
 | `M-g i` | Choose a definition or Org heading. |
@@ -212,7 +216,8 @@ clears the field. Keep time, repeater and reminder suffixes by editing
 only the date. Tags accept `work:review` or space-separated names. A
 single `-` clears them. Filter the full agenda with `overdue`, `today`,
 `pending`, `upcoming` or `undated`. Days use the local calendar.
-Promoting a subtree places it after the parent's remaining children.
+`C-c C-x l` promotes a subtree after the parent's remaining children.
+`M-x org-promote-subtree` and `M-S-left` promote in place.
 Demotion nests it under its previous sibling. Each command is one undo.
 
 ## Org source blocks

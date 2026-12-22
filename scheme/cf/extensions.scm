@@ -181,7 +181,7 @@
       (lambda (view)
         (append
           (list (page-heading (format "Major mode    ~a" (view 'mode)))
-                (page-text (view 'path))
+                (page-text (view 'buffer-label (view 'slot)))
                 (page-text (format "Minor modes    ~a" (active-minor-modes)))
                 (page-heading "Buffer settings"))
           (map variable-row (variable-names))

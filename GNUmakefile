@@ -24,7 +24,7 @@
 all: emacs
 emacs:
 	cmake --preset daily
-	cmake --build --preset daily --target emacs
+	cmake --build --preset daily --target daily-editor
 check: emacs
 	cmake --build --preset daily
 	ctest --preset daily

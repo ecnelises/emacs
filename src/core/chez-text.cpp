@@ -194,6 +194,24 @@ cf_text_peer_position (Draft *d, uint64_t id, int mark) noexcept
   return at < 0 ? -1 : at - ptrdiff_t (d->start ());
 }
 
+// Coalescing self-inserts drops the intermediate undo frame. Compose
+// its unchanged edges *after* observers have seen the individual edit.
+// This also handles repeated characters, where a text diff is ambiguous.
+void
+cf_text_join_edits (const Draft *middle, Draft *child) noexcept
+{
+  auto &next = child->edit;
+  const auto &prior = middle->edit;
+  if (next && prior && next->parent == middle->stamp
+      && next->scope == prior->scope && next->scope == middle->restriction
+      && next->scope == child->restriction)
+    {
+      next->parent = prior->parent;
+      next->prefix = std::min (prior->prefix, next->prefix);
+      next->suffix = std::min (prior->suffix, next->suffix);
+    }
+}
+
 // Only used within one buffer. Unknown ancestry invalidates decorations
 // conservatively. Keep redisplay's cross-buffer UTF-16 diff independent.
 void

@@ -3,10 +3,13 @@
 // survives an FFI call. Scheme pulls edits after AppKit dispatch.
 #import "chez-grid.h"
 #import "chez-metal.h"
+#import <IOKit/hidsystem/IOLLEvent.h>
 
 @interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate>
 @property (copy) NSIndexSet *hiddenCharacters;
 @property NSFont *fixedFace, *variableFace;
+@property NSArray<NSFont *> *styleFonts;
+@property BOOL hasStyledText;
 @property NSArray *orgColors;
 @property NSUInteger anchor;
 @end
@@ -27,7 +30,7 @@
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
 @property int action;
-@property BOOL syncing, coding, pendingKey, suggestion;
+@property BOOL syncing, pendingKey, suggestion, numericArgument;
 @property BOOL scrolled;
 @property CFTimeInterval lastScrollPaint;
 @property NSUInteger prefix, suffix, baseLength;
@@ -35,7 +38,7 @@
 @property NSRange lastSelection;
 @property NSData *payload;
 @property NSData *copied;
-@property BOOL pasted;
+@property BOOL pasted, composed;
 @end
 
 static CFEditingWindow *host;
@@ -74,6 +77,53 @@ configured_font (const char *name, CGFloat size, const char *han, BOOL variable)
   NSFontDescriptor *face = [font.fontDescriptor fontDescriptorByAddingAttributes:
     @{NSFontCascadeListAttribute:cascade}];
   return [NSFont fontWithDescriptor:face size:size] ?: font;
+}
+
+// Let TextKit shape the actual face, including its fallback cascade. A
+// simulated stroke changes the shape of small counters and CJK strokes.
+static NSFont *
+styled_font (NSFont *base, NSFontTraitMask traits, const char *han)
+{
+  NSFontManager *fonts = NSFontManager.sharedFontManager;
+  NSFont *face = [fonts convertFont:base toHaveTrait:traits] ?: base;
+  NSMutableArray *cascade = [[base.fontDescriptor objectForKey:NSFontCascadeListAttribute] mutableCopy];
+  if (!cascade.count) return face;
+  if (*han && (traits & NSBoldFontMask))
+    {
+      NSFont *cjk = [fonts fontWithFamily:[NSString stringWithUTF8String:han]
+                                 traits:NSBoldFontMask weight:9 size:base.pointSize];
+      if (cjk) cascade[0] = cjk.fontDescriptor;
+    }
+  NSFontDescriptor *descriptor = [face.fontDescriptor fontDescriptorByAddingAttributes:
+    @{NSFontCascadeListAttribute:cascade}];
+  return [NSFont fontWithDescriptor:descriptor size:base.pointSize] ?: face;
+}
+
+// The tag follows insertions/deletions in the native text storage. Only
+// change fonts where a style actually changed, so scrolling and editing
+// don't repeatedly invalidate the layout of the entire document.
+static NSAttributedStringKey const styledFace = @"CFStyledFace";
+
+static void
+apply_face (CFCodeView *v, NSRange range, unsigned traits)
+{
+  if (!traits && !v.hasStyledText) return;
+  NSTextStorage *storage = v.textStorage;
+  NSFont *face = v.styleFonts[traits];
+  NSUInteger end = NSMaxRange (range);
+  while (range.location < end)
+    {
+      NSRange run;
+      NSFont *old = [storage attribute:styledFace atIndex:range.location
+                 longestEffectiveRange:&run inRange:range];
+      if (traits ? ![face isEqual:old] : old != nil)
+        {
+          if (traits) [storage addAttribute:styledFace value:face range:run];
+          else [storage removeAttribute:styledFace range:run];
+          [storage addAttribute:NSFontAttributeName value:face range:run];
+        }
+      range = NSMakeRange (NSMaxRange (run), end - NSMaxRange (run));
+    }
 }
 
 #import "chez-minibuffer.h"
@@ -212,6 +262,7 @@ logical_line_end (NSString *s, NSUInteger pos)
     }
   NSString *s = v.string;
   NSLayoutManager *layout = v.layoutManager;
+  NSIndexSet *hidden = ((CFCodeView *)v).hiddenCharacters;
   NSRect visible = NSOffsetRect (v.visibleRect, -v.textContainerOrigin.x, -v.textContainerOrigin.y);
   NSRange glyphs = [layout glyphRangeForBoundingRect:visible inTextContainer:v.textContainer];
   // Empty buffers and the blank line following a final newline have
@@ -244,11 +295,16 @@ logical_line_end (NSString *s, NSUInteger pos)
     {
       NSUInteger glyph = [layout glyphIndexForCharacterAtIndex:pos];
       if (glyph >= NSMaxRange (glyphs)) break;
-      NSRect r = [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
       NSUInteger end = logical_line_end (s, pos);
       ++line;
-      if (!([layout propertyForGlyphAtIndex:glyph] & NSGlyphPropertyNull))
-        [self drawLine:line fragment:r problem:pos <= self.diagnostic && self.diagnostic < end];
+      // A folded section keeps its final newline. When the final line
+      // is empty that glyph is visible, but it still ends the heading.
+      if (!(pos && [hidden containsIndex:pos - 1])
+          && !([layout propertyForGlyphAtIndex:glyph] & NSGlyphPropertyNull))
+        {
+          NSRect r = [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+          [self drawLine:line fragment:r problem:pos <= self.diagnostic && self.diagnostic < end];
+        }
       pos = end;
     }
   if (extra && pos == s.length)
@@ -307,6 +363,16 @@ int cf_gui_scrolled (void)
   return moved;
 }
 
+void cf_gui_read_only (int pane, int flag)
+{
+  NSTextView *v = host.panes[@(pane)].documentView;
+  if (v && !v.hasMarkedText && v.editable != !flag)
+    {
+      v.editable = !flag;
+      v.selectable = YES;
+    }
+}
+
 void cf_gui_viewport (int pane, unsigned char *out)
 {
   @autoreleasepool
@@ -321,9 +387,96 @@ void cf_gui_viewport (int pane, unsigned char *out)
     }
 }
 
+// Follow TextKit line fragments, including soft wraps. A fallback Han
+// font or emoji often has a non-integral multiple of the Latin advance.
+// Preserve the original horizontal position across short intervening rows.
+int
+cf_gui_vertical (int pane, size_t index, int delta, double goal, unsigned char *out)
+{
+  @autoreleasepool
+    {
+      CFCodeView *v = host.panes[@(pane)].documentView;
+      NSString *s = v.string;
+      if (!v || v.hasMarkedText || !s.length || index > s.length || v.hiddenCharacters.count
+          || delta == 0 || abs (delta) > 256) return 0;
+      NSLayoutManager *manager = v.layoutManager;
+      NSUInteger glyph = [manager glyphIndexForCharacterAtIndex:MIN (index, s.length - 1)];
+      NSRange range;
+      NSRect fragment = [manager lineFragmentRectForGlyphAtIndex:glyph effectiveRange:&range];
+      BOOL trailing = [s characterAtIndex:s.length - 1] == '\n';
+      BOOL extra = trailing && index == s.length;
+      if (goal < 0)
+        {
+          if (extra) goal = 0;
+          else if (index == s.length)
+            goal = NSMaxX ([manager lineFragmentUsedRectForGlyphAtIndex:glyph effectiveRange:NULL])
+              - NSMinX (fragment);
+          else goal = [manager locationForGlyphAtIndex:glyph].x;
+        }
+      for (int step = 0; step < abs (delta); ++step)
+        {
+          if (extra && delta < 0) { extra = NO; continue; }
+          if (delta < 0 && !range.location) break;
+          if (!range.length) return 0;
+          if (delta > 0 && (extra || NSMaxRange ([manager characterRangeForGlyphRange:range
+                                                actualGlyphRange:NULL]) == s.length))
+            {
+              if (trailing) extra = YES;
+              break;
+            }
+          NSUInteger next = delta < 0 ? range.location - 1 : NSMaxRange (range);
+          fragment = [manager lineFragmentRectForGlyphAtIndex:next effectiveRange:&range];
+        }
+      uint64_t target = s.length;
+      if (!extra)
+        {
+          NSRange chars = [manager characterRangeForGlyphRange:range actualGlyphRange:NULL];
+          NSUInteger limit = NSMaxRange (chars);
+          while (limit > chars.location && ([s characterAtIndex:limit - 1] == '\n'
+                                             || [s characterAtIndex:limit - 1] == '\r')) --limit;
+          NSPoint at = NSMakePoint (NSMinX (fragment) + goal + .01, NSMidY (fragment));
+          NSUInteger pos = [manager characterIndexForPoint:at inTextContainer:v.textContainer
+                 fractionOfDistanceBetweenInsertionPoints:NULL];
+          target = MAX (chars.location, MIN (limit, pos));
+          if (target == NSMaxRange (chars) && target < s.length && target > chars.location) --target;
+          if (target < s.length) target = [s rangeOfComposedCharacterSequenceAtIndex:target].location;
+        }
+      memcpy (out, &target, sizeof target);
+      memcpy (out + sizeof target, &goal, sizeof goal);
+      return 1;
+    }
+}
+
+void cf_gui_scroll_to (int pane, size_t index)
+{
+  @autoreleasepool
+    {
+      NSTextView *v = host.panes[@(pane)].documentView;
+      if (!v || !v.string.length || v.hasMarkedText) return;
+      NSLayoutManager *manager = v.layoutManager;
+      NSUInteger glyph = [manager glyphIndexForCharacterAtIndex:MIN (index, v.string.length - 1)];
+      NSRect line = [manager lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+      [v scrollPoint:NSMakePoint (NSMinX (v.visibleRect), NSMinY (line))];
+    }
+}
+
 // The buffer, selection, input method and undo manager always address the
-// original string. Replace the first line break by a marker, and make the
-// remaining glyphs (including line breaks) take up no layout space.
+// original string. Suppress both the glyphs and control character actions.
+// Otherwise TextKit can still break a line at the first hidden newline
+// even though it has a visible ellipsis glyph instead.
+- (NSControlCharacterAction)layoutManager:(NSLayoutManager *)manager
+                          shouldUseAction:(NSControlCharacterAction)action
+               forControlCharacterAtIndex:(NSUInteger)index
+{
+  return [self.hiddenCharacters containsIndex:index] ? NSControlCharacterActionZeroAdvancement : action;
+}
+
+- (BOOL)layoutManager:(NSLayoutManager *)manager
+      shouldBreakLineByWordBeforeCharacterAtIndex:(NSUInteger)index
+{
+  return ![self.hiddenCharacters containsIndex:index];
+}
+
 - (NSUInteger)layoutManager:(NSLayoutManager *)manager
        shouldGenerateGlyphs:(const CGGlyph *)glyphs properties:(const NSGlyphProperty *)props
            characterIndexes:(const NSUInteger *)indices font:(NSFont *)font
@@ -401,23 +554,44 @@ void cf_gui_viewport (int pane, unsigned char *out)
         break;
       }
 }
+- (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)range
+{
+  if (self == host.view) host.composed = YES;
+  [super setMarkedText:text selectedRange:selection replacementRange:range];
+}
+- (void)insertText:(id)text replacementRange:(NSRange)range
+{
+  // Let the input source produce committed text first. Unmarked prefix
+  // input goes through Scheme without an intermediate document mutation.
+  if (self == host.view && !self.hasMarkedText && !host.composed && !host.syncing
+      && !host.action && host.prefix == NSNotFound
+      && (range.location == NSNotFound || NSEqualRanges (range, self.selectedRange)))
+    {
+      NSString *s = [text isKindOfClass:NSAttributedString.class] ? [text string] : text;
+      if (host.numericArgument || (s.length == 1 && [@"()[]{}\"'" containsString:s]))
+        {
+          host.payload = [s dataUsingEncoding:NSUTF8StringEncoding];
+          host.action = host.payload ? (host.numericArgument ? 59 : 61) : -1;
+          return;
+        }
+    }
+  [super insertText:text replacementRange:range];
+}
 - (void)insertNewline:(id)sender
 {
-  if (host.coding && self == host.view && !self.hasMarkedText)
+  if (self == host.view && !self.hasMarkedText)
     host.action = 19;
   else
     [super insertNewline:sender];
 }
 - (void)insertTab:(id)sender
 {
-  if (host.coding && self == host.view && !self.hasMarkedText)
+  if (self == host.view && !self.hasMarkedText)
     host.action = 20;
   else
     [super insertTab:sender];
 }
 @end
-
-void cf_gui_coding (int enabled) { host.coding = enabled != 0; }
 
 @implementation CFEditingWindow
 - (void)application:(NSApplication *)sender openFiles:(NSArray<NSString *> *)paths
@@ -469,6 +643,7 @@ void cf_gui_coding (int enabled) { host.coding = enabled != 0; }
   self.lastSelection = self.view.selectedRange;
   self.payload = nil;
   self.pasted = NO;
+  self.composed = NO;
 }
 @end
 
@@ -590,7 +765,7 @@ cf_gui_open (void)
       [NSApp setActivationPolicy:testing ? NSApplicationActivationPolicyAccessory
                                        : NSApplicationActivationPolicyRegular];
       NSApp.mainMenu = [NSMenu new];
-      NSMenu *app = submenu (@"Chez");
+      NSMenu *app = submenu (@"Rev Emacs");
       [app addItemWithTitle:@"Hide" action:@selector(hide:) keyEquivalent:@"h"];
       command (app, @"Quit", @"q", 1);
       NSMenu *file = submenu (@"File");
@@ -739,7 +914,7 @@ cf_gui_status (const char *path, const char *status, const char *message, int di
 {
   @autoreleasepool
     {
-      host.window.title = [NSString stringWithUTF8String:path].lastPathComponent;
+      host.window.title = [NSString stringWithUTF8String:path];
       host.window.documentEdited = dirty;
       NSColor *ink = host.view.textColor ?: NSColor.textColor;
       NSColor *paper = host.view.backgroundColor ?: NSColor.textBackgroundColor;
@@ -806,7 +981,22 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       code.cursorStyle = cursor;
       code.fixedFace = configured_font (family, size, han, NO);
       code.variableFace = configured_font (variable, size, han, YES);
+      code.styleFonts = @[code.fixedFace, styled_font (code.fixedFace, NSBoldFontMask, han),
+                          styled_font (code.fixedFace, NSItalicFontMask, han),
+                          styled_font (code.fixedFace, NSBoldFontMask | NSItalicFontMask, han)];
+      if (code.hasStyledText)
+        [v.textStorage removeAttribute:styledFace range:NSMakeRange (0, v.string.length)];
+      code.hasStyledText = NO;
       v.font = code.fixedFace;
+      NSMutableParagraphStyle *style = [NSParagraphStyle.defaultParagraphStyle mutableCopy];
+      style.tabStops = @[];
+      style.defaultTabInterval = [@"        " sizeWithAttributes:@{NSFontAttributeName:code.fixedFace}].width;
+      v.defaultParagraphStyle = style;
+      if (v.string.length)
+        [v.textStorage addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange (0, v.string.length)];
+      NSMutableDictionary *attributes = [v.typingAttributes mutableCopy];
+      attributes[NSParagraphStyleAttributeName] = style;
+      v.typingAttributes = attributes;
       // Matches store! in (cf palette). Copy into AppKit values before
       // returning to Chez. Rendering another keystroke needs no decoding.
       uint32_t p[11];
@@ -902,6 +1092,7 @@ cf_gui_folds (int pane, const unsigned char *bytes, int count)
       v.hiddenCharacters = next;
       if (start < v.string.length)
         {
+          start = [v.string lineRangeForRange:NSMakeRange (start, 0)].location;
           NSRange dirty = NSMakeRange (start, v.string.length - start);
           [v.layoutManager invalidateGlyphsForCharacterRange:dirty changeInLength:0 actualCharacterRange:NULL];
           [v.layoutManager invalidateLayoutForCharacterRange:dirty actualCharacterRange:NULL];
@@ -914,7 +1105,7 @@ cf_gui_folds (int pane, const unsigned char *bytes, int count)
 
 void
 cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdiff_t diagnostic,
-               ptrdiff_t focus, ptrdiff_t focusEnd)
+               ptrdiff_t focus, ptrdiff_t focusEnd, ptrdiff_t preserve)
 {
   @autoreleasepool
     {
@@ -923,14 +1114,50 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
       if (!v || v.hasMarkedText) return;
       NSLayoutManager *layout = v.layoutManager;
       NSUInteger n = v.string.length;
-      NSRange all = NSMakeRange (0, n);
-      [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:all];
-      [layout removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:all];
-      [layout removeTemporaryAttribute:NSUnderlineStyleAttributeName forCharacterRange:all];
-      [layout removeTemporaryAttribute:NSUnderlineColorAttributeName forCharacterRange:all];
-      [layout removeTemporaryAttribute:NSStrokeWidthAttributeName forCharacterRange:all];
-      [layout removeTemporaryAttribute:NSObliquenessAttributeName forCharacterRange:all];
-      [layout removeTemporaryAttribute:NSStrikethroughStyleAttributeName forCharacterRange:all];
+      CFCodeView *code = (CFCodeView *)v;
+      // A negative prefix extends the same document's styled viewport.
+      // On edits clear stale fonts from the start of the changed line.
+      NSUInteger keep = preserve < 0 ? n : MIN ((NSUInteger)preserve, n);
+      if (preserve > 0 && keep)
+        keep = [v.string lineRangeForRange:NSMakeRange (keep, 0)].location;
+      NSUInteger offset = 0;
+      [v.textStorage beginEditing];
+      for (int i = 0; i < count; ++i)
+        {
+          uint32_t row[3];
+          memcpy (row, bytes + i * sizeof row, sizeof row);
+          unsigned traits = (row[2] >> 5) & 3;
+          if (!traits || row[0] < offset || row[1] > n || row[0] >= row[1]
+              || [code.hiddenCharacters containsIndexesInRange:NSMakeRange (row[0], row[1] - row[0])])
+            continue;
+          NSUInteger clear = MAX (offset, keep);
+          if (row[0] > clear) apply_face (code, NSMakeRange (clear, row[0] - clear), 0);
+          apply_face (code, NSMakeRange (row[0], row[1] - row[0]), traits);
+          offset = row[1];
+        }
+      NSUInteger clear = MAX (offset, keep);
+      if (n > clear) apply_face (code, NSMakeRange (clear, n - clear), 0);
+      code.hasStyledText = offset > 0 || (keep && code.hasStyledText);
+      NSRange edited = v.textStorage.editedRange;
+      [v.textStorage endEditing];
+      // TextKit invalidates individual paragraphs after changing a font.
+      // A collapsed subtree joins several paragraphs to one visual line.
+      // Retypeset from its heading so a suffix can't form a second row.
+      if (code.hiddenCharacters.count && edited.location != NSNotFound)
+        {
+          NSUInteger start = MIN (code.hiddenCharacters.firstIndex, edited.location);
+          start = [v.string lineRangeForRange:NSMakeRange (start, 0)].location;
+          [layout invalidateLayoutForCharacterRange:NSMakeRange (start, n - start) actualCharacterRange:NULL];
+        }
+      if (preserve >= 0)
+        {
+          NSRange all = NSMakeRange (0, n);
+          [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:all];
+          [layout removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:all];
+          [layout removeTemporaryAttribute:NSUnderlineStyleAttributeName forCharacterRange:all];
+          [layout removeTemporaryAttribute:NSUnderlineColorAttributeName forCharacterRange:all];
+          [layout removeTemporaryAttribute:NSStrikethroughStyleAttributeName forCharacterRange:all];
+        }
       NSArray *palette = host.syntaxColors;
       NSArray *org = ((CFCodeView *)v).orgColors;
       NSMutableDictionary *styles = [NSMutableDictionary dictionary];
@@ -955,10 +1182,6 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
                   attrs[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
                   attrs[NSUnderlineColorAttributeName] = ink;
                 }
-              // Temporary drawing attributes retain the original advances,
-              // caret positions and CJK fallback during style changes.
-              if (row[2] & 32) attrs[NSStrokeWidthAttributeName] = @(-3.0);
-              if (row[2] & 64) attrs[NSObliquenessAttributeName] = @(0.19);
               if (row[2] & 128) attrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
             }
           [layout addTemporaryAttributes:attrs forCharacterRange:range];
@@ -981,6 +1204,12 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
                                            NSUnderlineColorAttributeName: palette[6]}
                        forCharacterRange:range];
         }
+      // Decorations on a hidden body would be painted at its collapsed
+      // position, e.g. the underlines of every link over the ellipsis.
+      [code.hiddenCharacters enumerateRangesUsingBlock:^(NSRange r, BOOL *stop) {
+        [layout setTemporaryAttributes:@{} forCharacterRange:r];
+      }];
+      v.needsDisplay = YES;
       CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
       if ([ruler isKindOfClass:CFLineRuler.class])
         {
@@ -1016,7 +1245,23 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
       @try
         {
           if (full)
-            v.string = s;
+            {
+              CFCodeView *code = (CFCodeView *)v;
+              code.hiddenCharacters = nil;
+              code.hasStyledText = NO;
+              // A pane may be switching away from a styled heading or
+              // selection. Don't inherit its font, color or private tags.
+              if (code.fixedFace && code.orgColors.count)
+                {
+                  NSDictionary *base = @{ NSFontAttributeName:code.fixedFace,
+                                          NSParagraphStyleAttributeName:v.defaultParagraphStyle,
+                                          NSForegroundColorAttributeName:code.orgColors.firstObject };
+                  [v.textStorage setAttributedString:[[NSAttributedString alloc] initWithString:s attributes:base]];
+                  v.typingAttributes = base;
+                }
+              else v.string = s;
+              v.needsDisplay = YES;
+            }
           else if (end != start || s.length)
             [v.textStorage replaceCharactersInRange:NSMakeRange (start, end - start)
                                                 withString:s];
@@ -1038,8 +1283,7 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
     }
 }
 
-// Only the active Scheme keymap can opt a Control or Option chord out
-// of AppKit editing. A buffer switch replaces this set, including removal.
+// The effective keymap includes built-ins and any profile overrides.
 void
 cf_gui_keymap (const char *tokens)
 {
@@ -1057,7 +1301,7 @@ modified_key (NSEvent *event, BOOL ctrl, BOOL option, BOOL shift)
   NSString *name = event.charactersIgnoringModifiers;
   switch (event.keyCode)
     {
-    case 36: case 76: name = @"RET"; break;
+    case 36: case 76: name = shift ? @"S-RET" : @"RET"; break;
     case 48: name = @"TAB"; break;
     case 49: name = @"SPC"; break;
     case 51: name = @"DEL"; break;
@@ -1080,10 +1324,11 @@ publish_key (NSString *token, unsigned char *result, int action)
 }
 
 void
-cf_gui_key_state (int prefix, int suggestion)
+cf_gui_key_state (int prefix, int suggestion, int numeric)
 {
   host.pendingKey = prefix;
   host.suggestion = suggestion;
+  host.numericArgument = numeric;
 }
 
 // 6 = committed replacement, 7 = selection only. Publish these before
@@ -1120,7 +1365,7 @@ cf_gui_next (unsigned char *result)
                 uint64_t fields[] = {a, b, 0, 0, host.payload.length};
                 [(CFCodeView *)v publishSelection:fields];
                 memcpy (result, fields, sizeof fields);
-                return edit ? (host.pasted ? 44 : 6) : 7;
+                return edit ? (host.pasted ? 44 : host.composed ? 60 : 6) : 7;
               }
             if (host.copied)
               {
@@ -1153,6 +1398,11 @@ cf_gui_next (unsigned char *result)
                   {
                     uint64_t index = host.clickOffset;
                     memcpy (result, &index, sizeof index);
+                  }
+                else if (action == 59 || action == 61)
+                  {
+                    uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+                    memcpy (result, fields, sizeof fields);
                   }
                 return action;
               }
@@ -1218,14 +1468,41 @@ cf_gui_next (unsigned char *result)
             BOOL option = (event.modifierFlags & NSEventModifierFlagOption) != 0;
             BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
             BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
+            // Keep the physical right Option key for symbols and dead keys.
+            if (option && !ctrl && !command && !host.pendingKey
+                && (event.modifierFlags & NX_DEVICERALTKEYMASK)
+                && host.window.firstResponder == v && (event.keyCode < 123 || event.keyCode > 126))
+              {
+                [NSApp sendEvent:event];
+                [NSApp updateWindows];
+                continue;
+              }
             if (!host.pendingKey && !command)
               {
+                if (!ctrl && !option && !v.editable && host.window.firstResponder == v
+                    && [host.keyRoots containsObject:event.charactersIgnoringModifiers])
+                  return publish_key (event.charactersIgnoringModifiers, result, 45);
                 if (!option && !ctrl && event.keyCode == 48 && host.window.firstResponder == v)
                   {
                     NSString *token = shift ? @"S-TAB" : @"TAB";
                     if ([host.keyRoots containsObject:token]) return publish_key (token, result, 45);
                   }
-                if (option && !ctrl && [key isEqualToString:@"x"]) return 37;
+                if (option && !ctrl && [key isEqualToString:@"x"]
+                    && [host.keyRoots containsObject:@"M-x"]) return 37;
+                if (!option && !ctrl && !shift && host.window.firstResponder == v
+                    && event.keyCode == 51 && [host.keyRoots containsObject:@"DEL"])
+                  return publish_key (@"DEL", result, 45);
+                if (host.numericArgument && !option && !ctrl && host.window.firstResponder == v)
+                  {
+                    switch (event.keyCode)
+                      {
+                      case 51: return publish_key (@"DEL", result, 45);
+                      case 123: return publish_key (@"C-b", result, 45);
+                      case 124: return publish_key (@"C-f", result, 45);
+                      case 125: return publish_key (@"C-n", result, 45);
+                      case 126: return publish_key (@"C-p", result, 45);
+                      }
+                  }
                 if ((ctrl || option) && host.window.firstResponder == v && host.keyRoots.count)
                   {
                     NSString *token = modified_key (event, ctrl, option, shift);
@@ -1233,8 +1510,7 @@ cf_gui_next (unsigned char *result)
                       return publish_key (token, result, 45);
                   }
                 if (ctrl && !option && [key isEqualToString:@"s"]) return 56;
-                if (option && !ctrl && ([key isEqualToString:@"s"] || [key isEqualToString:@"g"]))
-                  return publish_key ([@"M-" stringByAppendingString:key], result, 45);
+                if (ctrl && !option && [key isEqualToString:@"r"]) return publish_key (@"C-r", result, 45);
               }
             if (cf_page_focused () && !command && !host.pendingKey
                 && !(ctrl && ([@[@";", @"x", @"c", @"h"] containsObject:key])))
@@ -1272,6 +1548,7 @@ cf_gui_next (unsigned char *result)
                                     && [@[@";", @"x", @"c", @".", @"h"] containsObject:key]))
               {
                 NSString *token = ctrl || option ? modified_key (event, ctrl, option, shift)
+                  : event.keyCode == 123 ? @"left" : event.keyCode == 124 ? @"right"
                   : shift ? event.charactersIgnoringModifiers.uppercaseString : event.charactersIgnoringModifiers;
                 return publish_key (token, result, 45);
               }
@@ -1370,8 +1647,8 @@ cf_gui_metal_status (void)
         ? [NSString stringWithFormat:@"GPU %.2f ms", [m[@"gpuP95ms"] doubleValue]]
         : @"GPU timing unavailable";
       NSString *message = [m[@"direct"] boolValue] ? [NSString stringWithFormat:
-        @"Metal direct  %@ frames, %@ outline glyphs, %@ bitmap glyphs, %@ readbacks, prepare %.2f ms, %@, %@",
-        m[@"completed"], m[@"outlineGlyphs"], m[@"bitmapGlyphs"], m[@"readbacks"],
+        @"Metal direct  %@ frames, %@ outline glyphs, %@ bitmap glyphs, %@ hinted masks, %@ readbacks, prepare %.2f ms, %@, %@",
+        m[@"completed"], m[@"outlineGlyphs"], m[@"bitmapGlyphs"], m[@"hintedMasks"], m[@"readbacks"],
         [m[@"prepareP95ms"] doubleValue], gpu, time] : [NSString stringWithFormat:
         @"Metal%@  %@ completed, P95 prepare %.2f ms, %@, %@, %@ atlas glyphs, %@ checked, %@ repair errors",
         mode == 2 ? @" (verify)" : @"", m[@"completed"], [m[@"prepareP95ms"] doubleValue],

@@ -105,9 +105,13 @@
                           (or (equal? name (vector-ref (vector-ref (targets) i) 0))
                               (loop (+ i 1)))))))
           (member name '("reload-profile" "find-file" "dired" "dired-jump" "workbench-open-workbench" "workbench-find-file"
-                         "workbench-scratch" "consult-buffer" "consult-recent-file" "workbench-open-notes"
+                         "workbench-scratch" "consult-buffer" "switch-to-buffer" "new-buffer"
+                         "consult-recent-file" "workbench-open-notes"
                          "workbench-project-find-file" "consult-org-agenda" "org-agenda-today" "org-agenda-week"
                          "renderer-status" "metal-mode"))
+          (and (eq? (active) 'home) (workspace 'untitled? (focused))
+               (let ((h (command name)))
+                 (and h (> (vector-length (car h)) 4) (equal? (vector-ref (car h) 4) "Modes"))))
           (and (eq? (active) 'home)
                (member name '("workbench-search" "workbench-project-terminal" "workbench-git-status"
                               "org-capture" "org-capture-today" "workbench-github-dispatch" "workbench-freshrss"
@@ -170,8 +174,8 @@
       (define value (and action? (current-special) (target) (vector-ref (target) 1)))
       (lambda (op . args)
         (cond
-          ((memq op '(path buffer-path)) (string->immutable-string (apply ctx op args)))
-          ((memq op '(mode selection slot count buffer-mode dirty? commands page-list
+          ((memq op '(path buffer-path buffer-label buffer-name)) (string->immutable-string (apply ctx op args)))
+          ((memq op '(mode selection slot count buffer-mode buffer-order dirty? commands page-list
                            page-available? recent available? projects visible-size visible view))
            (apply ctx op args))
           ((not action?) (error 'page "Read-only page renderer" op))

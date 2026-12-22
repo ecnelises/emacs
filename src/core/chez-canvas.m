@@ -136,7 +136,7 @@ static NSString *const paint =
     atomic_init (&instance->failures, 0);
     instance->device = MTLCreateSystemDefaultDevice ();
     instance->queue = [instance->device newCommandQueue];
-    instance->worker = dispatch_queue_create ("org.chez-emacs.gpu", DISPATCH_QUEUE_SERIAL);
+    instance->worker = dispatch_queue_create ("com.ecnelises.emacs.gpu", DISPATCH_QUEUE_SERIAL);
     if (instance->queue) engine = instance;
   });
   return engine;
@@ -244,7 +244,7 @@ p95 (const double *samples, NSUInteger count)
   BOOL copying, busy;
   NSUInteger misses, timeouts;
   NSUInteger offered, coalesced, completed, feedback, gpuSamples, skipped;
-  NSUInteger outlines, bitmaps, rasterized, glyphs, backgrounds, decorations, missing;
+  NSUInteger outlines, bitmaps, rasterized, hinted, glyphs, backgrounds, decorations, missing;
   double prepare[128], gpu[128], display[128];
 }
 
@@ -300,7 +300,7 @@ p95 (const double *samples, NSUInteger count)
            @"lastResortGlyphs": @(missing),
            @"checked": @0, @"errors": @(_failed ? 1 : 0),
            @"atlasGlyphs": @(glyphs), @"outlineGlyphs": @(outlines), @"bitmapGlyphs": @(bitmaps),
-           @"rasterizedMasks": @(rasterized), @"backgrounds": @(backgrounds),
+           @"rasterizedMasks": @(rasterized), @"hintedMasks": @(hinted), @"backgrounds": @(backgrounds),
            @"decorations": @(decorations), @"readbacks": @(copying ? completed : 0),
            @"width": @(layer.drawableSize.width), @"height": @(layer.drawableSize.height),
            @"presented": @(feedback), @"skipped": @(skipped), @"gpuSamples": @(gpuSamples),
@@ -432,7 +432,7 @@ p95 (const double *samples, NSUInteger count)
       }];
     }
   NSUInteger paths = engine->atlas.outlineGlyphs, colors = engine->atlas.bitmapGlyphs;
-  NSUInteger created = engine->atlas.rasterizedMasks;
+  NSUInteger created = engine->atlas.rasterizedMasks, fitted = engine->atlas.hintedMasks;
   NSUInteger count = frame->geometry.length / sizeof (struct emacs_scene_glyph);
   NSUInteger substituted = frame->missing;
   NSUInteger back = frame->behind.length / sizeof (struct TextRect);
@@ -475,6 +475,7 @@ p95 (const double *samples, NSUInteger count)
           self->backgrounds += back;
           self->decorations += front;
           self->rasterized += created;
+          self->hinted += fitted;
           self->_readback = bytes;
           if (elapsed > 0) self->gpu[self->gpuSamples++ % 128] = elapsed;
         }

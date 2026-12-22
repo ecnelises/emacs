@@ -82,5 +82,5 @@ exec /bin/sh -c "$9"
         send(b"\x18pR", b"Reverted remote buffer")
         send(b"\x01#" + save, b"Saved SSH file")
         assert target.read_text() == "#changed on server\n"
-        send(b"\x18b", b"*scratch")
+        send(b"\x18\x1b[C", b"*scratch")
     print("SSH file editing, mode, stale save, cancellation, local rescue and conflict checks passed")

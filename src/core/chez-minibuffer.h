@@ -74,15 +74,14 @@ mini_label (NSString *title)
   return label;
 }
 
-static void
-mini_text (CFTextFrame *frame, NSString *string, NSFont *font, NSColor *ink, NSRect rect)
+static CTLineRef
+mini_line (NSString *string, NSFont *font, CGFloat width)
 {
-  CGFloat width = rect.size.width - 4;
-  if (!string.length || !font || width < 1) return;
+  if (!string.length || !font || width < 1) return NULL;
   NSDictionary *attrs = @{NSFontAttributeName:font};
   NSAttributedString *text = [[NSAttributedString alloc] initWithString:string attributes:attrs];
   CTLineRef line = CTLineCreateWithAttributedString ((__bridge CFAttributedStringRef)text);
-  if (!line) return;
+  if (!line) return NULL;
   if (CTLineGetTypographicBounds (line, NULL, NULL, NULL) > width)
     {
       NSAttributedString *suffix = [[NSAttributedString alloc] initWithString:@"…" attributes:attrs];
@@ -90,10 +89,16 @@ mini_text (CFTextFrame *frame, NSString *string, NSFont *font, NSColor *ink, NSR
       CTLineRef shortLine = CTLineCreateTruncatedLine (line, width, kCTLineTruncationMiddle, dots);
       CFRelease (dots);
       CFRelease (line);
-      if (!shortLine) return;
       line = shortLine;
     }
-  CGFloat y = round (NSMidY (rect) + (font.ascender + font.descender) * .5);
+  return line;
+}
+
+static void
+mini_text (CFTextFrame *frame, NSString *string, NSFont *font, NSColor *ink, NSRect rect, CGFloat y)
+{
+  CTLineRef line = mini_line (string, font, rect.size.width - 4);
+  if (!line) return;
   for (id item in (__bridge NSArray *)CTLineGetGlyphRuns (line))
     {
       CTRunRef run = (__bridge CTRunRef)item;
@@ -197,14 +202,36 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   visibleRows = NSMakeRange (top, visible);
   self.frame = NSMakeRect (0, 0, w, 12 + (visible + 1) * h);
   surface.frame = self.bounds;
-  // A label with a trailing space can otherwise elide a short prompt
-  // such as "Find file: ~/" at the exact intrinsic width on Retina.
-  CGFloat label = MIN (floor (w * .40), ceil (self.prompt.intrinsicContentSize.width) + 8);
   CGFloat right = w - 14 - ceil (self.count.intrinsicContentSize.width) - 6;
-  self.prompt.frame = NSMakeRect (14, floor (6 + (h - self.prompt.intrinsicContentSize.height) / 2),
-                                  label, self.prompt.intrinsicContentSize.height);
-  self.field.frame = NSMakeRect (label + 22, floor (6 + (h - self.field.intrinsicContentSize.height) / 2),
-                                 MAX (1, right - label - 28), self.field.intrinsicContentSize.height);
+  // The two text cells both inset their first glyph by two points. Place
+  // the input at the typographic end of the prompt, including a trailing
+  // space or a truncated directory. Never add a gap inside a file name.
+  CGFloat limit = floor (w * (self.path ? .63 : .45));
+  CTLineRef line = mini_line (self.prompt.stringValue, self.prompt.font, limit);
+  CGFloat advance = line ? CTLineGetTypographicBounds (line, NULL, NULL, NULL) : 0;
+  if (line) CFRelease (line);
+  CGFloat scale = self.window.backingScaleFactor ?: 1;
+  CGFloat x = 14 + round (advance * scale) / scale;
+  if (!self.path && ![self.prompt.stringValue hasSuffix:@" "]) x += 8;
+  CGFloat y = floor (6 + (h - self.field.intrinsicContentSize.height) / 2);
+  self.field.frame = NSMakeRect (x, y, MAX (1, right - x - 6), self.field.intrinsicContentSize.height);
+  CGFloat baseline = y + self.field.lastBaselineOffsetFromBottom;
+  // Keep the path stationary when the field editor substitutes a taller
+  // font for Han or marked text. The cell alone doesn't know its baseline.
+  NSTextView *input = (NSTextView *)self.field.currentEditor;
+  if (input.string.length)
+    {
+      NSLayoutManager *manager = input.layoutManager;
+      [manager ensureLayoutForTextContainer:input.textContainer];
+      NSRect fragment = [manager lineFragmentRectForGlyphAtIndex:0 effectiveRange:NULL];
+      NSPoint p = [manager locationForGlyphAtIndex:0];
+      p.y += NSMinY (fragment) + input.textContainerOrigin.y;
+      CGFloat offset = baseline - [self convertPoint:p fromView:input].y;
+      if (fabs (offset) * scale > .5)
+        [self.field setFrameOrigin:NSMakePoint (x, y + round (offset * scale) / scale)];
+    }
+  self.prompt.frame = NSMakeRect (14, baseline - self.prompt.lastBaselineOffsetFromBottom,
+                                  MIN (limit, ceil (advance) + 1) + 4, self.prompt.intrinsicContentSize.height);
   self.count.frame = NSMakeRect (right, floor (6 + (h - self.count.intrinsicContentSize.height) / 2),
                                  w - 14 - right, self.count.intrinsicContentSize.height);
   for (NSInteger i = 0; i < (NSInteger)self.rows.count; ++i)
@@ -283,12 +310,16 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   for (NSUInteger i = visibleRows.location; i < NSMaxRange (visibleRows); ++i)
     {
       NSButton *row = self.rows[i];
+      NSRect rect = [surface convertRect:row.frame fromView:self];
       mini_text (packet, row.attributedTitle.string, row.font, self.field.textColor,
-                 [surface convertRect:row.frame fromView:self]);
+                 rect, round (NSMidY (rect) + (row.font.ascender + row.font.descender) * .5));
     }
   for (NSTextField *label in @[self.prompt, self.count])
-    mini_text (packet, label.stringValue, label.font, label.textColor,
-               [surface convertRect:label.frame fromView:self]);
+    {
+      NSRect rect = [surface convertRect:label.frame fromView:self];
+      mini_text (packet, label.stringValue, label.font, label.textColor, rect,
+                 NSMaxY (rect) - label.lastBaselineOffsetFromBottom);
+    }
   [canvas submit:packet visible:visible start:start];
 }
 
@@ -346,7 +377,19 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
         | NSEventModifierFlagCommand | NSEventModifierFlagOption);
       BOOL ctrl = flags == NSEventModifierFlagControl;
       NSTextView *editor = (NSTextView *)self.field.currentEditor;
-      if (ctrl && [key isEqualToString:@"g"]) self.action = -1;
+      if (self.capture == 4 && !editor.hasMarkedText && (ctrl || event.keyCode == 48
+          || event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 51))
+        {
+          if (ctrl && key.length == 1 && [key characterAtIndex:0] < 128)
+            {
+              unichar ch = [key characterAtIndex:0] & 31;
+              self.token = [NSString stringWithCharacters:&ch length:1];
+            }
+          else self.token = event.characters;
+          self.action = 9;
+          return;
+        }
+      if (ctrl && [key isEqualToString:@"g"]) self.action = self.capture == 3 ? 13 : -1;
       else if (flags == NSEventModifierFlagCommand)
         {
           // The main menu's Undo item targets the document explicitly.
@@ -366,8 +409,28 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
       else if (!editor.hasMarkedText)
         {
           if (event.keyCode == 53) self.action = -1;
+          else if (self.capture == 3 && ctrl && [key isEqualToString:@"s"]) self.action = 10;
+          else if (self.capture == 3 && ctrl && [key isEqualToString:@"r"]) self.action = 11;
+          else if (self.capture == 3 && ctrl && [key isEqualToString:@"u"])
+            {
+              [editor selectAll:nil];
+              [editor deleteBackward:nil];
+              return;
+            }
+          else if (self.capture == 3 && ((ctrl && ![key isEqualToString:@"j"])
+                   || (event.keyCode >= 123 && event.keyCode <= 126)))
+            {
+              // End I-search, then deliver the movement or prefix to the document.
+              self.action = 12;
+              [NSApp postEvent:event atStart:YES];
+            }
           // Describe Key accepts ordinary text filtering until a chord
           // starts a sequence. Its suffix keys never edit the query.
+          else if (self.capture == 3 && !flags && event.keyCode == 48)
+            {
+              [editor insertText:@"\t" replacementRange:editor.selectedRange];
+              return;
+            }
           else if (self.capture && editor && event.keyCode == 48 && !flags && !editor.string.length)
             {
               self.token = (event.modifierFlags & NSEventModifierFlagShift) ? @"S-TAB" : @"TAB";
@@ -483,7 +546,12 @@ cf_gui_mini_read (int total, int selected)
     }
 }
 
-void cf_gui_mini_path (void) { mini.path = YES; }
+void
+cf_gui_mini_path (void)
+{
+  mini.path = YES;
+  mini.prompt.font = mini.field.font;
+}
 void cf_gui_mini_keys (int capture) { mini.capture = capture; }
 int cf_gui_mini_action (void) { return mini.action; }
 

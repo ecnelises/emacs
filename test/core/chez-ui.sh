@@ -14,6 +14,7 @@ cat >"$dir/daily.org" <<'ORG'
 #+TITLE: 一周计划 / Weekly notes
 #+AUTHOR: Editor
 * TODO Review 本周项目 :work:计划:
+正文内容 First body line.
 SCHEDULED: <2026-12-21 Mon>
 :PROPERTIES:
 :CUSTOM_ID: weekly
@@ -34,11 +35,11 @@ SCHEDULED: <2026-12-21 Mon>
 #+end_src
 ORG
 awk 'BEGIN { for (i=0; i<2200; i++) print "Line " i " in a long document." }' >>"$dir/daily.org"
-echo '** Remote end :far:' >>"$dir/daily.org"
+printf '** Remote end :far:\nFar body\n\n\n* Peer heading\nAnother body\n' >>"$dir/daily.org"
 cat "$3/init.scm" >"$dir/.ui.scm"
 cat >>"$dir/.ui.scm" <<'SCM'
 (load-shared-object (getenv "CF_UI_PROBE"))
 ((foreign-procedure "cf_ui_test" () void))
 SCM
 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"
-echo "Default GPU text, Org faces, mode line, file minibuffer and Dired passed"
+echo "Default GPU text, Org first draw and folding, M-x, named buffers, file minibuffer and Dired passed"

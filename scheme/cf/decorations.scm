@@ -3,8 +3,8 @@
 ;; scalar offsets as commands. Never substitute text in the document.
 (library (cf decorations)
   (export define-face! set-overlay! remove-overlay! overlays-at clear-overlays!
-          display-stamp rebase-display! display-ranges reveal-point! clear-folds!
-          fold-lines step-line visible-line fold-commands
+          display-stamp rebase-display! display-ranges reveal-point! reveal-range! clear-folds! fold-restorer
+          fold-lines step-line visible-line fold-commands buffer-folds visible-target
           merge-spans diagnostic-spans)
   (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline)
           (only (cf org-font-lock) org-faces))
@@ -23,6 +23,16 @@
   (define (display-ranges id stamp scope)
     (let ((state (get id stamp scope)))
       (if state (values (vector-ref state 2) (vector-ref state 3)) (values '() '()))))
+  (define (buffer-folds ctx)
+    (let-values (((marks ranges) (display-ranges (editor-buffer-id) (ctx 'stamp) (ctx 'view 'scope))))
+      ranges))
+  ;; Point may sit on either side of the ellipsis. Stop on the near edge
+  ;; first, then cross it without unfolding the text.
+  (define (visible-target ctx p q)
+    (let ((r (find (lambda (r) (< (car r) q (cdr r))) (buffer-folds ctx))))
+      (cond ((not r) q)
+            ((< p (car r)) (car r)) ((> p (cdr r)) (cdr r))
+            ((< p q) (cdr r)) (else (car r)))))
   (define (update! ctx fn)
     (let*-values (((id) (editor-buffer-id)) ((stamp) (ctx 'stamp)) ((scope) (ctx 'view 'scope))
                   ((marks folds) (display-ranges id stamp scope))
@@ -65,6 +75,39 @@
     (let ((state (display-stamp id)))
       (when state
         (store! id (vector-ref state 0) (vector-ref state 1) (vector-ref state 2) '()))))
+  ;; A new heading can take ownership of a previously folded body.
+  ;; Leave folds in other sections and all overlays alone.
+  (define (reveal-range! ctx a b)
+    (update! ctx
+      (lambda (marks folds)
+        (values marks (remp (lambda (r) (<= a (car r) (cdr r) b)) folds) ""))))
+  ;; A transient search can uncover many headings before the user accepts
+  ;; one. Reapply the original folds before each preview and on cancellation.
+  (define (fold-restorer id stamp scope view)
+    (define text (delay (view 'visible)))
+    (define rows (delay (org-scan (force text))))
+    (define previous #f)
+    (define projection #f)
+    (let-values (((marks folds) (display-ranges id stamp scope)))
+      (define (project hit)
+        (define (affected? r) (and (< (car r) (cdr hit)) (<= (car hit) (cdr r))))
+        (if (not (and hit (exists affected? folds))) folds
+            (let* ((all (force rows))
+                   (from (org-row-at all (car hit))) (to (org-row-at all (cdr hit)))
+                   (key (cons from to)))
+              (unless (equal? key previous)
+                (set! projection
+                  (apply append
+                    (map (lambda (r)
+                           (if (affected? r) (reveal-section (force text) all r from to) (list r)))
+                         folds)))
+                (set! previous key))
+              projection)))
+      (lambda (hit)
+        (when (pair? folds)
+          (let-values (((current hidden) (display-ranges id stamp scope))
+                       ((next) (project hit)))
+            (unless (equal? next hidden) (store! id stamp scope current next)))))))
   (define (overlays-at ctx p)
     (let-values (((marks folds) (display-ranges (editor-buffer-id) (ctx 'stamp) (ctx 'view 'scope))))
       (map (lambda (v) (list (vector-ref v 3) (vector-ref v 0) (vector-ref v 1) (vector-ref v 4)))
@@ -72,7 +115,7 @@
 
   ;; A splice through a decoration invalidates it. A splice strictly before
   ;; it moves both endpoints. Do not guess through a batch or a new scope.
-  (define (rebase-display! id stamp scope next a b end line-end)
+  (define (rebase-display! id stamp scope next a b end line-end before titles)
     (let ((state (get id stamp scope)) (delta (- end b)))
       (define (adjust v)
         (let ((lo (vector-ref v 0)) (hi (vector-ref v 1)))
@@ -80,21 +123,42 @@
                 ((>= lo b) (vector (+ lo delta) (+ hi delta) (vector-ref v 2)
                                    (vector-ref v 3) (vector-ref v 4)))
                 (else #f))))
-      (define (shift r)
-        (cond ((< (cdr r) a) r)
-              ;; Editing the line that owns a fold may remove the heading.
-              ;; Expose its body instead of leaving an unreachable fold.
-              ((>= (car r) line-end) (cons (+ (car r) delta) (+ (cdr r) delta)))
-              (else #f)))
+      (define (shift r) (cons (+ (car r) delta) (+ (cdr r) delta)))
+      ;; Ordinary title edits only inspect the affected line. When the
+      ;; title is split, keep intact child subtrees folded below the new
+      ;; paragraph. A damaged prefix must never hide orphaned body text.
+      (define (edit-title r out)
+        (let*-values (((at) (car r))
+                      ((old-start old new-start new) (titles at (+ at delta)))
+                      ((level) (org-heading-depth old))
+                      ((depth) (org-heading-depth new)))
+          (cond
+            ((and (< b at) (positive? level) (= level depth)
+                  (or (= old-start new-start) (= (+ old-start delta) new-start)))
+             (cons (shift r) out))
+            ((or (zero? level) (and (< b at) (or (= old-start new-start) (positive? depth)))) out)
+            (else
+             (guard (c (else out))
+               (let* ((text (force before)) (head (org-fold-ranges text at))
+                      (children (and head (vector-ref head 2))))
+                 (cond
+                   ((not (and (pair? children) (= (vector-ref head 1) (cdr r)))) out)
+                   ((< b at) (cons (shift (cons (before-line text (caar children)) (cdr r))) out))
+                   (else (append (map shift (child-folds text head)) out)))))))))
+      (define (keep r out)
+        (cond ((< (cdr r) a) (cons r out))
+              ((>= (car r) line-end) (cons (shift r) out))
+              ((<= b (car r)) (edit-title r out))
+              (else out)))
       (when state
         (store! id next scope (filter values (map adjust (vector-ref state 2)))
-                (filter values (map shift (vector-ref state 3)))))))
+                (fold-right keep '() (vector-ref state 3))))))
   (define (reveal-point! id stamp scope p m)
     (let ((state (get id stamp scope)))
       (when state
         (let* ((old (vector-ref state 3))
-               (next (remp (lambda (r) (or (< (car r) p (+ 1 (cdr r)))
-                                          (and m (< (car r) m (+ 1 (cdr r)))))) old)))
+               (next (remp (lambda (r) (or (< (car r) p (cdr r))
+                                          (and m (< (car r) m (cdr r))))) old)))
           (unless (= (length next) (length old))
             (store! id stamp scope (vector-ref state 2) next))))))
 
@@ -105,20 +169,54 @@
       (let* ((stop (if (null? xs) b (before-line text (caar xs))))
              (out (if (< at stop) (cons (cons at stop) out) out)))
         (if (null? xs) (reverse out) (loop (cdar xs) (cdr xs) out)))))
+
+  ;; Reveal the path to the match and its sibling headings. A body hit
+  ;; also exposes that section's text and immediate child headings. Keep
+  ;; the rest of the original fold, including unrelated branches, intact.
+  (define (reveal-section text rows range from to)
+    (define a (car range))
+    (define b (cdr range))
+    (define path (org-parents rows from))
+    (define head (if (pair? path) (car path) from))
+    (define level (row-level (vector-ref rows head)))
+    (define parent (and (pair? path) (pair? (cdr path)) (cadr path)))
+    (define siblings-end (if parent (org-end rows parent) (vector-length rows)))
+    (define child-end (org-end rows head))
+    (define body-end
+      (let loop ((i (+ head 1)))
+        (if (or (>= i child-end) (positive? (row-level (vector-ref rows i)))) i
+            (loop (+ i 1)))))
+    (let loop ((i (+ 1 (org-row-at rows a))) (spans '()))
+      (if (or (= i (vector-length rows)) (> (org-pos rows i) b))
+          (gaps text a b (reverse spans))
+          (let* ((row (vector-ref rows i)) (depth (row-level row))
+                 (show? (or (<= from i to) (memv i path)
+                            (and (= depth level) (< (or parent -1) i siblings-end))
+                            (and (> from head) (< head i) (<= i body-end)))))
+            (loop (+ i 1)
+                  (if show?
+                      (cons (cons (row-start row) (+ (row-start row) (string-length (row-body row)))) spans)
+                      spans))))))
   (define (org-only ctx)
-    (unless (eq? (ctx 'mode) 'org) (error 'fold "Choose an Org buffer")))
-  (define (cycle! ctx)
+    (unless (memq (ctx 'mode) '(org outline)) (error 'fold "Choose an Org or Outline buffer")))
+  (define (child-folds text head)
+    (let ((heads (vector-ref head 2)))
+      (if (null? heads) '() (gaps text (cdar heads) (vector-ref head 1) (cdr heads)))))
+  (define (cycle! ctx . request)
     (org-only ctx)
     (let*-values (((p m) (ctx 'selection)) ((row) (ctx 'view 'line-at p))
-                  ((line) (ctx 'view 'read (vector-ref row 2) (vector-ref row 3))))
+                  ((line) (ctx 'view 'read (vector-ref row 2) (vector-ref row 3)))
+                  ((text) (delay (ctx 'view 'visible))))
       (cond
-        ((and (org-table-line? line) (ctx 'available? "org-table-next-field"))
+        ((and (eq? (ctx 'mode) 'org) (org-table-line? line) (ctx 'available? "org-table-next-field"))
          (ctx 'call "org-table-next-field"))
-        ((and (starts? line "*") (org-fold-ranges (ctx 'view 'visible) p))
+        ((and (starts? line "*") (org-fold-ranges (force text) p))
          => (lambda (head)
               (let* ((a (vector-ref head 0)) (b (vector-ref head 1))
                      (full (list (cons a b)))
-                     (children (gaps (ctx 'view 'visible) a b (vector-ref head 2))))
+                     ;; In the children state the parent's own section
+                     ;; stays visible. Only its children's bodies fold.
+                     (children (child-folds (force text) head)))
                 (cond
                   ((= a b) "Empty subtree")
                   ((and m (not (= m p))) (error 'org-cycle "Clear selection first"))
@@ -127,8 +225,9 @@
                      (lambda (marks folds)
                        (define (inside? r) (and (< (car r) b) (> (cdr r) a)))
                        (let* ((here (filter inside? folds))
-                              (next (cond ((equal? full here)
-                                           (if (equal? children full) '() children))
+                              (next (cond ((pair? request)
+                                           (case (car request) ((show) '()) ((children) children) (else full)))
+                                          ((equal? full here) children)
                                           ((and (pair? here) (equal? children here)) '())
                                           (else full))))
                          (values marks (list-sort (lambda (x y) (< (car x) (car y)))
@@ -136,8 +235,13 @@
                                  (cond ((null? next) "Subtree expanded")
                                        ((eq? next full) "Subtree folded")
                                        (else "Showing children")))))))))))
-        (else (ctx 'call "insert-literal-tab")))))
-  (define (overview! ctx)
+        ((and (eq? (ctx 'mode) 'org) (null? request) (not m)
+              (ctx 'available? "indent-for-tab-command")
+              (let ((rows (org-scan (force text))))
+                (not (row-literal? (vector-ref rows (org-row-at rows p))))))
+         (ctx 'call "indent-for-tab-command"))
+        (else ""))))
+  (define (overview! ctx . request)
     (define (span r)
       (cons (row-start r) (+ (row-start r) (string-length (row-body r)))))
     (org-only ctx)
@@ -154,7 +258,8 @@
              (outline (gaps s (cdar heads) end (cdr heads))))
         (update! ctx
           (lambda (marks folds)
-            (let ((next (cond ((equal? folds overview) (if (equal? overview outline) '() outline))
+            (let ((next (cond ((pair? request) outline)
+                              ((equal? folds overview) (if (equal? overview outline) '() outline))
                               ((equal? folds outline) (if (null? folds) overview '()))
                               (else overview))))
               (let-values (((p m) (ctx 'selection)))
@@ -166,16 +271,35 @@
                                       (else "All headings")))))))))
   (define (global-cycle! ctx)
     (let*-values (((p m) (ctx 'selection)) ((row) (ctx 'view 'line-at p)))
-      (if (and (org-table-line? (ctx 'view 'read (vector-ref row 2) (vector-ref row 3)))
+      (if (and (eq? (ctx 'mode) 'org)
+               (org-table-line? (ctx 'view 'read (vector-ref row 2) (vector-ref row 3)))
                (ctx 'available? "org-table-previous-field"))
           (ctx 'call "org-table-previous-field")
           (overview! ctx))))
   (define (fold-commands)
     (mode-default-key! 'org "TAB" 'org-cycle)
     (mode-default-key! 'org "S-TAB" 'org-global-cycle)
+    (mode-default-key! 'outline "TAB" 'outline-cycle)
+    (mode-default-key! 'outline "S-TAB" 'outline-cycle-buffer)
+    (mode-default-key! 'outline "C-c C-t" 'outline-hide-body)
+    (mode-default-key! 'outline "C-c C-a" 'outline-show-all)
     (list
+      (session-command "outline-cycle" "Cycle this subtree." '#() cycle!)
+      (session-command "outline-cycle-buffer" "Cycle the whole outline." '#() global-cycle!)
+      (session-command "outline-hide-body" "Show only headings." '#() (lambda (ctx) (overview! ctx 'outline)))
+      (session-command "outline-show-all" "Reveal all folded text." '#()
+        (lambda (ctx) (update! ctx (lambda (marks folds) (values marks '() "All text visible")))))
+      (session-command "outline-hide-subtree" "Hide the subtree at the heading." '#()
+        (lambda (ctx) (cycle! ctx 'hide)))
+      (session-command "outline-show-subtree" "Reveal the subtree at the heading." '#()
+        (lambda (ctx) (cycle! ctx 'show)))
+      (session-command "outline-show-children" "Reveal the immediate children." '#()
+        (lambda (ctx) (cycle! ctx 'children)))
       (session-command "org-cycle" "Cycle subtree visibility or advance a table field." '#() cycle!)
       (session-command "org-global-cycle" "Cycle overview and headings or return one table field." '#() global-cycle!)
+      (session-command "org-show-subtree" "Reveal the subtree at point." '#() (lambda (ctx) (cycle! ctx 'show)))
+      (session-command "org-hide-subtree" "Fold the subtree at point." '#() (lambda (ctx) (cycle! ctx 'hide)))
+      (session-command "org-show-children" "Reveal only immediate children." '#() (lambda (ctx) (cycle! ctx 'children)))
       (session-command "org-show-all" "Reveal all folded text." '#()
         (lambda (ctx) (update! ctx (lambda (marks folds) (values marks '() "All text visible")))))
       (session-command "insert-literal-tab" "Insert a tab at point." '#()

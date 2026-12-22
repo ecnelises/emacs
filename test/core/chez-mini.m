@@ -60,6 +60,9 @@ ink (NSView *view)
   NSUInteger width = [mini.metalMetrics[@"width"] unsignedIntegerValue];
   const uint8_t *data = mini.metalReadback.bytes;
   NSRect rect = [view convertRect:view.bounds toView:mini];
+  // The preceding slash occupies the two-point field inset. The native
+  // editor's glyphs themselves must not also be drawn into the Metal layer.
+  if (view == mini.field) rect = NSInsetRect (rect, 2, 0);
   unsigned count = 0;
   for (int y = (NSHeight (mini.bounds) - NSMaxY (rect))*scale;
        y < (NSHeight (mini.bounds) - NSMinY (rect))*scale; ++y)
@@ -79,6 +82,70 @@ highlighted (NSUInteger i)
   NSUInteger y = (NSHeight (mini.bounds) - NSMidY (mini.rows[i].frame))*scale;
   const uint8_t *data = mini.metalReadback.bytes;
   return data[4*(width*y+6*(NSUInteger)scale)] > 160;
+}
+
+// Check the real field editor's glyph origin against the shaped directory,
+// not just whether the prompt and field controls have equal frame heights.
+static NSPoint
+glyphOrigin (NSTextView *input, NSUInteger index)
+{
+  NSLayoutManager *layout = input.layoutManager;
+  [layout ensureLayoutForTextContainer:input.textContainer];
+  NSUInteger i = [layout glyphIndexForCharacterAtIndex:index];
+  NSRect line = [layout lineFragmentRectForGlyphAtIndex:i effectiveRange:NULL];
+  NSPoint glyph = [layout locationForGlyphAtIndex:i];
+  glyph.x += NSMinX (line) + input.textContainerOrigin.x;
+  glyph.y += NSMinY (line) + input.textContainerOrigin.y;
+  return [mini convertPoint:glyph fromView:input];
+}
+
+static BOOL
+aligned (NSTextView *input)
+{
+  CGFloat scale = host.window.backingScaleFactor;
+  NSPoint glyph = glyphOrigin (input, 0);
+  NSRect prompt = mini.prompt.frame;
+  CTLineRef text = mini_line (mini.prompt.stringValue, mini.prompt.font, NSWidth (prompt) - 4);
+  if (!text) return NO;
+  CGFloat end = NSMinX (prompt) + 2 + CTLineGetTypographicBounds (text, NULL, NULL, NULL);
+  CFRelease (text);
+  CGFloat baseline = NSMinY (prompt) + mini.prompt.lastBaselineOffsetFromBottom;
+  BOOL same = fabs (end - glyph.x) * scale <= 1 && fabs (baseline - glyph.y) * scale <= 1;
+  if (!same) NSLog (@"File prompt (%g, %g), input (%g, %g)", end, baseline, glyph.x, glyph.y);
+  return same;
+}
+
+// Deleting a component changes the directory from a colored label into
+// editable text. The whole common path must stay put across this change.
+static BOOL
+samePath (NSTextView *input, NSString *directory)
+{
+  NSString *prefix = @"Find file: ";
+  cf_gui_mini_title ([prefix stringByAppendingString:directory].UTF8String);
+  cf_gui_mini_set ("");
+  [mini updateLayout];
+  NSRect prompt = mini.prompt.frame;
+  CGFloat baseline = NSMinY (prompt) + mini.prompt.lastBaselineOffsetFromBottom;
+  CTLineRef line = mini_line (mini.prompt.stringValue, mini.prompt.font, NSWidth (prompt) - 4);
+  if (!line) return NO;
+  cf_gui_mini_title (prefix.UTF8String);
+  cf_gui_mini_set (directory.UTF8String);
+  [mini updateLayout];
+  CGFloat scale = host.window.backingScaleFactor;
+  BOOL same = YES;
+  for (NSUInteger i = 0; i < directory.length; ++i)
+    {
+      NSPoint glyph = glyphOrigin (input, i);
+      CGFloat x = NSMinX (prompt) + 2 + CTLineGetOffsetForStringIndex (line, prefix.length + i, NULL);
+      if (fabs (x - glyph.x) * scale > 1 || fabs (baseline - glyph.y) * scale > 1)
+        {
+          NSLog (@"Path %@ at %lu: (%g, %g) moved to (%g, %g)", directory, (unsigned long)i,
+                 x, baseline, glyph.x, glyph.y);
+          same = NO;
+        }
+    }
+  CFRelease (line);
+  return same;
 }
 
 int
@@ -104,9 +171,19 @@ main (void)
       [host.window.contentView addSubview:host.view];
       [host.window makeFirstResponder:host.view];
       [host.window orderBack:nil];
-      cf_gui_mini_open ("Find file: ~/文档/", "输入");
+      cf_gui_mini_open ("Find file: ~/文档/", "");
+      cf_gui_mini_path ();
       NSTextView *input = (NSTextView *)mini.field.currentEditor;
       CHECK (input && input.isFieldEditor && input == host.window.firstResponder);
+      [mini updateLayout];
+      NSRect original = mini.prompt.frame;
+      CHECK ([mini.prompt.font isEqual:mini.field.font]);
+      for (NSString *word in @[@"d", @"draft.org", @"文档/test", @"输入"])
+        {
+          cf_gui_mini_set (word.UTF8String);
+          [mini updateLayout];
+          CHECK (NSEqualRects (original, mini.prompt.frame) && aligned (input));
+        }
       CHECK ([input.string isEqualToString:@"输入"]);
       CHECK ([mini.field.identifier isEqualToString:@"ChezMinibuffer"]);
       CHECK ([mini.field.accessibilityLabel isEqualToString:@"Find file: ~/文档/"]);
@@ -117,6 +194,7 @@ main (void)
       mini.selected = 1;
       [mini updateLayout];
       CHECK (refresh (nil) && mini.direct);
+      CHECK (aligned (input));
       CHECK ([mini.metalMetrics[@"outlineGlyphs"] integerValue] > 15);
       CHECK ([mini.metalMetrics[@"bitmapGlyphs"] integerValue] >= 1);
       CHECK (highlighted (1) && !highlighted (0));
@@ -164,6 +242,19 @@ main (void)
       [mini updateLayout];
       CHECK (refresh (nil) && highlighted (0) && !mini.rows[0].hidden);
       CHECK (mini.field.currentEditor == input && [input.string containsString:@"拼音"]);
+      CHECK (samePath (input, @"~/work/daily/") && samePath (input, @"~/文档/计划/"));
+      cf_gui_mini_title ("Find file: ~/Projects/文字/VeryLongDirectoryName/EvenLongerDirectoryName/");
+      cf_gui_mini_set ("notes.org");
+      [mini updateLayout];
+      CHECK (refresh (mini.metalReadback) && aligned (input));
+      cf_gui_mini_title ("Find file: ");
+      cf_gui_mini_set ("~/notes.org");
+      [mini updateLayout];
+      CHECK (refresh (mini.metalReadback) && aligned (input));
+      CFMetalTextView.rendererMode = 0;
+      [mini updateLayout];
+      CHECK (refresh (mini.metalReadback) && aligned (input));
+      CHECK (samePath (input, @"~/文档/计划/"));
       cf_gui_mini_close ();
       CHECK (!mini && host.window.firstResponder == host.view);
       [host.window close];

@@ -3,7 +3,7 @@
 ;; policy. Native widgets and terminal prompts stay at the edges.
 (library (cf lifecycle)
   (export make-lifecycle)
-  (import (chezscheme) (cf native) (cf files) (cf hooks))
+  (import (chezscheme) (cf native) (cf files) (cf hooks) (only (cf runtime) explicit-buffer-modes))
   (define (make-lifecycle root workspace view focused project pages ring edit install!)
     (define (submit! . args) (apply project 'submit-task args))
     (define (save! as? prompt)
@@ -17,7 +17,8 @@
       ;; write already committed on the host. Keep polling it instead.
       (when (project 'saving?)
         (error 'reload "SSH save pending. Wait for completion or C-g to cancel before reloading"))
-      (let ((next (load-editor-profile root (lambda () (workspace 'activate)))))
+      (let* ((modes (explicit-buffer-modes))
+             (next (load-editor-profile root (lambda () (workspace 'activate modes)))))
         (view 'commands (cons edit next))
         (project 'reset-language)
         (ring 'reload)

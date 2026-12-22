@@ -112,7 +112,6 @@ cf_gui_test (const char *scratch)
                 CHECK ([count.stringValue isEqualToString:@"2"]);
                 NSButton *firstRow = child (bar, @"ChezCandidate");
                 CHECK ([firstRow.attributedTitle.string hasPrefix:@"1 * "]);
-                key (w, @"\uf700", 126, NSEventModifierFlagFunction);
                 key (w, @"\r", 36, 0);
                 return;
               }
@@ -414,17 +413,21 @@ cf_gui_test (const char *scratch)
             v.selectedRange = NSMakeRange (0, 0);
             break;
           case 41: key (w, @"(", 25, 0); break;
-          case 42: key (w, @"\r", 36, 0); break;
+          case 42:
+            CHECK ([v.string hasPrefix:@"()😀"] && v.selectedRange.location == 1);
+            key (w, @"\r", 36, 0); break;
           case 43:
-            CHECK ([v.string hasPrefix:@"(\n  😀"]);
+            CHECK ([v.string hasPrefix:@"(\n \n )😀"] && v.selectedRange.location == 3);
             key (w, @"\t", 48, 0); break;
           case 44:
-            CHECK ([v.string hasPrefix:@"(\n    😀"]);
+            CHECK ([v.string hasPrefix:@"(\n \n )😀"] && v.selectedRange.location == 3);
+            v.selectedRange = NSMakeRange (5, 0);
             key (w, @"/", 44, cmd); break;
           case 45:
-            CHECK ([v.string hasPrefix:@"(\n    ;; 😀"]);
+            CHECK ([v.string hasPrefix:@"(\n \n ;; )😀"]);
             key (w, @"z", 6, cmd); break;
-          case 46: case 47: case 48: key (w, @"z", 6, cmd); break;
+          case 46: case 47: key (w, @"z", 6, cmd); break;
+          case 48: break;
           case 49:
             CHECK (!w.documentEdited && [v.string isEqualToString:@"😀x你中\n😀x你中"]);
             v.selectedRange = NSMakeRange (0, 0);

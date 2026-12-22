@@ -3,7 +3,7 @@
 (library (cf org-outline)
   (export org-scan row-body row-level row-literal? row-source? row-properties? row-eol row-start
           org-row-at org-end org-parents org-pos org-title org-index org-newline org-task-state
-          org-fold-ranges org-table-line? org-priority?
+          org-fold-ranges org-table-line? org-priority? org-list-marker (rename (depth org-heading-depth))
           starts? find-string trim-left trim-right skip-space)
   (import (chezscheme) (only (cf source) find-string))
 
@@ -63,9 +63,10 @@
         (let ((last (vector-ref rows (- index 1))))
           (+ (row-start last) (string-length (row-body last))))))
   (define (org-row-at rows p)
-    (let loop ((i 0))
-      (if (and (< (+ i 1) (vector-length rows)) (<= (org-pos rows (+ i 1)) p))
-          (loop (+ i 1)) i)))
+    (let loop ((lo 0) (hi (vector-length rows)))
+      (if (<= (- hi lo) 1) lo
+          (let ((mid (quotient (+ hi lo) 2)))
+            (if (<= (org-pos rows mid) p) (loop mid hi) (loop lo mid))))))
   ;; Current heading first, followed by its ancestors. A skipped depth
   ;; still has a well-defined parent, the nearest shallower heading.
   (define (org-parents rows i)
@@ -102,6 +103,23 @@
   (define (org-table-line? line)
     (let ((at (skip-space line 0)))
       (and (< at (string-length line)) (char=? (string-ref line at) #\|))))
+  ;; Return the end of the bullet, before whitespace and any checkbox.
+  ;; A star in column zero belongs to a heading.
+  (define (org-list-marker s)
+    (define n (string-length s))
+    (define a (skip-space s 0))
+    (define b
+      (and (< a n)
+           (let ((c (string-ref s a)))
+             (cond ((or (memv c '(#\- #\+)) (and (> a 0) (char=? c #\*))) (+ a 1))
+                   ((char-numeric? c)
+                    (let loop ((i (+ a 1)))
+                      (and (< i n)
+                           (cond ((char-numeric? (string-ref s i)) (loop (+ i 1)))
+                                 ((memv (string-ref s i) '(#\. #\))) (+ i 1))
+                                 (else #f)))))
+                   (else #f)))))
+    (and b (< b n) (space? (string-ref s b)) b))
   (define (org-title row)
     (let ((s (row-body row)))
       (trim-right (substring s (skip-space s (row-level row)) (string-length s)))))

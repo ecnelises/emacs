@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf interactive)
-  (export read-command make-invoker session-command session-action? session-action-proc binding command-error)
-  (import (chezscheme) (cf runtime) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring))
+  (export read-command switch-buffer make-invoker session-command counted-command session-action? session-action-proc binding command-error)
+  (import (chezscheme) (cf runtime) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring) (cf arguments))
 
   ;; Session actions can ask questions and prepare edits. Only 'apply
   ;; publishes a text change, through the ordinary command transaction.
@@ -10,6 +10,10 @@
     (unless (and (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 1))
       (error 'session-command "Expected one session argument" name))
     (cons (vector name doc keys '#()) (make-session-action proc)))
+  (define (counted-command name doc keys proc)
+    (let ((entry (session-command name doc keys proc)))
+      (vector-set! (car entry) 3 '#("count"))
+      entry))
 
   (define (command-error c)
     (guard (e (else "Command failed"))
@@ -22,7 +26,7 @@
     (or (find (lambda (h) (member key (vector->list (vector-ref (car h) 2)))) handlers)
         (error 'binding (string-append "Unbound key " key))))
 
-  (define (make-invoker run workspace view selection focused prompt confirm choose pick project handlers pages)
+  (define (make-invoker run workspace view selection focused prompt confirm choose pick project handlers pages geometry quoted-key)
     (define search (make-anzu-search run workspace view selection focused))
     (define ring (make-kill-ring workspace view selection focused run pick))
     (define (dispatch entry count . click)
@@ -37,8 +41,24 @@
           (unless live? (error 'session "Expired command context"))
           (case op
             ((mode) (mode-name mode))
+            ((change-mode) (submit!) (workspace 'change-mode i (car args)))
             ((path) (workspace 'path i))
             ((selection) (selection))
+            ((argument) count)
+            ((quoted) (read-quoted quoted-key count))
+            ((viewport vertical) (apply geometry op args))
+            ((move) (submit!) (apply view 'seek args))
+            ((yank-start) (ring 'yank-start))
+            ((saved-mark remember-mark pop-mark) (apply view op args))
+            ((yank) (submit!) (ring 'yank) "Yanked")
+            ((kill-line kill) (submit!) (apply ring 'kill name args) "Cut")
+            ((copy)
+             (let ((text (view 'read (car args) (cadr args))))
+               (submit!)
+               (view 'seek (caddr args) (and (editor-option? 'keep-selection) (cadddr args)))
+               (view 'remember-mark (cadddr args))
+               (ring 'copy text)
+               "Copied"))
             ((click) (and (pair? click) (car click)))
             ((prompt) (prompt (car args)))
             ((choose) (apply choose args))
@@ -47,6 +67,9 @@
             ((slot) i)
             ((stamp) (view 'stamp i))
             ((count) (workspace 'count))
+            ((buffer-order) (project 'buffer-order))
+            ((buffer-name) (workspace 'name (car args)))
+            ((buffer-label) (workspace 'label (car args)))
             ((buffer-mode) (mode-name (workspace 'mode (car args))))
             ((buffer-path) (workspace 'path (car args)))
             ((dirty?) (workspace 'dirty? (car args)))
@@ -66,12 +89,6 @@
             ((clear-recent) (workspace 'clear-recent))
             ((yank-pop) (submit!) (ring 'choose))
             ((clear-kills) (ring 'clear))
-            ((kill)
-             (let* ((a (car args)) (b (cadr args)) (text (view 'read a b)))
-               (when (= a b) (error 'kill "Nothing to cut"))
-               (submit!)
-               ;; Publish the copy only after the edit and hooks succeed.
-               (view 'apply name (vector (vector a b "")) a #f (lambda () (ring 'copy text)))))
             ((available?) (and (lookup (car args)) #t))
             ((call)
              (let ((h (lookup (car args))))
@@ -96,6 +113,7 @@
                      (lambda (output)
                        (let ((slot (focused)))
                          (unless (and (eq? id (workspace 'id slot))
+                                      (eq? (mode-name mode) (mode-name (workspace 'mode slot)))
                                       (equal? path (workspace 'path slot))
                                       (= stamp (view 'stamp slot)) (= scope (view 'scope slot)))
                            (error 'task "Stale result discarded. Buffer changed"))
@@ -131,7 +149,7 @@
              (project 'visit (workspace op (car args)) #f))
             ((new)
              (submit!)
-             (project 'visit (workspace 'new) #f))
+             (project 'visit (apply workspace 'new args) #f))
             ((visible-size) (let-values (((start size) (view 'bounds (car args)))) size))
             ((visible) (view 'visible (car args)))
             ((jump)
@@ -146,7 +164,9 @@
              (submit!)
              (apply view 'apply name args))
             (else (error 'session "Unknown request" op))))
-        (unless (equal? name "consult-yank-pop") (ring 'reset))
+        (unless (member name '("consult-yank-pop" "exchange-point-and-mark" "kill-line" "kill-region"
+                               "kill-word" "backward-kill-word" "delete-char" "backward-delete-char"))
+          (ring 'reset))
         (if (session-action? (cdr entry))
             (dynamic-wind
               (lambda () (unless live? (error 'session "Expired action")))
@@ -159,6 +179,53 @@
               (lambda () (confirm (format "Apply to all ~a buffers?" (workspace 'count))))
               selection view search))))
     (values dispatch search ring))
+
+  ;; A new name is an explicit candidate. Searching and cancelling never
+  ;; allocate a scratch slot. Consult also searches pages and recent files,
+  ;; keeping matches first and offering a literal name alongside them.
+  (define (switch-buffer ctx title extras)
+    (define order (ctx 'buffer-order))
+    (define (entry i)
+      (let ((name (ctx 'buffer-name i)) (path (ctx 'buffer-label i)))
+        (cons (format "~a ~a ~a  ~a~a" (+ i 1) (if (ctx 'dirty? i) "*" "-")
+                      name (ctx 'buffer-mode i)
+                      (if (equal? name path) "" (string-append "  " path))) i)))
+    (define buffers (map entry order))
+    (define rows (append buffers (or extras '())))
+    (define search (orderless-filter rows car (max 200 (length buffers))))
+    (define (exact-name query)
+      (find (lambda (row) (string=? query (ctx 'buffer-name (cdr row)))) buffers))
+    (define (literal query)
+      (cond ((exact-name query) => cdr)
+            (else (cons 'new query))))
+    (define (candidates query)
+      (define exact (exact-name query))
+      (cond
+        (exact
+         ;; A literal name also wins if it looks like a filter (e.g. !foo).
+         (let-values (((labels targets hits) ((orderless-filter (remq exact rows)) query)))
+           (values (vector-append (vector (display-label (car exact))) labels)
+                   (vector-append (vector (cdr exact)) targets) (+ hits 1))))
+        ((or (for-all char-whitespace? (string->list query))
+             (exists (lambda (c) (eq? 'Cc (char-general-category c))) (string->list query)))
+         (search query))
+        (else
+         (let-values (((labels targets hits) (search query)))
+           (define (add v candidate)
+             ;; Consult keeps its first match as the default. Put creation
+             ;; next to it, even when there are hundreds of other matches.
+             (let ((out (vector-append (vector candidate) v)))
+               (when (and extras (positive? hits))
+                 (vector-set! out 0 (vector-ref v 0))
+                 (vector-set! out 1 candidate))
+               out))
+           (values (add labels (display-label (format "Create buffer “~a”   C-j" query)))
+                   (add targets (cons 'new query)) (+ hits 1))))))
+    (let ((target (ctx 'pick title candidates 'literal literal)))
+      (cond ((integer? target) (ctx 'jump target #f) (ctx 'buffer-name target))
+            ((string? target) (ctx 'open-recent target) title)
+            ((eq? (car target) 'page) (ctx 'page 'visit (cdr target)))
+            (else (ctx 'new (cdr target)) (format "New buffer: ~a" (cdr target))))))
 
   ;; A number followed by space is an explicit count for a count argument.
   ;; Only registered commands participate. No reader or evaluator here.
@@ -183,15 +250,15 @@
                 (vector-ref spec 1))))
     (define rows (map (lambda (h) (cons (label h) h)) handlers))
     (define (index rows)
-      (orderless-filter rows (lambda (row) (name (cdr row)))))
+      (orderless-filter rows (lambda (row) (name (cdr row))) (length rows)))
     (define search (index rows))
     (define (matches query first?)
       (cond
         ;; Bare M-x RET enters the command list instead of running its first
         ;; command. Navigation can still select a command directly.
         ((and first? (for-all char-whitespace? (string->list query)))
-         ((orderless-filter (cons '("Commands" . browse) rows)) ""))
-        ;; Promote an exact name before the filter caps the result at 200.
+         ((orderless-filter (cons '("Commands" . browse) rows) car (+ 1 (length rows))) ""))
+        ;; A complete command always wins over a substring match.
         ((find (lambda (row) (string-ci=? query (name (cdr row)))) rows)
          => (lambda (row) ((index (cons row (remq row rows))) query)))
         (else (search query))))
@@ -208,7 +275,8 @@
           (cond ((eq? chosen 'browse) (choose #f count))
                 ((and count (not (member "count" (vector->list (vector-ref (car chosen) 3)))))
                  (error 'execute "This command takes no count"))
-                (else (values chosen (or count 1))))))))
+                ((and count (> count 100000)) (error 'execute "Prefix argument exceeds 100000"))
+                (else (values chosen count)))))))
 
   (define (invoke-command run spec mode count prompt confirm selection view search)
     (define (argument arg)

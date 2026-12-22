@@ -153,6 +153,7 @@ main (void)
       submit (restored, view, good);
       CHECK (await (^BOOL{ return restored.readback != nil; }));
       CHECK ([restored.metrics[@"rasterizedMasks"] intValue] == 1);
+      CHECK ([restored.metrics[@"hintedMasks"] intValue] == 1);
       const uint8_t *pixels = restored.readback.bytes;
       NSUInteger ink = 0;
       for (NSUInteger i = 0; i < restored.readback.length; i += 4)

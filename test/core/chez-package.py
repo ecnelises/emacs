@@ -2,6 +2,7 @@
 """Build without lisp/ or an Emacs binary, relocate and exercise the result."""
 import os
 from pathlib import Path
+import plistlib
 from shutil import copy2, copytree
 from subprocess import run
 import sys
@@ -20,7 +21,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "src/nsframescene.mm", "scheme/METAL.md", "scheme/REMOTE.md", "scheme/REMOTE-BENCH.md", "scheme/ORG.md",
                  "lib-src/emacs-remote.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
-                 "scheme/bundle.py", "nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns",
+                 "scheme/bundle.py", "nextstep/Cocoa/RevEmacs.icns",
                  "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EXTENSIONS.md", "scheme/review.scm", "scheme/EDITING-NOTES.md", "scheme/ssh-file.py", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm",
                  "scheme/gui.scm", "scheme/tty.scm"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
@@ -36,17 +37,35 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     assert not list(source.rglob("*.el"))
     run([cmake, "-S", source, "-B", build, "-DBUILD_TESTING=OFF",
          "-DCMAKE_BUILD_TYPE=Release", "-DEMACS_CHEZ_EXECUTABLE=" + chez], check=True)
-    target = "package-emacs" if embedded else "package-chez-editor"
+    target = "daily-editor" if embedded else "package-chez-editor"
     run([cmake, "--build", build, "--target", target, "-j4"], check=True)
     if embedded:
+        # The default macOS build creates the bundle. An unchanged rebuild
+        # reuses the signature and archive, and a missing app is rebuilt.
+        application = build / "Rev Emacs.app"
+        archive = build / "RevEmacs.zip"
+        assert application.is_dir() and archive.is_file()
+        before = archive.stat().st_mtime_ns
+        run([cmake, "--build", build, "--target", "package-emacs"], check=True)
+        assert archive.stat().st_mtime_ns == before
+        application.rename(home / "first build.app")
+        run([cmake, "--build", build, "--target", target], check=True)
+        assert (application / "Contents/MacOS/emacs").is_file()
         run([cmake, "--install", build, "--prefix", home / "install"], check=True)
         (home / "install").rename(home / "moved prefix")
-        run(["/usr/bin/ditto", "-x", "-k", build / "ChezEmacs.zip", home], check=True)
-        bundle = home / "Chez Emacs.app"
+        run(["/usr/bin/ditto", "-x", "-k", archive, home], check=True)
+        bundle = home / "Rev Emacs.app"
+        info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        assert info["CFBundleIdentifier"] == "com.ecnelises.emacs"
+        assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Rev Emacs"
+        assert (bundle / "Contents/Resources" / info["CFBundleIconFile"]).read_bytes() == (
+            source / "nextstep/Cocoa/RevEmacs.icns").read_bytes()
         assert not list(build.rglob("*.so"))
         assert not any(f.suffix in {".el", ".elc", ".pdmp", ".so"} or f.name == "chez"
                        for f in bundle.rglob("*"))
         run(["/usr/bin/codesign", "--verify", "--strict", bundle], check=True)
+        run([cmake, "--build", build, "--target", "clean"], check=True)
+        assert not archive.exists() and not application.exists()
     else:
         run([cmake, "-E", "tar", "xzf", build / "ChezEditor.tar.gz"], cwd=home, check=True)
     source.rename(home / "unavailable-source")
@@ -77,7 +96,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  input=b'(insert-text "relocated")\n(show)\n(quit)\n', capture_output=True)
     assert b'"relocated"' in result.stdout, result
     if embedded:
-        for name in ("extensions", "special", "navigation", "display", "org"):
+        for name in ("extensions", "special", "navigation", "display", "org", "buffers", "editing"):
             run([sys.executable, root / f"test/core/{name}-workflow.py", *tty],
                 cwd=home, env=env, check=True)
     run([sys.executable, root / "test/core/chez-tty.py", *tty],

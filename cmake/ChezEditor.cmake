@@ -86,6 +86,7 @@ foreach(source IN LISTS libraries)
 endforeach()
 install(FILES "${chez_share}/Chez-LICENSE" "${chez_share}/Chez-NOTICE" "${chez_cache}"
         DESTINATION share/chez-emacs OPTIONAL)
+add_custom_target(daily-editor ALL DEPENDS emacs)
 
 if(BUILD_TESTING)
   find_program(CHEZ_TEST_PYTHON python3)
@@ -113,6 +114,8 @@ if(BUILD_TESTING)
     chez_workflow(special special --embedded)
     chez_workflow(extensions extensions --embedded)
     chez_workflow(display display --embedded)
+    chez_workflow(buffers buffers --embedded)
+    chez_workflow(editing editing --embedded)
     if(TARGET emacs-remote)
       function(chez_remote_workflow name script)
         add_test(NAME core.${name} COMMAND "${CHEZ_TEST_PYTHON}"
@@ -139,16 +142,33 @@ endif()
 if(APPLE)
   find_program(CHEZ_BUNDLE_PYTHON python3)
   if(CHEZ_BUNDLE_PYTHON)
-    set(bundle_icon "${PROJECT_SOURCE_DIR}/nextstep/Cocoa/Emacs.base/Contents/Resources/Emacs.icns")
+    set(bundle_icon "${PROJECT_SOURCE_DIR}/nextstep/Cocoa/RevEmacs.icns")
     if(EMACS_CHEZ_EXECUTABLE)
       add_custom_target(check-emacs-package
         COMMAND "${CHEZ_BUNDLE_PYTHON}" "${PROJECT_SOURCE_DIR}/test/core/chez-package.py"
           "${CMAKE_COMMAND}" "${EMACS_CHEZ_EXECUTABLE}" --embedded
         USES_TERMINAL VERBATIM)
     endif()
-    add_custom_target(package-emacs
+    set(bundle_inputs ${chez_resources} ${libraries} COPYING Chez-LICENSE Chez-NOTICE petite.boot chez.boot)
+    list(TRANSFORM bundle_inputs PREPEND "${chez_share}/")
+    if(TARGET chez-libraries)
+      list(APPEND bundle_inputs "${chez_cache}")
+    endif()
+    # Ninja creates the containing directory of every output. Leave the
+    # app itself to bundle.py so it can reject unknown existing bundles.
+    set(bundle_app "${CMAKE_CURRENT_BINARY_DIR}/Rev Emacs.app")
+    set(bundle_outputs "${bundle_app}" "${CMAKE_CURRENT_BINARY_DIR}/RevEmacs.zip")
+    add_custom_command(OUTPUT ${bundle_outputs}
       COMMAND "${CHEZ_BUNDLE_PYTHON}" "${PROJECT_SOURCE_DIR}/scheme/bundle.py"
         "$<TARGET_FILE:emacs>" "${chez_share}" "${bundle_icon}"
-      DEPENDS emacs VERBATIM)
+      DEPENDS emacs scheme/bundle.py "${bundle_icon}" ${bundle_inputs} VERBATIM)
+    add_custom_target(package-emacs DEPENDS ${bundle_outputs})
+    # The Ninja clean tool alone cannot remove a non-empty directory.
+    set_property(TARGET package-emacs PROPERTY ADDITIONAL_CLEAN_FILES "${bundle_app}")
+    # Split Chez installations can build the CLI without the notices
+    # needed for a redistributable application.
+    if(EXISTS "${chez_share}/Chez-LICENSE" AND EXISTS "${chez_share}/Chez-NOTICE")
+      add_dependencies(daily-editor package-emacs)
+    endif()
   endif()
 endif()

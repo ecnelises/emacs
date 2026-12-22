@@ -1,4 +1,4 @@
-# Metal in Chez Emacs
+# Metal in Rev Emacs
 
 The Cocoa app uses direct Metal by default. Use `M-x renderer-status`
 after the first redraw to inspect the current editor pane. Use
@@ -44,11 +44,19 @@ minibuffer field, menus, window controls and accessibility use AppKit.
   fonts, temporary style attributes and solid rectangles. The same
   coordinate system controls the cursor and selections. It constructs
   no CPU reference frame in direct mode.
-* On a cache miss the render worker flattens a font outline into edges.
-  A compute shader evaluates coverage at eight vertical samples per
-  pixel and writes a private mask cache bounded at 24 MiB. Bitmap-only
-  glyphs, including color emoji, can supply individual CPU bitmap
-  uploads. Cached glyphs are reused across views and backing sizes.
+* TextKit selects actual bold and italic faces for headings and emphasis.
+  The file prompt and the editable path share a font. The field editor's
+  shaped first glyph determines the baseline correction for fallback fonts.
+* On a cache miss the render worker usually flattens a font outline
+  into edges. A compute shader integrates the signed area of those
+  edges in each pixel. At 1×, Core Text fits stems to the pixel grid
+  for small type. For sizes below 20 pt the worker draws new glyphs
+  of the same face into a reusable 256 × 256 alpha surface and uploads
+  their masks together. `hintedMasks` counts this subset of newly
+  rasterized masks. Synthetic italics still use transformed outlines.
+  Bitmap-only glyphs and color emoji supply their own bitmap uploads.
+  The private cache is bounded at 24 MiB and keyed by font, backing
+  scale, slant, glyph ID and horizontal subpixel position.
 * Metal composites the background, selection rectangles, glyphs,
   decorations and cursor into a framebuffer-only drawable. The normal
   direct path performs no framebuffer readback. Each pane has one
@@ -97,24 +105,25 @@ exercise the editing workflow with the default and reference backends.
 
 ## Local Release run, 2026-12-21
 
-In a 542 × 271 point view at 2× backing scale, the direct mixed-script
-fixture completed 40 of 40 offers. It submitted 15,897 outline glyphs
-and 639 bitmap glyphs, generated 76 new masks and recorded no readbacks,
-drawable timeouts or rendering failures. Main-thread preparation P95
-was 3.892 ms and GPU execution P95 was 0.112 ms. These are independent
-stages. Worker preparation, queueing and keyboard dispatch are outside
-those intervals. The occluded window supplied no positive presentation
-timestamps, so these numbers cannot establish visible frame rate or
-key-to-display latency.
+The direct atlas test renders the same 1,024 distinct CJK glyphs twice.
+These are medians from five runs, without Metal API validation. CPU
+time ends at command submission. GPU time excludes test readback.
+Both scales use offscreen textures. Neither measures typing latency
+or visible frame rate.
 
-| Separate 1,024-glyph CJK test | New masks | CPU (ms) | GPU (ms) |
-| --- | ---: | ---: | ---: |
-| First pass | 1,024 | 3.593 | 2.084 |
-| Immediate repeat | 0 | 0.139 | 0.107 |
+| Scale | Pass | New masks | CPU (ms) | GPU (ms) |
+| --- | --- | ---: | ---: | ---: |
+| 1× | First | 1,024 | 5.106 | 0.053 |
+| 1× | Repeat | 0 | 0.117 | 0.061 |
+| 2× | First | 1,024 | 3.149 | 3.465 |
+| 2× | Repeat | 0 | 0.113 | 0.116 |
 
-In the regular-weight mask comparison, summed absolute alpha difference
-was 18,947 against 1,058,030 units of reference ink (1.79%). Total
-ink differed by 0.19%. The bold and slanted passes intentionally differ
-from the regular reference. Keep Metal API validation off when timing.
+At 1× the 1,024 alpha masks matched a separate Core Text drawing of
+each glyph pixel for pixel. The mixed-script fixture also includes a
+42 pt character. Its summed absolute alpha difference against regular
+Core Text was 549 / 265,260 (0.21%) at 1× and 11,613 / 1,058,030
+(1.10%) at 2×. The separate bold and slanted passes deliberately
+differ from the regular reference.
+
 Renderer status computes nearest-rank P95 over at most 128 samples per
 stage and resets pane counters on a new drawable size, scale or renderer.
