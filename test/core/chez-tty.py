@@ -581,7 +581,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(prefix + b"m\x18nn\x03\x03")
         tty.expect(b"Widen the Org buffer first")
         tty.send(b"\x18nw\x03o" + "整理算法".encode() + b"\r" + save + quit_keys)
-    assert note.read_bytes() == (original.replace("* 工作 [1/2]".encode(), "* TODO 工作 [2/2]".encode())
+    assert note.read_bytes() == (original.replace("* 工作 [1/2]".encode(), "* TODO 工作 [1/1]".encode())
                                  .replace(b"[-] second", b"[X] second")
                                  .replace(b"TODO child [0%]", b"DONE child [100%]")
                                  .replace(b"[ ] nested", b"[X] nested") + "* TODO 整理算法\r\n".encode())

@@ -1796,6 +1796,7 @@ modified_key (NSEvent *event, BOOL ctrl, BOOL option, BOOL shift)
       break;
     default: name = shift ? name.uppercaseString : name.lowercaseString;
     }
+  if (!ctrl && !option) return name;
   return [(ctrl ? (option ? @"C-M-" : @"C-") : @"M-") stringByAppendingString:name];
 }
 
@@ -2022,7 +2023,8 @@ cf_gui_next (unsigned char *result)
                       case 126: return publish_key (@"C-p", result, 45);
                       }
                   }
-                if ((ctrl || option) && host.window.firstResponder == v && roots.count)
+                if ((ctrl || option || (shift && event.keyCode >= 123 && event.keyCode <= 126))
+                    && host.window.firstResponder == v && roots.count)
                   {
                     NSString *token = modified_key (event, ctrl, option, shift);
                     if ([roots containsObject:token])

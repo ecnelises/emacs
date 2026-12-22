@@ -99,12 +99,12 @@ with TemporaryDirectory() as t:
 
     doc = "#+TODO: TODO(t) WAIT(w@/!) | DONE(d!)\n#+STARTUP: lognotedone logdrawer\n* TODO One\nBody\n"
     with editor(path, doc) as (send, check):
-        send(b"\x0e\x0e\x03\x14", b"Log note")
+        send(b"\x0e\x0e\x03\x14w", b"Log note")
         send(b"Example\r" + save, b"Saved")
         waiting = path.read_text()
         assert '* WAIT One\n:LOGBOOK:\n- State "WAIT"       from "TODO"' in waiting
         assert "  Example\n:END:\nBody" in waiting
-        send(b"\x03\x14" + save, b"Saved")
+        send(b"\x03\x14d" + save, b"Saved")
         done = path.read_text()
         assert "* DONE One\nCLOSED: [" in done and '- State "DONE"       from "WAIT"' in done
         assert done.count("- State") == 2 and "CLOSING NOTE" not in done
@@ -112,7 +112,7 @@ with TemporaryDirectory() as t:
         check(undo, doc)
     local = doc.replace("* TODO", "* Parent\n:PROPERTIES:\n:LOGGING: nil\n:END:\n** TODO")
     with editor(path, local) as (send, check):
-        check(b"\x1b>\x03\x14\x03\x14", local.replace("** TODO One", "** DONE One"))
+        check(b"\x1b>\x03\x14w\x03\x14d", local.replace("** TODO One", "** DONE One"))
     print("Keyword log actions, precedence and inherited LOGGING passed")
 
     doc = r"""#+STARTUP: latexpreview entitiespretty

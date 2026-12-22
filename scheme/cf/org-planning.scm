@@ -3,7 +3,7 @@
 (library (cf org-planning)
   (export org-day org-planning-label org-plan-edits org-tags-edit org-local-tags tag-char? org-repeat-edits org-calendar-days
           org-planning-end org-task-edits org-section-events event-day event-rule event-label event-suffix event-until)
-  (import (chezscheme) (cf org-outline) (cf org-calendar) (cf org-properties) (cf org-log)
+  (import (chezscheme) (cf org-outline) (cf org-calendar) (cf org-stamp) (cf org-properties) (cf org-log) (only (cf runtime) buffer-value)
           (only (cf org-startup) org-startup-options))
 
   ;; Each member points into the unmodified planning line. The range for
@@ -73,31 +73,6 @@
             (when (and next rule) (error 'org "More than one repeater on this timestamp"))
             (loop (cdr parts) (or next rule))))))
 
-  ;; Plain date changes preserve the exact existing suffix. A specified time
-  ;; or repeater updates only that component and keeps warning offsets.
-  (define (set-suffix old options)
-    (define clock (and (clock? (car options)) (car options)))
-    (define rest (if clock (cdr options) options))
-    (define repeat (and (pair? rest) (car rest)))
-    (define (old-clock? s)
-      (or (clock? s) (and (= (string-length s) 11) (char=? #\- (string-ref s 5))
-                         (clock? (substring s 0 5)) (clock? (substring s 6 11)))))
-    (define parts (if old (field-suffix old) '()))
-    (define (choose x pred)
-      (let ((matches (filter pred parts)))
-        (when (> (length matches) 1) (error 'org "Duplicate timestamp component"))
-        (or x (and (pair? matches) (car matches)))))
-    (unless (or (not repeat)
-                (and (null? (cdr rest)) (or (string=? repeat "once") (repeat-rule repeat))))
-      (error 'org "Use DATE [HH:MM] [+1d, ++1w, .+1m or once]"))
-    (let* ((time (choose clock old-clock?)) (rule (choose repeat repeat-rule))
-           (other (remp (lambda (s) (or (old-clock? s) (repeat-rule s))) parts)))
-      (with-output-to-string
-        (lambda ()
-          (for-each
-            (lambda (x) (when x (display " ") (display x)))
-            (cons time (cons (and rule (not (equal? rule "once")) rule) other)))))))
-
   ;; Reject malformed planning lines before adding a property drawer.
   (define (org-planning-end rows head)
     (define fields (read-fields rows head (lambda (s) (error 'org s))))
@@ -120,23 +95,50 @@
               (eol (if (equal? "" (row-eol r)) (org-newline rows) (row-eol r))))
          (vector p p (string-append eol text))))))
 
-  (define (last-repeat-edit rows fields now)
-    (define last (field-row (car (last-pair fields))))
-    (define stamp (log-stamp now))
-    (org-drawer-edit rows (org-row-at rows (row-start last))
-      (lambda (_) (values "LAST_REPEAT" stamp))))
-
+  (define (earlier? a b)
+    (or (< (vector-ref a 0) (vector-ref b 0))
+        (and (= (vector-ref a 0) (vector-ref b 0)) (< (vector-ref a 1) (vector-ref b 1)))))
   (define (org-repeat-edits rows head now log?)
-    (define fields (read-fields rows head (lambda (s) (error 'org s))))
-    (define (advance f)
-      (let ((rule (and (not (equal? (field-name f) "CLOSED:")) (field-repeat f))))
-        (and rule
-             (let* ((next (repeat-after-completion (parse-day (field-day f)) rule now))
-                    (at (row-start (field-row f))))
-               (vector (+ at (field-date-start f)) (+ at (field-date-end f)) (stamp-day next))))))
-    (let ((edits (filter values (map advance fields))))
-      (if (or (null? edits) (not log?)) edits
-          (append edits (list (last-repeat-edit rows fields now))))))
+    (define stamps (section-stamps rows head))
+    (define edits (filter values (map (lambda (stamp) (stamp-advance stamp now)) stamps)))
+    (define (clock?)
+      (let loop ((i (+ 1 head)))
+        (and (< i (vector-length rows))
+             (let ((row (vector-ref rows i)))
+               (and (zero? (row-level row))
+                    (or (starts? (trim-left (row-body row)) "CLOCK: [") (loop (+ i 1))))))))
+    ;; Remove completed planning metadata and a one-shot SCHEDULED when
+    ;; repeating another stamp. Preserve adjacent fields and line endings.
+    (define (clean fields)
+      (define (obsolete? f)
+        (or (equal? (field-name f) "CLOSED:")
+            (and (equal? (field-name f) "SCHEDULED:") (not (field-repeat f)))))
+      (let loop ((rest fields) (prev #f) (out '()))
+        (if (null? rest) out
+            (let* ((item (car rest)) (row (field-row item)) (s (row-body row))
+                   (at (row-start row)) (first? (not (and prev (eq? row (field-row prev))))))
+              (if (not (obsolete? item)) (loop (cdr rest) item out)
+                  (let* ((more (let skip ((xs (cdr rest)))
+                                 (if (and (pair? xs) (eq? row (field-row (car xs))) (obsolete? (car xs)))
+                                     (skip (cdr xs)) xs)))
+                         (last? (or (null? more) (not (eq? row (field-row (car more))))))
+                         (a (cond ((and first? last?)
+                                   (let ((r (vector-ref rows (- (org-row-at rows at) 1))))
+                                     (- at (string-length (row-eol r)))))
+                                  (first? (+ at (field-start item)))
+                                  (else (+ at (field-end prev)))))
+                         (b (cond (last? (+ at (string-length s)))
+                                  (first? (+ at (field-start (car more))))
+                                  (else (let rewind ((j (field-start (car more))))
+                                          (if (and (positive? j) (char-whitespace? (string-ref s (- j 1))))
+                                              (rewind (- j 1)) (+ at j)))))))
+                    (loop more #f (cons (vector a b "") out))))))))
+    (if (null? edits) '()
+        (let* ((fields (read-fields rows head (lambda (s) (error 'org s))))
+               (extra (if (or log? (clock?))
+                          (list (org-drawer-edit rows (org-planning-end rows head)
+                                  (lambda (_) (values "LAST_REPEAT" (log-stamp now))))) '())))
+          (list-sort earlier? (append edits (clean fields) extra)))))
 
   ;; LOGGING replaces the inherited state, done and repeat policies. It
   ;; leaves drawer placement and the other file-wide log options intact.
@@ -158,9 +160,44 @@
                   ((= depth 1) options)
                   (else (loop (- i 1) depth)))))))
 
+  ;; Return the first blocker. Ignore keywords and checkboxes in literal
+  ;; rows, and stop checking ancestors as soon as a parent isn't active.
+  (define (check-dependencies rows head keywords)
+    (define (row i) (vector-ref rows i))
+    (define (pending? i)
+      (and (positive? (row-level (row i)))
+           (let* ((task (org-task-state (org-title (row i)) keywords))
+                  (pair (and task (assoc task keywords))))
+             (and pair (not (cdr pair))))))
+    (define (check-range start end)
+      (do ((i start (+ i 1))) ((>= i end))
+        (when (pending? i)
+          (error 'org (string-append "Blocked by " (org-title (row i)))))))
+    (begin
+      (when (buffer-value 'org-enforce-todo-dependencies)
+        (check-range (+ head 1) (org-end rows head))
+        (let loop ((xs (org-parents rows head)))
+          (when (pair? (cdr xs))
+            (let ((parent (cadr xs)))
+              (when (org-entry-value rows parent "ORDERED" #f)
+                (check-range (+ parent 1) (car xs)))
+              (when (pending? parent) (loop (cdr xs)))))))
+      (when (buffer-value 'org-enforce-todo-checkbox-dependencies)
+        (let loop ((i (+ head 1)))
+          (when (and (< i (vector-length rows)) (zero? (row-level (row i))))
+            (let ((col (org-checkbox (row i))))
+              (when (and col (not (org-checked? (row i) col)))
+                (error 'org "Blocked by an unchecked checkbox")))
+            (loop (+ i 1)))))))
+
   ;; A missing state cycles. A supplied state must be valid in this
   ;; particular file, including when a batch spans several keyword sets.
   (define (org-task-edits rows head keywords requested now defaults prompt)
+    (let-values (((edits message) (transition-edits rows head keywords requested now defaults prompt)))
+      (values (if (log-setting defaults 'cancel-repeat)
+                  (list-sort earlier? (append edits (filter values (map stamp-cancel (section-stamps rows head)))))
+                  edits) message)))
+  (define (transition-edits rows head keywords requested now defaults prompt)
     (define options (local-logging rows head defaults))
     (define row (vector-ref rows head))
     (define s (row-body row))
@@ -168,23 +205,36 @@
     (define at (+ (row-start row) i))
     (define old (or (org-task-state (org-title row) keywords) ""))
     (define current (assoc old keywords))
-    (define after (and current (cdr (memq current keywords))))
-    (define next (cond (requested (if (equal? requested "-") "" requested))
-                       ((not current) (caar keywords)) ((pair? after) (caar after)) (else "")))
+    (define groups (delay (org-task-sequences rows)))
+    (define next (cond ((not requested) (org-task-next (force groups) old 'cycle))
+                       ((string? requested) (if (equal? requested "-") "" requested))
+                       (else (org-task-next (force groups) old requested))))
     (define target (assoc next keywords))
-    (define transition (state-log options old next))
+    (define transition (or (log-setting defaults 'force-note) (state-log options old next)))
     (define repeat-log (or transition (log-setting options 'repeat)))
-    (define repeat (and current (not (cdr current)) target (cdr target)
+    (define repeat (and (not (log-setting defaults 'cancel-repeat)) current (not (cdr current)) target (cdr target)
                         (org-repeat-edits rows head now repeat-log)))
     (unless (or target (equal? next "")) (error 'org (string-append "Unknown task keyword: " next)))
+    (when (and target (cdr target) (not (and current (cdr current)))
+               (not (log-setting defaults 'ignore-blockers))
+               (not (org-entry-value rows head "NOBLOCKING" #f)))
+      (check-dependencies rows head keywords))
     (cond
       ((equal? old next) (values '() "Unchanged"))
       ((pair? repeat)
-       (values (if repeat-log
-                   (logged-edits rows (org-planning-end rows head) repeat options repeat-log
-                                 (log-state old next now) prompt)
-                   repeat)
-               "Repeated TODO"))
+       (let* ((set (org-task-sequence (force groups) old))
+              (to (or (org-entry-value rows head "REPEAT_TO_STATE" 'selective)
+                      (buffer-value 'org-todo-repeat-to-state)))
+              (again (cond ((and (string? to) (assoc to keywords)) to)
+                           ((or (eq? to #t) (eq? (car set) 'type)) old)
+                           (else (caadr set))))
+              (edits (if (equal? again old) repeat
+                         (cons (vector at (+ at (string-length old)) again) repeat))))
+         (values (if repeat-log
+                     (logged-edits rows (org-planning-end rows head) edits options repeat-log
+                                   (log-state old next now) prompt)
+                     edits)
+                 "Repeated TODO")))
       (else
        (let ((end (if (string=? next "") (+ (row-start row) (skip-space s (+ i (string-length old))))
                       (+ at (string-length old))))
@@ -339,11 +389,11 @@
   (define (org-plan-edit rows head key input now)
     (define fields (read-fields rows head (lambda (s) (error 'org s))))
     (define old (find (lambda (f) (string=? key (field-name f))) fields))
-    (define parts (tokens input))
-    (define day (and (not (string=? input "-")) (read-day (if (null? parts) "" (car parts)) now)))
-    (define update? (and day (pair? (cdr parts))))
-    (define text (and day (string-append (stamp-day day)
-                              (if update? (set-suffix old (cdr parts)) ""))))
+    (define stamp (and old (stamp-at (field-row old)
+                                    (+ (row-start (field-row old)) (field-date-start old)))))
+    (define-values (day parts)
+      (if (string=? input "-") (values #f '()) (stamp-input input stamp now #f)))
+    (define text (and day (let ((s (stamp-label day parts #t))) (substring s 1 (- (string-length s) 1)))))
     (cond
       (old
        (let* ((row (field-row old)) (at (row-start row)) (s (row-body row))
@@ -351,7 +401,7 @@
               (next (skip-space s (field-end old))))
          (cond
            (day (vector (+ at (field-date-start old))
-                        (+ at (if update? (- (field-end old) 1) (field-date-end old))) text))
+                        (+ at (- (field-end old) 1)) text))
            ((and first? (= next (string-length s)))
             ;; Preserve the document's missing final newline.
             (if (string=? (row-eol row) "")

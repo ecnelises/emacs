@@ -6,7 +6,7 @@
   (export make-pages)
   (import (chezscheme) (cf hooks) (cf files) (cf navigator) (cf orderless) (cf minibuffer)
           (cf actions) (cf directory-edit) (cf buffer-regexp) (cf kmacro) (cf workbench-history) (cf interactive) (cf special)
-          (only (cf runtime) runtime-ref) (cf org-agenda) (only (cf recovery) content-id))
+          (only (cf runtime) runtime-ref runtime-set!) (cf org-agenda) (only (cf recovery) content-id))
 
   (define (short path)
     (let ((home (getenv "HOME")))
@@ -158,6 +158,11 @@
       (define name (vector-ref (car entry) 0))
       (unless (allowed? name)
         (error 'page "Read-only. Press q to return to the document"))
+      (unless (or (null? (runtime-ref 'cycle-children))
+                  (member name '("org-cycle" "outline-cycle" "org-cycle-force-archived")))
+        (runtime-set! 'cycle-children '()))
+      (unless (member name '("org-todo" "org-agenda-todo" "org-todo-yesterday"))
+        (when (eq? (runtime-ref 'last-todo) #t) (runtime-set! 'last-todo #f)))
       (record-command! name)
       (cond
         ((and (dir) (directory-key name)) => dired-key)
@@ -259,9 +264,12 @@
         (project 'visit i (agenda-visit-point request))
         (if edit
             (let ((selected index) (answer (invoke (require-action edit) 1)))
-              (render! s)
-              (when (positive? (vector-length (targets))) (select! selected))
-              (string-append (if (string? answer) answer "Updated") "   C-x C-s saves Org files"))
+              (if (workspace 'auxiliary (focused))
+                  (begin (close!) answer)
+                  (begin
+                    (render! s)
+                    (when (positive? (vector-length (targets))) (select! selected))
+                    (string-append (if (string? answer) answer "Updated") "   C-x C-s saves Org files"))))
             (close!))))
     (define (run-action! entry count)
       (unless (session-action? (cdr entry))

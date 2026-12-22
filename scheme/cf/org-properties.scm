@@ -2,8 +2,9 @@
 ;; Emit one edit against original scalar positions. User edits and repeat
 ;; completion share the same validation and preservation rules.
 (library (cf org-properties)
-  (export org-drawer-edit org-property-edit org-property-values)
-  (import (chezscheme) (cf org-outline) (cf orderless))
+  (export org-drawer-edit org-property-edit org-property-values org-property-layer org-merge-properties
+          org-file-properties org-entry-index org-inherit? org-entry-value)
+  (import (chezscheme) (cf org-outline) (cf orderless) (only (cf runtime) buffer-value))
 
   (define (trim s) (trim-right (trim-left s)))
   (define (indent s) (substring s 0 (skip-space s 0)))
@@ -21,7 +22,7 @@
   ;; An entry knows exactly which part to replace, excluding existing
   ;; indentation, spelling of the key, separators and trailing whitespace.
   (define-record-type entry (fields index start end separator))
-  (define (read-drawer rows at)
+  (define (read-drawer rows at . include-additive)
     (define seen (make-hashtable string-hash string=?))
     (define (bad) (error 'org "Malformed property drawer"))
     (let loop ((i (+ at 1)) (out '()))
@@ -37,26 +38,75 @@
                    (v (skip-space s (+ b 1))))
               (unless (and key (valid-name? key)) (bad))
               ;; Repeated additive keys are legal. Leave them verbatim.
-              (if (additive? key) (loop (+ i 1) out)
+              (if (and (additive? key) (null? include-additive)) (loop (+ i 1) out)
                   (let* ((end (max v (string-length (trim-right s))))
                          (item (make-entry i v end (if (= v (+ b 1)) " " ""))))
-                    (when (hashtable-contains? seen key)
+                    (when (and (not (additive? key)) (hashtable-contains? seen key))
                       (error 'org (format "Duplicate ~a property" key)))
                     (hashtable-set! seen key #t)
                     (loop (+ i 1) (cons (cons key item) out)))))))))
 
   ;; Read-only callers use exactly the key and value boundaries used by
   ;; edits. A malformed drawer in one entry need not hide an entire file.
-  (define (org-property-values rows previous)
+  (define (org-entry-index rows head)
+    (let loop ((i head))
+      (let ((j (+ i 1)))
+        (if (and (< j (vector-length rows))
+                 (let ((line (string-upcase (trim-left (row-body (vector-ref rows j))))))
+                   (exists (lambda (key) (starts? line key)) '("SCHEDULED:" "DEADLINE:" "CLOSED:"))))
+            (loop j) i))))
+
+  ;; Additive properties extend the nearest inherited value. An explicit
+  ;; "nil" shadows the complete chain. Keys are compared in upper case.
+  (define (org-merge-properties inherited entries)
+    (fold-left
+      (lambda (result pair)
+        (let* ((name (car pair)) (value (cdr pair)) (add? (additive? name))
+               (key (if add? (substring name 0 (- (string-length name) 1)) name))
+               (base (and add? (assoc key result)))
+               (next (if (and base (not (member (cdr base) '("" "nil"))))
+                         (string-append (cdr base) " " value) value)))
+          (cons (cons key next) (remp (lambda (item) (string=? (car item) key)) result))))
+      inherited entries))
+  (define (org-file-properties rows)
+    (define out '())
+    (vector-for-each
+      (lambda (row)
+        (let ((s (trim (row-body row))))
+          (when (and (not (row-literal? row)) (> (string-length s) 11)
+                     (string-ci=? (substring s 0 11) "#+PROPERTY:"))
+            (let* ((a (skip-space s 11)) (b (let loop ((i a))
+                          (if (or (= i (string-length s)) (char-whitespace? (string-ref s i))) i
+                              (loop (+ i 1))))) (key (string-upcase (substring s a b))))
+              (when (valid-name? key)
+                (set! out (cons (cons key (substring s (skip-space s b) (string-length s))) out)))))))
+      rows)
+    (org-merge-properties '() (reverse out)))
+  (define (org-property-layer rows previous)
     (let ((at (+ previous 1)))
       (if (and (< at (vector-length rows)) (row-properties? (vector-ref rows at)))
           (guard (e (else '()))
-            (let-values (((end entries) (read-drawer rows at)))
+            (let-values (((end entries) (read-drawer rows at #t)))
               (map (lambda (pair)
                      (let* ((item (cdr pair)) (line (row-body (vector-ref rows (entry-index item)))))
                        (cons (car pair) (substring line (entry-start item) (entry-end item)))))
                    entries)))
           '())))
+  (define (org-property-values rows previous)
+    (org-merge-properties '() (org-property-layer rows previous)))
+  (define (org-inherit? key policy)
+    (or (eq? policy #t) (and (list? policy) (exists (lambda (s) (string-ci=? key s)) policy))))
+  (define (org-entry-value rows head name inherit . literal)
+    (let* ((key (string-upcase name))
+           (inherit? (if (eq? inherit 'selective)
+                         (org-inherit? key (buffer-value 'org-use-property-inheritance)) inherit))
+           (values (if inherit?
+                       (fold-left (lambda (prev i)
+                                    (org-merge-properties prev (org-property-layer rows (org-entry-index rows i))))
+                                  (org-file-properties rows) (reverse (org-parents rows head)))
+                       (org-property-values rows (org-entry-index rows head))))
+           (entry (assoc key values)))
+      (and entry (or (pair? literal) (not (string=? (cdr entry) "nil"))) (cdr entry))))
 
   (define (org-drawer-edit rows previous choose)
     (define first (+ previous 1))

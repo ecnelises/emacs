@@ -116,6 +116,12 @@ settings, use Scheme in `init.scm` before `profile-serve`.
 (set-default! 'org-indent-indentation-per-level 2)
 (set-default! 'org-link-descriptive #t)
 (set-default! 'org-pretty-entities #t)
+(set-default! 'org-num-max-level 3)
+(set-default! 'org-num-skip-tags '("draft"))
+(set-default! 'org-num-skip-commented #t)
+(set-default! 'org-num-skip-footnotes #t)
+(set-default! 'org-num-skip-unnumbered #t)
+(set-default! 'org-timestamp-custom-formats '("%Y年%-m月%d日" . "%F %I:%M%p"))
 ```
 
 ### Visibility commands
@@ -123,7 +129,11 @@ settings, use Scheme in `init.scm` before `profile-serve`.
 Use `C-u C-u TAB` or `M-x org-cycle-set-startup-visibility` to restore
 file visibility without reloading the mode. `C-u C-u C-u TAB` shows
 everything. `C-u 3 S-TAB` shows three heading levels. Press `TAB` on
-the opening line of a drawer or block to toggle it.
+the opening line of a drawer or block to toggle it. Drawer and block
+folds survive cycling the surrounding heading. On a plain list item
+TAB cycles its nested items. Use `org-cycle-force-archived` to open an
+archived subtree or `org-fold-show-entry` and `org-fold-hide-entry` to
+control just the current entry.
 
 Press `TAB` on a heading to
 fold its subtree. Press it again to show the parent's own text and its
@@ -152,8 +162,36 @@ a TODO heading or an unchecked item. `RET` continues body indentation,
 including the space occupied by the list marker. Use `C-RET` or `C-S-RET`
 in Cocoa to insert a heading or TODO after the subtree. The corresponding
 commands are `org-insert-heading-respect-content` and
-`org-insert-todo-heading-respect-content`. `C-c C-t` cycles through
-the file's task keywords and no keyword. The defaults are TODO and DONE.
+`org-insert-todo-heading-respect-content`.
+
+### Task workflows
+
+`C-c C-t` cycles the active workflow, by default TODO, DONE and no
+keyword. Define separate lines of `#+TODO:`, `#+SEQ_TODO:` and
+`#+TYP_TODO:` for independent workflows. A type keyword can jump
+directly to its done state. With explicit keys such as `WAIT(w)`,
+`C-c C-t w` sets WAIT and Space clears the state. Duplicate keys prefer
+the active workflow. To keep cycling when keys are present use
+`(set-default! 'org-use-fast-todo-selection #f)`.
+
+On a heading Shift-Left and Shift-Right traverse all keywords. Add
+Control to select another workflow. Shift-Up and Shift-Down adjust
+priority. In body text the shifted arrows extend the selection.
+A numeric argument to `C-c C-t` selects the Nth keyword. A zero
+suppresses note entry, `C-u` requests a log note, `C-u C-u` selects
+the next workflow and `C-u C-u C-u` bypasses a blocker. The command
+`org-todo-yesterday` uses 23:59 yesterday.
+
+Enable `org-enforce-todo-dependencies` to check unfinished children
+and earlier tasks under an `:ORDERED:` parent. Use
+`org-toggle-ordered-property` to change the order requirement.
+`org-enforce-todo-checkbox-dependencies` checks open boxes in the
+current section. Both checks default to off. A local `:NOBLOCKING: t`
+exempts a task. Completing related tasks via Agenda updates each
+parent's cookie once. Nested checkboxes propagate partial and complete
+states to their parents. Use `:COOKIE_DATA: todo recursive` or
+`:COOKIE_DATA: checkbox` to direct the counts. Run
+`org-update-statistics-cookies` to recount, with a prefix for the file.
 
 `org-promote-subtree` promotes in place. `C-c C-x l` keeps the previous
 placement after the parent's other children under the name
@@ -276,7 +314,13 @@ Opening a file never evaluates its formulas.
 `C-c C-q` (`org-set-tags-command`) offers `#+TAGS: home(h) work(w)` and
 configured tags such as `(set-default! 'org-tag-persistent-alist '("work" "home"))`.
 Choose a tag to toggle it, or choose **Edit all tags** to enter a list.
-Without choices the command prompts for the list directly.
+Without choices the command prompts for the list directly. A single
+declared key selects its tag in the picker. Choosing a member of
+`#+TAGS: { place : office(o) home(h) }` removes the other local
+members. Agenda understands nested groups such as
+`#+TAGS: [ work : place {project_.+} ]`, including regular expression
+members. `#+FILETAGS:` and parent tags follow `org-use-tag-inheritance`
+and `org-tags-exclude-from-inheritance`.
 
 `M-x org-beamer-mode` temporarily changes `C-c C-b` to
 `org-beamer-select-environment`. Choosing an environment updates the
@@ -296,7 +340,10 @@ for confirmation. Removing the final property also removes its drawer.
 Each change takes one undo. Drawers belong immediately after the heading
 and its planning lines. Duplicate keys and malformed drawers stop the
 edit. Additive entries such as `:header-args+:` stay intact and are
-omitted from the picker. Property inheritance is unsupported.
+omitted from the picker. Set `org-use-property-inheritance` to `#t`
+or a list of names, such as `'("TEAM" "OWNER")`, for selective
+inheritance. Values can start in `#+PROPERTY:`, be extended by
+`:TEAM+:` and be cleared by a local `:TEAM: nil`.
 
 Use `C-c C-x a` (`org-priority`) with `A`, `B`, `C` or `-` to set or
 clear the priority. A heading such as `* TODO [#A] Read :work:` still
@@ -306,30 +353,50 @@ new bindings. `C-c C-x d` continues to move a subtree down.
 
 ## Planning and recurring tasks
 
+Use `C-c .` for an active timestamp and `C-c !` for an inactive one.
+Press Return to use today, or enter a date with optional time, repeater
+and warning. With point inside a timestamp the command edits that
+timestamp. `C-u` includes the time. `C-u C-u` inserts the current time
+directly. On a timestamp Shift-Left and Shift-Right adjust the day.
+Shift-Up and Shift-Down adjust the component at point. `C-c C-y`
+reports the duration of a time range or a pair of timestamps on one line.
+
 Use `C-c C-s` for a schedule and `C-c C-d` for a deadline. Enter a date,
-`today`, or a relative number of days such as `+2` or `-1`. A lone `-`
-clears the field. A date by itself retains the previous time, repeater and
-warning. You can include a 24-hour time and a repeater.
+`today`, `tomorrow`, `yesterday` or a relative interval such as `+2`,
+`-1`, `+2w` or `+1m`. A lone `-` clears the field. A date by itself
+retains the previous time, repeater and warning.
 
 | Input | When you complete the task |
 | --- | --- |
 | `today 08:30 +1d` | Advance the previous date by one day, even if it remains overdue. |
 | `2027-01-01 ++1w` | Advance by whole weeks to the first later occurrence after today. |
 | `+2 .+1m` | Start the next month-long interval on the actual completion day. |
+| `today 22:15-22:45 +4h` | Move the interval across midnight, preserving its duration. |
+| `today .+1d/3d --2d` | Keep the habit range and remove the initial delay on completion. |
 | `today once` | Remove the repeater. The next completion changes TODO to DONE. |
 
-Supported intervals are 1 to 9999 days (`d`), weeks (`w`), months (`m`)
-or years (`y`). An invalid day at month end moves to that month's last day.
-A scheduled TODO with a repeating timestamp stays TODO on `C-c C-t`.
-That command advances each repeating schedule or deadline. By default
-it also updates `:LAST_REPEAT:` and adds a state history line. These changes share one
-undo step. Unsupported or ambiguous repeaters stop completion before
-editing. Hourly intervals and habit ranges are unsupported.
+Monthly and annual repeats normalize dates that fall beyond a month's
+end. For example, 2024-01-31 plus one month becomes 2024-03-02.
+A completion advances active repeating timestamps in the heading,
+planning line and body. An ordinary one-time schedule and CLOSED are
+removed on repeat. Inactive timestamps and child entries stay intact.
+`:REPEAT_TO_STATE:` or `org-todo-repeat-to-state` selects the new keyword.
+Use `#t` to keep the old keyword. By default the task returns to the
+start of its workflow and records LAST_REPEAT and a state change.
+Use `M-- 1 C-c C-t` to cancel repeaters and proceed with the transition,
+or `org-cancel-repeaters` to zero the counts without changing state.
+Unsupported or ambiguous repeaters stop completion before editing.
 
 ### Task history
 
-`C-c C-z` (`org-add-note`) adds a timestamped note. Notes use a single
-minibuffer line. Cancelling a note cancels the associated change.
+`C-c C-z` (`org-add-note`) adds a timestamped note. With `C-u` it
+opens a multiline buffer. Use `C-c C-c` to commit or `C-c C-k` to
+discard. Set `org-log-note-buffer` to `#t` to use it for ordinary notes
+and TODO transitions too. Cancelling a note cancels the associated
+change. If the source changed while editing the note, the note stays
+open and no changes are applied. `org-log-into-drawer` accepts a drawer
+name or `#t` for LOGBOOK. An inherited `:LOG_INTO_DRAWER:` can specify
+a name, `t` or `nil`.
 
 In `#+TODO: TODO(t) WAIT(w@/!) | DONE(d!)` the `@` requests a note
 when entering WAIT. The `/!` records the time when leaving it. An
@@ -399,7 +466,7 @@ finds second-level work headings with that owner except WAITING and
 DONE. `CATEGORY="Team"+PRIORITY="A"+DEADLINE<="<+7d>"` finds high
 priority tasks due within a week or overdue. CATEGORY comes from the
 nearest category property, `#+CATEGORY:` or the file's base name.
-Other drawer properties are local. LEVEL, ITEM, FILE, TODO, PRIORITY,
+Other drawer properties follow the inheritance policy. LEVEL, ITEM, FILE, TODO, PRIORITY,
 SCHEDULED, DEADLINE and CLOSED are available without a drawer.
 
 Use `=`, `<>`, `<`, `>`, `<=` or `>=`. An unquoted number compares
@@ -417,6 +484,7 @@ In `*Org Agenda*` use `n` and `p` to move, RET to visit, `g` to refresh,
 | `d` / `w` / `m` / `y` | Day, week, month or year. `v` offers view options. |
 | `b` / `f` or `<` / `>` | Previous or next period. `.` returns to today and `j` jumps to a date. |
 | `T` / `D` / `u` | Open, completed or undated tasks |
+| `K` | Toggle habits. A prefix toggles all habits today. |
 | `M` / `S` | Match tags or search the entry text |
 | `E` / `G` / `A` | Toggle entry previews, a time grid or archived subtrees |
 | `t` / `:` / `P` | Change task state, tags or a property |
@@ -459,6 +527,23 @@ choose among open Org buffers.
 (set-default! 'org-agenda-span 7)
 (set-default! 'org-deadline-warning-days 14)
 ```
+
+The calendar includes completed entries on the original date.
+`org-agenda-skip-scheduled-if-done`, `org-agenda-skip-deadline-if-done`
+and `org-agenda-skip-timestamp-if-done` hide those entries independently.
+`org-agenda-show-future-repeats` accepts `#t`, `'next` or `#f`.
+The TODO list honors `org-agenda-todo-ignore-with-date` and narrower
+`org-agenda-todo-ignore-scheduled`, `org-agenda-todo-ignore-timestamp`
+and `org-agenda-todo-ignore-deadlines` settings. For instance, use
+`'future` to omit later schedules and `'near` to omit imminent deadlines.
+
+The deadline warning (`-2d`) and schedule delay (`-2d` or `--2d` for
+the first occurrence) are per timestamp. To suppress a schedule already
+shown as a deadline, set `org-agenda-skip-scheduled-if-deadline-is-shown`
+to `#t` or `'not-today`. For tasks with `:STYLE: habit` the compact
+history marks today with `!`, the scheduled day with `+` and recorded
+state changes with `*`. Adjust the window with
+`org-habit-preceding-days` and `org-habit-following-days`.
 
 ### Task clocks
 
@@ -560,10 +645,10 @@ with that release loaded under `-Q`. They check each line start with
 
 | Area | Remaining differences |
 | --- | --- |
-| Outline display | Parent cycling can lose nested fold states. Numbering does not yet implement every exclusion or restart property. |
-| Previews | Inline displays reveal the active line. Multiline links, arbitrary preview handlers, typeset TeX and custom date formats are missing. |
+| Outline display | Independent drawer and block folds are tested across heading cycles. Custom visibility hooks and arbitrary numbering functions remain outside the fixtures. |
+| Previews | Inline displays reveal the active line. Multiline links, arbitrary preview handlers, and typeset TeX are missing. |
 | Tables | Numeric formulas cover a subset of Calc. Remote references, full format modes, Lisp formulas and the external constants catalog are unavailable. |
-| Tasks | Notes are single-line. Multiple TODO workflows still cycle as one sequence. Custom log drawers and full scheduling policy are incomplete. |
+| Tasks | Bulk prompts and clock-out use the minibuffer. Habit history is textual and does not include every color or scoring rule. Arbitrary agenda skip functions are unavailable. |
 | Capture | Function-valued targets and custom tree generators are unsupported. Missing paths append in capture order. |
 | Other modules | Multiline footnotes, tag groups, Beamer export, publishing, full export backends and extended Babel sessions remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
 

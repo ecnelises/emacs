@@ -2,7 +2,7 @@
 ;; File options are data. Never intern arbitrary strings or evaluate a
 ;; directive, including when a document was opened for an agenda query.
 (library (cf org-startup)
-  (export org-startup-options org-startup-ranges org-level-step org-container-end org-startup-modes)
+  (export org-startup-options org-startup-ranges org-level-step org-container-end org-startup-modes (rename (archived? org-archived-heading?)))
   (import (chezscheme) (cf org-outline))
 
   (define org-startup-modes
@@ -131,7 +131,7 @@
              (visible? (or (and (not (eq? parent 'archived)) (memq property '(all content)))
                            (case parent ((folded archived) #f) ((children content all) #t)
                                  (else (or (not limit) (<= depth limit))))))
-             (state (cond ((or (eq? parent 'archived) (and (null? plain) (archived? r))) 'archived)
+             (state (cond ((or (eq? parent 'archived) (and (or (null? plain) (eq? (car plain) 'archives)) (archived? r))) 'archived)
                           ((not visible?) 'folded)
                           (property property)
                           ((eq? parent 'children) 'folded)

@@ -319,8 +319,8 @@ with TemporaryDirectory() as folder:
         send(b"\x13Body\r" + todo + save, b"Saved")
         repeated = path.read_bytes().decode()
         masked = re.sub(r"\[" + stamp(now) + r" \d\d:\d\d\]", "[stamp]", repeated)
-        assert masked == (old.replace("2028-01-31 Mon", "2028-02-29 Tue")
-                          .replace("2028-02-29 +1y", "2029-02-28 Wed +1y")
+        assert masked == (old.replace("2028-01-31 Mon", "2028-03-02 Thu")
+                          .replace("2028-02-29 +1y", "2029-03-01 Thu +1y")
                           .replace("[2018-01-01 Mon]", "[stamp]")
                           .replace("Body", '- State "DONE"       from "TODO"       [stamp]\r\nBody')), masked
         check(b"!", repeated.replace("Body", "Body!"))

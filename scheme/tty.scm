@@ -860,6 +860,7 @@
   (define (key-token key)
     (case key
       ((copy) "M-w") ((yank-pop) "M-y") ((definition) "M-.") ((execute) "M-x")
+      ((shift-left) "S-left") ((shift-right) "S-right") ((shift-up) "S-up") ((shift-down) "S-down")
       ((references) "M-?") ((back) "M-,") ((complete) "M-/")
       ((meta-search) "M-s") ((meta-goto) "M-g") ((appearance) "C-;")
       ((0) "C-SPC") ((9) "TAB") ((backtab) "S-TAB") ((127) "DEL")

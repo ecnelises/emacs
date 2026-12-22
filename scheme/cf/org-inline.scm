@@ -20,21 +20,8 @@
     (define (at i) (and (< i n) (string-ref s i)))
     (define (pair-at? i c) (and (eqv? (at i) c) (eqv? (at (+ i 1)) c)))
     (define (timestamp i)
-      (let* ((a (+ i 1)) (b (+ a 10))
-             (day (and (< b n) (parse-day (substring s a b)))))
-        (and day
-             (let* ((close (if (char=? (at i) #\<) #\> #\]))
-                    (p (skip-space s b))
-                    (end (let loop ((j p))
-                           (if (and (at j) (char-alphabetic? (at j))) (loop (+ j 1)) j)))
-                    (stop (if (= p end) b end)))
-               (and (or (eqv? (at stop) close) (and (eqv? (at stop) #\space)
-                        (find-string s (string close) stop)))
-                    (begin
-                      (emit a stop (string-append (substring s (+ a 5) (+ a 7)) "/"
-                                     (substring s (+ a 8) b) "/" (substring s (+ a 2) (+ a 4))
-                                     (substring (stamp-day day) 10 14)))
-                      stop))))))
+      (let ((r (org-custom-timestamp s i (if (pair? time?) time? '("%m/%d/%y %a" . "%m/%d/%y %a %H:%M")))))
+        (and r (begin (emit (+ i 1) (car r) (cdr r)) (car r)))))
     (let loop ((i 0))
       (when (< i n)
         (cond
@@ -151,7 +138,8 @@
     (define cache '())
     (lambda (slot)
       (let ((options (list (buffer-value 'org-link-descriptive) (buffer-value 'org-pretty-entities)
-                           (buffer-value 'org-display-custom-times) (buffer-value 'org-startup-shrink-all-tables)
+                           (and (buffer-value 'org-display-custom-times) (buffer-value 'org-timestamp-custom-formats))
+                           (buffer-value 'org-startup-shrink-all-tables)
                            (and (pair? graphic?) (buffer-value 'org-startup-with-link-previews))
                            (buffer-value 'org-startup-with-latex-preview))))
         (and (exists values options)

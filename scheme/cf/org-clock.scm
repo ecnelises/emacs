@@ -112,7 +112,7 @@
            (now (current-date)) (duration (clock-duration (clock-start record) now)))
       (when (and (not cancel?) (< duration 0)) (error 'org-clock "Clock starts in the future"))
       (let* ((note (and (not cancel?) (log-setting (org-startup-options rows) 'clock-out)
-                        (log-message (lambda (s) (ctx 'prompt s)))))
+                        (log-message (lambda (s) (ctx 'prompt s)) (org-newline rows))))
              (edit (if cancel? (remove-running rows row)
                        (vector b b (string-append "--" (timestamp now) " =>  " (clock-label duration)
                                      (if (and note (not (equal? note "")))

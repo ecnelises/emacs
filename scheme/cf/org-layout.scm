@@ -4,14 +4,32 @@
 (library (cf org-layout)
   (export org-layout org-line-layout make-org-layout-reader
           heading-start heading-stars heading-pad body-pad hidden-stars heading-label)
-  (import (chezscheme) (cf org-outline) (cf runtime))
+  (import (chezscheme) (cf org-outline) (cf runtime) (cf org-planning) (cf org-properties))
 
   (define-record-type org-prefix
     (fields (immutable start heading-start) (immutable stars heading-stars)
             (immutable pad heading-pad) (immutable body body-pad)
             (immutable hide hidden-stars) (immutable label heading-label)))
 
-  (define (org-layout rows indent? hide? number? odd-levels? step)
+  (define (number-options)
+    (map buffer-value '(org-num-max-level org-num-skip-tags org-num-skip-commented
+                        org-num-skip-footnotes org-num-skip-unnumbered org-footnote-section)))
+  (define (org-layout rows indent? hide? number? odd-levels? step . settings)
+    (define opts (if (pair? settings) (car settings) '(#f () #f #f #f "Footnotes")))
+    (define limit (car opts))
+    (define tags (cadr opts))
+    (define commented? (caddr opts))
+    (define footnotes (and (cadddr opts) (list-ref opts 5)))
+    (define properties? (list-ref opts 4))
+    (define keywords (delay (org-task-keywords rows)))
+    (define skipped #f)
+    (define (omit? row i)
+      (let ((name (and (or commented? footnotes) (org-heading-name row (force keywords)))))
+        (or (and footnotes (equal? name footnotes))
+            (and commented? (or (equal? name "COMMENT") (starts? name "COMMENT ")))
+            (and (pair? tags) (exists (lambda (tag) (member tag tags)) (org-local-tags row)))
+            (and properties?
+                 (org-entry-value rows i "UNNUMBERED" 'selective)))))
     ;; Counters for skipped levels start at zero. The same physical
     ;; depth can have a different logical level in an odd-only file.
     (define counters (make-vector 16 0))
@@ -30,17 +48,20 @@
           (display (vector-ref counters i) out))
         (write-char #\space out)
         (get-output-string out)))
-    (vector-for-each
-      (lambda (row)
-        (let ((stars (row-level row)))
-          (when (positive? stars)
-            (let* ((level (if odd-levels? (+ 1 (div stars 2)) stars))
-                   (pad (if indent? (* (- stars 1) (- step 1)) 0))
-                   (title (and number? (< stars (string-length (row-body row))) (label level))))
-              (set! entries
-                (cons (make-org-prefix (row-start row) stars pad (if indent? (+ 1 stars pad) 0)
-                                   (if (or hide? indent?) (- stars 1) 0) (or title "")) entries))))))
-      rows)
+    (define (heading-number level row i)
+      (cond ((or (not number?) (and limit (> level limit))
+                 (and skipped (> level skipped))) "")
+            ((omit? row i) (set! skipped level) "")
+            (else (set! skipped #f) (label level))))
+    (do ((i 0 (+ 1 i))) ((= i (vector-length rows)))
+      (let* ((row (vector-ref rows i)) (stars (row-level row)))
+        (when (positive? stars)
+          (let* ((level (if odd-levels? (+ 1 (div stars 2)) stars))
+                 (pad (if indent? (* (- stars 1) (- step 1)) 0))
+                 (title (and number? (< stars (string-length (row-body row))) (heading-number level row i))))
+            (set! entries
+              (cons (make-org-prefix (row-start row) stars pad (if indent? (+ 1 stars pad) 0)
+                                     (if (or hide? indent?) (- stars 1) 0) (or title "")) entries))))))
     (list->vector (reverse entries)))
 
   (define (org-line-layout index start)
@@ -63,12 +84,13 @@
         (and (or indent? hide? number?)
              (let* ((step (buffer-value 'org-indent-indentation-per-level))
                     (odd? (buffer-value 'org-odd-levels-only))
+                    (options (number-options))
                     (key (list (editor-buffer-id) (view 'stamp slot) (view 'scope)
-                               indent? hide? number? odd? step)))
+                               indent? hide? number? odd? step options)))
                (cond ((assoc key cache) => cdr)
                      (else
                       (let ((layout (guard (e (else '#()))
-                                      (org-layout (org-scan (view 'visible)) indent? hide? number? odd? step))))
+                                      (org-layout (org-scan (view 'visible)) indent? hide? number? odd? step options))))
                         (set! cache (cons (cons key layout)
                                           (if (< (length cache) 4) cache (list-head cache 3))))
                         layout))))))))

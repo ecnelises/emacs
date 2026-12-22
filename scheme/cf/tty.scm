@@ -206,6 +206,8 @@
                                                    M-up M-down M-right M-left
                                                    M-S-up M-S-down M-S-right M-S-left)
                                                (+ (* group 4) arrow))))
+                                ((equal? key "1;6C") 'C-S-right)
+                                ((equal? key "1;6D") 'C-S-left)
                                 ((equal? key "Z") 'backtab)
                                 ((equal? key "5~") 'page-up)
                                 ((equal? key "6~") 'page-down)

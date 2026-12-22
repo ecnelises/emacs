@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf display-state)
-  (export display-stamp display-state display-ranges store! initial-org-folds initialize-org-display!)
+  (export display-stamp display-state display-ranges store! container-folds initial-org-containers initial-org-folds initialize-org-display!)
   (import (chezscheme) (cf runtime) (cf org-outline) (cf org-startup)
           (only (cf org-table) org-align-tables) (only (cf tools) format-edit))
 
@@ -10,11 +10,17 @@
   (define (display-state id stamp scope)
     (let ((state (display-stamp id)))
       (and state (= (vector-ref state 0) stamp) (= (vector-ref state 1) scope) state)))
-  (define (store! id stamp scope marks folds)
-    (let ((rest (remp (lambda (entry) (eq? id (car entry))) (runtime-ref 'decorations))))
+  ;; A collapsed heading can cover independently collapsed drawers or
+  ;; blocks. Preserve their folds even when no boundary is drawn for them.
+  (define (container-folds id stamp scope)
+    (let ((state (display-state id stamp scope)))
+      (if state (vector-ref state 4) '())))
+  (define (store! id stamp scope marks folds . saved)
+    (let ((rest (remp (lambda (entry) (eq? id (car entry))) (runtime-ref 'decorations)))
+          (containers (if (pair? saved) (car saved) (container-folds id stamp scope))))
       (runtime-set! 'decorations
-        (if (and (null? marks) (null? folds)) rest
-            (cons (cons id (vector stamp scope marks folds)) rest)))))
+        (if (and (null? marks) (null? folds) (null? containers)) rest
+            (cons (cons id (vector stamp scope marks folds containers)) rest)))))
   (define (display-ranges id stamp scope)
     (let ((state (display-state id stamp scope)))
       (if state (values (vector-ref state 2) (vector-ref state 3)) (values '() '()))))
@@ -25,6 +31,14 @@
         '()
         (file-folds (org-scan text) #f)))
 
+  (define (initial-org-containers rows)
+    (define options (org-startup-options rows))
+    (define (setting group name)
+      (cond ((assq group options) => cdr) (else (buffer-value name))))
+    (if (eq? (setting 'visibility 'org-startup-folded) 'showeverything) '()
+        (org-startup-ranges rows 'showall
+          (setting 'drawers 'org-hide-drawer-startup)
+          (setting 'blocks 'org-hide-block-startup) 'plain)))
   (define (file-folds rows install!)
     (define options (org-startup-options rows))
     (define (setting group name)
@@ -69,5 +83,8 @@
                (folds (if rows (file-folds rows align) '()))
                (stamp (view 'stamp slot)) (scope (view 'scope slot)))
           (let-values (((marks old) (display-ranges id stamp scope)))
-            (store! id stamp scope marks folds))))))
+            (store! id stamp scope marks folds
+              (cond ((not rows) '())
+                    ((equal? text (view 'visible slot)) (initial-org-containers rows))
+                    (else (initial-org-containers (org-scan (view 'visible slot)))))))))))
 )
