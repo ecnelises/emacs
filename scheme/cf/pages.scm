@@ -93,6 +93,7 @@
                                 ("org-move-subtree-down" . "org-agenda-drag-line-forward")
                                 ("org-agenda-set-restriction-lock" . "org-agenda-set-restriction-lock-from-agenda")
                                 ("org-ctrl-c-ctrl-c" . "org-agenda-ctrl-c-ctrl-c")
+                                ("org-columns" . "org-agenda-columns")
                                 ("kill-line" . "org-agenda-kill")
                                 ("write-file" . "org-agenda-write")
                                 ("undo" . "org-agenda-undo"))) => cdr)

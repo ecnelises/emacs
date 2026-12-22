@@ -329,6 +329,7 @@
       (command "org-agenda-show-scroll-down" "Show the previous page of source text." (preview -1))
       (command "org-agenda-follow-mode" "Follow the selection with an inline preview."
         (lambda (ctx) (make-agenda-control render 'follow base-rows)))
+      (command "org-agenda-columns" "Toggle property columns in the agenda." (lambda (ctx) (toggle 'columns ctx)))
       (command "org-agenda-append-agenda" "Append an agenda block to this view." append-view)
       (command "org-agenda-write" "Export the current agenda to text, HTML or Org."
         (lambda (ctx)

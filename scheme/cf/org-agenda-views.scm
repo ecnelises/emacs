@@ -12,7 +12,7 @@
   (define-record-type preset (fields key label blocks files))
   (define-record-type block (fields scope query options))
   (define allowed
-    '(org-agenda-overriding-header org-agenda-span org-agenda-start-day org-agenda-start-on-weekday
+    '(org-columns-default-format-for-agenda org-agenda-overriding-header org-agenda-span org-agenda-start-day org-agenda-start-on-weekday
       org-agenda-sorting-strategy org-agenda-sort-noeffort-is-high
       org-agenda-max-entries org-agenda-max-tags org-agenda-max-todos org-agenda-max-effort
       org-agenda-start-with-log-mode org-agenda-start-with-entry-text-mode

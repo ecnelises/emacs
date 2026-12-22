@@ -438,7 +438,9 @@ literal name appears first. If you type `ID`, use the down arrow to
 choose a partial match such as `CUSTOM_ID`. Values must be nonempty
 and fit on one line.
 
-`C-c C-x P` (`org-delete-property`) lists local properties and asks
+Use `C-c C-x P` to enter a pair such as `OWNER: Amy` in one prompt.
+A prefix reuses the previous pair. `C-c C-x D` (`org-delete-property`)
+lists local properties and asks
 for confirmation. Removing the final property also removes its drawer.
 Each change takes one undo. Drawers belong immediately after the heading
 and its planning lines. Duplicate keys and malformed drawers stop the
@@ -453,6 +455,58 @@ clear the priority. A heading such as `* TODO [#A] Read :work:` still
 matches the link `[[*Read]]`. These commands are included in the Scheme
 `(org-commands)` registry. Existing profiles already using it need no
 new bindings. `C-c C-x d` continues to move a subtree down.
+
+Use `C-c C-c` in a property drawer for set, delete, global delete or
+compute. On a property line, `S-left` and `S-right` cycle the allowed
+values from a local or inherited `NAME_ALL`. Quote multiword values.
+
+## Column view
+
+`C-c C-x C-c` opens a grid for the nearest ancestor with a `COLUMNS`
+property or the current subtree. Before the first heading or with
+`C-u`, it covers the file. Adding this to an Org file is sufficient.
+
+```org
+#+COLUMNS: %22ITEM(Task) %TODO %Owner %Cost{+;%.2f} %Effort{:} %Vote{X/}
+#+PROPERTY: Owner_ALL Amy "Betty Bee" Carl
+```
+
+The grid is a projection of live source text. Use the arrows or
+`TAB` and `S-TAB` to select a field. Press `v` for its full value,
+`e` to edit, `n` and `p` to cycle values or shift a planning date,
+`t` to change task state, and `a` to set the allowed values.
+Use `o` for top levels, `c` to see all headings again, and `C-c C-o`
+to follow a link. `C-c C-c` toggles a checkbox or leaves the grid.
+`RET` visits the heading, `q` returns, and `C-x C-s` saves the source.
+A stale grid refuses writes until refreshed with `g`. Each source
+edit can be undone after returning to the file.
+
+Use `<` and `>` to resize columns, `s` to replace a specification,
+`M-left` and `M-right` to move it and `M-S-left` and `M-S-right` to
+remove and insert columns. These changes update the source format.
+`M-up` and `M-down` move entire sibling subtrees. In the agenda
+`C-c C-x C-c` toggles a column layout while keeping agenda actions.
+
+The format defaults are `org-columns-default-format` and
+`org-columns-default-format-for-agenda` in Scheme. Operators include
+`+`, `$`, `min`, `max`, `mean`, `:`, `:min`, `:max`, `:mean`, `@min`,
+`@max`, `@mean`, `est+`, `X`, `X/` and `X%`. Children supply computed
+values. Viewing never writes them to the source. To refresh existing
+parent properties explicitly, use `org-compute-property-at-point` or
+`org-columns-compute-all`.
+
+Use `org-columns-insert-dblock` or refresh a block with `C-c C-x C-u`.
+
+```org
+#+BEGIN: columnview :id global :maxlevel 3 :indent t :hlines 1
+#+END:
+```
+
+`:id` accepts `local`, `global`, a heading ID or a `file:` reference
+to a live or configured agenda source. Other options include `:format`,
+`:match`, `:exclude-tags`, `:skip-empty-rows`, `:link` and `:vlines`.
+The report computes totals before filtering display rows. It uses the
+built-in formatter and never evaluates functions named in a file.
 
 ## Planning and recurring tasks
 

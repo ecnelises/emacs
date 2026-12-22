@@ -5,6 +5,7 @@
 
 Run from the checkout after a daily build. No personal profiles or network.
 An exact name match is a starting point for an interactive test only.
+Append --extended to include optional modules outside the historical sample.
 """
 from collections import Counter
 import json
@@ -17,6 +18,12 @@ import tempfile
 gnu, org = sys.argv[1], Path(sys.argv[2]).resolve()
 root = Path(__file__).resolve().parents[2]
 modules = "org org-agenda org-attach org-archive org-capture org-clock org-footnote org-indent org-num org-refile org-table org-list org-id ob-core ob-tangle ox ox-html ox-md ox-ascii ox-beamer"
+if sys.argv[3:] == ["--extended"]:
+    modules += (" org-colview org-habit org-mouse org-inlinetask org-protocol org-feed org-timer org-plot"
+                " ol-eshell org-tempo org-faces org-lint org-goto org-mobile org-attach-git org-ctags"
+                " ox-icalendar ox-odt ox-texinfo ox-org ox-man ox-koma-letter ob-lob ob-ref")
+elif sys.argv[3:]:
+    raise SystemExit("Usage: org-reference.py GNU_EMACS ORG_SOURCE [--extended]")
 reference = r"""(progn
   (mapc #'require '(%s))
   (unless (and (string= (org-version) "9.8.13") (string-match-p "9.8.13-e24d7f" (org-version nil t))

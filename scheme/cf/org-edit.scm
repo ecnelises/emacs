@@ -2,7 +2,7 @@
 ;; A structural command submits one transaction. Selection ends are scalar
 ;; offsets, including for a backwards region or an unterminated last line.
 (library (cf org-edit)
-  (export org-edit-commands)
+  (export org-edit-commands (rename (priority-edit org-priority-edit) (transpose org-transpose-text)))
   (import (chezscheme) (cf org-outline) (cf org-startup) (cf org-log) (cf org-planning) (cf org-properties)
           (cf interactive) (cf org-note) (cf org-tags) (cf org-tree) (only (cf org-list-edit) org-insert-list-item!) (cf orderless)
           (only (cf registers) track! visit-mark) (only (cf runtime) buffer-value runtime-ref) (only (cf org-table) org-table-edit org-table-field?)
@@ -25,10 +25,10 @@
                (or (not present?) (starts? (substring s b n) "[#")))
       (error 'org "Malformed or duplicate Org priority"))
     (let* ((old (if present? (string-ref rest 2) #\B))
-           (input (case operation
+           (input (if (string? operation) operation (case operation
                     ((priority-up) (if (char=? old #\C) "B" "A"))
                     ((priority-down) (if (char=? old #\A) "B" "C"))
-                    (else (string-upcase (trim-right (trim-left (ctx 'prompt "Priority A/B/C, - clears: "))))))))
+                    (else (string-upcase (trim-right (trim-left (ctx 'prompt "Priority A/B/C, - clears: ")))))))))
       (cond ((equal? input "-") (edit (if (and present? (= b n)) prefix a) b ""))
             ((not (member input '("A" "B" "C"))) (error 'org "Choose A, B, C or -"))
             (present? (edit (+ a 2) (+ a 3) input))
@@ -367,7 +367,7 @@
       (command "org-priority-down" "Lower priority by one step." '#() 'priority-down)
       (command "org-set-property" "Set a local heading property." '#("C-c C-x p") 'property)
       (command "org-toggle-ordered-property" "Require child tasks to be completed in order." '#() 'ordered)
-      (command "org-delete-property" "Remove a local heading property." '#("C-c C-x P") 'delete-property)
+      (command "org-delete-property" "Remove a local heading property." '#("C-c C-x D") 'delete-property)
       (command "org-refile" "Refile here, or in another agenda file with a prefix." '#("C-c C-w") 'refile)
       (command "org-refile-copy" "Copy this subtree under another heading." '#() 'refile-copy)
       (command "org-refile-reverse" "Refile in reverse note order." '#("C-c C-M-w") 'refile-reverse)

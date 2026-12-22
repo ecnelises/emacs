@@ -2,7 +2,7 @@
 ;; Bracket links are data. Opening one never evaluates a form, searches
 ;; for an executable in the document directory, or constructs shell text.
 (library (cf org-links)
-  (export org-link-commands org-store-link! (rename (web-host org-web-host)))
+  (export org-link-commands org-store-link! org-open-target (rename (web-host org-web-host) (render org-bracket-string)))
   (import (chezscheme) (cf interactive) (cf org-outline) (cf orderless)
           (cf files) (cf org-id) (cf org-attach-path) (cf org-properties) (cf org-bracket)
           (only (cf runtime) runtime-ref runtime-set! buffer-value) (only (cf recovery) content-id) (only (cf regexp) with-regexp-first))
@@ -166,8 +166,10 @@
     (when (row-literal? row) (error 'org "Link inside a literal block"))
     (let* ((link (org-bracket-at (org-bracket-links rows) p))
            (target (or (and link (bracket-target link)) (plain-at row p)
-                       (error 'org "Place point on an Org link")))
-           (kind (link-kind target #t)))
+                       (error 'org "Place point on an Org link"))))
+      (org-open-target ctx rows i target)))
+  (define (org-open-target ctx rows i target)
+    (let ((kind (link-kind target #t)))
       (when (and (ssh-path? (ctx 'path)) (not (eq? kind 'internal)))
         (error 'org "Remote Org links may only jump within this buffer"))
       (case kind

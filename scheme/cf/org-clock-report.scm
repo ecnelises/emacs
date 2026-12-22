@@ -155,6 +155,6 @@
                         "\n" (render start end))))))
   (define clocktable-writer
     (list "clocktable" clocktable
-          (lambda (subtree?) (format "clocktable :scope ~a :maxlevel 2" (if subtree? "subtree" "file")))
+          (lambda (ctx subtree?) (format "clocktable :scope ~a :maxlevel 2" (if subtree? "subtree" "file")))
           "org-clock-report" "Insert or refresh a clocktable from Org clocks." '#()))
 )

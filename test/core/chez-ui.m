@@ -368,9 +368,34 @@ checkOrgEditingUI (void)
       case 13:
         if ([v.identifier isEqual:@"ChezPage"]) return;
         REQUIRE ([v.string containsString:@"** TODO 第二项"]);
-        for (int i = 0; i < 2; ++i) key (w, @"z", 6, NSEventModifierFlagCommand);
+        v.selectedRange = NSMakeRange (item.location, 0);
+        key (w, @"c", 8, ctrl);
+        key (w, @"x", 7, ctrl);
+        key (w, @"c", 8, ctrl);
         break;
       case 14:
+        if (![v.string hasPrefix:@"ITEM"] || ![v.string containsString:@"│"]) return;
+        capture (v, @"org-columns.png");
+        key (w, @"\uf703", 124, fn);
+        break;
+      case 15:
+        if (v.selectedRange.location >= v.string.length
+            || ![[v.string substringFromIndex:v.selectedRange.location] hasPrefix:@"TODO"]) return;
+        key (w, @"n", 45, 0);
+        break;
+      case 16:
+        if (![v.string hasPrefix:@"ITEM"] || ![v.string containsString:@"DONE"]) return;
+        key (w, @"q", 12, 0);
+        break;
+      case 17:
+        if (![v.string containsString:@"** DONE 第二项"]) return;
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 18:
+        if (![v.string containsString:@"** TODO 第二项"]) return;
+        for (int i = 0; i < 2; ++i) key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 19:
         if (![v.string isEqual:original]) return;
         // Moving up and down produced identical bytes in two revisions.
         // Undo both moves to return to the initial saved revision.
@@ -380,7 +405,7 @@ checkOrgEditingUI (void)
       default:
         if (w.documentEdited) return;
         REQUIRE ([v.string isEqual:original]);
-        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority and undo passed");
+        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns and undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

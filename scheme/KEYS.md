@@ -244,7 +244,8 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c C-l` / `C-c C-o` | Insert / follow an Org link |
 | `C-c C-e` | [Export](ORG.md#export) HTML, Markdown, text, LaTeX, Beamer or PDF, or publish a site with `P` |
 | `C-c C-s` / `C-c C-d` / `C-c C-q` | Schedule / deadline / tags |
-| `C-c C-x p` / `C-c C-x P` / `C-c C-x !` | Set a property / delete a property / change priority |
+| `C-c C-x p` / `C-c C-x P` / `C-c C-x D` | Set a property / enter a name and value together / delete a property |
+| `C-c C-x C-c` / `C-c C-x !` | [Column view](ORG.md#column-view) / set priority |
 | `C-c $` / `C-c C-x C-s` / `C-c C-x C-a` | Archive at the Org location / same / use the configured method |
 | `C-c C-x a` / `C-c C-x A` / `C-c C-x $` | Toggle archive tag / move to Archive sibling / archive by month |
 | `C-c C-M-w` | Refile in reverse note order |

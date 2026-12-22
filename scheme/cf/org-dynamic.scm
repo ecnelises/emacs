@@ -103,7 +103,7 @@
                 (render ctx rows i spec (row-eol r) indent requested))))
     (define (insert! ctx rows i parents key)
       (let* ((row (vector-ref rows i)) (eol (org-newline rows))
-             (spec ((caddr (assoc key writers)) (pair? parents)))
+             (spec ((caddr (assoc key writers)) ctx (pair? parents)))
              (at (org-pos rows (+ i 1))) (prefix (if (string=? (row-eol row) "") eol ""))
              (s (string-append prefix "#+BEGIN: " spec eol
                                (render ctx rows i spec eol "" key) "#+END:" eol eol)))

@@ -2123,7 +2123,10 @@ cf_gui_next (unsigned char *result)
                       case 126: return publish_key (@"C-p", result, 45);
                       }
                   }
-                if ((ctrl || option || (shift && event.keyCode >= 123 && event.keyCode <= 126))
+                // Read-only projections can bind plain arrows, for example
+                // moving a field in the Org property grid. Keep ordinary
+                // document navigation and input methods in AppKit.
+                if ((ctrl || option || ((shift || !v.editable) && event.keyCode >= 123 && event.keyCode <= 126))
                     && host.window.firstResponder == v && roots.count)
                   {
                     NSString *token = modified_key (event, ctrl, option, shift);

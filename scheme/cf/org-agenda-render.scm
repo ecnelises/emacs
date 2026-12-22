@@ -4,7 +4,29 @@
 (library (cf org-agenda-render)
   (export agenda-block-rows agenda-preview-rows)
   (import (chezscheme) (cf special) (cf org-agenda-data) (cf org-outline)
+          (cf org-column-data) (cf org-column-layout) (cf org-column-spec)
+          (only (cf org-tree) org-join) (only (cf runtime) buffer-value)
           (cf org-calendar) (cf org-sources) (cf org-clock-data))
+
+  ;; One column calculation per document, even for recurring occurrences.
+  (define (columns-for matches)
+    (define first (hit-info (car matches)))
+    (define specs
+      (column-specs (or (buffer-value 'org-columns-default-format-for-agenda #f)
+                        (column-default (info-rows first) (info-head first)))))
+    (define seen (make-eq-hashtable))
+    (define (entry hit)
+      (let* ((meta (hit-info hit)) (rows (info-rows meta)) (head (info-head meta))
+             (index (or (hashtable-ref seen rows #f)
+                        (let ((index (make-eqv-hashtable)))
+                          (vector-for-each
+                            (lambda (item) (hashtable-set! index (column-item-head item) item))
+                            (column-items rows #f specs (vector-ref (hit-source hit) 0)))
+                          (hashtable-set! seen rows index)
+                          index))))
+        (or (hashtable-ref index head #f) (error 'org-agenda "Missing column source"))))
+    (let-values (((widths labels lines) (table-strings specs (map entry matches) #f)))
+      (cons (org-join labels " │ ") (list->vector (map (lambda (fields) (org-join fields " │ ")) lines)))))
 
   (define (agenda-block-rows view-name scope dates query narrow features restriction filter-status
                              help? matches marks visible-marks offset)
@@ -19,6 +41,7 @@
                            (clock-label (fold-left (lambda (n item) (+ n (or (hit-minutes item) 0))) 0 matches)))
                          "")))
     (define items (list->vector matches))
+    (define grid-values (and (memq 'columns features) (pair? matches) (columns-for matches)))
     (define i 0)
     (define out '())
     (define (push row) (set! out (cons row out)))
@@ -35,9 +58,10 @@
           (let ((hit (vector-ref items i)))
             (ticks (hit-rank hit))
             (set! total (+ total (or (hit-minutes hit) 0)))
-            (let* ((key (hit-source hit)) (mark? (hashtable-contains? marks key)))
+            (let* ((key (hit-source hit)) (mark? (hashtable-contains? marks key))
+                   (label (if grid-values (vector-ref (cdr grid-values) i) (hit-title hit))))
               (when mark? (hashtable-set! visible-marks key #t))
-              (push (page-link (if mark? (string-append "* " (hit-title hit)) (hit-title hit))
+              (push (page-link (if mark? (string-append "* " label) label)
                                "org-agenda-switch-to" (hit-detail hit) (+ offset i))))
             (when (info-blocker (hit-info hit))
               (push (page-text (string-append "    " (info-blocker (hit-info hit))))))
@@ -48,6 +72,7 @@
       (when (and report? (positive? total))
         (push (page-text (string-append "Total  " (clock-label total))))))
     (push (page-heading header))
+    (when grid-values (push (page-text (car grid-values))))
     (when help?
       (for-each (lambda (s) (push (page-text s)))
         '("n/p move    RET visit    g refresh    / filter    q return"

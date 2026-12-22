@@ -28,13 +28,19 @@ name check cannot detect. Only the GNU reference process runs Elisp.
 
 The third command compares names against Rev's bundled profile after a
 daily build. On December 22, the GNU process loaded 725 interactive
-`org-*` commands from the pinned tree. Rev registered 429 of the same
-names and lacked 296. Among them, 116 of 137 commands from org-agenda.el
+`org-*` commands from the pinned tree. Rev registered 436 of the same
+names and lacked 289. Among them, 116 of 137 commands from org-agenda.el
 and 62 of 74 from org-table.el had exact name matches. The
 [inventory script](../test/core/org-reference.py) lists the modules it
 requires. It includes their dependencies, filters out unloaded autoloads
 and keeps compatibility aliases. Commands exposed through other names
 can have similar behavior. Matching names still require behavioral tests.
+
+Add `--extended` to include optional modules such as org-colview,
+org-habit, org-timer, org-lint and org-mouse. Keep this second sample
+separate so changes in loaded modules do not inflate the historical
+comparison. The expanded sample currently has 827 commands, with
+467 same-name matches including 29 of 30 in org-colview.
 
 ### Differential task and display checks
 
@@ -45,10 +51,14 @@ unpacked 9.8.13 directory. Each case creates an isolated home.
 ```sh
 export GNU_EMACS ORG_SOURCE
 for suite in org-parity org-time org-links org-table org-babel org-export \
-             org-archive org-list org-clock org-attach org-agenda-edit; do
+             org-archive org-list org-clock org-attach org-agenda-edit org-columns; do
   python3 "test/core/${suite}-workflow.py" --embedded out/daily/emacs out/daily/share/chez-emacs
 done
 ```
+
+The column-view fixture compares twelve complete dynamic tables, including
+row and tag filters, formulas, CJK widths and links. It also edits the
+source through the grid, changes column order and rejects stale edits.
 
 The agenda fixture compares the edited source after changing the hours and
 minutes of individual occurrences. It also checks the ordered results of a
