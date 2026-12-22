@@ -141,14 +141,16 @@
                        (project 'visit j start))
                    label))
                args))
-            ((finish-auxiliary save-auxiliary)
+            ((finish-auxiliary save-auxiliary edit-peers)
              ;; Validate all references before publishing a single undo
              ;; group. Closing the form then removes only its own history.
-             (unless (workspace 'auxiliary i) (error 'edit "Not in an auxiliary buffer"))
+             (unless (or (eq? op 'edit-peers) (workspace 'auxiliary i))
+               (error 'edit "Not in an auxiliary buffer"))
              (let* ((plans
                      (map (lambda (plan)
                             (let ((j (workspace 'lookup (vector-ref plan 0))))
-                              (unless (and j (not (= j i)) (= (view 'stamp j) (vector-ref plan 1))
+                              (unless (and j (or (eq? op 'edit-peers) (not (= j i)))
+                                           (= (view 'stamp j) (vector-ref plan 1))
                                            (zero? (view 'scope j)))
                                 (error 'edit "Source closed, changed or narrowed. No edits applied"))
                               (cons j (vector-ref plan 2))))
@@ -156,8 +158,10 @@
                     (target (and (eq? op 'finish-auxiliary) (cadr args))))
                (submit!)
                (unless (null? plans) (view 'apply-peers name plans))
-               (if (eq? op 'save-auxiliary) (workspace 'mark-auxiliary-saved i)
-                   (begin
+               (case op
+                 ((edit-peers) (void))
+                 ((save-auxiliary) (workspace 'mark-auxiliary-saved i))
+                 (else
                      (project 'window 'close)
                      (when target
                        (let ((j (workspace 'lookup target)))

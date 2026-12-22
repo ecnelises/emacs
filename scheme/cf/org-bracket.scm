@@ -2,11 +2,13 @@
 ;; Keep source offsets for rendering and navigation even when an Org
 ;; bracket link's path or description spans several physical lines.
 (library (cf org-bracket)
-  (export org-bracket-links bracket-target bracket-label bracket-start bracket-end bracket-text
+  (export org-line-links org-bracket-links bracket-target bracket-label bracket-start bracket-end bracket-text
           org-bracket-at org-multiline-spans)
   (import (chezscheme) (cf org-outline))
   (define-record-type bracket (fields start end text target label))
-  (define (org-bracket-links rows)
+  (define (org-line-links s) (scan-links (vector s) #t))
+  (define (org-bracket-links rows) (scan-links rows #f))
+  (define (scan-links rows single?)
     (define found '())
     (define start #f)
     (define path #f)
@@ -20,13 +22,13 @@
           (set! found (cons (make-bracket start b (or text (+ start 2)) target (and path s)) found))))
       (set! start #f))
     (define (visit row)
-      (define s (row-body row))
-      (define base (row-start row))
+      (define s (if single? row (row-body row)))
+      (define base (if single? 0 (row-start row)))
       (define n (string-length s))
-      (when (or (positive? (row-level row)) (row-literal? row) (zero? n)
+      (when (or (and (not single?) (or (positive? (row-level row)) (row-literal? row))) (zero? n)
                 (and start (> (- base start) 16384)))
         (set! start #f))
-      (unless (or (row-literal? row) (starts? (trim-left s) "# "))
+      (unless (and (not single?) (or (row-literal? row) (starts? (trim-left s) "# ")))
         (let loop ((i (if start (begin (display " " out) (skip-space s 0)) 0)))
           (when (< i n)
             (let ((c (string-ref s i)) (next (and (< (+ i 1) n) (string-ref s (+ i 1)))))

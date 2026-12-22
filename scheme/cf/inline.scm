@@ -4,14 +4,18 @@
 (library (cf inline)
   (export inline-line inline-visible inline-project)
   (import (chezscheme))
-  (define (inline-line index start)
-    (and index (hashtable-ref index start #f)))
+  (define (inline-line index start . editing)
+    (let ((items (and index (hashtable-ref index start #f))))
+      (if (and items (pair? editing) (car editing))
+          (let ((labels (filter (lambda (s) (and (> (vector-length s) 3) (eq? (vector-ref s 3) 'hint))) items)))
+            (and (pair? labels) labels))
+          items)))
   (define (inline-visible index active)
     (let ((out '()) (bytes 0) (images 0))
       (when index
         (vector-for-each
           (lambda (start)
-            (unless (eqv? start active)
+            (let ((items (inline-line index start (eqv? start active))))
               (for-each (lambda (s)
                           (let* ((label (vector-ref s 2)) (png? (bytevector? label)))
                             (when png?
@@ -24,7 +28,7 @@
                                               (cond (png? 2) ((and (> (vector-length s) 3) (eq? (vector-ref s 3) 'hint)) 3)
                                                     ((and (> (vector-length s) 3) (vector-ref s 3)) 1)
                                                     (else 0))) out)))))
-                        (inline-line index start))))
+                        (or items '()))))
           (hashtable-keys index)))
       out))
   ;; Map projected terminal characters back to scalar offsets for

@@ -145,6 +145,7 @@
 
   (define (org-inline-index rows links? entities? time? shrink? images? math? . options)
     (define tables (if (and (pair? options) (car options)) (car options) '()))
+    (define times (and (pair? options) (pair? (cdr options)) (cadr options)))
     (define lines (make-eqv-hashtable))
     (define expansion 0)
     (define multiline (and links? (org-multiline-spans rows)))
@@ -152,6 +153,9 @@
       (define r (vector-ref rows i))
       (define found '())
       (define start (row-start r))
+      (when times
+        (let ((label (hashtable-ref times start #f)) (end (string-length (row-body r))))
+          (when label (set! spans (cons (vector end end label 'hint) spans)))))
       (when multiline (set! spans (append spans (hashtable-ref multiline start '()))))
       (when (and (or links? entities? time? images? math?) (not (starts? (trim-left (row-body r)) "# ")))
         (scan-line (row-body r) links? entities? time? images? math?
@@ -190,7 +194,10 @@
                            (and (buffer-value 'org-startup-with-latex-preview)
                                 (cond ((and (pair? graphic?) (assq (editor-buffer-id) (runtime-ref 'org-math-images))) => cdr)
                                       (else #t)))
-                           (and (zero? (view 'scope)) (let ((ts (table-options))) (and (pair? ts) ts))))))
+                           (and (zero? (view 'scope)) (let ((ts (table-options))) (and (pair? ts) ts)))
+                           (and (zero? (view 'scope))
+                                (let ((totals (assq (editor-buffer-id) (runtime-ref 'org-clock-overlays))))
+                                  (and totals (= (cadr totals) (view 'stamp slot)) (caddr totals)))))))
         (and (exists values options)
              (let ((key (list (editor-buffer-id) (view 'stamp slot) (view 'scope) options)))
                (cond ((assoc key cache) => cdr)

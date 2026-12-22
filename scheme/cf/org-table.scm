@@ -3,9 +3,18 @@
 (library (cf org-table)
   (export org-align-tables org-table-commands org-table-edit org-table-field? org-table-cells
           (rename (current-field org-table-column) (table-plan org-table-plan)))
-  (import (chezscheme) (cf cells) (cf org-outline) (cf org-formula)
+  (import (chezscheme) (cf cells) (cf org-outline) (cf org-formula) (cf org-bracket) (only (cf org-clock-data) duration-field?)
           (only (cf arguments) current-prefix-argument))
 
+  ;; Org aligns descriptive links by what is displayed. Keep the full
+  ;; source length when moving point between cells.
+  (define (field-columns s)
+    (if (not (find-string s "[[" 0)) (columns s)
+        (fold-left
+          (lambda (n l)
+            (+ (- n (columns (substring s (bracket-start l) (bracket-end l))))
+               (columns (or (bracket-label l) (bracket-target l)))))
+          (columns s) (org-line-links s))))
   (define (table-row? row)
     (and (not (row-literal? row)) (org-table-line? (row-body row))))
 
@@ -29,7 +38,7 @@
            (let loop ((a start) (acc '()))
              (let* ((b (or (find-string s "|" a) end)) (i (skip-space s a))
                     (text (trim-right (substring s i b)))
-                    (next (cons (make-field (+ i (row-start row)) text (columns text)) acc)))
+                    (next (cons (make-field (+ i (row-start row)) text (field-columns text)) acc)))
                (when (find-string text "\t" 0) (error 'org "Replace tabs inside Org fields first"))
                (if (= b end) (list->vector (reverse next))
                    (loop (+ b 1) next)))))))
@@ -141,8 +150,8 @@
                  (existing (field-text (vector-ref dst col)))
                  (joined (cond ((string=? right "") existing) ((string=? existing "") right)
                                (else (string-append right " " existing)))))
-            (vector-set! current col (make-field (field-start f) left (columns left)))
-            (vector-set! dst col (make-field 0 joined (columns joined)))
+            (vector-set! current col (make-field (field-start f) left (field-columns left)))
+            (vector-set! dst col (make-field 0 joined (field-columns joined)))
             (if insert-after (set! inserted dst) (vector-set! data target dst)))))
       (define (write-row key cells)
         (define start (port-position out))
@@ -185,7 +194,7 @@
           (do ((j 0 (+ 1 j))) ((= j n))
             (let ((fields (vector-ref grid j)))
               (when fields
-                (vector-set! data j (vector-map (lambda (s) (make-field 0 s (columns s))) fields)))))
+                (vector-set! data j (vector-map (lambda (s) (make-field 0 s (field-columns s))) fields)))))
           (when (memq op '(calculate calculate-all iterate)) (set! op 'align))))
       (when (eq? op 'auto) (set! op 'align))
       (do ((j 0 (+ j 1))) ((> j n))
@@ -195,7 +204,7 @@
               (let ((s (field-text (vector-ref cells k))))
                 (unless (string=? s "")
                   (vector-set! filled k (+ 1 (vector-ref filled k)))
-                  (when (number-field? s)
+                  (when (or (duration-field? s) (number-field? s))
                     (vector-set! numbers k (+ 1 (vector-ref numbers k))))))
               (vector-set! widths k (max (vector-ref widths k) (field-width (vector-ref cells k))))))))
       ;; A very wide cell in a tall table can otherwise explode when padded.

@@ -650,13 +650,59 @@ state changes with `*`. Adjust the window with
 
 ### Task clocks
 
-Start a clock on a heading with `C-c C-x C-i` and stop it there with
-`C-c C-x C-o`. Use `C-c C-x C-j` to find a running clock in an open
-buffer. `C-c C-x C-q` cancels the current heading's running clock.
-The editor uses ordinary CLOCK lines in the LOGBOOK drawer. Cancelling
-the only clock removes the empty drawer. Save the
-buffer to keep the timestamp. Reports use the wall times recorded in
-the document, splitting overnight work at midnight.
+Use `C-c C-x C-i` to start or switch tasks. The old and new CLOCK
+lines change in one undo group, including across open files. Use
+`C-c C-x C-o` to stop, `C-c C-x C-q` to cancel, `C-c C-x C-j`
+to visit and `C-c C-x C-x` to resume. A single universal prefix
+offers recent open tasks, starting with `org-clock-mark-default-task`.
+Two prefixes on resume use the last stop time. With multiple unfinished
+clocks use `C-c C-x C-z` to choose one and keep, stop, shorten or discard
+it. A clock started in this session appears in the `clock` mode-line
+field. Save modified buffers to keep the log.
+
+Use `C-c C-x e` to set Effort, `C-c C-x E` for the next Effort_ALL value,
+or `org-clock-modify-effort-estimate` for the running task. On a CLOCK
+line `C-c C-c` recalculates the duration. `org-clock-timestamps-up`
+and `org-clock-timestamps-down` move the two ends together.
+`C-c C-x C-d` overlays totals for this year, with one prefix for today,
+two for an explicit half-open range and three for the all-time sum in
+the echo area. Editing invalidates these totals, as does
+`org-clock-remove-overlays`.
+
+Optional Scheme settings in `init.scm` include
+
+```scheme
+(set-default! 'org-clock-display-default-range 'thismonth)
+(set-default! 'org-clock-report-include-clocking-task #t)
+(set-default! 'org-clock-auto-clockout-timer 600)
+```
+
+Automatic clock-out is off by default. It measures editor inactivity
+in seconds. Only an unambiguous clock started in this session is eligible.
+Narrowed buffers and clock-out notes need manual attention. The editor
+does not save the file automatically.
+
+### Dynamic blocks
+
+`M-x org-clock-report` inserts a clocktable or refreshes one at point.
+Use `C-c C-x x` to pick a block, `C-c C-x C-u` within it or
+`C-c C-c` on its opening line to refresh. With `C-u C-c C-x C-u`
+all blocks update in one edit. An unknown writer aborts the update.
+
+```org
+#+BEGIN: clocktable :scope file :maxlevel 3 :block thismonth :tags t :properties ("Effort") :formula %
+#+END:
+```
+
+Scopes include file, subtree, tree, treeN and the configured agenda.
+Parent totals include deeper descendants. Use `:match` for tag/property
+filters, `:tstart` and `:tend` for explicit local boundaries or `:block`
+for a day, week, month, quarter or year. Reports clip crossing clocks to
+each period. `:step day`, week, semimonth, month, quarter and year support
+`:stepskip0 t`. Layout choices include compact, level, timestamp, tags,
+properties, indent, link, emphasize and tcolumns. The report does not
+execute document-defined formatters, formulas or file selectors. Custom
+sorting, translated headers and archive scopes remain outside this subset.
 
 ### Quick pickers
 
