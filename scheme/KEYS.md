@@ -44,6 +44,7 @@ Use `M-X` for mode-specific commands. Pause after a prefix such as
 | C-f / C-b, C-n / C-p | Move by grapheme or visible line. Cocoa tracks screen position across wraps. |
 | C-a / C-e, M-m | Beginning of line, end of line, first nonblank character |
 | C-v / M-v | Scroll one screen forward or backward |
+| C-M-v / C-M-S-v | Scroll the other window forward or back, with a prefix by lines |
 | C-u 3 C-f, M-3 M-f | Move three characters or three words |
 | C-u C-u, M-- | Supply a count of sixteen or a negative argument |
 | C-SPC, C-x C-x, C-u C-SPC | Set the mark, exchange point and mark, revisit an earlier mark |

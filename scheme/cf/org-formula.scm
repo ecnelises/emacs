@@ -2,9 +2,32 @@
 ;; Parse a small expression language. Never call a Lisp reader, resolve
 ;; procedures from the runtime environment, or evaluate on file visit.
 (library (cf org-formula)
-  (export org-formula-line? org-calculate! org-formula-parts org-adjust-number)
+  (export with-formula-debugger org-formula-line? org-calculate! org-formula-parts org-adjust-number)
   (import (chezscheme) (cf org-outline) (cf org-grid) (cf org-calc)
           (only (cf org-properties) org-entry-value) (only (cf runtime) buffer-value))
+  ;; Observe only explicit calculations. The evaluator still works on
+  ;; private grids. Quitting at any step discards the entire calculation.
+  (define observer (make-parameter #f))
+  (define (with-formula-debugger ctx proc)
+    (define inputs '())
+    (define (short s) (if (> (string-length s) 36) (string-append (substring s 0 35) "…") s))
+    (define (trace op i j s . result)
+      (case op
+        ((read) (when (< (length inputs) 4)
+                  (set! inputs (cons (format " @~a$~a=~s" (+ i 1) (+ j 1) (short s)) inputs))))
+        (else
+         (let ((label (format "@~a$~a  ~a  => ~s~a   SPC next  ! finish  q quit"
+                              (+ i 1) (+ j 1) (short s) (short (car result))
+                              (apply string-append (reverse inputs)))))
+           (set! inputs '())
+           (let wait ()
+             (case (ctx 'read-key label)
+               ((#\space #\n #\return #\newline) (void))
+               ((#\!) (observer #f))
+               ((#\q #\x7) (error 'org "Formula debugging cancelled"))
+               (else (wait))))))))
+    (if (or (observer) (not (buffer-value 'org-table-formula-debug))) (proc)
+        (parameterize ((observer trace)) (proc))))
   (define (trim s) (trim-right (trim-left s)))
   (define (org-formula-line? row) (org-directive row "#+TBLFM:"))
   (define (org-formula-parts assignment)
@@ -114,6 +137,7 @@
         (define (read-one i j)
           (let ((x (grid-ref table i j)))
             (spend! (+ 1 (string-length x)))
+            (when (observer) ((observer) 'read i j x))
             (and (or (not b) (calc-empty? m) (not (string=? x ""))) (calc-read x m literal?))))
         (set! pos end)
         (cond ((not live?) 0)
@@ -265,7 +289,8 @@
           (cons lhs (lambda (i j)
                       (spend! (string-length expr))
                       (let ((result (evaluate expr m g name-ref remote i j spend!)))
-                        (spend! (string-length result)) result))))))
+                        (spend! (string-length result))
+                        (when (observer) ((observer) 'value i j expr result)) result))))))
     (unless formulas (error 'org "Missing #+TBLFM below table"))
     (when (> (string-length formulas) 8192) (error 'org "Formula line too long"))
     (when (and target-index (not target)) (error 'org "Choose a data row"))

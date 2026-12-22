@@ -4,7 +4,7 @@
 (library (cf org-src)
   (export org-source-commands source-parent source-results-changed!)
   (import (chezscheme) (cf org-src-area) (cf org-src-text) (cf org-src-keys) (cf org-outline)
-          (cf org-formula) (cf interactive) (only (cf org-inline-syntax) inline-code-at)
+          (cf org-formula) (only (cf org-boxed) box-range) (cf interactive) (only (cf org-inline-syntax) inline-code-at)
           (only (cf org-footnote) footnote-area) (only (cf extensions) define-minor-mode! minor-mode-set-key!))
   (define-record-type source-edit
     (fields id area origin (mutable revision) (mutable end) (mutable original)))
@@ -46,7 +46,7 @@
          (let* ((rows (org-scan (ctx 'view 'visible))) (i (org-row-at rows p)) (row (vector-ref rows i)))
            (if (and (eq? kind 'special) (or (org-formula-line? row)
                                            (and (not (row-literal? row)) (org-table-line? (row-body row))
-                                                (not (inline-code-at row p))
+                                                (not (box-range rows i)) (not (inline-code-at row p))
                                                 (not (and (find-string (row-body row) "[fn:" 0) (footnote-area rows p))))))
                (ctx 'call "org-table-edit-formulas")
                (let* ((area (source-area rows p kind)) (a (area-start area)) (b (area-end area)))
@@ -114,6 +114,7 @@
     (list
       (session-command "org-edit-special" "Edit the element at point in a dedicated buffer." '#("C-c '")
                        (lambda (ctx) (open-source ctx 'special)))
+      (edit "org-edit-table.el" "Edit this boxed table and check its borders before returning." 'box)
       (edit "org-edit-src-code" "Open this source or example block." 'src)
       (edit "org-edit-export-block" "Edit an export block in its target mode." 'export)
       (edit "org-edit-comment-block" "Edit a comment block as Org." 'comment-block)

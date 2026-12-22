@@ -28,9 +28,9 @@ name check cannot detect. Only the GNU reference process runs Elisp.
 
 The third command compares names against Rev's bundled profile after a
 daily build. On December 22, the GNU process loaded 725 interactive
-`org-*` commands from the pinned tree. Rev registered 436 of the same
-names and lacked 289. Among them, 116 of 137 commands from org-agenda.el
-and 62 of 74 from org-table.el had exact name matches. The
+`org-*` commands from the pinned tree. Rev registered 619 of the same
+names and lacked 106. Among them, 118 of 137 commands from org-agenda.el
+and 74 of 74 from org-table.el had exact name matches. The
 [inventory script](../test/core/org-reference.py) lists the modules it
 requires. It includes their dependencies, filters out unloaded autoloads
 and keeps compatibility aliases. Commands exposed through other names
@@ -50,7 +50,7 @@ unpacked 9.8.13 directory. Each case creates an isolated home.
 
 ```sh
 export GNU_EMACS ORG_SOURCE
-for suite in org-parity org-time org-links org-table org-babel org-export \
+for suite in org-parity org-time org-links org-table org-field org-babel org-export org-odt \
              org-archive org-list org-clock org-attach org-agenda-edit org-columns; do
   python3 "test/core/${suite}-workflow.py" --embedded out/daily/emacs out/daily/share/chez-emacs
 done

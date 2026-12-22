@@ -72,6 +72,8 @@
           (parameterize ((current-edit-mode mode))
             (with-buffer id (mode-name mode)
               (lambda ()
+                (when (and (eq? (mode-name mode) 'org) (buffer-value 'org-table-header-line-p))
+                  (set-local! 'org-table-header-line-mode #t))
                 (when (eq? (mode-name mode) 'python)
                   (let ((style (and (buffer-value 'python-indent-guess-indent-offset)
                                     (python-indentation (sample)))))
@@ -103,7 +105,8 @@
                     (boolean? value))
                    ((which-key-idle-delay) (and (real? value) (<= 0 value 60)))
                    ((org-src-preserve-indentation org-src-tab-acts-natively org-return-follows-link
-                     org-auto-align-tags org-table-auto-blank-field org-babel-uppercase-example-markers) (boolean? value))
+                     org-auto-align-tags org-table-auto-blank-field org-babel-uppercase-example-markers
+                     org-table-exit-follow-field-mode-when-leaving-table org-table-header-line-p org-table-formula-debug) (boolean? value))
                    ((org-adapt-indentation) (memq value '(#t #f headline-data)))
                    ((org-edit-src-content-indentation org-src-content-indentation) (and (fixnum? value) (<= 0 value 128)))
                    ((org-babel-min-lines-for-block-output) (and (fixnum? value) (<= 0 value 100000)))
@@ -289,6 +292,9 @@
                 '(org-return-follows-link . #f)
                 '(org-auto-align-tags . #t)
                 '(org-table-auto-blank-field . #t)
+                '(org-table-exit-follow-field-mode-when-leaving-table . #t)
+                '(org-table-header-line-p . #f)
+                '(org-table-formula-debug . #f)
                 '(org-edit-src-content-indentation . 2)
                 '(calendar-week-start-day . 0)
                 '(org-startup-folded . showeverything)

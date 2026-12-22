@@ -1,10 +1,10 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Keep a table edit and its new field position in the same transaction.
 (library (cf org-table)
-  (export org-enter-field org-align-tables org-table-commands org-table-edit org-table-field? org-table-cells
+  (export org-field-position org-enter-field org-align-tables org-table-commands org-table-edit org-table-field? org-table-cells
           (rename (current-field org-table-column) (table-plan org-table-plan)))
   (import (chezscheme) (cf cells) (cf org-outline) (cf org-formula) (cf org-bracket) (only (cf org-clock-data) duration-field?)
-          (only (cf runtime) runtime-set! buffer-value editor-buffer-id)
+          (only (cf runtime) runtime-set! buffer-value editor-buffer-id set-local!)
           (only (cf arguments) current-prefix-argument))
 
   ;; Only TAB, backtab and RET request replacement on the next input.
@@ -47,6 +47,10 @@
                (if (= b end) (list->vector (reverse next))
                    (loop (+ b 1) next)))))))
 
+  (define (org-field-position row col)
+    (let ((v (parse-cells row)))
+      (unless (and v (<= 0 col) (< col (vector-length v))) (error 'org "No such data field"))
+      (field-start (vector-ref v col))))
   (define (current-field row p)
     (let ((s (row-body row)) (stop (- p (row-start row))))
       (let loop ((i 0) (j -1))
@@ -235,6 +239,8 @@
       (values first last (get-output-string out) (+ first point) (+ hi 1))))
 
   (define (org-table-edit ctx rows i p op)
+    (with-formula-debugger ctx (lambda () (edit! ctx rows i p op))))
+  (define (edit! ctx rows i p op)
     (define formula? (and (memq op '(calculate calculate-all iterate)) (org-formula-line? (vector-ref rows i))))
     (define above
       (and formula?
@@ -283,6 +289,11 @@
                                     (if (and (eq? op 'calculate) (current-prefix-argument))
                                         'calculate-all op))))))))
     (list
+      (session-command "org-table-toggle-formula-debugger" "Inspect values before publishing table calculations." '#("C-c {")
+        (lambda (ctx)
+          (let ((on (not (buffer-value 'org-table-formula-debug))))
+            (set-local! 'org-table-formula-debug on)
+            (if on "Formula debugging on" "Formula debugging off"))))
       (command "org-table-align" "Align this Org table." '#() 'align)
       (command "org-table-recalculate" "Recalculate a row, or the whole table with a prefix." '#() 'calculate)
       (command "org-table-iterate" "Recalculate a table until stable." '#() 'iterate)

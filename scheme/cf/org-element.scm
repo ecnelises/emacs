@@ -6,7 +6,7 @@
   (export org-elements element-at element-kind element-start element-end
           element-body element-tail element-owner element-anchor element-greater?
           element-block? element-previous element-forward element-heading)
-  (import (chezscheme) (cf org-outline) (cf org-startup) (cf org-list))
+  (import (chezscheme) (cf org-outline) (cf org-startup) (cf org-list) (only (cf org-boxed) box-border? box-range))
 
   (define-record-type element
     (fields kind start (mutable end) body (mutable tail) owner anchor))
@@ -77,7 +77,7 @@
       (let ((v (text i)))
         (cond ((blank? i) 'blank) ((positive? (depth i)) 'headline)
               ((row-opener (row i)) 'block)
-              ((org-table-line? v) 'table) ((org-item-marker (row i)) 'list)
+              ((or (org-table-line? v) (and (box-border? v) (box-range rows i))) 'table) ((org-item-marker (row i)) 'list)
               ((starts? v "#+") 'keyword)
               ((or (starts? v "# ") (equal? v "#")) 'comment)
               ((or (equal? v ":") (starts? v ": ")) 'fixed)
@@ -110,7 +110,8 @@
                 (loop last)))))
         end))
     (define (table first i)
-      (let* ((stop (advance i (lambda (j) (org-table-line? (s j)))))
+      (let* ((boxed (and (box-border? (s i)) (box-range rows i)))
+             (stop (if boxed (+ 1 (cdr boxed)) (advance i (lambda (j) (org-table-line? (s j))))))
              (end (advance stop blank?))
              (table (make-element 'table (pos first) (pos end) (pos i) (pos stop) (owner) i)))
         (fill first end table)

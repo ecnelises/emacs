@@ -4,7 +4,7 @@
 (library (cf decorations)
   (export define-face! set-overlay! remove-overlay! overlays-at clear-overlays!
           display-stamp rebase-display! display-ranges reveal-point! reveal-range! clear-folds! fold-restorer
-          fold-lines step-line visible-line fold-commands buffer-folds visible-target
+          fold-lines step-line visible-line scroll-peer! fold-commands buffer-folds visible-target
           merge-spans diagnostic-spans display-container-ranges! fold-org-entries! set-row-visibility!)
   (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline) (cf org-startup) (cf org-visibility)
           (only (cf org-table) org-enter-field) (cf display-state) (cf org-tex) (only (cf arguments) current-prefix-argument universal-prefix?)
@@ -542,6 +542,26 @@
     (let loop ((rs folds) (v row))
       (if (or (null? rs) (<= v (caar rs))) v
           (loop (cdr rs) (+ v (- (cdar rs) (caar rs)))))))
+
+  ;; Scrolling a second pane must use that pane's folds, height and
+  ;; independent point, even when both windows display the same buffer.
+  (define (scroll-peer! view viewport pane slot id delta pages?)
+    (let*-values (((marks ranges) (display-ranges id (view 'stamp slot) (view 'scope slot)))
+                  ((folds) (fold-lines view ranges))
+                  ((top height set-top!) (viewport folds pane))
+                  ((p mark) (view 'pane-selection pane slot))
+                  ((info) (view 'line-at p))
+                  ((last) (visible-line folds (- (vector-ref info 1) 1)))
+                  ((line) (visible-line folds (vector-ref info 0)))
+                  ((n) (* delta (if pages? (max 1 (- height 2)) 1)))
+                  ((start) (max 0 (min last (+ top n))))
+                  ((target) (max start (min line (- (+ start height) 1)))))
+      (unless (= line target)
+        (let*-values (((a) (vector-ref (view 'line-range (step-line folds target)) 0))
+                      ((origin size) (view 'bounds slot)))
+          (view 'restore-selection slot pane (+ origin a) #f)))
+      (set-top! start)
+      (format "Other window line ~a" (+ 1 (step-line folds start)))))
 
   ;; Newest overlay wins. Sweep each base span once, without rebuilding
   ;; the syntax vector once per diagnostic. The active set is normally tiny.

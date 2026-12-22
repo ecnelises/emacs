@@ -202,6 +202,47 @@ logical_line_end (NSString *s, NSUInteger pos)
   return lf.location == NSNotFound ? s.length : NSMaxRange (lf);
 }
 
+// These labels belong to the viewport, not the text storage. A pinned
+// heading must never move text offsets, cover the insertion point, or
+// appear in a save, find, clipboard or input method composition.
+@interface CFTableRuler : NSRulerView
+@property (copy) NSArray<NSString *> *lines;
+@property NSFont *labelFont;
+@property CGFloat lineHeight;
+@end
+
+@implementation CFTableRuler
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)dirty
+{
+  NSTextView *view = (NSTextView *)self.clientView;
+  NSColor *fg = view.textColor ?: NSColor.textColor;
+  [(view.backgroundColor ?: NSColor.textBackgroundColor) setFill];
+  NSRectFill (dirty);
+  [[fg colorWithAlphaComponent:0.065] setFill];
+  NSRectFillUsingOperation (dirty, NSCompositingOperationSourceOver);
+  NSDictionary *attributes = @{NSFontAttributeName:self.labelFont, NSForegroundColorAttributeName:fg};
+  CGFloat x = view.textContainerOrigin.x + view.textContainer.lineFragmentPadding;
+  CGFloat y = 3;
+  for (NSString *s in self.lines)
+    {
+      [s drawAtPoint:NSMakePoint (x, y) withAttributes:attributes];
+      y += self.lineHeight;
+    }
+  [[fg colorWithAlphaComponent:0.23] setFill];
+  NSRectFillUsingOperation (NSMakeRect (0, NSMaxY (self.bounds) - 1, self.bounds.size.width, 1),
+                            NSCompositingOperationSourceOver);
+}
+@end
+
+static void
+rulers_visible (NSScrollView *scroll, BOOL numbers)
+{
+  BOOL visible = numbers || scroll.hasHorizontalRuler;
+  if (scroll.hasVerticalRuler != numbers) scroll.hasVerticalRuler = numbers;
+  if (scroll.rulersVisible != visible) scroll.rulersVisible = visible;
+}
+
 // Draw only visible logical lines. Wrapped fragments never receive
 // additional numbers. Keep a nearby line start as the scroll anchor.
 @interface CFLineRuler : NSRulerView
@@ -1289,13 +1330,48 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       ruler.numberColor = theme ? rgb (p[5]) : NSColor.secondaryLabelColor;
       ruler.numberStyle = numbers ? (ruler.numberStyle ?: 1) : 0;
       [ruler measure];
-      scroll.rulersVisible = numbers;
+      rulers_visible (scroll, numbers);
       ruler.needsDisplay = YES;
     }
 }
 
 // Scheme supplies logical, one-based coordinates for this pane. Moving
 // point only repaints the ruler, without touching fonts or syntax spans.
+void
+cf_gui_table_guides (int pane, const char *first, const char *second)
+{
+  @autoreleasepool
+    {
+      NSScrollView *scroll = host.panes[@(pane)];
+      CFCodeView *view = (CFCodeView *)scroll.documentView;
+      CFLineRuler *vertical = (CFLineRuler *)scroll.verticalRulerView;
+      if (!view || ![vertical isKindOfClass:CFLineRuler.class]) return;
+      if (!first[0])
+        {
+          if (!scroll.hasHorizontalRuler) return;
+          scroll.hasHorizontalRuler = NO;
+        }
+      else
+        {
+          CFTableRuler *ruler = (CFTableRuler *)scroll.horizontalRulerView;
+          if (![ruler isKindOfClass:CFTableRuler.class])
+            {
+              ruler = [[CFTableRuler alloc] initWithScrollView:scroll orientation:NSHorizontalRuler];
+              ruler.clientView = view;
+              scroll.horizontalRulerView = ruler;
+            }
+          NSString *label = [NSString stringWithUTF8String:first];
+          ruler.lines = second[0] ? @[label, [NSString stringWithUTF8String:second]] : @[label];
+          ruler.labelFont = view.fixedFace ?: view.font;
+          ruler.lineHeight = ceil ([view.layoutManager defaultLineHeightForFont:ruler.labelFont]);
+          ruler.ruleThickness = ruler.lineHeight * ruler.lines.count + 6;
+          ruler.needsDisplay = YES;
+          if (!scroll.hasHorizontalRuler) scroll.hasHorizontalRuler = YES;
+        }
+      rulers_visible (scroll, vertical.numberStyle != 0);
+    }
+}
+
 void
 cf_gui_line_numbers (int pane, int style, int digits, int currentLine, int lineCount)
 {
@@ -1318,8 +1394,7 @@ cf_gui_line_numbers (int pane, int style, int digits, int currentLine, int lineC
           ruler.digits = width;
           [ruler measure];
         }
-      if (scroll.rulersVisible != (kind != 0))
-        scroll.rulersVisible = kind != 0;
+      rulers_visible (scroll, kind != 0);
       ruler.needsDisplay = YES;
     }
 }

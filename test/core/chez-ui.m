@@ -475,10 +475,49 @@ checkOrgEditingUI (void)
         if (![v.string containsString:@"\nreturn 0;\n"]) return;
         key (w, @"z", 6, NSEventModifierFlagCommand);
         break;
+      case 34:
+        {
+          if (w.documentEdited) return;
+          REQUIRE ([v.string isEqual:original]);
+          NSMutableString *table = [@"| <5> | Data |\n| Title | Value |\n|-------+-------|\n" mutableCopy];
+          for (int i = 0; i < 120; ++i)
+            [table appendFormat:@"| Topic | 中国计划 %03d |\n", i];
+          v.selectedRange = NSMakeRange (original.length, 0);
+          [v insertText:table replacementRange:v.selectedRange];
+        }
+        break;
+      case 35:
+        if (![v.string containsString:@"中国计划 119"]) return;
+        v.selectedRange = NSMakeRange ([v.string rangeOfString:@"中国计划 110"].location, 0);
+        [v scrollRangeToVisible:v.selectedRange];
+        key (w, @"u", 32, ctrl);
+        key (w, @"u", 32, ctrl);
+        key (w, @"c", 8, ctrl);
+        key (w, @"`", 50, 0);
+        break;
+      case 36:
+        {
+          NSScrollView *scroll = v.enclosingScrollView;
+          if (!scroll.rulersVisible || !scroll.hasHorizontalRuler) return;
+          NSRulerView *guide = scroll.horizontalRulerView;
+          REQUIRE ([guide isKindOfClass:NSClassFromString (@"CFTableRuler")]);
+          NSArray *lines = [guide valueForKey:@"lines"];
+          if (lines.count != 2) return;
+          REQUIRE ([lines[0] containsString:@"Title"] && [lines[1] containsString:@"中国计划 110"]);
+          REQUIRE (NSHeight (guide.frame) > 2 * v.font.pointSize);
+          capture (v, @"org-table-guides.png");
+          v.selectedRange = NSMakeRange (0, 0);
+          [v scrollRangeToVisible:v.selectedRange];
+        }
+        break;
+      case 37:
+        if (v.enclosingScrollView.hasHorizontalRuler) return;
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
       default:
         if (w.documentEdited) return;
         REQUIRE ([v.string isEqual:original]);
-        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input, Babel key and undo passed");
+        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input and guides, Babel key and undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

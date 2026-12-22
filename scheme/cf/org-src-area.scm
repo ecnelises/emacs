@@ -4,7 +4,7 @@
 (library (cf org-src-area)
   (export source-area area-kind area-language area-start area-end area-left area-right
           area-mode area-eol area-margin area-indent)
-  (import (chezscheme) (cf org-outline) (cf org-element) (cf org-block) (cf org-inline-syntax)
+  (import (chezscheme) (cf org-outline) (cf org-element) (only (cf org-boxed) box-range) (cf org-block) (cf org-inline-syntax)
           (only (cf org-math) math-fragment) (only (cf org-footnote) footnote-area))
   (define-record-type area (fields kind language mode start end left right eol margin indent))
 
@@ -66,6 +66,11 @@
            (or (allow type) (and (eq? type 'example) (eq? wanted 'src))) (block))
       (and (not (row-literal? r))
            (cond
+             ((and (allow 'box) (box-range rows i))
+              => (lambda (bounds)
+                   (let* ((a (org-pos rows (car bounds))) (end (vector-ref rows (cdr bounds)))
+                          (b (+ (row-start end) (string-length (row-body end)))))
+                     (make-area 'box "Table" 'fundamental a b a (+ b 1) eol "" 0))))
              ((and (allow 'fixed) (eq? type 'fixed) (< p (element-tail e)))
               (let* ((header (row-body (vector-ref rows anchor))) (a (element-body e)) (b (element-tail e)))
                 (make-area 'fixed "Fixed Width" 'fundamental a b a b eol

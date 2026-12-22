@@ -140,6 +140,10 @@
 
   ;; Move the viewport first. Only move point when it would otherwise
   ;; leave the window. Folded lines occupy no vertical space.
+  (define (scroll-other direction)
+    (lambda (ctx)
+      (let ((arg (current-prefix-argument)))
+        (ctx 'scroll-peer #f (* direction (or arg 1)) (not arg)))))
   (define (scroll direction)
     (lambda (ctx)
       (define view (reader ctx))
@@ -281,6 +285,8 @@
       (counted-command "backward-char" "Move backward one character." '#("C-b") (horizontal -1 #f))
       (counted-command "next-line" "Move down a visible line." '#("C-n") (vertical 1))
       (counted-command "previous-line" "Move up a visible line." '#("C-p") (vertical -1))
+      (counted-command "scroll-other-window" "Scroll the other window without selecting it." '#("C-M-v") (scroll-other 1))
+      (counted-command "scroll-other-window-down" "Scroll the other window back." '#("C-M-S-v") (scroll-other -1))
       (counted-command "scroll-up-command" "Scroll forward a screen or a prefix number of lines." '#("C-v") (scroll 1))
       (counted-command "scroll-down-command" "Scroll back a screen or a prefix number of lines." '#("M-v") (scroll -1))
       (counted-command "move-beginning-of-line" "Move to the start of the line." '#("C-a") (line-edge 'start))

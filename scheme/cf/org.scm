@@ -200,6 +200,8 @@
       (error 'org "Expected archive and optional capture file names"))
     (editor-mode! 'org '(".org" ".org_archive") "#" 0)
     (define-minor-mode! 'org-list-checkbox-radio-mode "Choose one checkbox per list level." #f)
+    (define-minor-mode! 'org-table-header-line-mode "Pin the first row above the active table." #f)
+    (define-minor-mode! 'org-table-follow-field-mode "Follow the complete field at point." #f)
     (define-minor-mode! 'org-beamer-mode "Edit Beamer environments." #f)
     (minor-mode-set-key! 'org-beamer-mode "C-c C-b" 'org-beamer-select-environment)
     (append (org-note-commands) (org-time-commands with-outline) (org-export-commands require-org) (org-footnote-commands with-outline)

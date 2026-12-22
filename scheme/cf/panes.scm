@@ -415,6 +415,21 @@
         ((select) (select-buffer! (car args)))
         ((other-buffer) (other-buffer! (car args)))
         ((comparison) (apply show-comparison args))
+        ;; Run a bounded projection or motion in another visible pane.
+        ;; Never change the selected frame, buffer MRU or keyboard focus.
+        ((visit-peer)
+         (let* ((nodes (all)) (rest (cdr (memv focus (map car nodes))))
+                (target (car args))
+                (node (if target
+                          (find (lambda (x) (and (not (= focus (car x))) (eqv? (slot x) target))) nodes)
+                          (assv (if (pair? rest) (car rest) (caar nodes)) nodes))))
+           (unless (and node (not (= focus (car node)))) (error 'window "No other window"))
+           (visit (car node)
+             (lambda ()
+               ((cadr args) (car node) (slot node)
+                 (lambda (p m)
+                   (view 'restore-selection (slot node) (car node) p m)
+                   (set! reveal (cons (car node) (remv (car node) reveal)))))))))
         ((take-reveal)
          (and (memv (car args) reveal)
               (begin (set! reveal (remv (car args) reveal)) #t)))

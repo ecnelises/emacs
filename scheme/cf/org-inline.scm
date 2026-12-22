@@ -2,7 +2,7 @@
 ;; Inline displays are sorted disjoint source spans. Reveal the editing
 ;; line so point, incremental search, selection and IME all address source.
 (library (cf org-inline)
-  (export org-inline-index org-table-display! make-org-inline-reader)
+  (export (rename (cookie table-cookie)) org-inline-index org-table-display! make-org-inline-reader)
   (import (chezscheme) (cf org-calendar) (cf org-bracket) (cf org-attach-path) (cf org-outline) (cf org-entities) (cf org-math) (cf cells) (cf runtime))
 
   (define (image-path target)
@@ -91,6 +91,7 @@
     (case op
       ((coordinates) (set! coords? (not coords?)))
       ((overlay) (set! coords? #t))
+      ((reveal) (set! flips (if shrink? (cons column (remv column flips)) (remv column flips))))
       ((toggle-width) (set! flips (if (memv column flips) (remv column flips) (cons column flips))))
       (else (set! shrink? (eq? op 'shrink)) (set! flips '())))
     (runtime-set! 'tracked-points

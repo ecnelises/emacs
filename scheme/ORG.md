@@ -446,7 +446,10 @@ In headings, typing before the tag field respects `org-auto-align-tags`.
 | --- | --- | --- |
 | `C-c C-c` | `org-table-align` | Align this table and keep point in the current field. |
 | `RET` in a field | `org-return` | Move down in the same column. Insert a row before a rule or at the table end. |
-| `M-RET` in a field | `org-meta-return` | Split at point and prepend the remainder to the field below. |
+| `M-RET` in a field | `org-table-wrap-region` | Split at point, join upward with a prefix, or reflow a selection in one column. |
+| <code>C-c &#96;</code> | `org-table-edit-field` | Edit the cell separately. Use one prefix to reveal the column or two to toggle field tracking. |
+| `C-c ~` | `org-table-create-with-table.el` | Insert a boxed table or convert between table formats. |
+| `C-c {` | `org-table-toggle-formula-debugger` | Inspect each calculation before committing the result. |
 | `TAB` or `C-c C-x f` | `org-table-next-field` | Align, skip separator lines and append a row if necessary. |
 | `C-c *` or `C-u C-c *` | `org-table-recalculate` | Recalculate this row or the whole table. On `#+TBLFM`, use `C-c C-c` for the whole table. |
 | `C-c C-x b` | `org-table-previous-field` | Return to the previous field. |
@@ -460,6 +463,23 @@ In headings, typing before the tag field respects `org-auto-align-tags`.
 | `C-c '` | `org-table-edit-formulas` | Edit the active formulas, one per line. |
 | `C-c #` | `org-table-rotate-recalc-marks` | Cycle a row mark or assign one to the whole region. |
 | `C-c +` | `org-table-sum` | Copy the sum above point between rules, or over the selected rows. |
+
+In the field window, use `C-c C-c` to apply or `C-c C-k` to cancel.
+Newlines join with spaces. A concurrent change to the document blocks
+the write. `org-table-follow-field-mode` shows a live readout above the
+window and normally ends on leaving the table. To keep it enabled set
+`org-table-exit-follow-field-mode-when-leaving-table` to `#f`.
+`org-table-header-line-mode` pins the first data row as it scrolls out
+of view. Set `org-table-header-line-p` to `#t` for new Org buffers.
+
+When reflowing a column use a positive prefix for the line count or a
+negative value to subtract lines. Expanding a region can replace values
+below it, as in GNU Org. Undo restores the original table. The minimum
+fitting width uses display cells. `org-table-convert` replaces Org rules
+with a box border around each row. Reverse conversion strips the
+borders. Use `C-c '` to edit the boxed source. Finishing checks its
+shape and aligns the text. Only rectangular cells are supported. This
+conversion keeps a closed border even at the beginning of a document.
 
 Numeric columns align to the right. Alignment uses terminal display widths for CJK text, combining marks and
 emoji. Proportional fonts in Cocoa can have different pixel widths. Use
@@ -483,8 +503,16 @@ The example produces `29.97` and `20.00`. Type `=$1*$2;%.2f` in a cell
 and press `C-c C-c` to set a column formula. Use `==` for just one cell.
 In the formula editor, `C-c C-c` installs, `C-u C-c C-c` also calculates and
 `C-c C-q` aborts. `C-c C-r` converts A1 and @1$1 coordinates. Shifted arrows
-move a numeric reference and `C-c ?` inspects its value. Finish checks
-the original document revision. The table and formulas undo together.
+move a numeric reference and `C-c ?` selects the referenced field in the
+original window. `M-S-up/down` moves the test row, skipping rules.
+`M-up/down` scrolls the table. `TAB` indents or collapses a nested quoted
+expression. `C-c C-h` opens the editing menu. Finish checks the original
+document revision. The table and formulas undo together.
+
+With debugging enabled, each step shows the target, expression, result
+and up to four input cells. Press space to advance, `!` to finish or
+`q` to discard the pending calculation. It uses the same restricted
+evaluator as normal recalculation.
 
 Separate assignments with `::`. Targets can name a column, row, cell or
 rectangular range. A field formula takes precedence over its column.

@@ -8,7 +8,7 @@
 (load-shared-object (and (not embedded?) (cadr (command-line))))
 (when (and embedded? (file-regular? (path-build root "editor.fasl")))
   (load (path-build root "editor.fasl")))
-(import (cf inline) (cf org-inline) (cf org-layout) (cf mode-line) (cf runtime) (cf decorations) (cf pages) (cf minibuffer) (only (cf tools) clipboard-transfer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf cells) (cf daily) (cf peer) (cf editor))
+(import (cf inline) (cf org-inline) (cf org-table-guide) (cf org-layout) (cf mode-line) (cf runtime) (cf decorations) (cf pages) (cf minibuffer) (only (cf tools) clipboard-transfer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf cells) (cf daily) (cf peer) (cf editor))
 
 (import (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
         (only (cf coding) electric-key? electric-char?))
@@ -113,6 +113,7 @@
   (define panes
     (make-panes workspace view (lambda (i) (switch i) (set! slot i))))
   (define inline-for (make-org-inline-reader view))
+  (define guide-for (make-table-guide view))
   (define org-layout-for (make-org-layout-reader view))
   (define style-for (make-styler workspace view))
   (define decorate-spans (make-decoration-styler workspace view))
@@ -289,7 +290,6 @@
                   (when (positive? left-edge) (printf "\x1b;[~aG│" left-edge))
                   (thunk)))
               (vector-ref pieces i))))
-    (define height (- lines 1))
     (define mode (mode-name (workspace 'mode slot)))
     (define (setting thunk) (with-buffer (workspace 'id slot) mode thunk))
     (define hints (and (not (eq? mode 'org)) (project 'inlays slot)))
@@ -322,6 +322,15 @@
                   ;; Center large jumps and leave a little context below
                   ;; the final line. Ordinary line motion scrolls one row.
                   ((first) (max 0 (min top cursor (- total 1))))
+                  ((provisional) (max first (+ 1 (- cursor (- lines 1)))))
+                  ((guides) (if (and (eq? mode 'org) (> lines 3))
+                                (setting
+                                  (lambda ()
+                                    (guide-for slot inline p
+                                      (lambda () (vector-ref (view 'line-range (step-line folds provisional)) 0))
+                                      active?)))
+                                '()))
+                  ((height) (- lines 1 (length guides)))
                   ((next-top) (if (> cursor (+ first height))
                                   (max 0 (min (- cursor (quotient height 2))
                                               (+ (- total height) (min 3 (- height 1)))))
@@ -356,6 +365,16 @@
                            (let-values (((w glyph next) (cell before i 0)))
                              (loop (max next (+ i (column-offset
                                         (substring before i (string-length before)) (- x width)))))))))))))
+      (for-each
+        (lambda (s)
+          (track! offset left-edge available id height #f 0 "")
+          (paint offset
+            (lambda ()
+              (display "\x1b;[7m")
+              (render (string-append (make-string gutter #\space) s) available 0 0 0)
+              (reset-ink)))
+          (set! offset (+ 1 offset)))
+        guides)
       (set! top next-top)
       (hashtable-set! tops id top)
       (do ((vrow top (+ vrow 1))) ((= vrow (+ top height)))
@@ -807,8 +826,8 @@
   (define pages
     (make-pages workspace view (lambda () slot) panes project pick read-path!
                 (lambda () handlers) (lambda (entry n) (dispatch entry n))))
-  (define (pane-viewport folds)
-    (let* ((id (panes 'focused))
+  (define (pane-viewport folds . peer)
+    (let* ((id (if (pair? peer) (car peer) (panes 'focused)))
            (rect (assv id (panes 'rectangles (max 1 (- (modulo dimensions 65536) 1))
                                             (- (vector-length rows) 1)))))
       ;; The bottom line remains visible as extra context above the mode line.
@@ -830,7 +849,11 @@
     (make-invoker run workspace view selection (lambda () slot) ask
       (lambda (title) (equal? "yes" (read-prompt (string-append title " Type yes: ")))) choose pick project
       (lambda () base-handlers) pages
-      (lambda (op . args) (case op ((viewport) (apply pane-viewport args)) (else #f))) quoted-key))
+      (lambda (op . args)
+        (case op
+          ((viewport) (apply pane-viewport args))
+          ((scroll-peer) (apply scroll-peer! view pane-viewport args))
+          (else #f))) quoted-key))
   (define life (make-lifecycle root workspace view (lambda () slot) project pages ring erase
                                (lambda (next) (set! base-handlers next) (sync-commands!))))
   (define (invoke entry count)

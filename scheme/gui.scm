@@ -11,7 +11,7 @@
   (load (path-build root "editor.fasl")))
 (unless embedded?
   (load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so")))
-(import (cf inline) (cf org-inline) (cf org-layout) (cf runtime) (cf decorations) (cf orderless) (cf pages) (cf minibuffer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
+(import (cf inline) (cf org-inline) (cf org-table-guide) (cf org-layout) (cf runtime) (cf decorations) (cf orderless) (cf pages) (cf minibuffer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
 
 (import (only (cf org-typing) org-input-line?) (only (cf text-flow) writing-mode?) (cf kmacro) (cf isearch) (cf arguments) (cf rectangle))
 (define sidebar (foreign-procedure "cf_gui_sidebar" (int) void))
@@ -34,6 +34,7 @@
 (define org-view (foreign-procedure "cf_gui_org_layout" (int u8* iptr int) void))
 (define fold-view (foreign-procedure "cf_gui_folds" (int u8* int) void))
 (define scrolled? (foreign-procedure "cf_gui_scrolled" () int))
+(define table-guides (foreign-procedure "cf_gui_table_guides" (int string string) void))
 (define viewport (foreign-procedure "cf_gui_viewport" (int u8*) void))
 (define vertical (foreign-procedure "cf_gui_vertical" (int size_t int double u8*) int))
 (define read-only (foreign-procedure "cf_gui_read_only" (int int) void))
@@ -271,6 +272,7 @@
   (define versions (make-eqv-hashtable))
   (define decorated (make-eqv-hashtable))
   (define inline-for (make-org-inline-reader view #t))
+  (define guide-for (make-table-guide view))
   (define (send-inline id lines active)
     (let* ((items (inline-visible lines active))
            (n (length items))
@@ -342,7 +344,17 @@
       (and inline (eq? mode 'org)
            (let*-values (((p m) (view 'pane-selection id)) ((a) (vector-ref (view 'line-at p) 2)))
              (and (inline-line inline a) a))))
-    (define state (list config rev folds index inline active))
+    (define guides
+      (if (eq? mode 'org)
+          (let-values (((p m) (view 'pane-selection id)))
+            (guide-for slot inline p
+              (lambda ()
+                (let ((bounds (make-bytevector 16)))
+                  (viewport id bounds)
+                  (view 'from-utf16 (bytevector-u64-native-ref bounds 0))))
+              (= id (panes 'focused))))
+          '()))
+    (define state (list config rev folds index inline active guides))
     ;; Set up the layout before asking which rows are on screen. A fold
     ;; can expose headings many thousands of physical lines further down.
     (define (layout!)
@@ -353,6 +365,9 @@
                     (buffer-value 'variable-pitch-font)
                     (font-weight-code weight) (font-weight-code han-weight)
                     (case cursor ((box) 1) ((hbar) 2) (else 0)) (theme-rgb)))
+      (unless (and previous (equal? guides (list-ref (car previous) 6)) (equal? config (caar previous)))
+        (table-guides id (if (pair? guides) (car guides) "")
+                         (if (and (pair? guides) (pair? (cdr guides))) (cadr guides) "")))
       ;; Only rebuild inline displays on an affected row transition.
       (when (and (or inline (and previous (list-ref (car previous) 4)))
                  (not (and previous (eq? inline (list-ref (car previous) 4))
@@ -761,8 +776,8 @@
               (report (string-append (character-info view p) (font-at (view 'to-utf16 p))))))
            ((balance) (report "Panes balanced"))
            (else (report (if (string? message) message ""))))))
-  (define (pane-viewport folds)
-    (define id (panes 'focused))
+  (define (pane-viewport folds . peer)
+    (define id (if (pair? peer) (car peer) (panes 'focused)))
     (define bounds (make-bytevector 16))
     (define (row offset)
       (visible-line folds
@@ -776,6 +791,7 @@
     (case op
       ((graphic?) #t)
       ((viewport) (apply pane-viewport args))
+      ((scroll-peer) (apply scroll-peer! view pane-viewport args))
       ((vertical)
        (let ((result (make-bytevector 16)))
          (and (positive? (vertical (panes 'focused) (view 'to-utf16 (car args)) (cadr args)
