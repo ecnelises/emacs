@@ -34,7 +34,7 @@
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
 @property int action;
-@property BOOL syncing, pendingKey, suggestion, numericArgument;
+@property BOOL syncing, pendingKey, suggestion, numericArgument, recordingMacro, writingMode;
 @property BOOL scrolled;
 @property CFTimeInterval lastScrollPaint;
 @property NSUInteger prefix, suffix, baseLength;
@@ -691,7 +691,7 @@ void cf_gui_scroll_to (int pane, size_t index)
       && (range.location == NSNotFound || NSEqualRanges (range, self.selectedRange)))
     {
       NSString *s = [text isKindOfClass:NSAttributedString.class] ? [text string] : text;
-      if (host.numericArgument || (s.length == 1 && [@"()[]{}\"'" containsString:s]))
+      if (host.numericArgument || host.writingMode || (s.length == 1 && [@"()[]{}\"'" containsString:s]))
         {
           host.payload = [s dataUsingEncoding:NSUTF8StringEncoding];
           host.action = host.payload ? (host.numericArgument ? 59 : 61) : -1;
@@ -1710,7 +1710,9 @@ cf_gui_key_state (int prefix, int suggestion, int numeric)
 {
   host.pendingKey = prefix;
   host.suggestion = suggestion;
-  host.numericArgument = numeric;
+  host.numericArgument = numeric & 1;
+  host.recordingMacro = (numeric & 2) != 0;
+  host.writingMode = (numeric & 4) != 0;
 }
 
 // 6 = committed replacement, 7 = selection only. Publish these before
@@ -1874,7 +1876,11 @@ cf_gui_next (unsigned char *result)
                 if (!option && !ctrl && !shift && host.window.firstResponder == v
                     && event.keyCode == 51 && [host.keyRoots containsObject:@"DEL"])
                   return publish_key (@"DEL", result, 45);
-                if (host.numericArgument && !option && !ctrl && host.window.firstResponder == v)
+                if (!option && !ctrl && !shift && host.window.firstResponder == v
+                    && (event.keyCode == 99 || event.keyCode == 118))
+                  return publish_key (event.keyCode == 99 ? @"F3" : @"F4", result, 45);
+                if ((host.numericArgument || (host.recordingMacro && !shift))
+                    && !option && !ctrl && host.window.firstResponder == v)
                   {
                     switch (event.keyCode)
                       {
@@ -1930,6 +1936,8 @@ cf_gui_next (unsigned char *result)
                                     && [@[@";", @"x", @"c", @".", @"h"] containsObject:key]))
               {
                 NSString *token = ctrl || option ? modified_key (event, ctrl, option, shift)
+                  : event.keyCode == 49 ? @"SPC" : event.keyCode == 36 ? @"RET"
+                  : event.keyCode == 48 ? @"TAB"
                   : event.keyCode == 123 ? @"left" : event.keyCode == 124 ? @"right"
                   : shift ? event.charactersIgnoringModifiers.uppercaseString : event.charactersIgnoringModifiers;
                 return publish_key (token, result, 45);

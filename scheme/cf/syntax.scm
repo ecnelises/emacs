@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Span coordinates are Unicode scalars. No project code is evaluated.
 (library (cf syntax)
-  (export code-mode? c-modes c-source-mode c-structure comment-start
+  (export code-mode? c-modes c-source-mode c-structure comment-start syntax-literals
           language-index language-name-at analyze-source syntax-styles
           syntax-backend syntax-issue syntax-definitions)
   (import (chezscheme) (cf source) (cf document-syntax))
@@ -198,10 +198,25 @@
              (let ((end (if end (+ end 3) n))) (emit i end 3) (loop end prev))))
           ((or (and (or slash? (eq? mode 'sql)) (eqv? c #\/) (eqv? d #\*))
                (and lisp? (eqv? c #\#) (eqv? d #\|)))
-           (let ((end (find-string s (if lisp? "|#" "*/") (+ j 1))))
+           (let ((end (if lisp?
+                          (let block ((k (+ j 1)) (level 1))
+                            (cond ((>= k n) #f)
+                                  ((and (eqv? (at k) #\#) (eqv? (at (+ k 1)) #\|))
+                                   (block (+ k 2) (+ level 1)))
+                                  ((and (eqv? (at k) #\|) (eqv? (at (+ k 1)) #\#))
+                                   (if (= level 1) k (block (+ k 2) (- level 1))))
+                                  (else (block (+ k 1) level))))
+                          (find-string s "*/" (+ j 1)))))
              (unless end (problem i "Unterminated comment"))
              (let ((end (if end (+ end 2) n))) (emit i end 3) (loop end prev))))
-          ((and lisp? (eqv? c #\#) (eqv? d #\\)) (loop (+ i 3) #f))
+          ((and lisp? (eqv? c #\#) (eqv? d #\\))
+           (let ((end (let scan ((k (min n (+ i 3))))
+                        (if (and (< k n) (char-alphabetic? (at k))) (scan (+ k 1)) k))))
+             (when (pair? literals-only) (emit i end 2)) (loop end #f)))
+          ((and (memq mode '(scheme racket)) (eqv? c #\|))
+           (let ((end (quoted j c 1)))
+             (unless end (problem i "Unterminated quoted symbol"))
+             (emit i (or end n) 2) (loop (or end n) #f)))
           ((and cpp? (raw-end i)) =>
            (lambda (end) (emit i end 2) (loop end #f)))
           ((and (eq? mode 'toml) (null? literals-only) (eqv? c #\[) (table-header i))
@@ -264,6 +279,13 @@
         (let ((mask (if (and (= kind 3) (pair? mark-comments) (car mark-comments)) #\x1 #\nul)))
           (do ((i a (+ i 1))) ((= i b)) (string-set! out i mask)))) #t)
     out)
+
+  (define (syntax-literals mode text)
+    (define spans '())
+    (define issue
+      (lex (grammar mode) text
+        (lambda (a b kind) (set! spans (cons (vector a b kind) spans))) #t))
+    (values (reverse spans) issue))
 
   (define (comment-start mode text)
     (call/cc

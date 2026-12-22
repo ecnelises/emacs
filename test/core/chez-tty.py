@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(*many) as tty:
         tty.send(prefix + b"rseed\rword\ryes\r")
         tty.expect(b"24 matches")
-        tty.send(b"\x1f\x18r\x18s")
+        tty.send(b"\x1f\x1b\x1f\x15\x18s")
         tty.expect(b"Saved")
         tty.send(b"\x01\x183\x05\x03ws\x01A\x18oB\x18oC\x18o" + save)
         tty.expect(b"Saved")
@@ -266,7 +266,7 @@ with tempfile.TemporaryDirectory() as tmp:
             tty.send(b"\x1f" + save)
             tty.expect(b"Saved")
             assert code.read_text() == "int ok(){return 1;}"
-            tty.send(b"\x18r" + save + quit_keys)
+            tty.send(b"\x1b\x1f" + save + quit_keys)
         assert "int ok() { return 1; }" in code.read_text()
         print("clang-format, undo and redo passed")
     config = Path(tmp, "format.scm")
@@ -570,7 +570,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x1f" + save)
         tty.expect(b"Saved")
         assert note.read_bytes() == original
-        tty.send(b"\x18r\x03\x14")
+        tty.send(b"\x1b\x1f\x03\x14")
         tty.expect(b"TODO")
         tty.send(b"\x13ignored\r\x03\x03")
         tty.expect(b"Place point")
@@ -619,7 +619,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert archive.read_bytes() == previous.replace(b"** 2026 May", archived + b"** 2026 May")
         tty.send(b"\x1f\x03$")
         tty.expect(b"Identical subtree already archived")
-        tty.send(b"\x18r" + save + quit_keys)
+        tty.send(b"\x1b\x1f" + save + quit_keys)
     assert source.read_bytes() == "* 工作\n** Backend\n** Keep\n".encode()
     # After-command vetoes run before the archive is published. Changing a
     # package on reload replaces its keys without touching the open document.
@@ -742,7 +742,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(a, b) as tty:
         tty.send(prefix + b"t" + prefix + b"d" + prefix + b"rred\rblue\ryes\r")
         tty.expect(b"3 matches")
-        tty.send(b"\x1f\x18r" + save + b"\x18\x1b[C" + save)
+        tty.send(b"\x1f\x1b\x1f" + save + b"\x18\x1b[C" + save)
         tty.expect(b"Saved")
         tty.expect(b"Saved")
         tty.send(quit_keys)
@@ -753,7 +753,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b.read_bytes() == b"blue"
 
     with editor(a, b) as tty:
-        tty.send(b"\x18" + b"2")
+        tty.send(b"\x03w" + b"2")
         tty.expect(b"C-x o other pane")
         tty.send(prefix + b"g1\r\x05!\x18o\x01?" + save)
         tty.expect(b"?blue")
@@ -831,14 +831,14 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x13cat\n\x182")
         tty.expect(b"C-x o other pane")
         # Move only the top point, then edit before the bottom selection.
-        tty.send(b"\x07\x01A\x18oB\x18o\x1f\x18r")
+        tty.send(b"\x07\x01A\x18oB\x18o\x1f\x1b\x1f")
         tty.expect("A😀 B".encode())
         tty.send(prefix + b"g22\r\x05!\x18o?" + save + quit_keys)
     assert shared.read_text() == "A😀 B?\n" + "line\n" * 20 + "end!"
 
     # Repeating split mirrors the current file with other files open.
     with editor(a, b) as tty:
-        tty.send(b"\x01\x182\x182\x05\x18oX\x18\x1b[C")
+        tty.send(b"\x01\x03w2\x182\x05\x18oX\x18\x1b[C")
         tty.expect(b"Chez - 2/2")
         tty.send(b"\x18oY\x181" + save + quit_keys)
     assert a.read_bytes() == b"Xleft  rightY"
@@ -859,7 +859,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Chez * 1/2")
         tty.send(prefix + b"rright\rOK\ryes\r")
         tty.expect(b"2 matches")
-        tty.send(b"\x1f\x18r" + save + b"\x18\x02")
+        tty.send(b"\x1f\x1b\x1f" + save + b"\x18\x02")
         tty.expect(b"Buffers")
         tty.send(b"\x0e\x07")
         tty.expect(b"Cancelled")
@@ -924,11 +924,11 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Destination exists")
         tty.send(save + bytes(first) + b"\r")
         tty.expect(b"Saved")
-        tty.send(b"\x1f\x18r\x18Ntwo\x18s")
+        tty.send(b"\x1f\x1b\x1f\x18Ntwo\x15\x18s")
         tty.expect(b"Save untitled buffers first")
         tty.send(save + bytes(second) + b"\r")
         tty.expect(b"Saved")
-        tty.send(b"2\x18\x1b[C\x05!" + b"\x18s")
+        tty.send(b"2\x18\x1b[C\x05!" + b"\x15\x18s")
         tty.expect(b"Saved 2 buffers")
         tty.send(b"\x18\x17" + bytes(third) + b"\r")
         tty.expect(b"Saved")
@@ -939,7 +939,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor(first, second) as tty:
         tty.send(b"1\x18\x1b[C3")
         second.write_text("changed")
-        tty.send(b"\x18s")
+        tty.send(b"\x15\x18s")
         tty.expect(b"No files saved")
         tty.send(quit_keys + b"yes\r")
     assert first.read_text() == "中!" and second.read_text() == "changed"
@@ -1038,7 +1038,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     close_key = b"\x18k"
     with editor(a, late) as tty:
-        tty.send(b"\x182\x01A\x18o\x01B")
+        tty.send(b"\x03w2\x01A\x18o\x01B")
         wait_for_drafts([b"AAleft  OK", b"BOK"])
         tty.send(close_key + b"no\r" + close_key + b"yes\r")
         tty.expect(b"Buffer closed")
@@ -1106,7 +1106,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"late failure")
         tty.send(b"c")
         tty.expect(b"aBC")
-        tty.send(b"\x1f\x1f\x18r" + save + quit_keys)
+        tty.send(b"\x1f\x1f\x1b\x1f" + save + quit_keys)
     assert missing.read_bytes() == b"aB"
     profile.write_text(source.replace("(define input-filter values)",
                                       "(define input-filter string-upcase)"))
@@ -1164,13 +1164,13 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Chez - 2/2")
         tty.send(close_key)
         tty.expect(b"keep open")
-        tty.send(b"\x01B\x18\x1b[C\x01A\x18s")
+        tty.send(b"\x01B\x18\x1b[C\x01A\x15\x18s")
         tty.expect(b"Save All stopped. 1/2 saved.")
         assert place.read_text() == "AQZYoutside" and b.read_text() == "abc"
         profile.write_text(source)
         tty.send(prefix + b"R")
         tty.expect(b"Reloaded Scheme profile")
-        tty.send(b"\x18s")
+        tty.send(b"\x15\x18s")
         tty.expect(b"Saved 1 buffer")
         assert b.read_text() == "Babc"
         tty.send(close_key + quit_keys)
@@ -1207,7 +1207,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"duplicate disabled")
         tty.send(b"b\x1f" + prefix + b"r" + b"a\rX\ryes\r")
         tty.expect(b"reject grouped edit")
-        tty.send(b"\x18r" + prefix + b"/" + save + b"\x18\x1b[C" + prefix + b"/" + save)
+        tty.send(b"\x1b\x1f" + prefix + b"/" + save + b"\x18\x1b[C" + prefix + b"/" + save)
         tty.expect(b"Saved")
         tty.expect(b"Saved")
         profile.write_text(source + """
@@ -1234,7 +1234,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"C-x n w to widen")
         tty.send(b"\x18h" + prefix + b"w\x07\x01\x06not ")
         tty.expect(b"(\x1b[38;5;25mnot\x1b[0m (registry-places? live))")
-        tty.send(b"\x1f\x18r" + save)
+        tty.send(b"\x1f\x1b\x1f" + save)
         tty.expect(b"Saved")
         tty.send(b"\x18nw" + quit_keys)
     assert module.read_bytes() == original.replace(form, b"(not " + form + b")")
@@ -1370,7 +1370,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect("(my-独特".encode())
         tty.send(b"\x1f")
         tty.expect(b"Chez -")
-        tty.send(b"\x18r string-lengt\x1b\t")
+        tty.send(b"\x1b\x1f string-lengt\x1b\t")
         tty.expect(b"string-length")
         tty.send(b" my-\x1b/")
         tty.expect(b"complete  2")
@@ -1511,11 +1511,11 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"2 matches")
         tty.send(prefix + b"R")
         tty.expect(b"Reloaded Scheme profile")
-        tty.send(b"\x18u\x18s")
+        tty.send(b"\x18u\x15\x18s")
         tty.expect(b"Saved 1 buffer")
         assert entry.read_text().endswith("(calc-square 7))")
         assert ops.read_text() == "(define (calc-square x) (* x x))\n"
-        tty.send(b"\x18r\x18s")
+        tty.send(b"\x1b\x1f\x15\x18s")
         tty.expect(b"Saved 2 buffers")
         tty.send(proj + b"eyes\r")
         tty.expect(b"script exited 0")

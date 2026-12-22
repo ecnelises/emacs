@@ -172,7 +172,7 @@ untitled buffer. From Workbench, press `s` to reach scratch. Open two
 UTF-8 files with `C-x C-f` or ⌘O. Select a word with `C-s word C-j` or ⌘F.
 Replace it throughout the open buffers with `C-c , r` or ⌘R, then
 confirm. Inspect both using `C-x b RET` or ⌘]. A single `C-x u` or ⌘Z
-undoes the group. Redo with `C-x r` or ⌘⇧Z and save all. The workspace
+undoes the group. Redo with `C-M-_` or ⌘⇧Z and save all. The workspace
 grows as files open. See [window history](#workspaces-and-window-history)
 for layouts, project switching and the limits on visible panes.
 
@@ -183,12 +183,21 @@ for layouts, project switching and the limits on visible panes.
 | Next or previous buffer | C-x → or C-x ← | C-x → or C-x ← |
 | Save, prompting for an untitled path | C-x C-s | ⌘S |
 | Save as a new file | C-x C-w | ⌘⇧S |
-| Save all changed named files | C-x s | ⌘⌥S |
+| Choose which changed files to save | C-x s | C-x s |
+| Save all changed named files | C-u C-x s | ⌘⌥S |
+| Insert a local file at point | C-x i | C-x i |
 | Run a registered command | ESC x | ⌥X or ⌘⇧P |
 | Complete an identifier | ESC / or ESC Tab | `⌘\` |
 | Project shell | C-x p s or C-c t, C-c T, C-c e | ⌘4 |
 | Hide the shell | C-] | ⌘4 |
 | Reload personal Scheme | C-c , R | ⌘⇧R |
+
+Use `C-x s` to review unsaved local files. Answer `y` to include a file, `n`
+to skip it, `d` to display the first differing line, `!` to include all
+remaining files, `.` to include this one and stop or `q` to stop choosing.
+`C-g` cancels the selection. Writes begin after the selection is complete.
+A missing original or a change on disk can still stop the write. Use
+`C-x C-s` for a new buffer or an SSH visit.
 
 Type `C-x b notes RET` to switch to `notes` or create an empty buffer
 in Fundamental mode. The name belongs to this session. No file is
@@ -242,8 +251,8 @@ Use the Workbench `C-c w` prefix or the Cocoa Window menu. Press
 
 | Operation | Terminal | Cocoa |
 | --- | --- | --- |
-| Split below with the next buffer on the first split | C-x 2 | ⌘2 |
-| Mirror the active pane below | C-c w s | Split Below |
+| Mirror the active pane below | C-x 2 or C-c w s | ⌘2 |
+| Show the next buffer on the first split | C-c w 2 | C-c w 2 |
 | Mirror the active pane on the right | C-c w v or C-x 3 | ⌘3 |
 | Focus next pane in tree order | C-c w w or C-x o | ⌘⇧E or click |
 | Close a pane and leave the buffer open | C-c w d or C-x 0 | Close Pane |
@@ -253,7 +262,7 @@ Use the Workbench `C-c w` prefix or the Cocoa Window menu. Press
 | Switch between projects with open files | C-c w p or C-x t p | Switch Open Project |
 | Save / restore the current project's layout | C-c w S / C-c w R | Save / Restore Project Layout |
 
-With one buffer, `C-x 2` mirrors it. Further splits nest under the
+`C-x 2` always mirrors the current buffer. Further splits nest under the
 active pane. Each live pane has its own point, mark and scroll position.
 Selecting a visible buffer focuses its view. Text edits and undo update
 the markers of other views. Replacement, save, recovery and undo count
@@ -480,7 +489,7 @@ Place point on the identifier, press `C-c l R` and enter its new name.
 Check the proposed locations and file count. The default choice is
 Cancel. Select **Apply** and press Return to publish all edits in one
 undo group. Closed targets open as buffers. Review unsaved changes with
-`C-x b RET` or ⌘], undo with `C-x u` or ⌘Z, or save all with `C-x s` or ⌘⌥S.
+`C-x b RET` or ⌘], undo with `C-x u` or ⌘Z, or save all with `C-u C-x s` or ⌘⌥S.
 
 Coverage depends on the server's index. The default clangd rule disables
 background indexing and may return just one file. For a trusted C or
@@ -1053,7 +1062,7 @@ default. Set `case-fold-search` to `#f` for case-sensitive matches. In
 finishes with accepted edits, `C-g` cancels everything. The command
 reviews up to 4096 edits in 128 files. It opens the selected files,
 checks revisions, then applies one undoable batch. Review and save with
-`C-x s`. Native SSH search still uses literal text.
+`C-u C-x s`. Native SSH search still uses literal text.
 
 Use a selection or place point on an identifier. One match jumps directly.
 Choose among multiple results with the arrows and Return or cancel with
@@ -1234,7 +1243,7 @@ Give UTF-8 paths for any initial buffers, including new files.
 | C-x C-b | List buffers. Move with arrows or C-p / C-n, select with RET, cancel with C-g |
 | C-x b | Switch or create by name. Empty RET selects the previous buffer |
 | C-x → / C-x ← | Cycle forward or backward through open buffers |
-| C-_ or C-x u / C-x r | Grouped undo / redo across the workspace |
+| C-_ or C-x u / C-M-_ | Grouped undo / redo across the workspace |
 | C-c , R | Reload the Scheme profile without losing edits |
 | C-c , h | Show the editing shortcuts |
 | C-c , r | Replace across all open buffers after typing yes |
@@ -1258,7 +1267,7 @@ surviving part of grouped edits. Undo never reopens a closed buffer.
 On Cocoa, ⌘W quits when only one buffer remains. Use ⌘Q to quit all.
 
 For example, search with C-s, type a word and press C-j. Cut with C-w,
-switch buffers with C-x b RET and insert with C-y. Save both with C-x s.
+switch buffers with C-x b RET and insert with C-y. Save both with C-u C-x s.
 The asterisk marks a revision different from the last save.
 Bracketed paste inserts one undoable edit, including literal control bytes.
 Consecutive ordinary typing shares undo steps until a command, a change of

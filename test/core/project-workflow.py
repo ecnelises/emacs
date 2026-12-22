@@ -9,7 +9,7 @@ import subprocess
 from editor_pty import editor, save, undo, cancel
 
 project = b"\x18p"
-find, switch, save_all = b"\x18\x06", b"\x18b", b"\x18s"
+find, switch, save_all = b"\x18\x06", b"\x18b", b"\x15\x18s"
 
 
 def mx(command):

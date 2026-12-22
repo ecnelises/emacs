@@ -14,7 +14,7 @@ import time
 
 exe = Path(sys.argv[2]).resolve()
 scheme = Path(sys.argv[3]).resolve()
-save, undo, redo, cancel = b"\x18\x13", b"\x18u", b"\x18r", b"\x07"
+save, undo, redo, cancel = b"\x18\x13", b"\x18u", b"\x1b\x1f", b"\x07"
 
 
 @contextmanager

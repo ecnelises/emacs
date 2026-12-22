@@ -19,7 +19,7 @@ profile = (scheme / "init.scm").read_text()
 right, left = b"\x1b[1;3C", b"\x1b[1;3D"
 up, down = b"\x1b[1;3A", b"\x1b[1;3B"
 extend = b"\x1b[1;4"
-undo, redo, cancel = b"\x18u", b"\x18r", b"\x07"
+undo, redo, cancel = b"\x18u", b"\x1b\x1f", b"\x07"
 save, quit_keys = b"\x18\x13", b"\x18\x03"
 
 

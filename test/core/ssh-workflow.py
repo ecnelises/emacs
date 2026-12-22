@@ -55,7 +55,7 @@ exec /bin/sh -c "$9"
         assert target.read_text() == "ABα\n"
         target.write_text("external")
         send(b"C" + save, b"Remote file changed")
-        send(b"\x18s", b"Save SSH buffers individually")
+        send(b"\x15\x18s", b"Save SSH buffers individually")
         assert target.read_text() == "external"
         send(b"\x18\x17rescue.txt\r", b"Saved")
         assert (root / "rescue.txt").read_text() == "ABCα\n"

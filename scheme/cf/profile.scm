@@ -3,7 +3,7 @@
 (library (cf profile)
   (export editor-defaults! editor-commands bind-command)
   (import (chezscheme) (cf peer) (cf editor) (cf daily) (cf hooks) (cf development) (cf motion)
-          (only (cf syntax) c-source-mode) (only (cf coding) electric-insert!))
+          (only (cf syntax) c-source-mode) (only (cf coding) electric-insert!) (only (cf text-flow) writing-input!))
 
   (define (editor-defaults!)
     ;; Later suffix rules override earlier ones. Zero keeps literal tabs.
@@ -82,6 +82,7 @@
              (mark (or (vector-ref args 0) point)) (text (transform (vector-ref args 1)))
              (start (min point mark)))
         (or (electric-insert! view point mark text)
+            (writing-input! view point mark text)
             (begin
               (editor-request view 'submit (vector (vector start (max point mark) text)))
               (vector (+ start (string-length text)) '#() 0)))))

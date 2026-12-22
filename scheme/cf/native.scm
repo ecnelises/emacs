@@ -414,10 +414,10 @@
             ;; A reviewed batch uses the same transaction and undo frame
             ;; as multi-buffer replace. Slots are resolved by the caller
             ;; immediately before submitting, never by the server.
-            ((apply-many format-many)
+            ((apply-many apply-peers format-many)
              (let* ((name (car args)) (plans (cadr args)) (ids (map car plans))
                     (format? (eq? op 'format-many)))
-               (unless (and (pair? plans) (or format? (assv focus plans))
+               (unless (and (pair? plans) (or format? (eq? op 'apply-peers) (assv focus plans))
                             (let loop ((xs ids))
                               (or (null? xs) (and (not (memv (car xs) (cdr xs))) (loop (cdr xs))))))
                  (error 'native "Invalid document batch"))
@@ -556,17 +556,31 @@
           (error 'native "invalid buffer slot" slot))
         (set! focus slot))
       (define (track-ranges! next)
-        (when (and id-at (or (pair? (runtime-ref 'decorations)) (pair? (runtime-ref 'mark-rings))))
+        (when (and id-at (or (pair? (runtime-ref 'decorations)) (pair? (runtime-ref 'mark-rings))
+                             (pair? (runtime-ref 'tracked-points))))
           (do ((i 0 (+ i 1))) ((= i count))
             (let ((before (vector-ref (car current) i)) (after (vector-ref next i)))
               (when (and (not (= (stamp before) (stamp after)))
                          (= (scope before) (scope after))
-                         (or (display-stamp (id-at i)) (pair? (marks-for (id-at i) before))))
+                         (or (display-stamp (id-at i)) (pair? (marks-for (id-at i) before))
+                             (exists (lambda (r) (eq? (cadr r) (id-at i))) (runtime-ref 'tracked-points))))
                 (let ((fields (make-bytevector 24)))
                   (edit-bounds before after fields)
                   (let ((a (bytevector-u64-native-ref fields 0))
                         (b (bytevector-u64-native-ref fields 8))
                         (end (bytevector-u64-native-ref fields 16)))
+                    ;; Store register and bookmark points in absolute
+                    ;; coordinates so narrowing never reinterprets a mark.
+                    (when (pair? (runtime-ref 'tracked-points))
+                      (runtime-set! 'tracked-points
+                        (map (lambda (r)
+                               (if (not (eq? (cadr r) (id-at i))) r
+                                   (let ((p (- (cddr r) (origin before))))
+                                     (cons* (car r) (cadr r)
+                                       (+ (origin after) (cond ((<= p a) p)
+                                                               ((>= p b) (+ p (- end b)))
+                                                               (else a)))))))
+                             (runtime-ref 'tracked-points))))
                     (let ((marks (marks-for (id-at i) before)))
                       (when (pair? marks)
                         (set-marks! (id-at i) after
@@ -665,7 +679,8 @@
                   (when changed
                     (check-writable! draft slots)
                     (vector-for-each (lambda (slot) (vector-set! marks slot #f)) slots))
-                  (vector-set! marks focus mark)
+                  (when (or (not targets) (memv focus (vector->list targets)))
+                    (vector-set! marks focus mark))
                   ;; Formatting may target a dirty sibling while the active
                   ;; document is clean. Preserve its selection, and remap
                   ;; both endpoints of every formatted document.

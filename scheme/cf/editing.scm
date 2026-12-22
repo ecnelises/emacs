@@ -77,6 +77,7 @@
                                     (matching-pair? (string-ref s 0) (string-ref s 1))))))
         (cond
           ((not delete?) (ctx 'move (visible-target ctx p q) m) "")
+          ((and m (buffer-value 'rectangle-mark-mode #f)) (ctx 'call "delete-rectangle"))
           ((= p q) "")
           ((and (not (and m (not (= p m))))
                 (find (lambda (r) (and (< (car r) (max p q)) (< (min p q) (cdr r)))) (buffer-folds ctx)))
@@ -179,8 +180,10 @@
     (lambda (ctx)
       (let-values (((p m) (ctx 'selection)))
         (unless (and m (not (= p m))) (error 'region "Set the mark with C-SPC first"))
-        (if cut? (ctx 'kill (min p m) (max p m) (< m p))
-            (ctx 'copy (min p m) (max p m) p m)))))
+        (cond ((buffer-value 'rectangle-mark-mode #f)
+               (ctx 'call (if cut? "kill-rectangle" "copy-rectangle-as-kill")))
+              (cut? (ctx 'kill (min p m) (max p m) (< m p)))
+              (else (ctx 'copy (min p m) (max p m) p m))))))
 
   (define (pop-mark ctx)
     (ctx 'move (ctx 'pop-mark) #f)

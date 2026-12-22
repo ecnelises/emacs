@@ -113,10 +113,10 @@ with TemporaryDirectory() as tmp:
         send(b"s", b"Saved 2 buffer")
         assert inbox.read_text() == "* Group\n"
         assert target.read_bytes() == b"* Work\r\n** Next\r\n*** TODO Plan\r\n**** Details\r\nbody\r\n* Later!"
-        send(b"q" + undo + b"\x18s", b"Saved 2 buffers")
+        send(b"q" + undo + b"\x15\x18s", b"Saved 2 buffers")
         assert inbox.read_text() == tree and target.read_bytes() == (dest + "!").encode()
         send(b"\x1b<\x15\x03\x17top level\r", b"Refiled to")
-        send(b"\x18s", b"Saved 2 buffers")
+        send(b"\x15\x18s", b"Saved 2 buffers")
         assert inbox.read_text() == "* Group\n"
         assert target.read_bytes() == (dest + "!\r\n* TODO Plan\r\n** Details\r\nbody\r\n").encode()
     focus = ("#+CATEGORY: Inbox\n* Projects :work:\n:PROPERTIES:\n:CATEGORY: Team\n:END:\n"
@@ -180,7 +180,7 @@ with TemporaryDirectory() as tmp:
         send(b"s", b"Saved 2 buffers")
         assert f"SCHEDULED: <{day(1)}" in team.read_text()
         assert f"SCHEDULED: <{day(1)}" in local.read_text() and " +1d>" in local.read_text()
-        send(b"q" + undo + b"\x18s", b"Saved 2 buffers")
+        send(b"q" + undo + b"\x15\x18s", b"Saved 2 buffers")
         assert team.read_text() == "* TODO Changed\n" and local.read_text() == recurring
     team.write_text("#+STARTUP: nologdone\n* TODO Team\n")
     with editor(local, "#+STARTUP: logdone\n* TODO Local\n") as (send, check):
@@ -203,7 +203,7 @@ with TemporaryDirectory() as tmp:
         for file, label in [(team, "Team"), (local, "Local")]:
             text = file.read_text()
             assert ":LOGBOOK:\n- CLOSING NOTE" in text and f"  {label} note\n:END:" in text and "First" not in text
-        send(b"q" + undo + b"\x18s", b"Saved 2 buffers")
+        send(b"q" + undo + b"\x15\x18s", b"Saved 2 buffers")
         assert team.read_text() == settings + "* TODO Team\n"
         assert local.read_text() == settings + "* TODO Local\n"
         send(agenda + b"t/Local\r", b"1 matches")
@@ -237,7 +237,7 @@ with TemporaryDirectory() as tmp:
         send(b"t", b"DONE   C-x C-s")
         send(save, b"Saved 1 buffer")
         assert path.read_text() == "* DONE Outside\n" and scratch.read_text() == "plain"
-        send(b"q\x18s", b"Saved 1 buffer")
+        send(b"q\x15\x18s", b"Saved 1 buffer")
         assert scratch.read_text() == "dirtyplain"
     clocks = (f"* DONE Review\nCLOSED: [{day(0)} 11:00]\n:LOGBOOK:\n"
               f"CLOCK: [{day(-1)} 23:30]--[{day(0)} 00:45] =>  1:15\n:END:\n"

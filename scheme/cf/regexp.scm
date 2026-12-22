@@ -2,7 +2,7 @@
 ;; A compiled regexp lives for one command. No document snapshots or
 ;; foreign addresses escape from a project search or replacement.
 (library (cf regexp)
-  (export with-project-regexp with-regexp-first)
+  (export with-project-regexp with-regexp-first regexp-substitute)
   (import (chezscheme) (only (cf runtime) buffer-value))
 
   (define create (foreign-procedure "cf_regexp_new" (string int) void*))
@@ -27,7 +27,7 @@
                    (write-char c out)
                    (loop (+ i 1) (case c ((#\[) #t) ((#\]) #f) (else class?)))))))))
 
-  (define (substitute replacement group)
+  (define (regexp-substitute replacement group . number)
     (define n (string-length replacement))
     (define out (open-output-string))
     (let loop ((i 0))
@@ -36,6 +36,7 @@
              (let ((c (string-ref replacement (+ i 1))))
                (cond ((char<=? #\0 c #\9) (display (group (- (char->integer c) 48)) out))
                      ((char=? c #\&) (display (group 0) out))
+                     ((and (char=? c #\#) (pair? number)) (display (car number) out))
                      ((char=? c #\\) (write-char #\\ out))
                      ((char=? c #\n) (newline out))
                      ((char=? c #\t) (write-char #\tab out))
@@ -86,7 +87,7 @@
                 (define (group j)
                   (let ((a (position (* j 8))) (b (position (+ 4 (* j 8)))))
                     (if (= a #xffffffff) "" (substring s a b))))
-                (if replacement (hit (position 0) (position 4) (substitute replacement group))
+                (if replacement (hit (position 0) (position 4) (regexp-substitute replacement group))
                     (hit (position 0) (position 4)))))))
         (use visit))))
 )

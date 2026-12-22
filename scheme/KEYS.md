@@ -29,7 +29,7 @@ Use `M-X` for mode-specific commands. Pause after a prefix such as
 | Select sentence or paragraph | C-c , . / C-c , a | C-c , . / C-c , a |
 | Cut forward or backward by word | M-d / M-Backspace | `kill-word` / `backward-kill-word` |
 | Transpose neighboring words | M-t | `transpose-words` |
-| Undo and redo | C-x u / C-x r | ⌘Z / ⌘⇧Z or C-x u / C-x r |
+| Undo and redo | C-x u / C-M-_ | ⌘Z / ⌘⇧Z or C-x u / C-M-_ |
 
 ## Shared editing commands
 
@@ -141,8 +141,8 @@ In a prompt `C-g` cancels just that prompt.
   profile also keeps the region after `M-w`. The bundled default releases
   it. Use `C-c x` to cut, `C-c v` to paste and `C-c y` for recent copies.
   With a region active, either word cut removes that region in one edit.
-- `C-/` and `C-_` undo. `C-M-_` redoes. Use the `C-x` alternatives above
-  if the terminal intercepts a key or cannot distinguish modifiers.
+- `C-/` and `C-_` undo. `C-M-_` redoes. Use `M-x undo-redo` if the terminal
+  intercepts a key or cannot distinguish modifiers.
 - `C-x t p` and ⌘T create a project tab. `C-c w p` switches open projects.
   Use `C-; f` to toggle focus, `C-; b` for the sidebar and `C-; e` or
   `C-.` for actions. Use `C-c ;` in place of `C-;` in a basic terminal.
@@ -209,3 +209,67 @@ before running code. See [remote files](DAILY.md#editing-an-ssh-file)
 and [native workspaces](REMOTE.md) before saving over SSH. Cocoa defaults
 to [Metal](METAL.md). Use `M-x renderer-status` to inspect the active
 pane or `M-x metal-mode` to toggle the renderer.
+
+## Editing with the GNU prefix keys
+
+| Key | Action |
+| --- | --- |
+| C-x 2 / C-c w 2 | Mirror this buffer below / use the next buffer on the first split |
+| C-x s / C-u C-x s | Choose local files to save / save all |
+| C-x SPC | Start rectangle selection, then move the other corner |
+| C-x r k / M-w / y | After the prefix, cut, copy or yank a rectangle |
+| C-x r o / d / c / t / N | Open, delete, clear, replace or number columns |
+| C-x r SPC / j | Store a position in a one-character register or jump to it |
+| C-x r s / r / i | Store a region, store a rectangle or insert register contents |
+| C-x r n / + | Store a number from the prefix argument or increment it |
+| C-x r w / f / B | Store window configuration, file or buffer, then use C-x r j |
+| C-x r m / b / l | Set, visit or list named bookmarks |
+| C-x ( / C-x ) / C-x e | Start, finish or play a keyboard macro |
+| F3 / F4 | Start or insert a counter / finish and run |
+| C-x C-k r / n | Run on selected lines / name the macro for M-x |
+| C-x C-k TAB / C-c | Insert counter / set counter from a prefix |
+| C-x C-k C-p / C-n | Rotate the macro ring |
+| C-M-s / C-M-r / C-M-% | Forward, backward and query-replace regexp |
+| M-s o | Show matching lines in *Occur* |
+| C-M-f / b / k / t / SPC | Forward, backward, kill, transpose or mark expressions |
+| C-M-n / p / d / u | Forward, backward, down or out of a list |
+| C-M-a / e / h, C-x n d | Beginning, end, mark or narrow to a definition |
+| M-a / M-e / M-k | Previous sentence start, next end, kill to end |
+| C-x C-t / M-^ | Transpose lines / join with previous line |
+| M-q / C-x f / C-x . | Refill paragraph, set fill column or fill prefix |
+| C-x a e | Expand an abbreviation |
+
+Use ESC followed by the Control key in a basic terminal for Control-Meta
+letters. Use M-x for a missing function key or a Control-Meta punctuation
+key that your terminal cannot send. A macro records commands, typed text,
+prefix arguments and supported prompt responses, including searches.
+C-g aborts a recording. Macros and registers live in the current session.
+Local file bookmarks persist in the editor state directory unless state
+is off. Use `bookmark-rename`, `bookmark-delete` and `list-registers` from M-x.
+
+Buffer regexps use Emacs quoting. Try `\([a-z]+\)-\([0-9]+\)` with
+`\2/\1` in `replace-regexp`. Use `\&` for the entire match and `\#` for
+its zero-based index. A static PCRE2 build supports noncapturing groups.
+The POSIX fallback treats them as ordinary groups. Syntax tables and
+Elisp replacement expressions are outside this implementation. Project
+search continues to accept POSIX extended regexps.
+
+Use `multi-occur` for all open documents, or
+`multi-occur-in-matching-buffers` to filter by buffer name. Move with
+`n` and `p`, visit with RET or `o` in another window, refresh with `g`
+or close with `q`. Press `e` and change just the line text. Leave the
+prefixes and number of lines intact. C-c C-c applies the edits as one
+undo group after checking each affected buffer. C-c C-k discards the
+edits. Save the source buffers separately.
+
+Select lines for `align-regexp`, `sort-lines`, `sort-fields`,
+`sort-numeric-fields`, `reverse-region` or `delete-duplicate-lines`.
+Use `keep-lines`, `flush-lines` or `how-many` to filter or count regexp
+matches. `auto-fill-mode` and `abbrev-mode` act on typing. A profile can
+supply the initial settings in Scheme.
+
+```scheme
+(set-default! 'fill-column 76)
+(set-default! 'global-abbrev-table '(("btw" . "by the way")))
+(mode-hook! 'text (lambda (path) (set-local! 'abbrev-mode #t)))
+```

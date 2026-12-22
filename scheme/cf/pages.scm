@@ -5,7 +5,7 @@
 (library (cf pages)
   (export make-pages)
   (import (chezscheme) (cf hooks) (cf files) (cf navigator) (cf orderless) (cf minibuffer)
-          (cf actions) (cf workbench-history) (cf interactive) (cf special)
+          (cf actions) (cf kmacro) (cf workbench-history) (cf interactive) (cf special)
           (only (cf runtime) runtime-ref) (cf org-agenda) (only (cf recovery) content-id))
 
   (define (short path)
@@ -132,6 +132,7 @@
                          "org-agenda" "org-agenda-list" "org-todo-list" "org-tags-view" "org-search-view"
                          "org-agenda-overview" "org-agenda-list-stuck-projects"
                          "org-agenda-unscheduled" "org-agenda-done" "org-agenda-todo-keyword" "org-tags-view-todo"
+                         "bookmark-jump" "bookmark-bmenu-list" "list-bookmarks" "jump-to-register"
                          "renderer-status" "metal-mode"))
           (and (eq? (active) 'home) (workspace 'untitled? (focused))
                (let ((h (command name)))
@@ -147,6 +148,7 @@
       (define name (vector-ref (car entry) 0))
       (unless (allowed? name)
         (error 'page "Read-only. Press q to return to the document"))
+      (record-command! name)
       (cond
         ((agenda-command name) =>
          (lambda (command)

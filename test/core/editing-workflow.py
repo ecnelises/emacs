@@ -142,7 +142,7 @@ with TemporaryDirectory() as tmp:
          org.replace("Alpha", "AXlpha").replace("* Next", "!* Next"), org, "org")
     edit(b"\t" + forward * 3 + b"X" + undo + b"\x01" + down + b"!", org.replace("* Next", "!* Next"), org, "org")
     # Identical adjacent letters cannot be positioned by a textual diff.
-    for history in (undo, undo + b"\x18r"):
+    for history in (undo, undo + b"\x1b\x1f"):
         titles = "* aaaa\nbody\n* Peer\n"
         expected = titles if history == undo else titles.replace("aaaa", "aaaaaa")
         edit(b"\t" + forward * 3 + b"aa" + history + b"\x01" + down + b"!",

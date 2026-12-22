@@ -19,7 +19,7 @@ import time
 embedded = sys.argv[1] == "--embedded"
 command = [Path(sys.argv[2]).resolve(), "-nw"] if embedded else [Path(sys.argv[1]).resolve(), *sys.argv[2:]]
 scheme = Path(sys.argv[3]).resolve() if embedded else Path(sys.argv[-2]).resolve().parent
-save, undo, redo, cancel = b"\x18\x13", b"\x18u", b"\x18r", b"\x07"
+save, undo, redo, cancel = b"\x18\x13", b"\x18u", b"\x1b\x1f", b"\x07"
 outline = b"\x03\x18"
 prop, unprop, priority = (outline + key for key in (b"p", b"P", b"a"))
 mark = b"\x03,m"

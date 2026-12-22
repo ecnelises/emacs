@@ -241,7 +241,7 @@ esac
         assert notes.read_bytes() == original
         step(b"\x1f\x18\x13", b"Saved")
         assert notes.read_bytes() == original
-        step(b"\x18r\x18\x13", b"Saved")
+        step(b"\x1b\x1f\x18\x13", b"Saved")
         captured = notes.read_bytes()
         assert captured.startswith(original + "\r\n* 摘录%U\r\n[".encode())
         assert captured.endswith(b"] 100%\r\n")

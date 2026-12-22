@@ -125,7 +125,7 @@ scheme = (Path(sys.argv[3]) if len(sys.argv) > 3 else Path(__file__).resolve().p
           ) if embedded else Path(sys.argv[-2]).parent
 default = (scheme / "init.scm").read_text()
 lsp = b"\x03l"
-save_all = b"\x18s"
+save_all = b"\x15\x18s"
 
 
 @contextlib.contextmanager
@@ -228,7 +228,7 @@ with tempfile.TemporaryDirectory() as tmp:
         send(b"\x0e\r", b"Renamed")
         assert other.read_text() == "square"
         send(b"\x1f" + save_all, b"Saved 0 buffers")
-        send(b"\x18r" + save_all, b"Saved 2 buffers")
+        send(b"\x1b\x1f" + save_all, b"Saved 2 buffers")
         assert current.read_text() == other.read_text() == "closecheck"
         assert outside.read_text() == "square"
     print("Nonblocking LSP, stale replies, malformed frames, review and grouped undo passed")
@@ -400,7 +400,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 raise AssertionError(rows)
             send(b"\x0e\r", b"Renamed  2 edits in 2 files")
             send(b"\x1f" + save_all, b"Saved 0 buffers")
-            send(b"\x18r" + save_all, b"Saved 2 buffers")
+            send(b"\x1b\x1f" + save_all, b"Saved 2 buffers")
             assert "squared(3)" in main.read_text() and "squared(int)" in header.read_text()
         print("clangd multi-document diagnostics and UTF-16 cross-file rename passed")
 

@@ -1058,8 +1058,7 @@ cf_ui_test (void)
           }
         else if (step == 107)
           {
-            key (w, @"x", 7, ctrl);
-            key (w, @"r", 15, 0);
+            key (w, @"z", 6, cmd | NSEventModifierFlagShift);
           }
         else
           {

@@ -17,7 +17,7 @@ embedded = sys.argv[1] == "--embedded"
 cmd = [Path(sys.argv[2]).resolve(), "-nw"] if embedded else sys.argv[1:]
 scheme = Path(sys.argv[3]).resolve() if embedded else Path(sys.argv[-2]).resolve().parent
 startup = (scheme / "init.scm").read_text()
-save, all_files, reload_keys = b"\x18\x13", b"\x18s", b"\x03,R"
+save, all_files, reload_keys = b"\x18\x13", b"\x15\x18s", b"\x03,R"
 
 
 @contextlib.contextmanager
@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory() as tmp:
         send(reload_keys, b"Reloaded Scheme")
         send(b"\x18u" + all_files, b"Saved 2 buffers")
         assert [p.read_text() for p in (first, second, outside)] == ["aabc\n", "babc\n", "cabc\n"]
-        send(b"\x18r" + all_files, b"Saved 2 buffers")
+        send(b"\x1b\x1f" + all_files, b"Saved 2 buffers")
     assert [p.read_text() for p in (first, second)] == ["AABC\n", "BABC\n"]
 
     profile.write_text(startup + configure + r'''
