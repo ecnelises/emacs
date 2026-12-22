@@ -2,12 +2,20 @@
 ;; The parent document is authoritative. An intermediate save updates the
 ;; checked revision, but never writes the parent file behind the user's back.
 (library (cf org-src)
-  (export org-source-commands)
+  (export org-source-commands source-parent)
   (import (chezscheme) (cf org-src-area) (cf org-src-text) (cf org-outline)
           (cf org-formula) (cf interactive) (only (cf org-inline-syntax) inline-code-at)
           (only (cf org-footnote) footnote-area) (only (cf extensions) define-minor-mode! minor-mode-set-key!))
   (define-record-type source-edit
     (fields id area origin (mutable revision) (mutable end) (mutable original)))
+  (define (source-parent ctx)
+    (let ((request (ctx 'auxiliary)))
+      (and (source-edit? request)
+           (let* ((id (source-edit-id request)) (slot (ctx 'lookup-id id)))
+             (unless (and slot (eq? (ctx 'buffer-mode slot) 'org) (zero? (ctx 'scope slot))
+                          (= (source-edit-revision request) (ctx 'stamp slot)))
+               (error 'org "Source document changed, closed or narrowed"))
+             (cons slot (area-left (source-edit-area request)))))))
   (define (editing ctx id p)
     (find (lambda (j)
             (let ((req (ctx 'auxiliary j)))

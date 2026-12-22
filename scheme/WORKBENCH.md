@@ -378,6 +378,7 @@ existing relative directory under the local document directory.
 | `i`, `TAB` | Import the named source blocks in a local Org file |
 | `e`, `s`, `b` | Execute the current block, subtree or buffer |
 | `l` | Load code into a named session without inserting results |
+| `C-z`, `z` | Switch to the session console, edit the code and show its console alongside |
 | `k` | Remove this block's recognized results |
 | `t`, `f` | Tangle this document or another local file |
 
@@ -414,7 +415,25 @@ Opening a document never imports a library automatically.
 
 `:session NAME` keeps an interpreter for the same document, language,
 directory and session name. Variables survive between blocks.
+Use `M-up` in a block to load it, or `M-down` for the console.
 `org-babel-initiate-session` starts it, `org-babel-stop-session` ends it.
+A prefix on initiation or on `C-c C-v C-z` initializes the block's
+`:var` bindings without evaluating the body. `C-c C-v z` opens the
+normal `C-c '` editor next to the session. From that editor use
+`C-c C-v C-z` to select it or `org-src-associate-babel-session`
+to display it without leaving the editor.
+
+The console accepts confirmed local input. Use `i` or `RET` for one line.
+Press `e` for a multiline draft, or `r` to select a prior input for
+editing. Submit with `C-c C-c` or discard with `C-c C-k`. Python and
+Ruby display the last expression and store it in `_`. Ordinary expression
+errors leave the session available. Clear the in-memory transcript
+with `g`, switch to the source with `C-c C-z`, close just the console
+with `q`, or stop its interpreter with `k`. The transcript retains up to
+64 replies and 512 Ki characters. Input uses the same child as the
+document. Programs requiring an interactive terminal or standard input
+need the terminal command.
+
 Closing the source, cancelling the request, a timeout or a child failure
 ends the session. Rejecting stale results does not undo interpreter state.
 The request limit is ten seconds and 256 KiB of output per block.

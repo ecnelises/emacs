@@ -2,7 +2,7 @@
 ;; A fixed child interpreter receives a literal request on stdin. Neither
 ;; command flags nor interpreter names are taken from a document.
 (library (cf org-execute)
-  (export prepare-execution execution-dir execution-program execution-input execution-key
+  (export console-input prepare-execution execution-dir execution-program execution-input execution-key
           execution-language execution-format execution-body execution-headers
           execution-session execution-disabled? execution-session-key)
   (import (chezscheme) (cf org-block) (cf files) (cf evaluate) (cf json)
@@ -47,17 +47,29 @@
         (write-char #\')
         (string-for-each (lambda (c) (if (char=? c #\') (display "'\\''") (write-char c))) s)
         (write-char #\'))))
-  (define (shell-input body vars resident?)
+  (define (shell-input body vars resident? . console)
     (let ((s (with-output-to-string
                (lambda ()
                  (for-each (lambda (item) (printf "~a=~a\n" (car item) (shell-quote (shell-value (cdr item))))) vars)
                  (display body)))))
       (if resident?
           (string-append "eval " (shell-quote s) " </dev/null\n"
-                         "__rev_result=$?\nif [ \"$__rev_result\" -ne 0 ]; then exit \"$__rev_result\"; fi\n"
+                         (if (pair? console)
+                             "__rev_result=$?\nif [ \"$__rev_result\" -ne 0 ]; then printf 'Exit %s\\n' \"$__rev_result\"; fi\n"
+                             "__rev_result=$?\nif [ \"$__rev_result\" -ne 0 ]; then exit \"$__rev_result\"; fi\n")
                          "printf '\\000'\n") s)))
   (define (scheme-data v)
     (cond ((vector? v) (map scheme-data (vector->list v))) (else v)))
+  (define (console-input request body)
+    (unless (and (execution-key request) (<= 1 (string-length body) 65536)
+                 (not (find-string body "\x0;" 0)))
+      (error 'babel "Expected 1 to 65536 characters of interactive input"))
+    (case (block-language-mode (execution-language request))
+      ((python ruby)
+       (string-append (json-write (json-object "body" body "vars" '() "value" #f "interactive" #t)) "\n"))
+      ((shell) (shell-input body '() #t #t))
+      ((scheme) (with-output-to-string (lambda () (write (list 'interactive '() body)) (newline))))
+      (else (error 'babel "Unsupported session language"))))
   (define (prepare-execution path rows blocks b purpose)
     (define h (block-headers rows b))
     (define lang (block-language b))
@@ -67,13 +79,13 @@
     (define flags (block-words (string-downcase (block-param h "results" ""))))
     (define session (and key (list-ref key 3)))
     (define kind
-      (cond ((memq purpose '(init load)) 'output)
+      (cond ((memq purpose '(init prepare load)) 'output)
             ((member "output" flags) 'output)
             ((member "value" flags) 'value)
             ((eq? mode 'scheme) 'both)
             ((eq? mode 'shell) 'output)
             (else 'value)))
-    (define body (if (eq? purpose 'init) (if (eq? mode 'shell) ":\n" "\n")
+    (define body (if (memq purpose '(init prepare)) (if (eq? mode 'shell) ":\n" "\n")
                      (block-expand rows blocks b 'execute)))
     (define vars (if (eq? purpose 'init) '() (block-vars rows h)))
     (define (script argv) (if key (append argv '("session")) argv))
@@ -98,7 +110,7 @@
                  (or wrap (exists (lambda (name) (member name flags)) '("code" "org" "drawer"))))
         (error 'babel "Cannot append or prepend a wrapped result")))
     (when (or (equal? body "") (find-string body "\x0;" 0)) (error 'babel "Empty or invalid source block"))
-    (when (and (memq purpose '(init load)) (not key)) (error 'babel "Add a named :session first"))
+    (when (and (memq purpose '(init prepare load)) (not key)) (error 'babel "Add a named :session first"))
     (case mode
       ((python ruby)
        (let ((code (json-object "body" body "vars" vars "value" (eq? kind 'value))))

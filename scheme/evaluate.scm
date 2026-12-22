@@ -17,7 +17,7 @@
         (let ((form (read code)))
           (cond ((eof-object? form)
                  (when (and (eq? mode 'value) (not (eq? last (void)))) (write last) (newline)))
-                ((eq? mode 'both) (evaluate form) (loop (void)))
+                ((memq mode '(both interactive)) (evaluate form) (loop (void)))
                 (else
                  (call-with-values
                    (lambda () (eval form (interaction-environment)))
@@ -27,7 +27,9 @@
    (let loop ()
      (let ((request (read)))
        (unless (eof-object? request)
-         (babel request)
+         (if (eq? (car request) 'interactive)
+             (guard (e (else (display-condition e) (newline))) (babel request))
+             (babel request))
          (when (member "session" (cdr (command-line)))
            (write-char #\nul) (flush-output-port) (loop))))))
   ((member "repl" (cdr (command-line)))

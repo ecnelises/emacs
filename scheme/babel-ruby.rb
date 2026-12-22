@@ -12,7 +12,15 @@ $stdin = File.open(File::NULL, "r")
 STDIN.each_line do |line|
   data = JSON.parse(line)
   data.fetch("vars").each { |name, value| context.local_variable_set(name.to_sym, value) }
-  if data.fetch("value")
+  if persistent && data["interactive"]
+    begin
+      result = context.eval(data.fetch("body"), "<org>")
+      context.local_variable_set(:_, result)
+      puts "=> #{result.inspect}"
+    rescue StandardError, SyntaxError => e
+      puts "#{e.class}: #{e.message}"
+    end
+  elsif data.fetch("value")
     original = $stdout
     File.open(File::NULL, "w") do |sink|
       begin

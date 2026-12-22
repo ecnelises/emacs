@@ -415,6 +415,11 @@
                     available 0 0 0))
           (reset-ink)))
       (values (+ offset 1 (- cursor top)) (+ left-edge gutter col 1))))
+  ;; A single read may split at an electric delimiter, then again at
+  ;; a one-key local command. Its prompt must receive both suffixes.
+  (define (queue-rest! key start)
+    (when (< start (string-length key))
+      (set! pending (string-append (substring key start (string-length key)) pending))))
   (define (next)
     (cond (unread (let ((key unread)) (set! unread #f) key))
           ((string=? pending "") (tty-key (cond ((project 'running?) 15) ((terminal-live?) 40) (else 200))))
@@ -573,7 +578,7 @@
               (else
                (when shown (draw #f))
                (cond ((string? key)
-                      (set! pending (substring key 1 (string-length key)))
+                      (queue-rest! key 1)
                       (string-ref key 0))
                      ((eq? key 'eof) (error 'tty "terminal disconnected"))
                      (else key)))))))
@@ -888,7 +893,7 @@
                                (member (substring key 0 1) roots)
                                (with-buffer (workspace 'id slot) (mode-name (workspace 'mode slot))
                                  (lambda () (buffer-value 'buffer-read-only))))
-                          (begin (set! pending (substring key 1 (string-length key))) (substring key 0 1))
+                          (begin (queue-rest! key 1) (substring key 0 1))
                           (key-token key))))
            (and (or (eq? key 'M-:) (member token roots))
                 ;; C-c and C-x also have host keys outside the registry.
@@ -918,7 +923,7 @@
   (define (page-key key)
     (cond
       ((string? key)
-       (set! pending (substring key 1 (string-length key)))
+       (queue-rest! key 1)
        (handle (pages 'key (string-ref key 0))))
       ((eqv? key 24)
        (let ((ch (suffix "C-x")))
@@ -952,7 +957,7 @@
       (when (and arg? (string? key))
         ;; A read can include a count, the repeated character and ordinary
         ;; typing. Only the first non-argument character is repeated.
-        (set! pending (substring key 1 (string-length key)))
+        (queue-rest! key 1)
         (set! key token))
       ;; A terminal read can coalesce a delimiter and the next regular
       ;; keystroke. Give each delimiter the same semantics at any typing
@@ -962,7 +967,7 @@
           (cond ((= i (string-length key)) (void))
                 ((electric-char? (string-ref key i))
                  (let ((n (max 1 i)))
-                   (set! pending (substring key n (string-length key)))
+                   (queue-rest! key n)
                    (set! key (substring key 0 n))))
                 (else (split (+ i 1))))))
       (cond ((and (not (member token roots)) (argument 'key token))

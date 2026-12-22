@@ -8,6 +8,13 @@ import sys
 import textwrap
 
 
+def evaluate_last(source):
+    tree = ast.parse(source, "<org>")
+    last = tree.body.pop().value if tree.body and isinstance(tree.body[-1], ast.Expr) else None
+    exec(compile(tree, "<org>", "exec"), scope)
+    return eval(compile(ast.Expression(last), "<org>", "eval"), scope) if last else None
+
+
 def run(source, variables, value, persistent):
     scope.update(variables)
     if not value:
@@ -15,10 +22,7 @@ def run(source, variables, value, persistent):
         return
     with open(os.devnull, "w") as sink, redirect_stdout(sink):
         if persistent:
-            tree = ast.parse(source, "<org>")
-            last = tree.body.pop().value if tree.body and isinstance(tree.body[-1], ast.Expr) else None
-            exec(compile(tree, "<org>", "exec"), scope)
-            result = eval(compile(ast.Expression(last), "<org>", "eval"), scope) if last else None
+            result = evaluate_last(source)
         else:
             wrapper = "def __org_block__():\n" + textwrap.indent(source, "    ") + "\n    pass\n"
             exec(compile(wrapper, "<org>", "exec"), scope)
@@ -36,7 +40,16 @@ with open(os.devnull) as empty:
     sys.stdin = empty
     for request in requests:
         item = json.loads(request)
-        run(item["body"], item["vars"], item["value"], persistent)
+        if persistent and item.get("interactive"):
+            try:
+                result = evaluate_last(item["body"])
+                if result is not None:
+                    scope["_"] = result
+                    print(repr(result))
+            except Exception as exc:
+                print(f"{type(exc).__name__}: {exc}")
+        else:
+            run(item["body"], item["vars"], item["value"], persistent)
         if not persistent:
             break
         sys.stdout.write("\0")
