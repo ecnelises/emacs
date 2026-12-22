@@ -770,6 +770,7 @@
                 (scroll-to id (view 'to-utf16 start))))))
   (define (pane-geometry op . args)
     (case op
+      ((graphic?) #t)
       ((viewport) (apply pane-viewport args))
       ((vertical)
        (let ((result (make-bytevector 16)))

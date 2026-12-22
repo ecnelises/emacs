@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf files)
-  (export load-text load-source save-text absolute-path ssh-path? native-ssh-path?
+  (export load-text load-source save-text load-bytes save-bytes absolute-path ssh-path? native-ssh-path?
           load-coded save-coded coding-name encode-text file-version)
   (import (chezscheme))
   (define save (foreign-procedure "cf_file_save" (string int u8* size_t u8* size_t) int))
@@ -68,11 +68,26 @@
   (define (save-text path previous text . executable?)
     (save-coded path previous "UTF-8" text "UTF-8" (and (pair? executable?) (car executable?))))
   (define (save-coded path previous old-coding text coding executable?)
-    (let ((old (encode-text (or previous "") old-coding)) (data (encode-text text coding)))
-      (case (save path (cond (previous 1)
-                             ((and executable?
-                                   (>= (string-length text) 3) (equal? (substring text 0 2) "#!")) 2)
-                             (else 0)) old (bytevector-length old)
+    (write-bytes path (and previous (encode-text previous old-coding)) (encode-text text coding)
+                 (and executable? (>= (string-length text) 3) (equal? (substring text 0 2) "#!"))))
+  (define (save-bytes path previous data) (write-bytes path previous data #f))
+  (define (load-bytes path limit)
+    (and (file-exists? path)
+         (begin
+           (unless (and (file-regular? path) (not (file-symbolic-link? path)))
+             (error 'file "Expected a regular file" path))
+           (let ((port (open-file-input-port path)))
+             (dynamic-wind void
+               (lambda ()
+                 (let ((size (port-length port)))
+                   (when (> size limit) (error 'file "File too large" path))
+                   (let* ((b (get-bytevector-n port (+ size 1))) (data (if (eof-object? b) #vu8() b)))
+                     (unless (= size (bytevector-length data)) (error 'file "File size changed" path))
+                     data)))
+               (lambda () (close-port port)))))))
+  (define (write-bytes path previous data executable?)
+    (let ((old (or previous #vu8())))
+      (case (save path (cond (previous 1) (executable? 2) (else 0)) old (bytevector-length old)
                   data (bytevector-length data))
         ((1) (void))
         ((0) (error 'save "file changed on disk"))

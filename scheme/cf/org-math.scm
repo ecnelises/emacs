@@ -2,18 +2,18 @@
 ;; Text-only math previews, shared by Cocoa and terminals. Leave a
 ;; fragment intact if it requires layout or a command we don't understand.
 (library (cf org-math)
-  (export math-preview)
+  (export math-preview math-fragment safe-math?)
   (import (chezscheme) (cf org-entities) (only (cf org-outline) find-string))
 
-  (define (math-preview s start)
+  (define (math-fragment s start)
     (define n (string-length s))
     (define (at i) (and (< i n) (string-ref s i)))
     (define (dollar? i) (eqv? (at i) #\$))
     (define closer
       (cond ((and (dollar? start) (dollar? (+ start 1))) "$$")
             ((dollar? start) "$")
-            ((eqv? (at (+ start 1)) #\() "\\)")
-            ((eqv? (at (+ start 1)) #\[) "\\]")
+            ((and (eqv? (at start) #\\) (eqv? (at (+ start 1)) #\()) "\\)")
+            ((and (eqv? (at start) #\\) (eqv? (at (+ start 1)) #\[)) "\\]")
             (else #f)))
     (define a (and closer (+ start (string-length closer))))
     (define b (and a (find-string s closer a)))
@@ -23,6 +23,51 @@
          (or (not (equal? "$" closer))
              (and (not (char-whitespace? (at a))) (not (char-whitespace? (at (- b 1))))
                   (not (and (at last) (char-numeric? (at last))))))
+         (cons last (substring s a b))))
+
+  ;; This is a closed vocabulary, independent of the much larger entity
+  ;; table. Reject TeX's ^^ input rewriting before scanning control words.
+  (define (safe-math? s)
+    (define words
+      '("frac" "dfrac" "tfrac" "binom" "sqrt" "left" "right" "big" "Big"
+        "log" "ln" "exp" "lim" "min" "max" "sin" "cos" "tan" "cot" "arcsin" "arccos"
+        "arctan" "sinh" "cosh" "tanh" "sec" "csc" "det" "gcd" "sum" "prod" "int" "iint"
+        "iiint" "oint" "infty" "partial" "nabla" "Delta" "Gamma" "Theta" "Lambda" "Xi"
+        "Pi" "Sigma" "Upsilon" "Phi" "Psi" "Omega" "alpha" "beta" "gamma" "delta" "epsilon"
+        "varepsilon" "zeta" "eta" "theta" "vartheta" "iota" "kappa" "lambda" "mu" "nu"
+        "xi" "pi" "varpi" "rho" "varrho" "sigma" "varsigma" "tau" "upsilon" "phi" "varphi"
+        "chi" "psi" "omega" "ldots" "cdots" "vdots" "ddots" "cdot" "dots" "pm" "mp"
+        "times" "div" "le" "ge" "leq" "geq" "neq" "ne" "equiv" "sim" "approx" "simeq"
+        "propto" "forall" "exists" "in" "notin" "emptyset" "supset" "supseteq" "subset"
+        "subseteq" "cup" "cap" "lor" "land" "neg" "wedge" "vee" "oplus" "otimes" "circ"
+        "rightarrow" "leftarrow" "Rightarrow" "Leftarrow" "leftrightarrow" "Leftrightarrow"
+        "to" "mapsto" "langle" "rangle" "vert" "Vert" "mid" "parallel" "perp" "angle"
+        "hat" "bar" "tilde" "overline" "underline" "vec" "dot" "ddot" "widehat" "mathbf"
+        "mathcal" "mathbb" "mathrm" "mathit" "mathsf" "text" "quad" "qquad" "limits"))
+    (define n (string-length s))
+    (define (at i) (string-ref s i))
+    (and (<= 1 n 512) (not (find-string s "^^" 0))
+         (let loop ((i 0) (depth 0))
+           (cond ((or (< depth 0) (> depth 32)) #f)
+                 ((= i n) (zero? depth))
+                 ((not (char<=? #\space (at i) #\~)) #f)
+                 ((memv (at i) '(#\$ #\# #\% #\& #\~)) #f)
+                 ((char=? (at i) #\{) (loop (+ i 1) (+ depth 1)))
+                 ((char=? (at i) #\}) (loop (+ i 1) (- depth 1)))
+                 ((char=? (at i) #\\)
+                  (and (< (+ i 1) n)
+                       (if (memv (at (+ i 1)) '(#\, #\; #\! #\: #\space #\| #\{ #\}))
+                           (loop (+ i 2) depth)
+                           (let end ((j (+ i 1)))
+                             (if (and (< j n) (char-alphabetic? (at j))) (end (+ j 1))
+                                 (and (member (substring s (+ i 1) j) words) (loop j depth)))))))
+                 (else (loop (+ i 1) depth))))))
+
+  (define (math-preview line start)
+    (let* ((part (math-fragment line start)) (s (and part (cdr part)))
+           (last (and part (car part))) (a 0) (b (and part (string-length s))))
+      (define (at i) (string-ref s i))
+      (and part
          (call/cc
            (lambda (fail)
              (define i a)
@@ -66,5 +111,5 @@
                          (else (display (atom) out) (loop))))
                  (get-output-string out)))
              (let ((label (sequence #f)))
-               (and (positive? (string-length label)) (cons last label)))))))
+               (and (positive? (string-length label)) (cons last label))))))))
 )

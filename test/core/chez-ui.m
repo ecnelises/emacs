@@ -64,6 +64,17 @@ lineAt (NSTextView *v, NSString *token, BOOL hidden)
   return [layout lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
 }
 
+// Org 9.8.13 keeps one separator line for two or more empty lines.
+static BOOL
+oneSeparator (NSTextView *v, NSRect prev, NSRect peer)
+{
+  NSUInteger before = [v.string rangeOfString:@"* Peer heading"].location - 1;
+  NSUInteger g = [v.layoutManager glyphIndexForCharacterAtIndex:before];
+  NSRect space = [v.layoutManager lineFragmentRectForGlyphAtIndex:g effectiveRange:NULL];
+  return !(NSGlyphPropertyNull & [v.layoutManager propertyForGlyphAtIndex:g])
+         && NSHeight (space) > 0 && NSMinY (space) == NSMaxY (prev) && NSMaxY (space) == NSMinY (peer);
+}
+
 static NSPoint
 glyphPosition (NSTextView *v, NSUInteger index)
 {
@@ -183,7 +194,7 @@ cf_ui_test (void)
     const NSEventModifierFlags ctrl = NSEventModifierFlagControl;
     const NSEventModifierFlags meta = NSEventModifierFlagOption;
     const NSEventModifierFlags cmd = NSEventModifierFlagCommand;
-    if (++attempts > 165) { NSLog (@"UI timeout at %d", step); exit (2); }
+    if (++attempts > 230) { NSLog (@"UI timeout at %d", step); exit (2); }
     NSWindow *w = nil;
     for (NSWindow *candidate in NSApp.windows)
       if ([candidate.title hasSuffix:@"daily.org"] || find (candidate.contentView, @"ChezModeLine"))
@@ -199,6 +210,25 @@ cf_ui_test (void)
         REQUIRE (at != NSNotFound && !w.documentEdited);
         NSImage *image = [v.textStorage attribute:@"CFOrgInline" atIndex:at effectiveRange:NULL];
         REQUIRE ([image isKindOfClass:NSImage.class] && image.size.width == 320);
+        static BOOL requested;
+        NSUInteger math = [v.string rangeOfString:@"$E="].location;
+        id formula = [v.textStorage attribute:@"CFOrgInline" atIndex:math effectiveRange:NULL];
+        if (!requested) REQUIRE ([formula isEqual:@"E=mc²"]);
+        if (NSProcessInfo.processInfo.environment[@"CHEZ_TEST_LATEX"])
+          {
+            if (!requested)
+              {
+                requested = YES;
+                key (w, @"u", 32, ctrl);
+                key (w, @"c", 8, ctrl);
+                key (w, @"x", 7, ctrl);
+                key (w, @"l", 37, ctrl);
+                return;
+              }
+            if (![formula isKindOfClass:NSImage.class]) return;
+            REQUIRE ([(NSImage *)formula size].width >= 20 && [(NSImage *)formula size].height >= 6);
+            NSLog (@"Org typeset math preview passed");
+          }
         NSRect row = lineAt (v, @"#+AUTHOR", NO);
         REQUIRE (row.size.height >= image.size.height && row.size.height < image.size.height + 32);
         NSString *dir = NSProcessInfo.processInfo.environment[@"CHEZ_TEST_SNAPSHOT_DIR"];
@@ -219,8 +249,12 @@ cf_ui_test (void)
             REQUIRE ([png writeToFile:[dir stringByAppendingPathComponent:@"org-preview.png"] atomically:YES]);
           }
         REQUIRE ([[v valueForKey:@"inlineHidden"] containsIndex:at + 1]);
-        REQUIRE ([[v.textStorage attribute:@"CFOrgInline" atIndex:[v.string rangeOfString:@"$E="].location
-                             effectiveRange:NULL] isEqual:@"E=mc²"]);
+        if (requested)
+          {
+            key (w, @"c", 8, ctrl);
+            key (w, @"x", 7, ctrl);
+            key (w, @"l", 37, ctrl);
+          }
         key (w, @"c", 8, ctrl);
         key (w, @"x", 7, ctrl);
         key (w, @"v", 9, ctrl);
@@ -527,24 +561,20 @@ cf_ui_test (void)
             REQUIRE (!attribute (v, @"strike", NSStrikethroughStyleAttributeName));
             NSRect peer = lineAt (v, @"Peer heading", NO);
             NSRect prev = folded ? head : lineAt (v, @"Remote end", NO);
-            REQUIRE (NSMaxY (prev) == NSMinY (peer));
+            REQUIRE (oneSeparator (v, prev, peer));
             REQUIRE (hasInk (v, @"Peer heading", attribute (v, @"Peer heading", NSForegroundColorAttributeName)));
             REQUIRE (hasInk (v, @"Another body", v.textColor));
             if (children) REQUIRE (NSMinY (lineAt (v, @"Far body", YES)) == NSMinY (prev));
             if (folded)
               {
                 static int move;
-                if (move == 0)
+                NSUInteger next = [v.string rangeOfString:@"* Peer heading"].location;
+                if (move == 1 || move == 3) REQUIRE (v.selectedRange.location == next - 1);
+                if (move == 2) REQUIRE (v.selectedRange.location == next);
+                if (move < 4)
                   {
-                    ++move;
-                    key (w, @"\uf701", 125, NSEventModifierFlagFunction);
-                    return;
-                  }
-                if (move == 1)
-                  {
-                    REQUIRE (v.selectedRange.location == [v.string rangeOfString:@"* Peer heading"].location);
-                    ++move;
-                    key (w, @"\uf700", 126, NSEventModifierFlagFunction);
+                    BOOL down = move++ < 2;
+                    key (w, down ? @"\uf701" : @"\uf700", down ? 125 : 126, NSEventModifierFlagFunction);
                     return;
                   }
                 REQUIRE (v.selectedRange.location == [v.string rangeOfString:@"* TODO"].location);
@@ -566,7 +596,7 @@ cf_ui_test (void)
     else if (step == 25 || step == 29)
       {
         REQUIRE (v == pane && !w.documentEdited);
-        if (step == 25) REQUIRE (NSMaxY (lineAt (v, @"Review 本周", NO)) == NSMinY (lineAt (v, @"Peer heading", NO)));
+        if (step == 25) REQUIRE (oneSeparator (v, lineAt (v, @"Review 本周", NO), lineAt (v, @"Peer heading", NO)));
         else REQUIRE (!v.string.length && [bar.string containsString:@"cpp"]);
         key (w, @"x", 7, NSEventModifierFlagControl);
         key (w, @"b", 11, 0);
@@ -600,7 +630,7 @@ cf_ui_test (void)
               }
             REQUIRE ([w.title hasSuffix:@"daily.org"]);
             lineAt (v, @"First body", YES);
-            REQUIRE (NSMaxY (lineAt (v, @"Review 本周", NO)) == NSMinY (lineAt (v, @"Peer heading", NO)));
+            REQUIRE (oneSeparator (v, lineAt (v, @"Review 本周", NO), lineAt (v, @"Peer heading", NO)));
             REQUIRE (hasInk (v, @"Another body", v.textColor));
             if (visit == 0)
               {
@@ -1052,7 +1082,7 @@ cf_ui_test (void)
         NSRect group = lineAt (v, title, NO);
         NSRect peer = lineAt (v, @"Peer heading", NO);
         REQUIRE (NSMinY (lineAt (v, @"First body", YES)) == NSMinY (group));
-        REQUIRE (NSMaxY (group) == NSMinY (peer));
+        REQUIRE (oneSeparator (v, group, peer));
         REQUIRE (hasInk (v, @"Peer heading", attribute (v, @"Peer heading", NSForegroundColorAttributeName)));
         if (edited)
           {

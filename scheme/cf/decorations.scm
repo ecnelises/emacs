@@ -7,7 +7,7 @@
           fold-lines step-line visible-line fold-commands buffer-folds visible-target
           merge-spans diagnostic-spans display-container-ranges!)
   (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline) (cf org-startup)
-          (cf display-state) (only (cf arguments) current-prefix-argument universal-prefix?)
+          (cf display-state) (cf org-tex) (only (cf arguments) current-prefix-argument universal-prefix?)
           (only (cf org-font-lock) org-faces))
 
   (define (buffer-folds ctx)
@@ -413,7 +413,11 @@
       (session-command "org-toggle-inline-images" "Toggle local image previews in Cocoa." '#()
         (toggle-org-display 'org-startup-with-link-previews "Link previews"))
       (session-command "org-latex-preview" "Toggle single-line math previews." '#("C-c C-x C-l")
-        (toggle-org-display 'org-startup-with-latex-preview "Math previews"))
+        (lambda (ctx)
+          (let ((label ((toggle-org-display 'org-startup-with-latex-preview "Math previews") ctx)))
+            (cond ((not (buffer-value 'org-startup-with-latex-preview)) (clear-math-images!) label)
+                  ((ctx 'graphic?) (typeset-math! ctx))
+                  (else label)))))
       (session-command "org-toggle-pretty-entities" "Toggle Unicode entities." '#("C-c C-x \\")
         (toggle-org-display 'org-pretty-entities "Pretty entities"))
       (session-command "org-toggle-timestamp-overlays" "Toggle custom timestamp display." '#("C-c C-x C-t")

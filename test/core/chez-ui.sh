@@ -6,6 +6,9 @@ dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
 unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE
+if command -v latex >/dev/null && command -v dvipng >/dev/null; then
+  export CHEZ_TEST_LATEX=1
+fi
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
 trap 'rm -f "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$long"; rmdir "$dir/folder" "$dir"' EXIT
 mkdir "$dir/folder"

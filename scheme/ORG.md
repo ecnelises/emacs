@@ -256,8 +256,13 @@ image leaves the original link visible. The terminal keeps textual links.
 
 `C-c C-x C-l` (`org-latex-preview`) toggles text previews of `$...$`,
 `$$...$$`, `\(...\)` and `\[...\]`. Common scripts, symbols, fractions
-and roots use Unicode. Unsupported fragments retain their source. This
-does not run TeX or generate a PDF.
+and roots use Unicode. Unsupported fragments retain their source.
+Opening a document never invokes TeX. In Cocoa, explicitly enabling
+previews also requests up to 32 distinct typeset formulas per buffer
+with Python 3, LaTeX and dvipng. Use `C-u C-c C-x C-l` to refresh. The
+rendered images are in memory. Active lines show source for editing.
+Only a limited vocabulary of math commands is accepted. Arbitrary
+preambles, includes and external file references are excluded.
 
 ## Footnotes
 
@@ -679,25 +684,70 @@ source undoes both edits. Save with `M-x org-save-all-org-buffers` or
 ## Export
 
 Press `C-c C-e` and choose an output. Uppercase final keys show a
-read-only preview. Press `q` to return to the source.
+read-only preview for text formats. Press `q` to return to the source.
+Before choosing a backend, use `C-b` for body only, `C-v` for visible
+text or `C-s` for the current subtree. An active region also limits the
+input. A subtree can provide its own `EXPORT_TITLE` property.
 
 | File | Preview | Command |
 | --- | --- | --- |
 | `h h` | `h H` | `org-html-export-to-html` |
 | `m m` | `m M` | `org-md-export-to-markdown` |
 | `t u` | `t U` | `org-ascii-export-to-ascii` with UTF-8 output |
+| `l l` | `l L` | `org-latex-export-to-latex` |
+| `l b` | `l B` | `org-beamer-export-to-latex` |
+| `l p` | | `org-latex-export-to-pdf` |
+| `l P` | | `org-beamer-export-to-pdf` |
 
 The file commands export the live document, including unsaved changes,
-to a sibling `.html`, `.md` or `.txt` file. Existing files require
+to a sibling `.html`, `.md`, `.txt`, `.tex` or `.pdf` file. Existing files require
 confirmation. The source stays open. A remote source prompts for a
 local destination. The exporter handles title, author, headings, lists,
 tables, quoted text, source blocks, basic emphasis and simple links.
 Use `#+OPTIONS: tags:nil todo:nil` to omit task labels and tags.
 `COMMENT` and `:noexport:` subtrees, drawers and planning lines are
 omitted. `#+EXCLUDE_TAGS:` replaces the default exclusion list.
-Export never executes blocks, expands includes or emits raw HTML directives.
-Nested list formatting, complex links, tables of contents and backend
-templates are incomplete.
+With `#+SELECT_TAGS:` (default `export`), the presence of a selected
+heading limits output to the selected subtrees and their ancestors.
+`#+OPTIONS: arch:nil toc:nil` removes archived headings and hides the
+HTML or LaTeX table of contents. Babel `:exports code`, `results`,
+`both` and `none` select existing contents. Export never executes
+blocks, expands includes or emits raw HTML or raw TeX directives.
+The `org-*-convert-region-to-*` commands replace a selection with
+a fragment in one undoable edit, including in other major modes.
+
+Beamer uses `#+OPTIONS: H:1` as the default frame depth. It supports a
+selection of built-in `#+BEAMER_THEME:` names, common `BEAMER_ENV`
+blocks and `BEAMER_COL` dimensions. PDF needs Python 3, XeLaTeX, xeCJK
+and Beamer for slides. The worker uses a temporary directory and runs
+with shell escapes disabled. `C-g` cancels. Leaving the buffer or changing
+the source while the job runs can discard its output. The destination
+must still match the original bytes when the worker finishes.
+
+### Publishing
+
+Define a local project in `init.scm`. Use Chez symbols and booleans
+when adapting an Elisp publishing configuration.
+
+```scheme
+(import (cf extensions))
+(set-default! 'org-publish-project-alist
+  '(("docs" :base-directory "~/notes" :publishing-directory "~/public"
+            :recursive #t :exclude "^private/" :with-toc #f
+            :publishing-function org-html-publish-to-html)
+    ("assets" :base-directory "~/assets" :publishing-directory "~/public"
+              :base-extension "css\\|png" :publishing-function org-publish-attachment)
+    ("site" :components ("docs" "assets"))))
+```
+
+Use `C-c C-e P` followed by `f` for the current file, `p` for its
+project, `x` to choose a project or `a` for all. Confirm the destination
+before writing. Open Org buffers contribute live contents. Attachments
+come from disk. The directory walk skips symlinks, hidden paths and
+backup files starting with `#`. Each batch is limited to 512 files and
+64 MiB. Outputs are checked before the first write. Each replacement
+is independent, so a disk error can interrupt a batch partway through.
+Unchanged files are skipped. Publishing never deletes obsolete pages.
 
 ## Upstream comparison
 
@@ -715,11 +765,11 @@ with that release loaded under `-Q`. They check each line start with
 | Area | Remaining differences |
 | --- | --- |
 | Outline display | Independent drawer and block folds are tested across heading cycles. Custom visibility hooks and arbitrary numbering functions remain outside the fixtures. |
-| Previews | Inline displays reveal the active line. Custom preview handlers and typeset TeX are missing. |
+| Previews | Inline displays reveal the active line. Custom preview handlers, multiline TeX and arbitrary math commands remain unsupported. |
 | Tables | Named remote references stay in the current document. Full symbolic Calc, units, arbitrary Lisp, the external constants catalog, table.el and some formula debugging and display commands remain outside the implementation. |
 | Tasks | Bulk prompts and clock-out use the minibuffer. Habit history is textual and does not include every color or scoring rule. Arbitrary agenda skip functions are unavailable. |
 | Capture | Scheme procedures supply dynamic targets and date hierarchies. Captures stay editable in their destination and require a separate save. |
-| Other modules | Beamer export, publishing, full export backends, Library of Babel calls and language-specific session consoles remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
+| Other modules | Nested export lists, complex links, backend templates, custom publishing functions, Library of Babel calls and language-specific session consoles remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
 
 File options and templates are data. Rev Emacs extensions use Chez
 Scheme. The editor does not load Elisp init files or evaluate capture forms.

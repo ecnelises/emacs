@@ -1367,6 +1367,35 @@ org_picture (NSString *directory, NSString *name)
   return image;
 }
 
+// TeX returns 280 dpi transparent PNGs, with a 12 pt reference face.
+// Preserve the bitmap's native resolution and tint its alpha on draw.
+static NSImage *
+org_formula (CFCodeView *view, const unsigned char *bytes, NSUInteger size)
+{
+  if (size < 24 || size > (16 << 20) || memcmp (bytes, "\211PNG\r\n\032\n", 8)) return nil;
+  NSData *data = [NSData dataWithBytes:bytes length:size];
+  CGImageSourceRef src = CGImageSourceCreateWithData ((__bridge CFDataRef)data, NULL);
+  if (!src) return nil;
+  NSDictionary *info = CFBridgingRelease (CGImageSourceCopyPropertiesAtIndex (src, 0, NULL));
+  CGFloat w = [info[(__bridge id)kCGImagePropertyPixelWidth] doubleValue];
+  CGFloat h = [info[(__bridge id)kCGImagePropertyPixelHeight] doubleValue];
+  CGImageRef bitmap = (w > 0 && h > 0 && w <= 8192 && h <= 2048 && w * h <= (2 << 20))
+                      ? CGImageSourceCreateImageAtIndex (src, 0, NULL) : NULL;
+  CFRelease (src);
+  if (!bitmap) return nil;
+  CGFloat scale = MIN (view.fixedFace.pointSize * 72.27 / (280 * 12), MIN (740 / w, 240 / h));
+  NSSize dims = NSMakeSize (ceil (w * scale), ceil (h * scale));
+  NSImage *mask = [[NSImage alloc] initWithCGImage:bitmap size:dims];
+  CGImageRelease (bitmap);
+  NSColor *ink = view.textColor ?: NSColor.textColor;
+  return [NSImage imageWithSize:dims flipped:YES drawingHandler:^BOOL(NSRect dst) {
+    [mask drawInRect:dst fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+    [ink setFill];
+    NSRectFillUsingOperation (dst, NSCompositingOperationSourceIn);
+    return YES;
+  }];
+}
+
 void
 cf_gui_org_inline (int pane, const unsigned char *bytes, ptrdiff_t length, int count, const char *source)
 {
@@ -1390,16 +1419,26 @@ cf_gui_org_inline (int pane, const unsigned char *bytes, ptrdiff_t length, int c
           if (a >= b || b > store.length || tail + size > (NSUInteger)length) break;
           if (size)
             {
-              NSString *text = [[NSString alloc] initWithBytes:bytes + tail length:size encoding:NSUTF8StringEncoding];
+              const unsigned char *label = bytes + tail;
               tail += size;
-              if (!text) continue;
+              NSString *text = nil;
               NSImage *image = nil;
-              if (span[3])
+              if (span[3] == 2)
+                image = org_formula (v, label, size);
+              else
+                {
+                  text = [[NSString alloc] initWithBytes:label length:size encoding:NSUTF8StringEncoding];
+                  if (!text) continue;
+                }
+              if (span[3] == 1)
                 {
                   if (++attempts > 32 || !source) continue;
                   if (!directory)
                     directory = [NSString stringWithUTF8String:source].stringByDeletingLastPathComponent.stringByResolvingSymlinksInPath;
                   image = org_picture (directory, text);
+                }
+              if (span[3])
+                {
                   if (!image) continue;
                   pictures[@(a)] = image;
                 }

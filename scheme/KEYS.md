@@ -206,7 +206,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c C-t` / `C-c C-w` | Change task state / refile within this document |
 | `C-u C-c C-w` / `W` in Agenda | Refile in another Org file |
 | `C-c C-l` / `C-c C-o` | Insert / follow an Org link |
-| `C-c C-e` | [Export](ORG.md#export) HTML, Markdown or UTF-8 text |
+| `C-c C-e` | [Export](ORG.md#export) HTML, Markdown, text, LaTeX, Beamer or PDF, or publish a site with `P` |
 | `C-c C-s` / `C-c C-d` / `C-c C-q` | Schedule / deadline / tags |
 | `C-c C-x p` / `C-c C-x P` / `C-c C-x a` | Set a property / delete a property / change priority |
 | `C-c C-x n` / `C-c C-x c` | Insert a sibling / child TODO |

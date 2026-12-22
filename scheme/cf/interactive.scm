@@ -53,7 +53,7 @@
                             (not (memv (string-ref s 0) '(#\alarm #\esc))))
                  (error 'read-key "Cancelled"))
                (string-ref s 0)))
-            ((viewport vertical) (apply geometry op args))
+            ((graphic? viewport vertical) (apply geometry op args))
             ((move) (submit!) (apply view 'seek args))
             ((narrow-range)
              (let-values (((p m) (selection)))
@@ -229,7 +229,7 @@
             ;; Publish results only after the session command returns.
             ;; Capture a document identity, never an actionable live context.
             ((session? close-session) (project op (cons (workspace 'id i) (car args))))
-            ((process)
+            ((process binary-process)
              (submit!)
              (let ((id (workspace 'id i)) (path (workspace 'path i))
                    (stamp (view 'stamp i)) (scope (view 'scope i))
@@ -246,8 +246,8 @@
                            (error 'task "Stale result discarded. Buffer changed"))
                          (dispatch (session-command name "" '#()
                                      (lambda (fresh) (finish fresh output))) 1))))
-                   (if (and (pair? (list-tail args 8)) (list-ref args 8))
-                       (list (cons id (list-ref args 8))) '())))))
+                   (list (and (pair? (list-tail args 8)) (list-ref args 8) (cons id (list-ref args 8)))
+                         (eq? op 'binary-process))))))
             ((task-cancel) (or (project 'cancel) "Cancelled"))
             ((visit-file-at)
              (submit!)

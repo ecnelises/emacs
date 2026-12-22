@@ -7,7 +7,7 @@
   ;; most one reply per idle turn, outside an input method or key prefix.
   (define-record-type task
     (fields channel label advance finish (mutable reply)))
-  (define (pump channel argv bytes timeout limit failure session?)
+  (define (pump channel argv bytes timeout limit failure session? binary?)
     (define end (+ (milliseconds) timeout))
     (define chunk (make-bytevector 32768))
     (define at 0)
@@ -32,10 +32,10 @@
              (when (and at (< at (bytevector-length bytes))) (error 'task "Incomplete session input"))
              (when (> (+ used (- n 1)) limit) (error 'task "Tool output too large"))
              (put-bytevector out chunk 0 (- n 1))
-             (let ((s (tool-text (collect)))) (lambda () s)))
+             (let* ((bytes (collect)) (s (if binary? bytes (tool-text bytes)))) (lambda () s)))
             ((= n -1)
              (when (and at (< at (bytevector-length bytes))) (error 'task "Incomplete tool input"))
-             (let ((s (tool-text (collect)))) (lambda () s)))
+             (let* ((bytes (collect)) (s (if binary? bytes (tool-text bytes)))) (lambda () s)))
             ((negative? n)
              (error 'task (or failure (format "~a exited ~a" (car argv) (- -1 n)))))
             (else
@@ -79,7 +79,8 @@
         (when (> (bytevector-length bytes) 16777216) (error 'task "Tool input too large"))
         (when (busy? id) (error 'task "Session already running"))
         (when (and key (not peer) (>= (length sessions) 12)) (error 'task "Close an idle session first"))
-        (let ((job (make-task id label (pump id argv bytes timeout limit failure key) finish #f)))
+        (let* ((binary? (and (pair? resident) (pair? (cdr resident)) (cadr resident)))
+               (job (make-task id label (pump id argv bytes timeout limit failure key binary?) finish #f)))
           (guard (c (else (drop! id) (if failure (error 'task failure) (raise c))))
             (unless peer
               (tool-start! id dir argv)
