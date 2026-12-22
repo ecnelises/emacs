@@ -4,7 +4,8 @@
 (library (cf org-edit)
   (export org-edit-commands)
   (import (chezscheme) (cf org-outline) (cf org-startup) (cf org-log) (cf org-planning) (cf org-properties)
-          (cf interactive) (cf org-note) (cf org-tags) (cf orderless) (only (cf org-table) org-table-edit org-table-field?)
+          (cf interactive) (cf org-note) (cf org-tags) (cf org-tree) (cf orderless)
+          (only (cf registers) track! visit-mark) (only (cf runtime) buffer-value runtime-ref) (only (cf org-table) org-table-edit org-table-field?)
           (only (cf arguments) current-prefix-argument)
           (only (cf org-sources) for-each-org-source) (only (cf recovery) content-id)
           (only (cf decorations) buffer-folds reveal-range!))
@@ -83,21 +84,13 @@
                   (string-append "Refiled on " (log-stamp (current-date)))
                   (lambda (s) (ctx 'prompt s)) (org-newline target))))))
 
-  (define (shifted-subtree rows head end delta eol history)
-    (let ((out (open-output-string)))
-      (do ((i head (+ i 1))) ((= i end) (get-output-string out))
-        (let* ((row (vector-ref rows i)) (s (row-body row)))
-          (cond ((zero? (row-level row)) (display s out))
-                ((positive? delta) (display (make-string delta #\*) out) (display s out))
-                (else (display (substring s (- delta) (string-length s)) out)))
-          (when (and history (= (vector-ref history 0) (+ (row-start row) (string-length s))))
-            (display (vector-ref history 2) out))
-          (unless (equal? (row-eol row) "") (display (or eol (row-eol row)) out))
-          (when (> (port-position out) 4194304) (error 'org "Subtree exceeds 4M characters"))))))
-
   ;; Don't visit all the agenda files to populate the picker. Keep the
   ;; selected revision until both halves of the move can be committed.
-  (define (refile-elsewhere ctx rows head)
+  (define (refile? op) (memq op '(refile refile-other refile-copy refile-reverse)))
+  (define (first-child? op)
+    (if (eq? op 'refile-reverse) (not (buffer-value 'org-reverse-note-order))
+        (buffer-value 'org-reverse-note-order)))
+  (define (refile-elsewhere ctx rows head op)
     (define before (content-id (ctx 'view 'visible)))
     (define end (org-end rows head))
     (define out '())
@@ -112,7 +105,7 @@
               (when (positive? (row-level row))
                 (offer (format "~a:~a  ~a" file (+ i 1) (row-body row)) i)))))))
     (define (move file slot revision text target parent)
-      (let* ((at (if parent (org-pos target (org-end target parent)) (string-length text)))
+      (let* ((at (org-tree-insert-at target parent (first-child? op)))
              (depth (if parent (+ (org-level-step target) (row-level (vector-ref target parent))) 1))
              (delta (- depth (row-level (vector-ref rows head))))
              (eol (org-newline target))
@@ -120,9 +113,11 @@
              (paste (string-append
                       (if (or (zero? at) (char=? (string-ref text (- at 1)) #\newline)) "" eol)
                       s (if (char=? (string-ref s (- (string-length s) 1)) #\newline) "" eol))))
-        (ctx 'transfer before file slot revision
-             (vector (org-pos rows head) (org-pos rows end) "") (vector at at paste))
-        (string-append "Refiled to " file)))
+        (let* ((copy? (eq? op 'refile-copy))
+               (id (ctx 'transfer before file slot revision
+                        (and (not copy?) (vector (org-pos rows head) (org-pos rows end) "")) (vector at at paste))))
+          (track! 'org-last-refile id (+ at (if (starts? paste eol) (string-length eol) 0)))
+          (string-append (if copy? "Copied to " "Refiled to ") file))))
     (for-each-org-source ctx '() collect)
     (when (null? out) (error 'org "Open or add another Org file to the agenda first"))
     (apply move (ctx 'pick "Refile to" (orderless-filter (reverse out)))))
@@ -135,7 +130,7 @@
     ;; A refile moves the whole subtree under another heading in this
     ;; buffer. A heading inside the source cannot be its new parent.
     (define parent
-      (and (eq? op 'refile)
+      (and (refile? op)
            (let loop ((i 0) (out '()))
              (cond ((= i (vector-length rows))
                     (when (null? out) (error 'org "No other Org heading"))
@@ -145,13 +140,13 @@
                    (else
                     (let ((label (format "~a  ~a" (+ 1 i) (row-body (vector-ref rows i)))))
                       (loop (+ 1 i) (cons (cons label i) out))))))))
-    (define destination (and parent (org-pos rows (org-end rows parent))))
+    (define destination (and parent (org-tree-insert-at rows parent (first-child? op))))
     (define step (org-level-step rows))
     (define delta
       (case op
         ((promote promote-after) (- (min step (- depth 1))))
         ((demote) (if (and (= step 2) (even? depth)) 1 step))
-        ((refile) (+ step (- (row-level (vector-ref rows parent)) depth)))
+        ((refile refile-copy refile-reverse) (+ step (- (row-level (vector-ref rows parent)) depth)))
         (else 0)))
     (define (previous)
       (let loop ((i (- head 1)))
@@ -165,9 +160,10 @@
             (else start)))
     (define to
       (case op
-        ((refile)
-         (when (and (= stop destination) (zero? delta))
-           (error 'org "Already the last child"))
+        ((refile refile-copy refile-reverse)
+         (when (and (not (eq? op 'refile-copy)) (zero? delta)
+                    (= (if (first-child? op) start stop) destination))
+           (error 'org (if (first-child? op) "Already the first child" "Already the last child")))
          (max stop destination))
         ((down)
          (unless (and (< end (vector-length rows)) (= depth (row-level (vector-ref rows end))))
@@ -183,7 +179,7 @@
          ;; heading would silently adopt them as its children.
          (org-pos rows (org-end rows head (+ depth delta))))
         (else stop)))
-    (define history (and (eq? op 'refile) (refile-log ctx rows head rows)))
+    (define history (and (refile? op) (refile-log ctx rows head rows)))
     (define moved
       (if (and (zero? delta) (not history)) (ctx 'view 'read start stop)
           (shifted-subtree rows head end delta #f history)))
@@ -205,8 +201,21 @@
                      ;; If point was in the deleted stars, clamp it to
                      ;; this heading instead of the previous line.
                      (else (loop (+ i 1) (+ out (max delta (- (org-pos rows i) x))))))))))
-    (ctx 'apply (vector (vector from to replacement)) (map-point p) (map-point m))
-    "Subtree updated")
+    (if (eq? op 'refile-copy)
+        (let* ((eol (org-newline rows))
+               (prefix (if (or (zero? destination) (equal? "\n" (ctx 'view 'read (- destination 1) destination))) "" eol))
+               (paste (string-append prefix moved
+                        (if (or (= destination (ctx 'view 'size))
+                                (char=? #\newline (string-ref moved (- (string-length moved) 1))))
+                            "" eol))))
+          (define (adjust point) (and point (if (< point destination) point (+ point (string-length paste)))))
+          (ctx 'apply (vector (vector destination destination paste)) (adjust p) (adjust m))
+          (track! 'org-last-refile (ctx 'buffer-id (ctx 'slot)) (+ destination (string-length prefix)))
+          "Subtree copied")
+        (begin
+          (ctx 'apply (vector (vector from to replacement)) (map-point p) (map-point m))
+          (when parent (track! 'org-last-refile (ctx 'buffer-id (ctx 'slot)) first))
+          "Subtree updated")))
 
   (define (todo-prefix rows todo?)
     (if todo? (string-append " " (caar (org-task-keywords rows)) " ") " "))
@@ -362,8 +371,8 @@
                     ((memq op '(meta meta-todo heading subheading todo-heading todo-subheading))
                      (insert-heading ctx rows i head p op))
                     ((not head) (error 'org "No Org heading at point"))
-                    ((or (eq? op 'refile-other) (and (eq? op 'refile) (current-prefix-argument)))
-                     (refile-elsewhere ctx rows head))
+                    ((or (eq? op 'refile-other) (and (refile? op) (current-prefix-argument)))
+                     (refile-elsewhere ctx rows head op))
                     ((eq? op 'beamer)
                      (apply-metadata ctx p m (org-beamer-edit ctx rows head) "Beamer properties updated" #f))
                     ((eq? op 'note)
@@ -400,13 +409,20 @@
       (command "org-beamer-select-environment" "Set Beamer properties and tags." '#() 'beamer)
       (command "org-set-tags-command" "Toggle or edit the heading's tags." '#("C-c C-q") "tags")
       (command "org-set-tags" "Edit the heading's tags." '#() "tags")
-      (command "org-priority" "Set or clear the heading's priority." '#("C-c C-x a") 'priority)
+      (command "org-priority" "Set or clear the heading's priority." '#("C-c C-x !") 'priority)
       (command "org-priority-up" "Raise priority by one step." '#() 'priority-up)
       (command "org-priority-down" "Lower priority by one step." '#() 'priority-down)
       (command "org-set-property" "Set a local heading property." '#("C-c C-x p") 'property)
       (command "org-toggle-ordered-property" "Require child tasks to be completed in order." '#() 'ordered)
       (command "org-delete-property" "Remove a local heading property." '#("C-c C-x P") 'delete-property)
       (command "org-refile" "Refile here, or in another agenda file with a prefix." '#("C-c C-w") 'refile)
+      (command "org-refile-copy" "Copy this subtree under another heading." '#() 'refile-copy)
+      (command "org-refile-reverse" "Refile in reverse note order." '#("C-c C-M-w") 'refile-reverse)
+      (session-command "org-refile-goto-last-stored" "Visit the most recent refile destination." '#()
+        (lambda (ctx)
+          (unless (assq 'org-last-refile (runtime-ref 'tracked-points)) (error 'org "No refile yet"))
+          (visit-mark ctx 'org-last-refile #f 0)
+          "Last refile"))
       (command "org-refile-to-file" "Move this subtree to another agenda file." '#() 'refile-other)
       (command "org-move-subtree-up" "Move before the previous sibling." '#("C-c C-x u") 'up)
       (command "org-move-subtree-down" "Move after the next sibling." '#("C-c C-x d") 'down)

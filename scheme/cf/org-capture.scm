@@ -2,7 +2,7 @@
 ;; Template text is data. Prompts and the source selection are expanded
 ;; once, before visiting a destination. Never evaluate a template escape.
 (library (cf org-capture)
-  (export org-capture-commands)
+  (export org-capture-commands org-locate-datetree)
   (import (chezscheme) (cf interactive) (cf org-outline) (cf org-startup) (cf org-calendar)
           (cf orderless) (only (cf regexp) with-regexp-first)
           (only (cf arguments) current-prefix-argument) (only (cf runtime) buffer-value editor-buffer-id))
@@ -337,6 +337,10 @@
                                (loop (cdr path) d (+ i 1) (org-end rows i) missing))
                               ((and (real? order) (positive? order)) (add i))
                               (else (find (+ i 1))))))))))))
+
+  (define (org-locate-datetree text rows date extra prepend? step eol)
+    (locate rows (org-task-keywords rows) (append (date-path date 'day) extra)
+            #f 'entry prepend? eol step text #f))
 
   (define (render kind level s cursor eol)
     (define rows (org-scan s))

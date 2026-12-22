@@ -5,7 +5,7 @@
   (export define-face! set-overlay! remove-overlay! overlays-at clear-overlays!
           display-stamp rebase-display! display-ranges reveal-point! reveal-range! clear-folds! fold-restorer
           fold-lines step-line visible-line fold-commands buffer-folds visible-target
-          merge-spans diagnostic-spans display-container-ranges!)
+          merge-spans diagnostic-spans display-container-ranges! fold-org-entries!)
   (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline) (cf org-startup)
           (cf display-state) (cf org-tex) (only (cf arguments) current-prefix-argument universal-prefix?)
           (only (cf org-font-lock) org-faces))
@@ -210,6 +210,19 @@
       (let-values (((marks old) (display-ranges id stamp scope)))
         (apply store! id stamp scope marks ranges saved)))
     message)
+  ;; Structural edits can fold their new headings in the same command
+  ;; without hiding the point or discarding unrelated outline state.
+  (define (fold-org-entries! ctx heads)
+    (let* ((s (ctx 'view 'visible)) (rows (org-scan s))
+           (added (fold-left
+                    (lambda (out at)
+                      (let ((h (org-fold-ranges s at rows)))
+                        (if (and h (< (vector-ref h 0) (vector-ref h 1)))
+                            (cons (cons (vector-ref h 0) (vector-ref h 1)) out) out)))
+                    '() heads)))
+      (let-values (((p m) (ctx 'selection)))
+        (unless (or m (exists (lambda (r) (< (car r) p (+ 1 (cdr r)))) added))
+          (set-visibility! ctx (merge-folds (buffer-folds ctx) added) "")))))
   (define (display-container-ranges! ctx ranges action)
     (define old (containers ctx))
     (define hide? (case action ((hide) #t) ((show) #f)

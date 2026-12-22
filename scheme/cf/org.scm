@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf org)
   (export org-commands)
-  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-startup) (cf org-time) (cf org-note) (cf org-statistics) (cf org-archive) (cf org-edit)
+  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-startup) (cf org-time) (cf org-note) (cf org-statistics) (cf org-archive) (cf org-archive-file) (cf org-edit)
           (cf org-table) (cf org-sheet) (cf org-export) (cf org-footnote) (cf org-sort) (cf org-clock) (cf org-capture) (cf org-links)
           (only (cf extensions) define-minor-mode! minor-mode-set-key!) (only (cf org-formula) org-formula-line?)
           (only (cf org-log) task-settings) (only (cf org-calendar) advance-day)
@@ -200,7 +200,7 @@
     (define-minor-mode! 'org-beamer-mode "Edit Beamer environments." #f)
     (minor-mode-set-key! 'org-beamer-mode "C-c C-b" 'org-beamer-select-environment)
     (append (org-note-commands) (org-time-commands with-outline) (org-export-commands require-org) (org-footnote-commands with-outline)
-      (org-edit-commands require-org) (org-table-commands with-outline session-command) (org-sheet-commands with-outline)
+      (org-archive-commands with-outline) (org-edit-commands require-org) (org-table-commands with-outline session-command) (org-sheet-commands with-outline)
       (org-sort-commands require-org) (org-clock-commands with-outline)
       (org-capture-commands require-org path templates (toggle 'auto))
       (org-link-commands require-org with-outline)
@@ -224,5 +224,5 @@
         (session-command "org-mark-subtree" "Select the current heading and its children."
                          '#("C-c , m" "C-c @") mark-subtree)
         (session-command "org-archive-subtree-by-month" "Archive this subtree by year and month."
-                         '#("C-c $" "C-c C-x C-s" "s-A") (lambda (ctx) (archive ctx file))))))
+                         '#("C-c C-x $" "s-A") (lambda (ctx) (archive ctx file))))))
 )

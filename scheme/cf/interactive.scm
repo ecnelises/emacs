@@ -409,7 +409,10 @@
                                 (equal? before (content-id (view 'visible i)))
                                 (equal? revision (content-id (view 'visible j))))
                      (error 'transfer "Source or target changed or narrowed. Select again"))
-                   (view 'apply-many name (list (cons i (vector from)) (cons j (vector to))))))
+                   (if from
+                       (view 'apply-many name (list (cons i (vector from)) (cons j (vector to))))
+                       (view 'apply-peers name (list (cons j (vector to)))))
+                   (workspace 'id j)))
                args))
             (else (error 'session "Unknown request" op))))
         (unless (member name '("consult-yank-pop" "exchange-point-and-mark" "kill-line" "kill-region"

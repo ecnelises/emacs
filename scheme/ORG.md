@@ -419,7 +419,7 @@ or a list of names, such as `'("TEAM" "OWNER")`, for selective
 inheritance. Values can start in `#+PROPERTY:`, be extended by
 `:TEAM+:` and be cleared by a local `:TEAM: nil`.
 
-Use `C-c C-x a` (`org-priority`) with `A`, `B`, `C` or `-` to set or
+Use `C-c C-x !` (`org-priority`) with `A`, `B`, `C` or `-` to set or
 clear the priority. A heading such as `* TODO [#A] Read :work:` still
 matches the link `[[*Read]]`. These commands are included in the Scheme
 `(org-commands)` registry. Existing profiles already using it need no
@@ -680,6 +680,45 @@ The editor checks both revisions before moving the subtree, adjusts
 the heading depths and uses the target's line endings. `C-x u` in the
 source undoes both edits. Save with `M-x org-save-all-org-buffers` or
 `s` in the agenda.
+
+Use `org-refile-copy` to keep the original or `C-c C-M-w` to insert
+as the first child. Both accept a prefix for a different destination
+file. `(set-default! 'org-reverse-note-order #t)` swaps first and last.
+`org-refile-goto-last-stored` follows the most recent destination in
+the current session while the file remains open.
+
+## Archiving
+
+`C-c $` and `C-c C-x C-s` now run `org-archive-subtree`. The default
+`%s_archive::` places entries from `notes.org` into `notes.org_archive`.
+An inherited `ARCHIVE` property overrides `#+ARCHIVE:`, which overrides
+`org-archive-location`. Relative paths start at the source directory.
+Use two colons to separate the path from the destination heading.
+
+- `#+ARCHIVE: ::* Archive` moves entries under a heading in this file.
+- `#+ARCHIVE: history.org::datetree/` files entries by CLOSED date,
+  falling back to today. Append `* Title` to add a heading under a day.
+- `C-c C-x A` moves the entry under a sibling tagged `:ARCHIVE:`.
+  `C-c C-x a` toggles that tag in place. Change priority with `C-c C-x !`.
+- Prefix the file or tag command to review completed child subtrees.
+  File batches require a common archive destination.
+
+An external file always requires confirmation. A closed destination
+is written with a revision check. Save the source afterward. Undo in
+the source leaves this disk copy intact. If the target is already open
+in Org mode, save both buffers. A single undo reverses both edits.
+Same-file archives are ordinary undoable edits.
+
+Set `org-archive-save-context-info` to a list of symbols drawn from
+`(time file olpath olid category todo itags ltags)`. The default omits
+`olid` and `ltags`. Use `org-archive-reversed-order` for newest first.
+The earlier Rev monthly command is still on `C-c C-x $` and ⌘⇧A.
+To make it the method for `C-c C-x C-a`, add this to your Scheme profile.
+
+```scheme
+(import (cf extensions))
+(set-default! 'org-archive-default-command 'org-archive-subtree-by-month)
+```
 
 ## Export
 

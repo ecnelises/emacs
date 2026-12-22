@@ -783,7 +783,8 @@ agenda files and [Workbench history](WORKBENCH.md#startup-and-history).
 | `org-mark-subtree` including descendants | C-c , m | Org menu |
 | `org-capture` template picker | C-c c or C-c a c with a selection | ⌘⇧N |
 | `org-capture-quick` for a TODO | C-c o | C-c o |
-| `org-archive-subtree-by-month` | C-c $ or C-c C-x C-s | ⌘⇧A |
+| `org-archive-subtree` | C-c $ or C-c C-x C-s | |
+| `org-archive-subtree-by-month` | C-c C-x $ | ⌘⇧A |
 
 ### One Workbench for both front ends
 
@@ -1017,7 +1018,8 @@ dynamic blocks, property drawers and logbooks. Headings follow the
 file's TODO keywords, defaulting to TODO, DONE and no keyword.
 Captures stay unsaved until you save the destination buffer.
 
-Archive asks for confirmation and writes a copy to `archive.org` beside
+`C-c $` now uses the [Org archive location](ORG.md#archiving). The
+monthly command `C-c C-x $` confirms a copy to `archive.org` beside
 the source. It groups entries under `* 2026` and `** 2026 March`, for
 example, adjusts descendant depths and records the parent path in `PATH`.
 The month comes from CLOSED, then DEADLINE, then another timestamped
@@ -1079,7 +1081,7 @@ An absent file remains unsaved until you save it. Removing the Workbench
 command list hides the extra commands. The core project shortcuts and
 basic editing continue to work.
 
-Use `(org-commands "log.org")` to choose another archive. Relative paths
+Use `(org-commands "log.org")` to choose another monthly archive. Relative paths
 resolve beside the source. Absolute paths and `~/` also work. Create the
 parent directory first. Replace any package call with `'()` to disable
 it. Set `(anzu-mode! #f)` to hide search counts. Reload with C-c , R or ⌘⇧R.

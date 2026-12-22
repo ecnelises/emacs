@@ -573,7 +573,9 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x1b\x1f\x03\x14")
         tty.expect(b"TODO")
         tty.send(b"\x13ignored\r\x03\x03")
-        tty.expect(b"Place point")
+        # C-c C-c inside a source block delegates to Babel. This text
+        # example has no executor and must never toggle its literal box.
+        tty.expect(b"Unsupported block language")
         tty.send(b"\x13nested\r\x1bxorg-toggle-checkbox\r")
         tty.expect(b"Checked")
         tty.send(b"\x03\x14")
@@ -595,14 +597,14 @@ with tempfile.TemporaryDirectory() as tmp:
     previous = b"* 2026\n** 2026 March\n*** earlier\n** 2026 May\n* 2027\n"
     archive.write_bytes(previous)
     with editor(source, archive) as tty:
-        tty.send(b"\x13Port\r\x03$")
+        tty.send(b"\x13Port\r\x03\x18$")
         tty.expect(b"Destination is already open")
         tty.send(quit_keys)
     with editor(source) as tty:
-        tty.send(b"\x13Port\r\x03$no\r")
+        tty.send(b"\x13Port\r\x03\x18$no\r")
         tty.expect(b"Cancelled")
         assert archive.read_bytes() == previous
-        tty.send(b"\x03\x18\x13")
+        tty.send(b"\x03\x18$")
         tty.expect(b"2026 March? Type yes")
         archive.write_bytes(b"other writer")
         tty.send(b"yes\r")
@@ -611,13 +613,13 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Saved")
         assert source.read_bytes() == original and archive.read_bytes() == b"other writer"
         archive.write_bytes(previous)
-        tty.send(b"\x03$yes\r")
+        tty.send(b"\x03\x18$yes\r")
         tty.expect(b"Archived to 2026 March")
         assert source.read_bytes() == original
         archived = ("*** DONE Port\nCLOSED: [2026-03-09]\n:PROPERTIES:\n:ID: abc\n"
                     ":PATH: 工作/Backend\n:END:\n**** 子项\n#+begin_src text\n* example\n#+end_src\n").encode()
         assert archive.read_bytes() == previous.replace(b"** 2026 May", archived + b"** 2026 May")
-        tty.send(b"\x1f\x03$")
+        tty.send(b"\x1f\x03\x18$")
         tty.expect(b"Identical subtree already archived")
         tty.send(b"\x1b\x1f" + save + quit_keys)
     assert source.read_bytes() == "* 工作\n** Backend\n** Keep\n".encode()
@@ -634,14 +636,14 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ["CHEZ_EDITOR_PROFILE"] = str(opts)
     source.write_bytes(b"* First\nDEADLINE: <2024-12-11>\n** Child\n* Next")
     with editor(source) as tty:
-        tty.send(b"\x01\x03$yes\r")
+        tty.send(b"\x01\x03\x18$yes\r")
         tty.expect(b"Reject archive")
         assert not Path(tmp, "log.org").exists()
         opts.write_text(base.replace('(org-commands)', "'()"))
         tty.send(prefix + b"R\x03$")
         tty.expect(b"Unbound key C-c $")
         opts.write_text(profile_with_archive)
-        tty.send(prefix + b"R\x03$yes\r")
+        tty.send(prefix + b"R\x03\x18$yes\r")
         tty.expect(b"Archived to 2024 December")
         tty.send(save + quit_keys)
     del os.environ["CHEZ_EDITOR_PROFILE"]

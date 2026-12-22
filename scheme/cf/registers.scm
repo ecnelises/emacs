@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf registers)
-  (export register-commands)
+  (export register-commands track! visit-mark)
   (import (chezscheme) (cf arguments) (cf interactive) (cf runtime)
           (cf files) (cf json) (cf orderless) (cf rectangle))
 

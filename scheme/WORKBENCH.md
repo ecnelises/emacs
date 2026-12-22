@@ -165,7 +165,7 @@ leaves the last working commands in place.
 | `C-c a o` | Filter TODOs by file, title, tags or the planning line. |
 | `C-c C-c` | Toggle the checkbox or task at point. |
 | `C-c C-t` | Cycle TODO, DONE and no keyword on the enclosing heading. |
-| `C-c $` | Archive a subtree under its year and month. |
+| `C-c $` / `C-c C-x $` | Archive at the Org location / group by year and month. |
 | `M-s l` / `M-s L` | Filter lines in this buffer or all open buffers. |
 | `M-g i` | Choose a definition or Org heading. |
 | `M-s p` | Toggle context previews for lines, definitions and agenda entries. |
