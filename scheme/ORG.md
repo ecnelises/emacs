@@ -103,6 +103,25 @@ body text visible. The `:VISIBILITY:` property accepts `folded`,
 `children`, `content`, `all` and `showall`. Archived subtrees stay
 folded unless the mode is `showeverything`.
 
+Use `C-c /` for a sparse tree in this file. Choose `/` or `r` for a
+regexp, `t` for pending tasks, `T` for keywords separated by `|`, `m` for a
+tag query, or `p` for a property and its value. `C-c \` goes directly to
+tag matching. Combine tags, properties and TODO states, for example
+`work+LEVEL>1/!TODO`. A braced value such as `ITEM={^Release}` is a regexp.
+`d` finds pending deadlines. `b`, `a` and `D` select dates before, on or
+after, or within a range. Include the first day and exclude the last.
+Press `c` to cycle from planning dates through all event timestamps,
+scheduled, deadline, active, inactive and closed dates before selecting.
+
+Use `C-u C-c / /` to keep earlier hits, `M-g n` and `M-g p` to step
+through highlights, and `C-c C-c` to clear them. Editing also clears
+the highlights. `C-c C-r` reveals surrounding headings. A single prefix
+shows the ancestor entries and a double prefix opens the parent tree.
+`C-c C-x v` copies only visible text in the region. The view does not
+rewrite the file. Set `org-occur-case-fold-search` to `'smart` to respect
+uppercase in the query. `org-fold-show-context-detail` accepts a Scheme
+alist such as `'((occur-tree . lineage) (tags-tree . minimal) (default . ancestors))`.
+
 No profile change is required. For defaults in files without their own
 settings, use Scheme in `init.scm` before `profile-serve`.
 

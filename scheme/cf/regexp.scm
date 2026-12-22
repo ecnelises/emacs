@@ -44,9 +44,10 @@
              (loop (+ i 2)))
             (else (write-char (string-ref replacement i) out) (loop (+ i 1))))))
 
-  (define (with-pattern pattern failure use)
-    (define fold? (and (buffer-value 'case-fold-search #t)
-                       (not (exists char-upper-case? (string->list pattern)))))
+  (define (with-pattern pattern failure use . policy)
+    (define fold? (if (and (pair? policy) (boolean? (car policy))) (car policy)
+                      (and (or (pair? policy) (buffer-value 'case-fold-search #t))
+                           (not (exists char-upper-case? (string->list pattern))))))
     (define compiled #f)
     (define (scan s results n groups)
       (unless compiled (error 'regexp "Expired regular expression"))
@@ -71,11 +72,11 @@
                (and (positive? (scan s result 1 1))
                     (cons (bytevector-u32-native-ref result 0) (bytevector-u32-native-ref result 4))))))))
 
-  (define (with-project-regexp pattern replacement use)
+  (define (with-project-regexp pattern replacement use . policy)
     (define n 10000)
     (define groups (if replacement 10 1))
     (define results (make-bytevector (* 8 groups n)))
-    (with-pattern pattern "Invalid project regular expression"
+    (apply with-pattern pattern "Invalid project regular expression"
       (lambda (scan)
         (define (visit s start end hit)
           (unless (and (= start 0) (= end (string-length s))) (error 'regexp "Invalid scan"))
@@ -89,5 +90,5 @@
                     (if (= a #xffffffff) "" (substring s a b))))
                 (if replacement (hit (position 0) (position 4) (regexp-substitute replacement group))
                     (hit (position 0) (position 4)))))))
-        (use visit))))
+        (use visit)) policy))
 )

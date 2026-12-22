@@ -2,7 +2,7 @@
 ;; File options are data. Never intern arbitrary strings or evaluate a
 ;; directive, including when a document was opened for an agenda query.
 (library (cf org-startup)
-  (export org-startup-options org-startup-ranges org-level-step org-container-end org-startup-modes (rename (archived? org-archived-heading?)))
+  (export org-startup-options org-startup-ranges org-level-step org-container-end org-startup-modes (rename (archived? org-archived-heading?) (visibility org-visibility-property)))
   (import (chezscheme) (cf org-outline))
 
   (define org-startup-modes

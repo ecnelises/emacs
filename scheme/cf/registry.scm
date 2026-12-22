@@ -7,7 +7,7 @@
   (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel)
           (only (cf hooks) registered-modes mode-name mode-indent) (cf editing) (cf document-motion)
           (cf file-commands) (cf lsp-edit) (cf lsp-connections) (cf debug-commands) (cf smerge) (cf ediff) (cf directory-edit) (cf ibuffer) (cf writing) (cf structural) (cf occur) (cf kmacro) (cf rectangle) (cf registers)
-          (only (cf cells) columns) (cf project-commands)
+          (only (cf cells) columns) (cf project-commands) (only (cf org-sparse) sparse-active? sparse-next!)
           (only (cf arguments) current-prefix-argument)
           (only (cf runtime) runtime-ref mode-default-key! buffer-value set-default! with-buffer))
 
@@ -375,6 +375,8 @@
         (case op
           ((terminal) 'terminal)
           ((complete) (ctx 'complete))
+          ((next-error previous-error)
+           (if (sparse-active? ctx) (sparse-next! ctx (eq? op 'next-error)) (ctx 'project op)))
           (else (ctx 'project op)))) row))
 
   (define (prefix? part s)

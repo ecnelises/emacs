@@ -182,6 +182,13 @@
                    ((org-deadline-warning-days org-scheduled-delay-days) (and (fixnum? value) (<= -36500 value 36500)))
                    ((org-deadline-past-days org-scheduled-past-days) (and (fixnum? value) (<= 0 value 1000000)))
                    ((org-use-fast-todo-selection) (memq value '(#t #f auto expert)))
+                   ((org-occur-case-fold-search) (or (boolean? value) (eq? value 'smart)))
+                   ((org-sparse-tree-default-date-type)
+                    (memq value '(#f all scheduled deadline active inactive closed)))
+                   ((org-fold-show-context-detail)
+                    (and (list? value)
+                         (for-all (lambda (p) (and (pair? p) (symbol? (car p))
+                            (memq (cdr p) '(minimal local ancestors ancestors-full lineage tree canonical)))) value)))
                    ((org-todo-repeat-to-state) (or (boolean? value) (string? value)))
                    ((org-use-property-inheritance org-use-tag-inheritance)
                     (or (boolean? value) (and (list? value) (for-all string? value))))
@@ -207,6 +214,7 @@
                    ((org-startup-align-all-tables org-startup-indented org-startup-numerated
                      org-hide-leading-stars org-odd-levels-only org-link-descriptive org-pretty-entities
                      org-display-custom-times org-startup-shrink-all-tables org-cycle-open-archived-trees
+                     org-sparse-tree-open-archived-trees org-highlight-sparse-tree-matches
                      org-num-skip-commented org-num-skip-footnotes org-num-skip-unnumbered
                      org-startup-with-link-previews org-startup-with-latex-preview
                      org-hide-drawer-startup org-hide-block-startup) (boolean? value))
@@ -334,6 +342,11 @@
                 '(org-num-skip-unnumbered . #f)
                 '(org-footnote-section . "Footnotes")
                 '(org-cycle-open-archived-trees . #f)
+                '(org-sparse-tree-open-archived-trees . #f)
+                '(org-highlight-sparse-tree-matches . #t)
+                '(org-occur-case-fold-search . #t)
+                '(org-sparse-tree-default-date-type . #f)
+                '(org-fold-show-context-detail . ((default . ancestors)))
                 '(org-timestamp-custom-formats . ("%m/%d/%y %a" . "%m/%d/%y %a %H:%M"))
                 '(org-odd-levels-only . #f)
                 '(org-hide-leading-stars . #f)
