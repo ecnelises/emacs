@@ -65,6 +65,8 @@
             ((selection) (selection))
             ((argument) count)
             ((quoted) (read-quoted quoted-key count))
+            ((self-insert)
+             (submit!) (parameterize ((self-inserting? #t)) (run "insert-text" (car args))) "")
             ((read-key)
              (let ((s (quoted-key (car args))))
                (unless (and (string? s) (= (string-length s) 1)

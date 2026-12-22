@@ -7,7 +7,7 @@
           fold-lines step-line visible-line fold-commands buffer-folds visible-target
           merge-spans diagnostic-spans display-container-ranges! fold-org-entries! set-row-visibility!)
   (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline) (cf org-startup) (cf org-visibility)
-          (cf display-state) (cf org-tex) (only (cf arguments) current-prefix-argument universal-prefix?)
+          (only (cf org-table) org-enter-field) (cf display-state) (cf org-tex) (only (cf arguments) current-prefix-argument universal-prefix?)
           (only (cf org-font-lock) org-faces))
 
   (define (buffer-folds ctx)
@@ -384,7 +384,7 @@
            (when (null? parents) (error 'org "No heading here"))
            (cycle-head! ctx s rows (org-fold-ranges s (org-pos rows (car parents)) rows) (car request))))
         ((and (eq? (ctx 'mode) 'org) (org-table-line? line) (ctx 'available? "org-table-next-field"))
-         (ctx 'call "org-table-next-field"))
+         (parameterize ((org-enter-field #t)) (ctx 'call "org-table-next-field")))
         ((and (eq? (ctx 'mode) 'org) (null? request)
               (starts? (string-downcase (trim-left line)) "#+results")
               (ctx 'available? "org-babel-hide-result-toggle"))
@@ -442,7 +442,7 @@
       (if (and (eq? (ctx 'mode) 'org)
                (org-table-line? (ctx 'view 'read (vector-ref row 2) (vector-ref row 3)))
                (ctx 'available? "org-table-previous-field"))
-          (ctx 'call "org-table-previous-field")
+          (parameterize ((org-enter-field #t)) (ctx 'call "org-table-previous-field"))
           (overview! ctx))))
   (define (toggle-org-display name label)
     (lambda (ctx)

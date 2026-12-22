@@ -235,8 +235,8 @@ with TemporaryDirectory() as tmp:
       (set-default! 'org-ctrl-k-protect-subtree 'error)
       (set-default! 'org-special-ctrl-k #t) (set-default! 'fill-column 16)"""
     for raw, keys, expected in [
-        ("* TODO [#A] Hello :tag:\n", b"\x01X", "* TODO [#A] XHello :tag:\n"),
-        ("* TODO [#A] Hello :tag:\n", b"\x05X", "* TODO [#A] HelloX :tag:\n"),
+        ("* TODO [#A] Hello :tag:\n", b"\x01\x11X", "* TODO [#A] XHello :tag:\n"),
+        ("* TODO [#A] Hello :tag:\n", b"\x05\x11X", "* TODO [#A] HelloX :tag:\n"),
         ("- [ ] Hello\n", b"\x01X", "- [ ] XHello\n"),
         ("* Head :tag:\nbody\n* B\n", b"\x0b", "\nbody\n* B\n"),
         ("* Head :tag:\nbody\n* B\n", b"\x05\x0b", "* Head\nbody\n* B\n"),

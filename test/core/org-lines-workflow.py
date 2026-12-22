@@ -117,7 +117,7 @@ with TemporaryDirectory() as tmp:
         with editor(path, left + right, options + extra) as (send, check):
             command = {"raw": b"\n", "join": b"\x1b^", "next": b"\x15\x1b^"}.get(kind, b"\r")
             try:
-                check(b"\x06" * len(left) + command + b"!", expected.replace("|", "!", 1))
+                check(b"\x06" * len(left) + command + b"\x11!", expected.replace("|", "!", 1))
             except AssertionError as e:
                 errors.append((source, kind, e.args[0][1:]))
     assert not errors, errors

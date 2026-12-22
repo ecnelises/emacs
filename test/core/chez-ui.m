@@ -422,10 +422,40 @@ checkOrgEditingUI (void)
         if (![v.string containsString:@"第二项<"] || ![v.string containsString:@">\n"]) return;
         key (w, @"z", 6, NSEventModifierFlagCommand);
         break;
+      case 24:
+        if (w.documentEdited) return;
+        REQUIRE ([v.string isEqual:original]);
+        v.selectedRange = NSMakeRange (original.length, 0);
+        [v insertText:@"| alpha | beta |\n" replacementRange:v.selectedRange];
+        break;
+      case 25:
+        if (![v.string hasSuffix:@"| alpha | beta |\n"]) return;
+        v.selectedRange = NSMakeRange (original.length + 2, 0);
+        key (w, @"\t", 48, 0);
+        break;
+      case 26:
+        if (v.selectedRange.location != original.length + 10) return;
+        [v insertText:@"中" replacementRange:v.selectedRange];
+        break;
+      case 27:
+        if (![v.string hasSuffix:@"| alpha | 中   |\n"]) return;
+        REQUIRE (v.selectedRange.location == original.length + 11);
+        key (w, @"z", 6, 0);
+        break;
+      case 28:
+        if (![v.string hasSuffix:@"| alpha | 中z  |\n"]) return;
+        REQUIRE (v.selectedRange.location == original.length + 12);
+        capture (v, @"org-table-typing.png");
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 29:
+        if (![v.string hasSuffix:@"| alpha | beta |\n"]) return;
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
       default:
         if (w.documentEdited) return;
         REQUIRE ([v.string isEqual:original]);
-        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns, calendar and undo passed");
+        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input and undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

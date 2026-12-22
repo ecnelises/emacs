@@ -1,11 +1,15 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Keep a table edit and its new field position in the same transaction.
 (library (cf org-table)
-  (export org-align-tables org-table-commands org-table-edit org-table-field? org-table-cells
+  (export org-enter-field org-align-tables org-table-commands org-table-edit org-table-field? org-table-cells
           (rename (current-field org-table-column) (table-plan org-table-plan)))
   (import (chezscheme) (cf cells) (cf org-outline) (cf org-formula) (cf org-bracket) (only (cf org-clock-data) duration-field?)
+          (only (cf runtime) runtime-set! buffer-value editor-buffer-id)
           (only (cf arguments) current-prefix-argument))
 
+  ;; Only TAB, backtab and RET request replacement on the next input.
+  ;; Explicit field movement leaves the value editable in place.
+  (define org-enter-field (make-parameter #f))
   ;; Org aligns descriptive links by what is displayed. Keep the full
   ;; source length when moving point between cells.
   (define (field-columns s)
@@ -245,6 +249,10 @@
       (ctx 'apply (if (equal? result (ctx 'view 'read first last))
                       '#() (vector (vector first last result)))
                   (if formula? (+ p (- first last) (string-length result)) point) #f)
+      (when (and (org-enter-field) (memq op '(next previous down)) (buffer-value 'org-table-auto-blank-field))
+        (let ((r (ctx 'view 'line-at point)))
+          (runtime-set! 'org-table-target
+            (cons* (editor-buffer-id) point (ctx 'view 'read (vector-ref r 2) (vector-ref r 3))))))
       (case op ((calculate calculate-all iterate) "Table recalculated") (else "Table aligned"))))
 
   ;; Startup uses the same field parser, numeric alignment and Unicode

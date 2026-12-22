@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf arguments)
-  (export universal-prefix? make-argument-reader current-prefix-argument repeat-input argument-keys self-inserting? read-quoted)
+  (export universal-prefix? make-argument-reader current-prefix-argument repeat-input argument-keys self-inserting? typing-context read-quoted)
   (import (chezscheme))
   ;; #f distinguishes "no argument" from an explicit one for C-k, etc.
   (define universal-prefix? (make-parameter #f))
@@ -8,6 +8,9 @@
   ;; A typed key may invoke electric editing. Pasted or programmatically
   ;; inserted text must always go through unchanged.
   (define self-inserting? (make-parameter #f))
+  ;; A typing run owns at most one piece of reusable line context. Each
+  ;; successful rewrite has to supply a new value for the next event.
+  (define typing-context (make-parameter #f))
   (define argument-keys '("C-u" "M--" "M-0" "M-1" "M-2" "M-3" "M-4" "M-5" "M-6" "M-7" "M-8" "M-9"))
   (define limit 100000)
   ;; C-q accepts a literal control key, an input-method commit, or up to

@@ -22,6 +22,7 @@
                       (<= #xf900 u #xfaff) (<= #x20000 u #x323af)) 'han)
                  ((and (memq (char-general-category c) '(Mn Mc Me))
                        (not (<= #xfe00 u #xfe0f))) 'accent)
+                 ((and (eq? mode 'org-transpose) (memv c '(#\* #\/ #\_ #\= #\~ #\+))) 'word)
                  ((or (char-alphabetic? c) (char-numeric? c)
                       (and (char=? c #\') (memq mode '(text org markdown)))
                       (and (char=? c #\_) (eq? mode 'markdown))) 'word)
@@ -111,8 +112,9 @@
       (ctx 'remember-mark end)
       "Marked"))
 
-  (define (transpose ctx)
-    (define word? (word-reader ctx))
+  (define (transpose ctx . org)
+    (define word? (if (null? org) (word-reader ctx)
+                      (make-word-reader (ctx 'view 'size) 'org-transpose (lambda (a b) (ctx 'view 'read a b)))))
     (define n (ctx 'view 'size))
     (let*-values (((p m) (ctx 'selection))
                   ((b) (edge word? n p #t))
@@ -148,4 +150,6 @@
       (session-command "mark-sentence" "Select the current sentence" '#("C-c , .") (select-prose 'sentence))
       (session-command "mark-paragraph" "Select the current paragraph" '#("C-c , a") (select-prose 'paragraph))
       (session-command "exchange-point-and-mark" "Swap selection ends" '#("C-x C-x") exchange)
+      (session-command "org-transpose-words" "Transpose words including Org emphasis characters."
+                       '#() (lambda (ctx) (transpose ctx 'org)))
       (session-command "transpose-words" "Swap adjacent words" '#("M-t") transpose))))

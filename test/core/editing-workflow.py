@@ -185,9 +185,9 @@ with TemporaryDirectory() as tmp:
     edit(down + eol + b"\x1b\r", "* H\n1. first\n2. \n3. next\n", "* H\n1. first\n2. next\n", "org")
     edit(down + forward * 4 + b"\x1b\r", "* H\r\n- it\r\n- em\r\n", "* H\r\n- item\r\n", "org")
     edit(mx("org-table-align"), "| 甲 |  值 |\n|  1 | 123 |\n", "| 甲|值|\n|1|123|\n", "org")
-    edit(forward * 2 + b"\r!", "| a | b |\n| !  |   |\n|---+---|\n| c | d |\n",
+    edit(forward * 2 + b"\r!", "| a | b |\n| ! |   |\n|---+---|\n| c | d |\n",
          "| a | b |\n|---+---|\n| c | d |\n", "org")
-    edit(forward * 6 + b"\r!", "| a | b |\n|   | !  |\n", "| a | b |", "org")
+    edit(forward * 6 + b"\r!", "| a | b |\n|   | ! |\n", "| a | b |", "org")
     edit(forward * 2 + b"\x1b\r", "| n       | value |\n| ame aaa |   123 |\n",
          "|name|value|\n|aaa|123|\n", "org")
     edit(forward * 2 + b"\r", "| 甲 | 乙 |\r\n|    |    |\r\n", "|甲|乙|\r\n", "org")

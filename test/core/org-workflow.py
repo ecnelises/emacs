@@ -363,15 +363,15 @@ with TemporaryDirectory() as folder:
         check(undo, table)
         check(redo, aligned)
         send(outline + b"b", b"First table field")
-        check(b"\t" + outline + b"f" + outline + b"fX", aligned.replace("😀", "X😀"))
+        check(b"\t" + outline + b"f" + outline + b"fX", aligned.replace("😀 ", "X😀"))
         check(undo + outline + b"bQ", aligned.replace("A", "QA"))
         check(undo + outline + b"f" + outline + b"f" + outline + b"fZ",
-              aligned + "\r\n| Z     |   |")
+              aligned + "\r\n| Z    |   |")
         check(undo + undo, aligned)
 
     with editor(path, "| a | b|\n| 1 |\nOther") as (send, check):
         check(b"\x03-", "| a | b|\n|---+--|\n| 1 |\nOther")
-        check(outline + b"i!", "| a | b |\n| !  |   |\n|---+---|\n| 1 |   |\nOther")
+        check(outline + b"i!", "| a | b |\n| ! |   |\n|---+---|\n| 1 |   |\nOther")
         check(undo + undo + undo, "| a | b|\n| 1 |\nOther")
 
     literal = "#+begin_example\n| not|a table|\n#+end_example\n"

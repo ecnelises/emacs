@@ -2,7 +2,7 @@
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile)
-  (import (chezscheme) (cf edit-history) (cf decorations) (cf runtime) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
+  (import (chezscheme) (only (cf arguments) typing-context) (cf edit-history) (cf decorations) (cf runtime) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
           (only (cf tools) format-point))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
@@ -255,14 +255,15 @@
         (define prior (and plain? typing (eq? (car typing) current)
                            (eqv? (cadr typing) focus) (= (caddr typing) a)
                            (<= (+ (cadddr typing) n) 20) (cadddr typing)))
+        (define context (cons (and prior (list-ref typing 4)) #f))
         (set! typing #f)
-        (parameterize ((join-typing? prior))
+        (parameterize ((join-typing? prior) (typing-context context))
           (if (equal? name "gui-edit") (run name a b s) (run "insert-text" s)))
         ;; Stepping over an electric closer moves point without an edit.
         ;; The next insert must not absorb an unrelated undo frame.
         (let ((after (vector-ref (car current) focus)))
           (when (and plain? (not (= before (stamp after))) (= (point after) (+ a n)))
-            (set! typing (list current focus (+ a n) (+ (or prior 0) n))))))
+            (set! typing (list current focus (+ a n) (+ (or prior 0) n) (cdr context))))))
       (define (writable frame i)
         (let ((d (vector-ref (car frame) i)))
           (if (zero? (shared d)) d
@@ -378,7 +379,9 @@
                    (set! typing #f)
                    (release d))
                  (lambda () (when copy (release copy))))))
-            ((undo-boundary) (set! typing #f))
+            ((undo-boundary)
+             (when (pair? (runtime-ref 'org-table-target)) (runtime-set! 'org-table-target '()))
+             (set! typing #f))
             ((undo-id) (undo-id))
             ((undo-buffer redo-buffer) (step! (eq? op 'undo-buffer) focus))
             ((undo-workspace redo-workspace) (step! (eq? op 'undo-workspace) #f))

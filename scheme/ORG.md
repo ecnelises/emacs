@@ -432,6 +432,15 @@ into separate paragraphs. Each change has one undo step.
 Start a row with `|` and delimit fields with `|`. Put point on the table and
 use these commands. They leave the surrounding text and line endings alone.
 When a command changes the table, `C-x u` undoes it as a single edit.
+After `TAB`, `S-TAB` or a table `RET`, typing replaces the selected field
+once. Move point or use `C-g` to keep its contents, or set
+`(set-default! 'org-table-auto-blank-field #f)`. Ordinary input uses
+spare padding before the next separator. `DEL` and `C-d` restore padding
+by display width, including wide characters and combining sequences.
+Use `C-q` or `org-force-self-insert` for literal input. Pasting bypasses
+field replacement. A table in a source or example block stays literal.
+In headings, typing before the tag field respects `org-auto-align-tags`.
+`M-t` transposes words while keeping Org emphasis with the word.
 
 | Keys | Command | Effect |
 | --- | --- | --- |

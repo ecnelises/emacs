@@ -191,6 +191,7 @@
         (runtime-set! 'cycle-children '()))
       (unless (member name '("org-todo" "org-agenda-todo" "org-todo-yesterday"))
         (when (eq? (runtime-ref 'last-todo) #t) (runtime-set! 'last-todo #f)))
+      (when (pair? (runtime-ref 'org-table-target)) (runtime-set! 'org-table-target '()))
       (record-command! name)
       (cond
         ((and (dir) (directory-key name)) => dired-key)

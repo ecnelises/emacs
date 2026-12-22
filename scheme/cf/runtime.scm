@@ -103,7 +103,7 @@
                     (boolean? value))
                    ((which-key-idle-delay) (and (real? value) (<= 0 value 60)))
                    ((org-src-preserve-indentation org-src-tab-acts-natively org-return-follows-link
-                     org-auto-align-tags org-babel-uppercase-example-markers) (boolean? value))
+                     org-auto-align-tags org-table-auto-blank-field org-babel-uppercase-example-markers) (boolean? value))
                    ((org-adapt-indentation) (memq value '(#t #f headline-data)))
                    ((org-edit-src-content-indentation org-src-content-indentation) (and (fixnum? value) (<= 0 value 128)))
                    ((org-babel-min-lines-for-block-output) (and (fixnum? value) (<= 0 value 100000)))
@@ -288,6 +288,7 @@
                 '(org-adapt-indentation . #f)
                 '(org-return-follows-link . #f)
                 '(org-auto-align-tags . #t)
+                '(org-table-auto-blank-field . #t)
                 '(org-edit-src-content-indentation . 2)
                 '(calendar-week-start-day . 0)
                 '(org-startup-folded . showeverything)
