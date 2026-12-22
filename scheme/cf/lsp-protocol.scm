@@ -4,7 +4,7 @@
 (library (cf lsp-protocol)
   (export uri uri-path client-capabilities language-request visit-language-result
           code-action? select-action check-action action-title)
-  (import (chezscheme) (cf json) (cf lsp-position) (only (cf navigator) prefix?)
+  (import (chezscheme) (cf json) (cf lsp-position) (cf lsp-render) (only (cf navigator) prefix?)
           (only (cf tools) tool-text) (cf orderless))
 
   (define (uri path)
@@ -43,6 +43,8 @@
         "publishDiagnostics" (json-object "versionSupport" #t "dataSupport" #t)
         "definition" locations "declaration" locations "implementation" locations "typeDefinition" locations
         "documentSymbol" (json-object "hierarchicalDocumentSymbolSupport" #t)
+        "inlayHint" (json-object "dynamicRegistration" #f)
+        "semanticTokens" (semantic-capabilities)
         "codeAction"
         (json-object
           "codeActionLiteralSupport"

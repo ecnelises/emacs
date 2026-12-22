@@ -11,7 +11,7 @@
   (load (path-build root "editor.fasl")))
 (unless embedded?
   (load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so")))
-(import (cf org-inline) (cf org-layout) (cf runtime) (cf decorations) (cf orderless) (cf pages) (cf minibuffer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
+(import (cf inline) (cf org-inline) (cf org-layout) (cf runtime) (cf decorations) (cf orderless) (cf pages) (cf minibuffer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
 
 (import (only (cf text-flow) writing-mode?) (cf kmacro) (cf isearch) (cf arguments) (cf rectangle))
 (define sidebar (foreign-procedure "cf_gui_sidebar" (int) void))
@@ -331,13 +331,14 @@
       (and (focus-mode?)
            (let-values (((p m) (view 'pane-selection id))) (focus-range view p mode))))
     (define diagnostics (project 'diagnostic-spans slot))
+    (define semantic (project 'semantics slot))
     (define-values (marks folds)
       (display-ranges (workspace 'id slot) (view 'stamp slot) (view 'scope)))
     (define rev (revision))
     (define index (and (eq? mode 'org) (org-layout-for slot)))
-    (define inline (and (eq? mode 'org) (inline-for slot)))
+    (define inline (if (eq? mode 'org) (inline-for slot) (project 'inlays slot)))
     (define active
-      (and inline
+      (and inline (eq? mode 'org)
            (let*-values (((p m) (view 'pane-selection id)) ((a) (vector-ref (view 'line-at p) 2)))
              (and (inline-line inline a) a))))
     (define state (list config rev folds index inline active))
@@ -382,7 +383,7 @@
              (org-terminal-window view (row 0) (+ 1 (row 8)) hidden)))))
     (define rectangle
       (let-values (((p m) (view 'pane-selection id))) (rectangle-columns view p m)))
-    (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle))
+    (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle semantic))
     (define current (list state attributes window))
     ;; A scroll extends the set of fontified groups. Discarding the old
     ;; heading fonts would reflow the entire document up to the viewport.
@@ -403,7 +404,7 @@
                0)))))
     (unless (equal? current previous)
       (let* ((data (style-for slot)) (issue (and data (syntax-issue data)))
-             (normal (decorate-spans slot data marks diagnostics (buffer-value 'syntax-highlighting) window))
+             (normal (decorate-spans slot data marks diagnostics (buffer-value 'syntax-highlighting) window semantic))
              (spans (if rectangle (vector-append normal (rectangle-spans view rectangle)) normal))
              (n (vector-length spans)) (out (make-bytevector (* n 12))))
         (do ((i 0 (+ i 1))) ((= i n))

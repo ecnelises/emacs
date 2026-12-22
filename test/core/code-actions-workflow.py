@@ -40,7 +40,11 @@ def stub():
             caps = args["capabilities"]
             assert not caps["workspace"]["applyEdit"]
             assert "edit" in caps["textDocument"]["codeAction"]["resolveSupport"]["properties"]
-            result = dict(capabilities=dict(codeActionProvider=dict(resolveProvider=True)))
+            assert caps["textDocument"]["semanticTokens"]["requests"]["full"]
+            result = dict(capabilities=dict(codeActionProvider=dict(resolveProvider=True),
+                                           inlayHintProvider=True, semanticTokensProvider=dict(
+                                               full=True, legend=dict(tokenTypes=["function", "class"],
+                                                                      tokenModifiers=["deprecated"]))))
         elif method in ("textDocument/didOpen", "textDocument/didChange"):
             versions[uri] = doc["version"]
             send(method="textDocument/publishDiagnostics", params=dict(
@@ -51,6 +55,17 @@ def stub():
         elif method == "textDocument/didClose":
             versions.pop(uri)
             continue
+        elif method == "textDocument/inlayHint":
+            assert args["range"]["start"] == pos(0, 0)
+            result = [dict(position=pos(1, 3), label=[dict(value=": "), dict(value="Hint")], paddingLeft=True),
+                      dict(position=pos(0, 2), label="注", paddingRight=True),
+                      dict(position=pos(1, 3), label="!", paddingRight=True)]
+            if uri.endswith("hints.c"):
+                result.extend([dict(position=pos(1, 0), label="A"), dict(position=pos(1, 1), label="B")])
+            if Path("bad-layer").exists():
+                result = [dict(position=pos(0, 1), label="broken")]
+        elif method == "textDocument/semanticTokens/full":
+            result = dict(data=[0, 2, 1, 1, 1, 1, 0, 3, 0, 0])
         elif method == "textDocument/codeAction":
             key = Path("case").read_text()
             context = args["context"]
@@ -230,6 +245,27 @@ with TemporaryDirectory(prefix="rev-actions-") as tmp:
         assert current.read_bytes() == source.encode()
     print("LSP signatures, LocationLink, document tree, references and workspace symbol jumps passed")
 
+    with editor(current, source, profile) as (send, check):
+        send(lsp + b"s", b"ready  1 documents")
+        send(lsp + b"T", b"Semantic tokens on   2 styled ranges")
+        hints = send(lsp + b"H", b"Inlay hints on")
+        assert b": Hint! " in hints and "注 ".encode() in hints, hints[-750:]
+        # Column 4 after the gutter, then 5 source and 9 hint cells.
+        send(b"\x0e\x05", b"\x1b[2;18H")
+        check(b"Z", "😀x\r\nfoo()Z\r\n")
+        send(b"", b": Hint! ")
+        check(undo, source)
+        send(lsp + b"H", b"Inlay hints off")
+        send(lsp + b"T", b"Semantic tokens off")
+        (repo / "bad-layer").touch()
+        send(lsp + b"H", b"Invalid or overlapping ranges")
+        (repo / "bad-layer").unlink()
+        send(lsp + b"(", b"foo(int, int)   argument 2")
+        send(b"\x1bxeglot-momentary-inlay-hints\r", b"Inlay hints until next edit")
+        send(b"\x1b<z" + save, b"Saved")
+        assert current.read_bytes() == ("z" + source).encode()
+    print("Inlay projection, automatic refresh, semantic tokens and rejection of invalid UTF-16 passed")
+
     clangd = shutil.which("clangd")
     if clangd:
         opts = f'(editor-server! \'c {json.dumps(clangd)} "--background-index=false" "--clang-tidy=false" "--enable-config=false" "--log=error")'
@@ -252,3 +288,19 @@ with TemporaryDirectory(prefix="rev-actions-") as tmp:
             check(b"", "int foo() { return 1; }\n")
             check(undo, messy)
         print("Live clangd quick fix, cleared diagnostic, format and undo passed")
+        import re
+        import subprocess
+        version = subprocess.check_output([clangd, "--version"], text=True, errors="replace")
+        major = re.search(r"clangd version (\d+)", version)
+        if major and int(major.group(1)) >= 18:
+            cpp = repo / "live.cpp"
+            unit = "int double_it(int count);\nint test() { auto x = double_it(42); return x; }\n"
+            with editor(cpp, unit, opts.replace("'c ", "'cpp ")) as (send, check):
+                send(lsp + b"s", b"clangd ready")
+                send(lsp + b"n", b"No server diagnostics")
+                tokens = send(lsp + b"T", b" styled ranges")
+                assert b"Semantic tokens on   0" not in tokens[-140:]
+                labels = send(lsp + b"H", b"Inlay hints on")
+                assert b"count:" in labels or b": int" in labels, labels[-760:]
+                check(b"", unit)
+            print("Live clangd semantic tokens and inlay hints passed")

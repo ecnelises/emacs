@@ -9,7 +9,7 @@
 @interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate>
 @property (copy) NSIndexSet *hiddenCharacters, *maskedStars, *inlineHidden, *inlineLabels;
 @property (copy) NSDictionary<NSNumber *, NSImage *> *inlinePictures;
-@property BOOL hasOrgLayout;
+@property BOOL hasOrgLayout, hasInlayHints;
 @property NSFont *fixedFace, *variableFace;
 @property NSArray<NSFont *> *styleFonts;
 @property BOOL hasStyledText;
@@ -662,12 +662,14 @@ void cf_gui_scroll_to (int pane, size_t index)
 - (void)setTypingAttributes:(NSDictionary<NSAttributedStringKey, id> *)attributes
 {
   if (self.fixedFace && attributes
-      && (attributes[styledFace] || attributes[CFOrgNumberAttribute] || attributes[CFOrgInlineAttribute] || ![self.fixedFace isEqual:attributes[NSFontAttributeName]]))
+      && (attributes[styledFace] || attributes[CFOrgNumberAttribute] || attributes[CFOrgInlineAttribute]
+          || attributes[CFInlayHintAttribute] || ![self.fixedFace isEqual:attributes[NSFontAttributeName]]))
     {
       NSMutableDictionary *typing = [attributes mutableCopy];
       [typing removeObjectForKey:styledFace];
       [typing removeObjectForKey:CFOrgNumberAttribute];
       [typing removeObjectForKey:CFOrgInlineAttribute];
+      [typing removeObjectForKey:CFInlayHintAttribute];
       [typing removeObjectForKey:NSKernAttributeName];
       typing[NSFontAttributeName] = self.fixedFace;
       attributes = typing;
@@ -1411,12 +1413,57 @@ cf_gui_org_inline (int pane, const unsigned char *bytes, ptrdiff_t length, int c
       NSUInteger attempts = 0;
       [store beginEditing];
       if (v.inlineLabels.count) clear_labels (store, CFOrgInlineAttribute);
+      if (v.hasInlayHints) clear_labels (store, CFInlayHintAttribute);
+      v.hasInlayHints = NO;
       for (int i = 0; i < count; ++i)
         {
           uint32_t span[4];
           memcpy (span, bytes + i * sizeof span, sizeof span);
           NSUInteger a = span[0], b = span[1], size = span[2];
-          if (a >= b || b > store.length || tail + size > (NSUInteger)length) break;
+          if (a > b || b > store.length || tail + size > (NSUInteger)length) break;
+          if (span[3] == 3)
+            {
+              // A hint reserves advance on the preceding grapheme. Keep
+              // the original glyph, insertion points and all text intact.
+              NSString *hint = [[NSString alloc] initWithBytes:bytes + tail length:size
+                                                       encoding:NSUTF8StringEncoding];
+              tail += size;
+              if (!hint.length || a != b || !store.length) continue;
+              NSString *s = store.string;
+              BOOL leading = !a || [NSCharacterSet.controlCharacterSet characterIsMember:[s characterAtIndex:a - 1]];
+              if (leading && (a == s.length || [NSCharacterSet.controlCharacterSet characterIsMember:[s characterAtIndex:a]]))
+                continue;
+              NSRange r = [s rangeOfComposedCharacterSequenceAtIndex:leading ? a : a - 1];
+              if ((leading ? r.location : NSMaxRange (r)) != a) continue;
+              NSDictionary *style = @{NSFontAttributeName:v.fixedFace};
+              CGFloat advance = [[s substringWithRange:r] sizeWithAttributes:style].width;
+              CGFloat extra = [hint sizeWithAttributes:style].width;
+              NSArray *neighbor = [store attribute:CFInlayHintAttribute atIndex:r.location effectiveRange:NULL];
+              if (neighbor)
+                extra += [[store attribute:NSKernAttributeName atIndex:r.location effectiveRange:NULL] doubleValue];
+              if (leading)
+                {
+                  // At column zero the first glyph anchors both the hint
+                  // and the source character. Its neighbor may already be
+                  // using the same anchor for a following hint.
+                  hint = [hint stringByAppendingString:[s substringWithRange:r]];
+                  if (neighbor) hint = [hint stringByAppendingString:neighbor.firstObject];
+                  [labels addIndex:r.location];
+                  if (r.length > 1) [hidden addIndexesInRange:NSMakeRange (r.location + 1, r.length - 1)];
+                  extra += advance - v.defaultParagraphStyle.defaultTabInterval / 8;
+                  advance = 0;
+                }
+              else if (neighbor)
+                {
+                  hint = [neighbor.firstObject stringByAppendingString:hint];
+                  advance = 0;
+                }
+              [store addAttributes:@{CFInlayHintAttribute:@[hint, @(advance)], NSKernAttributeName:@(extra)}
+                             range:r];
+              v.hasInlayHints = YES;
+              continue;
+            }
+          if (a == b) break;
           if (size)
             {
               const unsigned char *label = bytes + tail;
@@ -1455,7 +1502,7 @@ cf_gui_org_inline (int pane, const unsigned char *bytes, ptrdiff_t length, int c
       v.inlineLabels = labels;
       v.inlinePictures = pictures;
       v.hasImagePreviews = pictures.count > 0;
-      v.hasVirtualLabels = labels.count || v.hasOrgLayout;
+      v.hasVirtualLabels = labels.count || v.hasOrgLayout || v.hasInlayHints;
       [store endEditing];
       NSRange all = NSMakeRange (0, store.length);
       [v.layoutManager invalidateGlyphsForCharacterRange:all changeInLength:0 actualCharacterRange:NULL];
@@ -1530,7 +1577,7 @@ cf_gui_org_layout (int pane, const unsigned char *bytes, ptrdiff_t length, int c
           tail += h[5];
         }
       v.hasOrgLayout = count > 0;
-      v.hasVirtualLabels = v.hasOrgLayout || v.inlineLabels.count;
+      v.hasVirtualLabels = v.hasOrgLayout || v.inlineLabels.count || v.hasInlayHints;
       v.maskedStars = stars;
       [store endEditing];
       [v.layoutManager invalidateGlyphsForCharacterRange:all changeInLength:0 actualCharacterRange:NULL];
@@ -1723,6 +1770,7 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
               code.inlinePictures = nil;
               code.hasImagePreviews = NO;
               code.hasOrgLayout = NO;
+              code.hasInlayHints = NO;
               code.hasVirtualLabels = NO;
               code.hasStyledText = NO;
               // A pane may be switching away from a styled heading or

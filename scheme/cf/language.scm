@@ -4,10 +4,10 @@
 (library (cf language)
   (export make-language-service)
   (import (chezscheme) (cf tools) (cf json) (cf hooks) (cf files) (cf ssh)
-          (cf navigator) (cf recovery) (cf lsp-protocol) (cf rpc))
+          (cf navigator) (cf recovery) (cf lsp-protocol) (cf lsp-render) (cf rpc))
 
   (define-record-type document
-    (fields id path uri mode (mutable stamp) (mutable version) (mutable diagnostics)))
+    (fields id path uri mode (mutable stamp) (mutable version) (mutable diagnostics) (mutable layers)))
   (define-record-type request
     (fields id op doc deliver (mutable answer)))
 
@@ -67,6 +67,7 @@
     (define argv (cdr key))
     (define stream #f)
     (define docs '())
+    (define capabilities '())
     (define serial 0)
     (define pending #f)
     (define deadline 0)
@@ -148,7 +149,7 @@
                      (stamp (cadddr file)) (d (find-path path)))
                 (cond
                   ((not d)
-                   (let ((doc (make-document id path (uri path) mode stamp (next!) #f)))
+                   (let ((doc (make-document id path (uri path) mode stamp (next!) #f '())))
                      (set! docs (cons doc docs))
                      (notify "textDocument/didOpen"
                        (json-object "textDocument"
@@ -162,12 +163,61 @@
                    (document-version-set! d (next!))
                    (document-stamp-set! d stamp)
                    (document-diagnostics-set! d #f)
+                   ;; A momentary hint expires on the next edit. Persistent
+                   ;; layers are refreshed once typing pauses.
+                   (document-layers-set! d
+                     (map (lambda (entry) (cons (car entry) #f))
+                          (remp (lambda (entry) (eq? (car entry) 'momentary)) (document-layers d))))
                    (notify "textDocument/didChange"
                      (json-object "textDocument"
                        (json-object "uri" (document-uri d) "version" (document-version d))
                        "contentChanges" (vector (json-object "text" (text (workspace 'lookup id))))))))))
             files))
         (set! snapshot current)))
+    (define (drop-layer! d op)
+      (document-layers-set! d (remp (lambda (x) (eq? (car x) op)) (document-layers d)))
+      (set! repaint? #t))
+    (define (paint! doc entry explicit?)
+      (define op (car entry))
+      (define tokens? (eq? op 'semantic))
+      (define method (if tokens? "textDocument/semanticTokens/full" "textDocument/inlayHint"))
+      (define source (text (workspace 'lookup (document-id doc))))
+      (define params (json-object "textDocument" (json-object "uri" (document-uri doc))))
+      (define (finish response)
+        (guard (e (else (drop-layer! doc op) (raise e)))
+          (unless response (error 'lsp "Server rejected display request"))
+          (set-cdr! entry
+            (if tokens?
+                (semantic-runs source (field (field capabilities "semanticTokensProvider") "legend") response)
+                (inlay-index source response)))
+          (if explicit?
+              (cond (tokens? (format "Semantic tokens on   ~a styled ranges" (length (cdr entry))))
+                    ((eq? op 'momentary) "Inlay hints until next edit")
+                    (else "Inlay hints on"))
+              'redisplay)))
+      (ask! op method (if tokens? params (cons (cons "range" (hint-range source)) params)) doc finish))
+    (define (layer! doc op)
+      (define layers (document-layers doc))
+      (define tokens? (eq? op 'semantic))
+      (cond
+        ((assq op layers) (drop-layer! doc op) (if tokens? "Semantic tokens off" "Inlay hints off"))
+        ((and tokens? (not (field (field capabilities "semanticTokensProvider") "full")))
+         "Server does not provide full semantic tokens")
+        ((and (not tokens?) (not (field capabilities "inlayHintProvider")))
+         "Server does not provide inlay hints")
+        (else
+         (unless tokens? (drop-layer! doc (if (eq? op 'momentary) 'inlay 'momentary)))
+         (let ((entry (cons op #f)))
+           (document-layers-set! doc (cons entry (document-layers doc)))
+           (paint! doc entry #t)
+           (if tokens? "Requesting semantic tokens…" "Requesting inlay hints…")))))
+    (define (update-layers!)
+      ;; Only one outstanding request per peer. A foreground query always
+      ;; supersedes a background refresh. Do not starve the input loop.
+      (exists (lambda (d)
+                (let ((entry (find (lambda (e) (not (cdr e))) (document-layers d))))
+                  (and entry (begin (paint! d entry #f) #t))))
+              docs))
     (define (request! op path p argument deliver)
       (cond
         ((and pending (eq? (request-op pending) 'initialize)) "Language server initializing…")
@@ -178,6 +228,7 @@
            (case op
              ((start) (format "~a ready  ~a documents" (car argv) (length docs)))
              ((diagnostics) (ask! op #f #f d deliver) "Checking diagnostics…")
+             ((inlay momentary semantic) (layer! d op))
              (else
               (let-values (((method params) (language-request op (document-uri d) view p argument
                                                              (document-diagnostics d))))
@@ -188,7 +239,10 @@
       (cond
         ((and pending (> (milliseconds) deadline))
          (if (eq? 'initialize (request-op pending)) (error 'lsp "Language server timed out")
-             (begin (cancel!) "Language request timed out")))
+             (begin
+               (when (memq (request-op pending) '(semantic inlay momentary))
+                 (drop-layer! (request-doc pending) (request-op pending)))
+               (cancel!) "Language request timed out")))
         ((and pending (eq? 'initialize (request-op pending)))
          (let ((answer (request-answer pending)))
            (and answer
@@ -197,11 +251,13 @@
                   (unless (and (list? caps) (or (not encoding) (equal? encoding "utf-16")))
                     (error 'lsp "Language server failed to initialize in UTF-16"))
                   (set! pending #f)
+                  (set! capabilities caps)
                   (notify "initialized" '())
                   (synchronize!)
                   (format "~a ready  ~a documents" (car argv) (length docs))))))
         ((and pending (not (equal? snapshot (sources key))))
-         (cancel!) "Stale language result discarded")
+         (let ((layer? (memq (request-op pending) '(semantic inlay momentary))))
+           (cancel!) (and (not layer?) "Stale language result discarded")))
         (pending
          (let* ((r pending) (answer (request-answer r))
                 (diag (and (not (request-id r)) (document-diagnostics (request-doc r)))))
@@ -210,24 +266,33 @@
                   (set! pending #f)
                   ;; Run pickers and edits outside the transport guard.
                   (lambda ()
-                    (when (field answer "error") (error 'lsp "Language server rejected request"))
+                    (when (and (field answer "error") (not (memq (request-op r) '(semantic inlay momentary))))
+                      (error 'lsp "Language server rejected request"))
                     ((request-deliver r) (or diag (field answer "result"))))))))
         (else
-         (when (>= (- (milliseconds) last-sync) 180) (synchronize!))
+         (when (>= (- (milliseconds) last-sync) 180) (synchronize!) (update-layers!))
          #f)))
     (lambda (op . args)
       (case op
         ((connect) (connect!))
-        ((decorations)
+        ((decorations inlays semantics)
          (let ((doc (find (lambda (d) (and (eq? (document-id d) (car args))
                                            (= (document-stamp d) (cadr args)))) docs)))
-           (and doc (document-diagnostics doc))))
+           (and doc
+                (case op
+                  ((decorations) (document-diagnostics doc))
+                  ((semantics) (cond ((assq 'semantic (document-layers doc)) => cdr) (else #f)))
+                  ((inlays) (cond ((assq 'inlay (document-layers doc)) => cdr)
+                                  ((assq 'momentary (document-layers doc)) => cdr) (else #f)))))))
         ((stop) (stop!))
         ((running?) (and stream (or pending (stream 'busy?))))
         ((pending?) pending)
         ((initializing?) (and pending (eq? 'initialize (request-op pending))))
         ((expired?) (and empty-since (> (- (milliseconds) empty-since) 5000)))
-        ((cancel) (cancel!))
+        ((cancel)
+         (when (and pending (memq (request-op pending) '(semantic inlay momentary)))
+           (drop-layer! (request-doc pending) (request-op pending)))
+         (cancel!))
         ((version)
          (let ((d (find-path (car args))))
            (and d (document-version d))))
@@ -310,7 +375,7 @@
              (if ((session-peer s) 'initializing?) (remove! s)
                  (call! s 'cancel)))))
         ((version) (and (delivering) ((delivering) 'version (car args))))
-        ((decorations)
-         (exists (lambda (s) (apply (session-peer s) 'decorations args)) sessions))
+        ((decorations inlays semantics)
+         (exists (lambda (s) (apply (session-peer s) op args)) sessions))
         ((poll) (and (pair? sessions) (poll!)))
         (else (apply request! op args))))))

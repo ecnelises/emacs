@@ -6,6 +6,7 @@
 
 NSAttributedStringKey const CFOrgNumberAttribute = @"CFOrgNumber";
 NSAttributedStringKey const CFOrgInlineAttribute = @"CFOrgInline";
+NSAttributedStringKey const CFInlayHintAttribute = @"CFInlayHint";
 
 // TextKit knows the actual fallback font, shaped glyph IDs and positions.
 // Only copied geometry and retained CTFonts cross the queue boundary.
@@ -95,7 +96,8 @@ NSAttributedStringKey const CFOrgInlineAttribute = @"CFOrgInline";
   [self.textStorage enumerateAttributesInRange:chars options:0
     usingBlock:^(NSDictionary *attrs, NSRange r, BOOL *stop) {
       NSString *number = attrs[CFOrgNumberAttribute];
-      id label = number ?: attrs[CFOrgInlineAttribute];
+      NSArray *hint = attrs[CFInlayHintAttribute];
+      id label = hint.firstObject ?: number ?: attrs[CFOrgInlineAttribute];
       if (!label) return;
       NSUInteger glyph = [self glyphIndexForCharacterAtIndex:r.location];
       if ([self propertyForGlyphAtIndex:glyph] & NSGlyphPropertyNull) return;
@@ -118,6 +120,11 @@ NSAttributedStringKey const CFOrgInlineAttribute = @"CFOrgInline";
       NSString *text = label;
       if (!text.length) return;
       if (number) pos.x += [attrs[NSKernAttributeName] doubleValue] / number.length;
+      if (hint)
+        {
+          pos.x += [hint[1] doubleValue];
+          ink = [view.textColor blendedColorWithFraction:0.38 ofColor:view.backgroundColor] ?: ink;
+        }
       NSDictionary *style = @{NSFontAttributeName:font, NSForegroundColorAttributeName:ink};
       if (!self.frame)
         {

@@ -5,12 +5,12 @@ set -eu
 dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
-unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE
+unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP
 if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
-trap 'rm -f "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$long"; rmdir "$dir/folder" "$dir"' EXIT
+trap 'rm -f "$dir/hints.c" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$long"; rmdir "$dir/folder" "$dir"' EXIT
 mkdir "$dir/folder"
 cp "$(dirname "$0")/../../doc/lispintro/cons-3.png" "$dir/folder/preview.png"
 touch "$long"
@@ -51,5 +51,15 @@ cat >>"$dir/.ui.scm" <<'SCM'
 (load-shared-object (getenv "CF_UI_PROBE"))
 ((foreign-procedure "cf_ui_test" () void))
 SCM
-"$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"
-echo "Default GPU text, Org first draw and folding, M-x, named buffers, file minibuffer and Dired passed"
+if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
+  "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"
+  echo "Default GPU text, Org first draw and folding, M-x, named buffers, file minibuffer and Dired passed"
+fi
+if command -v python3 >/dev/null; then
+  export CF_UI_LSP=1 CF_UI_PYTHON="$(command -v python3)"
+  export CF_UI_ACTIONS="$(cd "$(dirname "$0")" && pwd)/code-actions-workflow.py"
+  printf '😀x\r\nfoo()\r\n' > "$dir/hints.c"
+  echo "(editor-server! 'c (getenv \"CF_UI_PYTHON\") (getenv \"CF_UI_ACTIONS\") \"--stub\")" >> "$dir/.ui.scm"
+  "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/hints.c"
+  printf '😀x\r\nfoo()\r\n' | cmp - "$dir/hints.c"
+fi

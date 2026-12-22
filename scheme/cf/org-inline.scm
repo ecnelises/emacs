@@ -2,7 +2,7 @@
 ;; Inline displays are sorted disjoint source spans. Reveal the editing
 ;; line so point, incremental search, selection and IME all address source.
 (library (cf org-inline)
-  (export org-inline-index org-table-display! make-org-inline-reader inline-line inline-visible inline-project)
+  (export org-inline-index org-table-display! make-org-inline-reader)
   (import (chezscheme) (cf org-calendar) (cf org-bracket) (cf org-outline) (cf org-entities) (cf org-math) (cf cells) (cf runtime))
 
   (define (image-path target)
@@ -201,43 +201,4 @@
                                            (apply org-inline-index (org-scan text) options)))))
                         (set! cache (cons (cons key lines) (if (< (length cache) 4) cache (list-head cache 3))))
                         lines))))))))
-  (define (inline-line index start)
-    (and index (hashtable-ref index start #f)))
-  (define (inline-visible index active)
-    (let ((out '()) (bytes 0) (images 0))
-      (when index
-        (vector-for-each
-          (lambda (start)
-            (unless (eqv? start active)
-              (for-each (lambda (s)
-                          (let* ((label (vector-ref s 2)) (png? (bytevector? label)))
-                            (when png?
-                              (set! images (+ 1 images))
-                              (set! bytes (+ bytes (bytevector-length label))))
-                            (when (or (not png?) (and (<= images 64) (<= bytes 16777216)))
-                              (set! out
-                                (cons (vector (+ start (vector-ref s 0)) (+ start (vector-ref s 1))
-                                              (if png? label (string->utf8 label))
-                                              (cond (png? 2) ((and (> (vector-length s) 3) (vector-ref s 3)) 1)
-                                                    (else 0))) out)))))
-                        (inline-line index start))))
-          (hashtable-keys index)))
-      out))
-  ;; Map projected terminal characters back to scalar offsets for
-  ;; highlighting, mouse hit testing and selection.
-  (define (inline-project s items)
-    (define out (open-output-string))
-    (define offsets '())
-    (define (copy a b)
-      (do ((i a (+ i 1))) ((= i b))
-        (write-char (string-ref s i) out) (set! offsets (cons i offsets))))
-    (let loop ((a 0) (rest items))
-      (if (null? rest)
-          (begin (copy a (string-length s))
-                 (values (get-output-string out) (list->vector (reverse (cons (string-length s) offsets)))))
-          (let ((item (car rest)))
-            (copy a (vector-ref item 0))
-            (string-for-each (lambda (c) (write-char c out) (set! offsets (cons (vector-ref item 0) offsets)))
-                             (vector-ref item 2))
-            (loop (vector-ref item 1) (cdr rest))))))
 )

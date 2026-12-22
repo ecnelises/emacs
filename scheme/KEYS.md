@@ -183,6 +183,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c l F` / `C-c l g` | Preview server formatting of the whole buffer / selection |
 | `C-c l u` / `C-c l I` / `C-c l D` / `C-c l t` | References / implementation / declaration / type definition |
 | `C-c l S` / `C-c l w` / `C-c l (` | Document / workspace symbols / signature help |
+| `C-c l H` / `C-c l T` | Toggle LSP inlay hints / semantic tokens for this document |
 | `C-c l b` | Open a local executable in a debugger terminal |
 | `C-c l f` | Format the current buffer in the background |
 | `C-x p p` / `C-x p f` | Switch project / find file |

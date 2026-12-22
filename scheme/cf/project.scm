@@ -534,8 +534,10 @@
       (case op
         ((sidebar sidebar-lines sidebar-select sidebar-refresh sidebar-find) (apply sidebar op args))
         ((language) (apply language args))
-        ((diagnostic-spans)
-         (and (zero? (view 'scope)) (server 'decorations (workspace 'id (car args)) (view 'stamp (car args)))))
+        ((diagnostic-spans inlays semantics)
+         (and (zero? (view 'scope))
+              (server (if (eq? op 'diagnostic-spans) 'decorations op)
+                      (workspace 'id (car args)) (view 'stamp (car args)))))
         ((suggest dismiss-suggestion accept-suggestion cycle-suggestion)
          (apply suggestions op args))
         ((submit-task) (apply tasks 'start args))

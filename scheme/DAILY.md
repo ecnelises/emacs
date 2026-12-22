@@ -456,6 +456,7 @@ the current buffer with `C-c l i`.
 | Find declaration / implementation / type | C-c l D / C-c l I / C-c l t | Find Declaration / Find Implementation / Find Type Definition |
 | Visit a reference / inspect a signature | C-c l u / C-c l ( | Server References / Signature Help |
 | Search document / workspace symbols | C-c l S / C-c l w | Document Symbols / Workspace Symbols |
+| Toggle inlay hints / semantic coloring | C-c l H / C-c l T | Toggle Inlay Hints / Toggle Semantic Tokens |
 | Check project structure without a server | C-c l d | Project → Check Sources |
 
 ### Completion while typing
@@ -555,6 +556,20 @@ Requests time out after about 4.5 seconds. A transport failure is
 isolated to the affected connection. `C-c l r` restarts that server.
 A successful profile reload disconnects all servers and cancels pending
 external commands. A rejected profile keeps the active session.
+
+### Inlay hints and semantic colors
+
+After connecting, press `C-c l H` for type or parameter hints and
+`C-c l T` for semantic coloring. Each toggle applies to the connected
+document. The server must offer inlay hints or full semantic tokens,
+respectively. Both refresh on idle. Editing invalidates the previous
+revision immediately. To see hints only until the next edit, use
+`M-x eglot-momentary-inlay-hints`.
+
+Hints consume display space only. Search, selection, copy and save
+continue to use source positions. On very long or horizontally scrolled
+lines the terminal can hide hints to keep point visible. Diagnostics and
+explicit overlays take priority over server colors.
 
 ### Review a code action
 

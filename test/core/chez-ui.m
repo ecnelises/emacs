@@ -201,9 +201,85 @@ capture (NSView *v, NSString *name)
 }
 
 #define REQUIRE(expr) do { if (!(expr)) { NSLog (@"UI test step %d failed: %s", step, #expr); exit (3); } } while (0)
+static void
+lspKey (NSWindow *w, NSString *ch, int code)
+{
+  key (w, @"c", 8, NSEventModifierFlagControl);
+  key (w, @"l", 37, 0);
+  key (w, ch, code, [ch isEqualToString:ch.lowercaseString] ? 0 : NSEventModifierFlagShift);
+}
+
+static void
+checkLanguageUI (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    static CGFloat before;
+    static NSUInteger anchor;
+    if (++attempts > 100) { NSLog (@"Language UI timeout at %d", step); exit (2); }
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    if (!w || ![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    NSTextView *v = (NSTextView *)w.firstResponder;
+    NSTextView *bar = find (w.contentView, @"ChezModeLine");
+    if (!ready (v) || ![v.string containsString:@"foo()"]) return;
+    NSUInteger at = [v.string rangeOfString:@"()"].location;
+    if (step == 0)
+      {
+        anchor = at;
+        before = glyphPosition (v, at).x;
+        v.selectedRange = NSMakeRange (anchor, 0);
+        lspKey (w, @"s", 1);
+      }
+    else if (step == 1)
+      {
+        if (![bar.string containsString:@"ready"]) return;
+        REQUIRE (v.selectedRange.location == anchor);
+        lspKey (w, @"H", 4);
+      }
+    else if (step == 2)
+      {
+        NSArray *hint = [v.textStorage attribute:@"CFInlayHint" atIndex:at - 1 effectiveRange:NULL];
+        if (!hint) return;
+        REQUIRE ([hint.firstObject isEqualToString:@" : Hint! "]);
+        NSArray *adjacent = [v.textStorage attribute:@"CFInlayHint" atIndex:at - 3 effectiveRange:NULL];
+        REQUIRE ([adjacent.firstObject isEqualToString:@"AfB"]);
+        REQUIRE (v.selectedRange.location == anchor && at == anchor && !w.documentEdited);
+        REQUIRE (![v.string containsString:@"Hint"] && !v.typingAttributes[@"CFInlayHint"]);
+        REQUIRE (glyphPosition (v, at).x > before + 12);
+        capture (v, @"language-inlay.png");
+        lspKey (w, @"T", 17);
+      }
+    else if (step == 3)
+      {
+        if (![bar.string containsString:@"Semantic tokens on"]) return;
+        REQUIRE (!w.documentEdited && v.selectedRange.location == anchor);
+        lspKey (w, @"H", 4);
+      }
+    else if (step == 4)
+      {
+        if ([v.textStorage attribute:@"CFInlayHint" atIndex:at - 1 effectiveRange:NULL]) return;
+        REQUIRE (fabs (glyphPosition (v, at).x - before) < 0.5 && v.selectedRange.location == anchor);
+        key (w, @"x", 7, NSEventModifierFlagControl);
+        key (w, @"s", 1, NSEventModifierFlagControl);
+      }
+    else
+      {
+        if (![bar.string containsString:@"Saved"]) return;
+        REQUIRE (!w.documentEdited && v.selectedRange.location == anchor);
+        NSLog (@"LSP virtual hint width, point, syntax, toggle and saved source passed");
+        [timer invalidate];
+        key (w, @"q", 12, NSEventModifierFlagCommand);
+      }
+    step++;
+  }];
+}
+
 void
 cf_ui_test (void)
 {
+  if (getenv ("CF_UI_LSP")) { checkLanguageUI (); return; }
   [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(NSTimer *timer) {
     static int step = -2, attempts;
     static NSTextView *pane;
@@ -1061,8 +1137,14 @@ cf_ui_test (void)
       }
     else if (step == 97)
       {
-        if (v.isFieldEditor) return;
-        REQUIRE (v == pane && !w.documentEdited);
+        // Closing the native minibuffer can leave the responder unset
+        // for one event-loop turn. Assert on the document once restored.
+        if (!v || v.isFieldEditor || v != pane)
+          {
+            NSLog (@"Search responder pending: %@  %@", v.class, bar.string);
+            return;
+          }
+        REQUIRE (!w.documentEdited);
         REQUIRE (v.selectedRange.location == NSMaxRange ([v.string rangeOfString:@"First"]));
         key (w, @"%", 23, meta | NSEventModifierFlagShift);
       }
