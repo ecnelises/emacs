@@ -115,6 +115,8 @@
       (counted-command "org-clock-display" "Show clock totals beside headings." '#("C-c C-x C-d") (wrapped 'show))
       (session-command "org-clock-remove-overlays" "Remove clock totals from this buffer." '#() clear)
       (session-command "org-clock-update-time-maybe" "Recompute the elapsed clock time." '#() (wrapped #f))
+      (counted-command "org-shiftcontrolup" "Move both clock timestamps forward." '#() (wrapped 1))
+      (counted-command "org-shiftcontroldown" "Move both clock timestamps back." '#() (wrapped -1))
       (counted-command "org-clock-timestamps-up" "Move both clock timestamps forward." '#() (wrapped 1))
       (counted-command "org-clock-timestamps-down" "Move both clock timestamps back." '#() (wrapped -1))
       (counted-command "org-set-effort" "Set this task's effort estimate." '#("C-c C-x e") (wrapped 'effort))

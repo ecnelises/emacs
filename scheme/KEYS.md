@@ -228,6 +228,10 @@ In a prompt `C-g` cancels just that prompt.
 | M-RET / M-S-RET | Insert a heading or list item / a TODO or checkbox item |
 | C-RET / C-S-RET | Insert a sibling heading / TODO after the entire subtree in Cocoa |
 | C-c C-n / C-c C-p | Next / previous visible heading in Org or Outline |
+| `C-c C-j` / `C-c %` / `C-c &` | Go to heading / remember position / jump back |
+| `M-{` / `M-}` / `M-h` / `C-M-t` | Previous / next / mark / transpose Org elements |
+| `C-c M-b` / `C-c M-f` | Previous / next block |
+| `C-x n s` / `C-x n b` / `C-x n e` / `C-x n w` | Narrow to subtree / block / element / widen |
 | C-c C-f / C-c C-b / C-c C-u | Next sibling / previous sibling / parent heading |
 | `C-c C-c` / `C-c -` | Toggle a checkbox or align a table / insert a table separator |
 | `C-c *` / `C-u C-c *` | Recalculate this table row / the whole table |

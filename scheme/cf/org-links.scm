@@ -4,7 +4,7 @@
 (library (cf org-links)
   (export org-link-commands org-store-link! org-open-target (rename (web-host org-web-host) (render org-bracket-string)))
   (import (chezscheme) (cf interactive) (cf org-outline) (cf orderless)
-          (cf files) (cf org-id) (cf org-attach-path) (cf org-properties) (cf org-bracket)
+          (cf files) (only (cf org-navigation) org-push-location!) (cf org-id) (cf org-attach-path) (cf org-properties) (cf org-bracket)
           (only (cf runtime) runtime-ref runtime-set! buffer-value) (only (cf recovery) content-id) (only (cf regexp) with-regexp-first))
 
   (define (tail s a) (substring s a (string-length s)))
@@ -172,6 +172,7 @@
     (let ((kind (link-kind target #t)))
       (when (and (ssh-path? (ctx 'path)) (not (eq? kind 'internal)))
         (error 'org "Remote Org links may only jump within this buffer"))
+      (when (memq kind '(file attachment internal)) (org-push-location! ctx))
       (case kind
         ((web) (open-web ctx target))
         ((file) (open-file ctx (file-parts target)))

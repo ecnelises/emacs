@@ -439,7 +439,7 @@
                    (workspace 'id j)))
                args))
             (else (error 'session "Unknown request" op))))
-        (unless (member name '("consult-yank-pop" "exchange-point-and-mark" "kill-line" "kill-region"
+        (unless (member name '("consult-yank-pop" "exchange-point-and-mark" "kill-line" "org-kill-line" "kill-region"
                                "kill-word" "backward-kill-word" "kill-sexp" "backward-kill-sexp"
                                "kill-sentence" "backward-kill-sentence" "delete-char" "backward-delete-char"))
           (ring 'reset))

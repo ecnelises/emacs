@@ -278,6 +278,40 @@ The previous Rev shortcuts for `org-append-todo-subheading` and
 `org-move-subtree-down` are now `C-c C-x C` and `C-c C-x j`.
 Use `M-x org-insert-todo-subheading` to insert a child at point.
 
+## Elements and navigation
+
+`C-c C-j` selects a heading by its outline path. `C-c %` remembers a
+position. Use `C-c &` after following a link or jumping to a heading to
+go back. The ring keeps 16 live buffer markers and follows edits.
+
+`M-{` and `M-}` move by Org elements. `M-h` selects the element and
+extends the selection on repetition. At a list's first column this
+selects the list, after the bullet it selects an item, and inside the
+text it selects the paragraph. `C-c C-^` and `C-c C-_` move out and in.
+Use `C-c M-f` and `C-c M-b` for blocks, `C-M-t` to transpose adjacent
+elements, and `M-S-up` or `M-S-down` to drag lines outside lists and
+tables. Source blocks include affiliated name, caption and attribute
+lines. `C-x n s`, `C-x n b` and `C-x n e` narrow to a subtree, block
+or element. `C-x n w` widens. File-wide actions still require widening.
+
+`M-q` fills a paragraph without breaking a single-line bracket link.
+`M-a` and `M-e` move by sentence or table field. `C-o` inserts a row
+in a table, except at the very start of a buffer. `C-M-S-right` and
+`C-M-S-left` adjust a number using the numeric table grammar.
+
+For optional heading behavior, place these in `init.scm` before
+`profile-serve`.
+
+```scheme
+(set-default! 'org-special-ctrl-a/e #t)
+(set-default! 'org-special-ctrl-k #t)
+(set-default! 'org-ctrl-k-protect-subtree 'error)
+```
+
+These make `C-a` and `C-e` stop at title boundaries, let `C-k` preserve
+trailing tags while cutting title text, and refuse to kill hidden trees.
+Use `#t` for the last setting to ask for confirmation.
+
 ## Links
 
 Use `C-c C-l` (`org-insert-link`) to enter a target and an optional

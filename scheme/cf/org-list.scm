@@ -27,7 +27,7 @@
   ;; A single blank can separate siblings. Two blanks, a heading, or
   ;; unindented text terminate a list. Inside an item, literal blocks
   ;; contribute continuation lines but never bullets of their own.
-  (define (org-list-at rows here)
+  (define (org-list-at rows here . known-start)
     (define n (vector-length rows))
     (define (start i)
       (if (or (zero? i) (positive? (row-level (vector-ref rows (- i 1))))) i (start (- i 1))))
@@ -70,7 +70,7 @@
               ((or blank? (positive? (row-level r))
                    (and (<= col first) (or (row-opener r) (not (row-literal? r))))) (stop))
               (else (walk (+ i 1) stack first pending out 0))))))
-    (walk (start here) '() #f #f '() 0))
+    (walk (if (pair? known-start) (car known-start) (start here)) '() #f #f '() 0))
 
   (define (org-list-after nodes k)
     (define depth (item-depth (vector-ref nodes k)))

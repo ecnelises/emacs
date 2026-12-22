@@ -2,7 +2,7 @@
 ;; Parse a small expression language. Never call a Lisp reader, resolve
 ;; procedures from the runtime environment, or evaluate on file visit.
 (library (cf org-formula)
-  (export org-formula-line? org-calculate! org-formula-parts)
+  (export org-formula-line? org-calculate! org-formula-parts org-adjust-number)
   (import (chezscheme) (cf org-outline) (cf org-grid) (cf org-calc)
           (only (cf org-properties) org-entry-value) (only (cf runtime) buffer-value))
   (define (trim s) (trim-right (trim-left s)))
@@ -218,6 +218,15 @@
         (if fn (calculate fn x (sum)) x)))
     (let ((x (if (take! #\') (data-expr) (expr))))
       (skip!) (unless (= pos n) (bad)) (calc-render x m)))
+
+  ;; Numeric editing reuses the bounded arithmetic grammar without any
+  ;; table lookups, named variables or code evaluation.
+  (define (org-adjust-number s amount)
+    (define (bad . args) (error 'org "Not on a number"))
+    (unless (and (<= 1 (string-length s) 128)
+                 (for-all (lambda (c) (or (calc-digit? c) (memv c '(#\- #\+ #\* #\/ #\^ #\. #\e #\E))))
+                          (string->list s))) (bad))
+    (evaluate (string-append (number->string amount) "+" s) (calc-modes "") #f bad bad 0 0 (lambda (n) (void))))
 
   (define (org-calculate! rows after data target-index parse repeat? . override)
     (define formulas
