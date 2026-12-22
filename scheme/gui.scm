@@ -838,8 +838,8 @@
          (if (and handler (eq? (mode-name (workspace 'mode slot)) 'org) (zero? (view 'scope)))
              (invoke handler 1 (view 'from-utf16 (field 0))) "")))
       ((4) (record-command! "undo")
-           (if (pages 'page) (pages 'key 'undo) (begin (undo) "Undo")))
-      ((5) (record-command! "redo") (redo) "Redo")
+           (if (pages 'page) (pages 'key 'undo) (begin (view 'undo-buffer) "Undo")))
+      ((5) (record-command! "redo") (view 'redo-buffer) "Redo")
       ((-1) (error 'gui "Invalid UTF-16 input"))
       ((37)
        (argument 'dispatch

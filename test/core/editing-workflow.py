@@ -7,7 +7,7 @@ profile, in-process command dispatch or mock text view is involved.
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from editor_pty import cancel, editor, undo
+from editor_pty import cancel, editor, undo, redo
 
 
 def mx(name):
@@ -111,6 +111,22 @@ with TemporaryDirectory() as tmp:
         check(switch + b"\r", many)
         check(switch + b"other.txt\r" + undo, "foo", other)
     print("Forward, reverse and query replacement, case, region, cancellation and undo passed")
+
+    other.write_text("two")
+    with editor(text, "one") as (send, check):
+        check(b"A", "Aone")
+        check(b"\x18\x06other.txt\rB", "Btwo", other)
+        check(switch + b"notes.txt\r" + undo, "one")
+        check(switch + b"other.txt\r!", "B!two", other)
+        check(switch + b"notes.txt\r" + redo, "Aone")
+        send(redo, b"nothing to redo")
+        check(switch + b"other.txt\r" + arg + b"2" + undo, "two", other)
+        check(arg + b"2" + mx("undo-redo"), "B!two", other)
+        check(switch + b"notes.txt\r" + mx("undo-only"), "one")
+        check(switch + b"other.txt\r" + b"\x03,z", "Btwo", other)
+        check(switch + b"notes.txt\r" + b"\x03,Z", "one")
+        check(switch + b"other.txt\r", "B!two", other)
+    print("Buffer undo, independent redo, numeric prefixes and workspace history passed")
 
     edit(b"(\r\tcode", "(\n code\n )", "", "scm")
     edit(eol + b"\r", "(define (foo x)\n  ", "(define (foo x)", "scm")

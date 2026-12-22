@@ -148,8 +148,10 @@ In a prompt `C-g` cancels just that prompt.
   profile also keeps the region after `M-w`. The bundled default releases
   it. Use `C-c x` to cut, `C-c v` to paste and `C-c y` for recent copies.
   With a region active, either word cut removes that region in one edit.
-- `C-/` and `C-_` undo. `C-M-_` redoes. Use `M-x undo-redo` if the terminal
-  intercepts a key or cannot distinguish modifiers.
+- `C-/`, `C-_` and `C-x u` undo in this buffer. `C-M-_` redoes.
+  `C-u 3 C-x u` undoes three edits. Use `M-x undo-redo` if the terminal
+  cannot distinguish modifiers. Joint edits are undone together.
+  `C-c , z` and `C-c , Z` use workspace order across all buffers.
 - `C-x t p` and ⌘T create a project tab. `C-c w p` switches open projects.
   Use `C-; f` to toggle focus, `C-; b` for the sidebar and `C-; e` or
   `C-.` for actions. Use `C-c ;` in place of `C-;` in a basic terminal.

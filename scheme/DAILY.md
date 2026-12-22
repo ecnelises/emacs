@@ -1474,7 +1474,8 @@ Give UTF-8 paths for any initial buffers, including new files.
 | C-x C-b | Ibuffer. Move with n / p, select with RET, return with q |
 | C-x b | Switch or create by name. Empty RET selects the previous buffer |
 | C-x → / C-x ← | Cycle forward or backward through open buffers |
-| C-_ or C-x u / C-M-_ | Grouped undo / redo across the workspace |
+| C-_ or C-x u / C-M-_ | Undo / redo in this buffer |
+| C-c , z / C-c , Z | Undo / redo the latest workspace transaction |
 | C-c , R | Reload the Scheme profile without losing edits |
 | C-c , h | Show the editing shortcuts |
 | C-c , r | Replace across all open buffers after typing yes |
@@ -1502,7 +1503,16 @@ switch buffers with C-x b RET and insert with C-y. Save both with C-u C-x s.
 The asterisk marks a revision different from the last save.
 Bracketed paste inserts one undoable edit, including literal control bytes.
 Consecutive ordinary typing shares undo steps until a command, a change of
-position or the typing group limit. Undo and redo retain at most 64 groups.
+position or the typing group limit. Use `C-u 3 C-x u` for three edits
+or `M-x undo-only` for a single step. Editing a different buffer leaves
+this buffer's redo history intact.
+
+An operation that changes several documents stays together. Undo it
+from an affected buffer. If a participant has newer edits, undo those
+first. An edit that invalidates a joint redo also invalidates later
+redos dependent on it. The history keeps up to 64 groups per buffer
+and up to 512 in total. `group-undo` and `group-redo` retain the old
+chronological workspace behavior.
 
 The viewport renders visible slices and updates changed rows. Long lines
 scroll horizontally at point. Widths use the core VT scalar tables and
@@ -1765,7 +1775,9 @@ automatic recovery, graphical windows, keymap or input method.
 [cf/native.scm](cf/native.scm) invokes the same handlers in process.
 Each command forks private C++ buffers from shared snapshots. Every
 slot must submit and the result must validate before publication.
-The workspace keeps 64 grouped undo frames. Stale views and operations
+The Scheme callbacks `undo` and `redo` retain chronological workspace
+order. A host can call `(view 'undo-buffer)` and `(view 'redo-buffer)`
+for the selected document's history. Stale views and operations
 after session teardown are rejected. Run on one writer thread and use
 `call-with-editor` to scope all native handles. The independent adapter
 implements range reads, line queries, point, edits, copies, original

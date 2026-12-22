@@ -441,6 +441,15 @@ to absolute coordinates. The initial implementation also widened unchanged
 files when undoing in a different buffer. The regression now checks that
 matching stamps carry the live restriction across the history boundary.
 
+[edit-history.scm](cf/edit-history.scm) stores the previous draft and
+anchor only for slots whose revision changed. Opening a document takes
+no copies of it in history. Closing one renumbers surviving entries.
+Each group has a stable identity for guarded Agenda undo. An independent
+buffer can skip newer groups. Overlapping groups impose an order in
+both directions. A fresh edit prunes dependent redos transitively.
+The native suite checks joint changes and closure, and compares 1,800
+random operations with three independent string histories.
+
 To reproduce the persistence check, narrow the middle of a line containing
 an emoji, replace a string that also occurs outside, then kill the editor
 after its checkpoint. The PTY test checks the entire draft, recovers it,

@@ -846,7 +846,7 @@
         ((balance) (set! message "Panes balanced"))
         ((debugger) (terminal! (pages 'read-file "Debug executable")))
         ((terminal repl) (terminal! (eq? result 'repl)))
-        ((undo) (undo)) ((redo) (redo))
+        ((undo) (view 'undo-buffer)) ((redo) (view 'redo-buffer))
         ((quit-editor) (quit!))
         ((kill-buffer)
          (when (or (not (dirty? slot)) (equal? (read-prompt "Discard this buffer? Type yes: ") "yes"))
@@ -1029,7 +1029,7 @@
         (else
          (case key
            ((12) (set! dimensions 0))
-           ((redo) (redo))
+           ((redo) (view 'redo-buffer))
            ((7 cancel)
             (abort-macro!)
             (let ((result (life 'cancel)))
@@ -1050,7 +1050,7 @@
            ((10 13) (record-command! "newline-indent") (run "newline-indent"))
            ((8) (prefix-key "C-h"))
            ((delete) (bound "C-d"))
-           ((31) (record-command! "undo") (undo))
+           ((31) (record-command! "undo") (view 'undo-buffer))
            ((execute)
             (execute-extended))
            ((definition) (bound "M-."))
