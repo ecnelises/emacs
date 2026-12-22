@@ -2,10 +2,10 @@
 ;; Scan a single line. Save all offsets in Unicode scalars and leave the
 ;; surrounding text, including right-hand range delimiters, untouched.
 (library (cf org-stamp)
-  (export line-stamps stamp-start stamp-end stamp-active? stamp-date stamp-clock
+  (export line-stamps prose-stamps for-each-stamp-range stamp-start stamp-end stamp-active? stamp-date stamp-clock
           stamp-parts stamp-rule stamp-edit stamp-shift stamp-cancel stamp-advance
           section-stamps stamp-at stamp-input stamp-label)
-  (import (chezscheme) (cf org-calendar) (cf org-outline))
+  (import (chezscheme) (cf org-calendar) (cf org-outline) (cf org-bracket))
 
   (define-record-type stamp (fields start end active? date parts))
   (define (parts-of s a b)
@@ -37,6 +37,44 @@
                        (tail (if (and (pair? parts) (for-all char-alphabetic? (string->list (car parts))))
                                  (cdr parts) parts)))
                   (loop (+ b 1) (cons (make-stamp (+ a at) (+ b at 1) active? d tail) out))))))))
+  ;; A direct edit can address a literal timestamp. Event consumers must
+  ;; skip link targets, inline code and verbatim samples. Visit each span
+  ;; once and keep the original document coordinates for later edits.
+  (define (prose-stamps row)
+    (define s (row-body row))
+    (define n (string-length s))
+    (define base (row-start row))
+    (define stamps (line-stamps row))
+    (define (boundary? i)
+      (or (< i 0) (= i n) (char-whitespace? (string-ref s i))
+          (memq (char-general-category (string-ref s i)) '(Ps Pe Pi Pf Po Pd))))
+    (define (code-end i c)
+      (and (memv c '(#\~ #\=)) (boundary? (- i 1)) (< (+ i 1) n)
+           (not (char-whitespace? (string-ref s (+ i 1))))
+           (let ((j (find-string s (string c) (+ 1 i))))
+             (and j (> j (+ i 1)) (boundary? (+ j 1))
+                  (not (char-whitespace? (string-ref s (- j 1)))) (+ j 1)))))
+    (if (or (null? stamps) (not (or (find-string s "~" 0) (find-string s "=" 0) (find-string s "[[" 0)))) stamps
+        (let loop ((i 0) (links (org-line-links s)) (xs stamps) (result '()))
+          (cond ((null? xs) (reverse result))
+                ((< (stamp-start (car xs)) (+ base i)) (loop i links (cdr xs) result))
+                ((and (pair? links) (< (bracket-start (car links)) i)) (loop i (cdr links) xs result))
+                ((and (pair? links) (= (bracket-start (car links)) i))
+                 (loop (bracket-end (car links)) (cdr links) xs result))
+                ((= (stamp-start (car xs)) (+ base i))
+                 (loop (- (stamp-end (car xs)) base) links (cdr xs) (cons (car xs) result)))
+                (else (loop (or (code-end i (string-ref s i)) (+ 1 i)) links xs result))))))
+  (define (for-each-stamp-range row kind visit)
+    (define (range? a b)
+      (let ((at (- (stamp-end a) (row-start row))))
+        (and (eq? (stamp-active? a) (stamp-active? b)) (= (+ 2 (stamp-end a)) (stamp-start b))
+             (equal? "--" (substring (row-body row) at (+ at 2))))))
+    (when kind
+      (let loop ((items (prose-stamps row)))
+        (unless (null? items)
+          (let* ((a (car items)) (b (and (pair? (cdr items)) (range? a (cadr items)) (cadr items))))
+            (when (or (eq? kind #t) (eq? (stamp-active? a) (eq? kind 'active))) (visit a b))
+            (loop (if b (cddr items) (cdr items))))))))
   (define (stamp-at row p)
     (find (lambda (item) (<= (stamp-start item) p (- (stamp-end item) 1))) (line-stamps row)))
 
@@ -47,7 +85,7 @@
           (let* ((row (vector-ref rows i)) (s (trim-left (row-body row))))
             (loop (+ 1 i)
                   (if (or (row-literal? row) (starts? s "#")) out
-                      (append (reverse (filter stamp-active? (line-stamps row))) out)))))))
+                      (append (reverse (filter stamp-active? (prose-stamps row))) out)))))))
 
   (define (stamp-label day parts active?)
     (apply string-append

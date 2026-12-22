@@ -9,7 +9,7 @@
           minor-modes active-minor-modes mode-enabled? set-mode!
           global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
           binding-layers key-source user-key? user-roots command-roots validate-bindings! effective-commands)
-  (import (chezscheme) (cf hooks) (only (cf indent) python-indentation) (only (cf org-startup) org-startup-modes))
+  (import (chezscheme) (cf hooks) (cf org-icalendar-options) (only (cf indent) python-indentation) (only (cf org-startup) org-startup-modes))
 
   (define state (make-parameter '()))
   (define editor-buffer-id (make-parameter #f))
@@ -246,7 +246,8 @@
                                                                selection scope tabs buffers encoding clock))
                                             (and (string? item) (< (string-length item) 128)
                                                  (not (exists control? (string->list item)))))) value))))
-                   (else (or (not (memq name (minor-modes))) (boolean? value)))))
+                   (else (and (valid-calendar-option? name value)
+                              (or (not (memq name (minor-modes))) (boolean? value))))))
       (error 'variable (format "Invalid value for ~a" name))))
   (define (set-default! name value)
     (validate name value)
@@ -272,6 +273,7 @@
           (cons 'file (table 'org-file-settings (editor-buffer-id)))
           (cons 'major (table 'mode-values (current-major-mode)))
           (cons 'default (runtime-ref 'defaults))
+          (cons 'profile icalendar-defaults)
           (list 'profile (cons 'display-line-numbers (vector-ref (display-options) 1))
                 '(display-line-numbers-width . 1)
                 '(calendar-week-start-day . 0)

@@ -332,7 +332,7 @@
         (lambda (ctx) (make-agenda-control render 'follow base-rows)))
       (command "org-agenda-columns" "Toggle property columns in the agenda." (lambda (ctx) (toggle 'columns ctx)))
       (command "org-agenda-append-agenda" "Append an agenda block to this view." append-view)
-      (command "org-agenda-write" "Export the current agenda to text, HTML or Org."
+      (command "org-agenda-write" "Export the current agenda to text, HTML, Org or iCalendar."
         (lambda (ctx)
           (unless (pair? base-rows) (error 'org-agenda "Open an agenda first"))
           (make-agenda-control render 'write (cons base-rows targets))))

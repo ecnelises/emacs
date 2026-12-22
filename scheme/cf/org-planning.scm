@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Work in civil days. Local timezone changes must not turn +1 into +0 or +2.
 (library (cf org-planning)
-  (export org-day planning-date org-planning-label org-plan-edits org-tags-edit org-local-tags tag-char? org-repeat-edits org-calendar-days
+  (export org-day planning-date planning-stamps org-planning-label org-plan-edits org-tags-edit org-local-tags tag-char? org-repeat-edits org-calendar-days
           org-planning-end org-task-edits org-section-events event-day event-rule event-label event-suffix event-until event-offset event-last org-task-blocker)
   (import (chezscheme) (cf org-outline) (cf org-calendar) (cf org-stamp) (cf org-properties) (cf org-log) (only (cf runtime) buffer-value)
           (only (cf org-startup) org-startup-options))
@@ -302,56 +302,36 @@
                   (substring row (field-date-end f) (- (field-end f) 1)) #f
                   (+ (row-start (field-row f)) (- (field-date-start f) 1)) #f)))
 
-  (define (read-stamp s a end until . bounds)
-    (and (<= (+ a 11) end)
-         (or (= (+ a 11) end) (> (skip-space s (+ a 11)) (+ a 11)))
-         (let* ((day (substring s (+ a 1) (+ a 11)))
-                (parts (tokens (substring s (+ a 11) end))))
-           (and (parse-day day)
-                (let ((tail (if (and (pair? parts) (for-all char-alphabetic? (string->list (car parts))))
-                                (cdr parts) parts)))
-                  (make-event day (guard (e (else #f)) (exists repeat-rule parts)) "Event"
-                    (apply string-append (map (lambda (s) (string-append " " s)) tail)) until
-                    (and (pair? bounds) (car bounds)) (and (pair? bounds) (cadr bounds))))))))
+  (define (stamp-event from to)
+    (make-event (org-day (stamp-date from)) (guard (e (else #f)) (stamp-rule from)) "Event"
+                (apply string-append (map (lambda (s) (string-append " " s)) (stamp-parts from)))
+                (and to (org-day (stamp-date to))) (stamp-start from) (and to (stamp-start to))))
 
-  ;; The full agenda includes every active stamp, even in sections
-  ;; with planning fields. Ignore drawers, comments and example blocks.
+  ;; The full agenda includes every active stamp, even in sections with
+  ;; planning fields. It shares the literal and range parser with exports.
   (define (org-section-events rows head)
     (define fields (call/cc (lambda (return) (read-fields rows head (lambda (_) (return '()))))))
-    (define (scan s base out)
-      (let loop ((i 0) (out out))
-        (let* ((a (find-string s "<" i)) (b (and a (find-string s ">" (+ a 1)))))
-          (if (not b) out
-              (let* ((next (+ b 1)) (second (+ b 3))
-                     (end (and (<= (+ second 12) (string-length s))
-                               (string=? (substring s next (+ second 1)) "--<")
-                               (find-string s ">" (+ second 11))))
-                     (stop (and end (read-stamp s second end #f)))
-                     (event (read-stamp s a b (and stop (event-day stop)) (+ base a) (and stop (+ base second)))))
-                (loop (if (and event stop) (+ end 1) next) (if event (cons event out) out)))))))
-    (let loop ((i head) (out (reverse (map series fields))))
+    (define out (reverse (map series fields)))
+    (define (push from to) (set! out (cons (stamp-event from to) out)))
+    (let loop ((i head))
       (if (or (= i (vector-length rows)) (and (> i head) (> (row-level (vector-ref rows i)) 0)))
           (reverse out)
           (let* ((row (vector-ref rows i)) (s (trim-left (row-body row))))
-            (loop (+ i 1)
-              (if (or (row-literal? row) (starts? s "#") (key-at s 0)) out
-                  (scan s (+ (row-start row) (skip-space (row-body row) 0)) out)))))))
+            (unless (or (row-literal? row) (starts? s "#") (key-at s 0))
+              (for-each-stamp-range row 'active push))
+            (loop (+ i 1))))))
 
-  ;; A bare timestamp on a heading or at the start of a body line is an
-  ;; appointment. Ignore inactive dates, drawers and examples. Retain only
-  ;; the first appointment in a section, and never read a child's body.
+  ;; The compact task view needs only the first appointment at a heading
+  ;; or at the start of one of its body lines.
   (define (appointment rows head)
-    (define (first-stamp s a)
-      (let ((end (and (<= (+ a 12) (string-length s)) (find-string s ">" (+ a 11)))))
-        (and end (read-stamp s a end #f))))
     (let loop ((i head))
       (and (< i (vector-length rows))
            (let* ((row (vector-ref rows i)) (s (row-body row)))
              (and (or (= i head) (= 0 (row-level row)))
                   (or (and (not (row-literal? row))
-                           (let ((a (if (= i head) (find-string s "<" 0) (skip-space s 0))))
-                             (and a (< a (string-length s)) (char=? (string-ref s a) #\<)
-                                  (first-stamp s a))))
+                           (let ((a (find stamp-active? (prose-stamps row))))
+                             (and a (or (= i head) (= (stamp-start a) (+ (row-start row) (skip-space s 0))))
+                                  (stamp-event a #f))))
                       (loop (+ 1 i))))))))
 
   ;; Return at most one row per heading per civil day, even when a deadline
@@ -376,6 +356,11 @@
                                             (event-suffix match) ">")))))
     (if (null? events) '() (filter values (map on-day dates))))
 
+  (define (field-stamp f)
+    (stamp-at (field-row f) (+ (row-start (field-row f)) (field-date-start f))))
+  (define (planning-stamps rows head)
+    (map (lambda (f) (cons (field-name f) (field-stamp f)))
+         (read-fields rows head (lambda (s) (error 'org s)))))
   (define (planning-date rows head key)
     (let ((old (find (lambda (f) (equal? key (field-name f)))
                      (read-fields rows head (lambda (s) (error 'org s))))))
@@ -402,8 +387,7 @@
   (define (org-plan-edit rows head key input now)
     (define fields (read-fields rows head (lambda (s) (error 'org s))))
     (define old (find (lambda (f) (string=? key (field-name f))) fields))
-    (define stamp (and old (stamp-at (field-row old)
-                                    (+ (row-start (field-row old)) (field-date-start old)))))
+    (define stamp (and old (field-stamp old)))
     (define-values (day parts)
       (if (string=? input "-") (values #f '()) (stamp-input input stamp now #f)))
     (define text (and day (let ((s (stamp-label day parts #t))) (substring s 1 (- (string-length s) 1)))))

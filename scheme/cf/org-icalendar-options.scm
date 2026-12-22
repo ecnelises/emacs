@@ -1,0 +1,40 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+(library (cf org-icalendar-options)
+  (export icalendar-defaults valid-calendar-option?)
+  (import (chezscheme) (only (cf icalendar) ical-zone?))
+
+  (define (plain? s)
+    (and (string? s) (not (exists (lambda (c) (eq? (char-general-category c) 'Cc)) (string->list s)))))
+  (define (one-of choices) (lambda (s) (memq s choices)))
+  (define (many choices)
+    (lambda (xs) (and (list? xs) (for-all (one-of choices) xs))))
+  (define (names? xs) (and (list? xs) (for-all plain? xs)))
+  (define (minutes? n) (and (fixnum? n) (<= 0 n 525600)))
+  (define event-types '(event-if-not-todo event-if-todo event-if-todo-not-done))
+  (define spec
+    (list
+      (list 'org-icalendar-combined-agenda-file "~/org.ics" plain?)
+      (list 'org-icalendar-combined-name "OrgMode" plain?)
+      (list 'org-icalendar-combined-description "" plain?)
+      (list 'org-icalendar-timezone #f (lambda (zone) (or (not zone) (ical-zone? zone))))
+      (list 'org-icalendar-ttl #f (lambda (s) (or (not s) (plain? s))))
+      (list 'org-icalendar-include-todo #f (lambda (v) (or (memq v '(#f #t all unblocked)) (names? v))))
+      (list 'org-icalendar-include-body #t
+        (lambda (v) (or (boolean? v) (and (fixnum? v) (>= v 0)))))
+      (list 'org-icalendar-exclude-tags '() names?)
+      (list 'org-icalendar-categories '(local-tags category) (many '(local-tags all-tags category todo-state)))
+      (list 'org-icalendar-with-timestamps 'active (one-of '(active inactive #t #f)))
+      (list 'org-icalendar-use-deadline '(event-if-not-todo todo-due) (many (cons 'todo-due event-types)))
+      (list 'org-icalendar-use-scheduled '(todo-start) (many (cons 'todo-start event-types)))
+      (list 'org-icalendar-todo-unscheduled-start 'recurring-deadline-warning
+        (one-of '(#f current-datetime deadline-warning recurring-deadline-warning)))
+      (list 'org-icalendar-deadline-summary-prefix "DL: " plain?)
+      (list 'org-icalendar-scheduled-summary-prefix "S: " plain?)
+      (list 'org-icalendar-alarm-time 0 minutes?)
+      (list 'org-icalendar-force-alarm #f boolean?)
+      (list 'org-agenda-default-appointment-duration #f
+        (lambda (n) (or (not n) (and (minutes? n) (positive? n)))))))
+  (define icalendar-defaults (map (lambda (s) (cons (car s) (cadr s))) spec))
+  (define (valid-calendar-option? name value)
+    (cond ((assq name spec) => (lambda (s) ((caddr s) value))) (else #t)))
+)

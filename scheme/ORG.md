@@ -841,7 +841,9 @@ Use `org-agenda-append-agenda` to build a combined view interactively.
 `org-store-agenda-views` writes configured outputs after checking the
 destinations. `C-x C-w` exports the current results as text, escaped HTML
 or an Org file containing the selected subtrees. An included parent
-already carries its children, so they are emitted once.
+already carries its children, so they are emitted once. Use an `.ics`
+path for an iCalendar snapshot of just the selected entries, including
+VTODO components for open and completed tasks.
 
 The calendar includes completed entries on the original date.
 `org-agenda-skip-scheduled-if-done`, `org-agenda-skip-deadline-if-done`
@@ -1057,9 +1059,12 @@ input. A subtree can provide its own `EXPORT_TITLE` property.
 | `l b` | `l B` | `org-beamer-export-to-latex` |
 | `l p` | | `org-latex-export-to-pdf` |
 | `l P` | | `org-beamer-export-to-pdf` |
+| `c f` | | `org-icalendar-export-to-ics` |
+| `c a` | | `org-icalendar-export-agenda-files` |
+| `c c` | | `org-icalendar-combine-agenda-files` |
 
 The file commands export the live document, including unsaved changes,
-to a sibling `.html`, `.md`, `.txt`, `.tex` or `.pdf` file. Existing files require
+to a sibling `.html`, `.md`, `.txt`, `.tex`, `.ics` or `.pdf` file. Existing files require
 confirmation. The source stays open. A remote source prompts for a
 local destination. The exporter handles title, author, headings, lists,
 tables, quoted text, source blocks, basic emphasis and simple links.
@@ -1082,6 +1087,38 @@ and Beamer for slides. The worker uses a temporary directory and runs
 with shell escapes disabled. `C-g` cancels. Leaving the buffer or changing
 the source while the job runs can discard its output. The destination
 must still match the original bytes when the worker finishes.
+
+### iCalendar
+
+`C-c C-e c f` exports active timestamps and non-task deadlines.
+`c a` after the export prefix writes a sibling calendar for each live
+agenda source. `c c` combines the sources in `~/org.ics`. Existing files
+require confirmation. Configure the calendar in the trusted Scheme profile.
+
+```scheme
+(set-default! 'org-icalendar-include-todo 'all)
+(set-default! 'org-icalendar-use-scheduled '(todo-start event-if-todo-not-done))
+(set-default! 'org-icalendar-use-deadline '(todo-due event-if-not-todo))
+(set-default! 'org-icalendar-exclude-tags '("private"))
+(set-default! 'org-icalendar-combined-agenda-file "~/work.ics")
+(set-default! 'org-icalendar-alarm-time 15)
+```
+
+Use `#t` for unfinished tasks, `'all` for every TODO state, or a list of
+keyword strings. Entry properties include `SUMMARY`, `DESCRIPTION`,
+`LOCATION`, `CLASS`, `TIMEZONE`, `APPT_WARNTIME` and `ID`. Set an ID to
+keep the UID through renaming and refiling. Without an ID the UID depends
+on the file, heading path and occurrence among identically named siblings.
+Generated IDs stay out of the source. Date ranges have an exclusive end
+in the output. Timed appointments default to 120 minutes. A clock interval
+ending earlier than it starts continues into the next day.
+
+The default export excludes `:noexport:`. The agenda and exporter skip
+timestamp examples in literal blocks and inline code. The exporter emits
+floating times, UTC conversions or a named TZID, without embedding time
+zone definitions. It does not evaluate diary expressions or use BBDB.
+Recurrences use fixed RRULE intervals. Completion-based restart behavior
+has no equivalent in the exported calendar.
 
 ### Publishing
 
