@@ -2,10 +2,22 @@
 ;; Both agenda views use the same inventory. Prefer live buffers so
 ;; unsaved changes are included, and leave unopened files off the MRU.
 (library (cf org-sources)
-  (export for-each-org-source org-sources org-restrict same-restriction? restriction-label restriction-bounds)
+  (export local-org-input for-each-org-source org-sources org-restrict same-restriction? restriction-label restriction-bounds)
   (import (chezscheme) (cf files) (cf org-outline) (only (cf runtime) buffer-value)
           (only (cf recovery) content-id))
 
+  ;; Library ingestion and file tangling both consume a whole document.
+  ;; Prefer unsaved live contents, without opening a new editor buffer.
+  (define (local-org-input ctx path)
+    (when (or (ssh-path? path) (file-symbolic-link? path)) (error 'babel "Select a real local Org file"))
+    (let* ((file (absolute-path path))
+           (slot (find (lambda (i)
+                         (and (not (ctx 'untitled? i)) (not (ctx 'auxiliary i))
+                              (guard (e (else #f)) (equal? file (absolute-path (ctx 'buffer-path i))))))
+                       (ctx 'buffer-order)))
+           (text (if slot (ctx 'buffer-text slot) (or (load-source file) (error 'babel "Missing Org file")))))
+      (when (> (string-length text) 2097152) (error 'babel "Org file exceeds 2M characters"))
+      (values file text)))
   (define (org-file? name)
     (let ((n (string-length name)))
       (and (> n 4) (not (memv (string-ref name 0) '(#\. #\#)))

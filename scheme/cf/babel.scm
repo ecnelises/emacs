@@ -2,7 +2,7 @@
 (library (cf babel)
   (export babel-commands)
   (import (chezscheme) (cf org-outline) (cf org-inline-syntax) (cf org-lob) (cf org-session) (cf org-block) (cf org-src) (cf org-babel-edit) (cf org-execute) (cf org-results)
-          (cf org-tangle) (only (cf decorations) display-container-ranges!) (cf interactive) (cf orderless) (cf files) (only (cf tools) format-point)
+          (cf org-tangle) (cf org-detangle) (only (cf decorations) display-container-ranges!) (cf interactive) (cf orderless) (cf files) (only (cf tools) format-point)
           (only (cf arguments) current-prefix-argument) (only (cf recovery) content-id))
 
   (define (publish ctx changes message)
@@ -204,7 +204,7 @@
     (define (maybe name op . kind)
       (session-command (string-append "org-babel-" name "-maybe") "Act only when point is on a source block." '#()
         (lambda (ctx) (perform ctx op (if (pair? kind) (car kind) #t)))))
-    (append (session-commands) (babel-library-commands) (babel-edit-commands) (org-source-commands) (org-tangle-commands)
+    (append (session-commands) (babel-library-commands) (babel-edit-commands) (org-source-commands) (org-tangle-commands) (org-detangle-commands)
       (list
         (maybe "execute-src-block" 'execute 'src) (maybe "execute" 'execute)
         (maybe "lob-execute" 'execute 'call)

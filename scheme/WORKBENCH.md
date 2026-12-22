@@ -452,6 +452,19 @@ can leave earlier writes in place. `:padline no` suppresses blank lines
 between blocks. `:comments link` adds source references. A prefix selects
 the current block. With no targets, `C-c C-v t` retains single-block
 extraction to a new file. `org-babel-tangle-block` always uses this route.
+`org-babel-tangle-file` takes unsaved content from open buffers first.
+Commented and archived subtrees are skipped. Use `:comments org` for
+preceding prose, `link` for paired markers or `both` for both forms.
+
+Inside a file tangled with links, `M-x org-babel-tangle-jump-to-org`
+visits the corresponding source line. `C-c &` returns. Use
+`org-babel-detangle` to review changes to the original blocks with
+`n` and `p`. `C-c C-c` applies the edits to the open Org buffers as
+a single undo step, while `q` cancels. Save separately. Each source
+must still name this output and have one matching block. An ambiguous
+link, an expanded noweb body or a change during review stops the edit.
+Use `org-babel-tangle-clean` to remove matched link comments. It leaves
+ordinary comments and code in place.
 
 Document-specified interpreters, command lines, raw output, postprocessors,
 automatic directory creation, executable permissions and evaluating

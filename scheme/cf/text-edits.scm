@@ -1,0 +1,16 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Replay a plan against an immutable source using its original offsets.
+(library (cf text-edits)
+  (export rewrite-text)
+  (import (chezscheme))
+  (define (rewrite-text s edits)
+    (define out (open-output-string))
+    (let loop ((a 0) (rest (if (vector? edits) (vector->list edits) edits)))
+      (if (null? rest)
+          (begin (display (substring s a (string-length s)) out) (get-output-string out))
+          (let* ((edit (car rest)) (start (vector-ref edit 0)) (end (vector-ref edit 1)))
+            (unless (<= a start end (string-length s)) (error 'edits "Overlapping source edits"))
+            (display (substring s a start) out)
+            (display (vector-ref edit 2) out)
+            (loop end (cdr rest))))))
+)
