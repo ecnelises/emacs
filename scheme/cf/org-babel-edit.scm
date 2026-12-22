@@ -118,7 +118,7 @@
             "Created source block"))))
   (define (remove-inline ctx)
     (let*-values (((p m) (ctx 'selection)) ((rows) (org-scan (ctx 'view 'visible)))
-                  ((r) (vector-ref rows (org-row-at rows p))) ((item) (inline-code-at r p))
+                  ((r) (vector-ref rows (org-row-at rows p))) ((item) (or (inline-code-at r p) (and (not (call-line r)) (babel-call-at r p))))
                   ((end) (and item (inline-result-end r item))))
       (if (not end) "No inline results here"
           (begin (ctx 'apply (vector (vector (inline-end item) end "")) p #f) "Removed inline results"))))

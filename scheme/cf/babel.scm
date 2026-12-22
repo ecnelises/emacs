@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf babel)
   (export babel-commands)
-  (import (chezscheme) (cf org-outline) (cf org-inline-syntax) (cf org-block) (cf org-src) (cf org-babel-edit) (cf org-execute) (cf org-results)
+  (import (chezscheme) (cf org-outline) (cf org-inline-syntax) (cf org-lob) (cf org-block) (cf org-src) (cf org-babel-edit) (cf org-execute) (cf org-results)
           (cf org-tangle) (only (cf decorations) display-container-ranges!) (cf interactive) (cf orderless) (cf files) (only (cf tools) format-point)
           (only (cf arguments) current-prefix-argument) (only (cf recovery) content-id))
 
@@ -64,7 +64,8 @@
         (unless (ctx 'confirm
                   (format "~a ~a~a~a~a~a locally with your account?"
                           (if (eq? op 'init) "Start" "Execute") (execution-language request)
-                          (cond ((block-inline b) (format " inline at line ~a" (+ 1 (block-first b))))
+                          (cond ((block-call b) (format " call ~a" (car (block-call b))))
+                                ((block-inline b) (format " inline at line ~a" (+ 1 (block-first b))))
                                 ((block-name b) (format " ~a" (block-name b))) (else ""))
                           (if session (format " in session ~a" session) "")
                           (if (block-param h "noweb" #f) " with noweb" "")
@@ -167,9 +168,14 @@
     (unless (zero? (ctx 'view 'scope)) (error 'babel "Widen before using source blocks"))
     (when (> (ctx 'view 'size) 2097152) (error 'babel "Org document too large"))
     (let*-values (((p m) (ctx 'selection)) ((text) (ctx 'view 'visible)) ((rows) (org-scan text))
-                  ((blocks) (org-blocks rows (not (memq op '(fold-result fold-all next prev named named-result tangle extract)))))
-                  ((i) (org-row-at rows p)))
-      (if (and (pair? conditional) (not (guard (e (else #f)) (block-at blocks i p)))) ""
+                  ((i) (org-row-at rows p))
+                  ((blocks) (org-blocks rows
+                              (and (not (memq op '(fold-result fold-all next prev named named-result tangle extract)))
+                                   (call-resolver rows i p op)))))
+      (if (and (pair? conditional)
+               (not (let ((b (guard (e (else #f)) (block-at blocks i p))))
+                      (and b (case (car conditional)
+                               ((call) (block-call b)) ((src) (not (block-call b))) (else #t)))))) ""
        (case op
         ((next prev)
          (let ((b (if (eq? op 'next) (find (lambda (b) (> (block-first b) i)) blocks)
@@ -185,12 +191,13 @@
   (define (babel-commands)
     (define (cmd name doc keys op)
       (session-command (string-append "org-babel-" name) doc keys (lambda (ctx) (perform ctx op))))
-    (define (maybe name op)
+    (define (maybe name op . kind)
       (session-command (string-append "org-babel-" name "-maybe") "Act only when point is on a source block." '#()
-        (lambda (ctx) (perform ctx op #t))))
-    (append (babel-edit-commands) (org-source-commands) (org-tangle-commands)
+        (lambda (ctx) (perform ctx op (if (pair? kind) (car kind) #t)))))
+    (append (babel-library-commands) (babel-edit-commands) (org-source-commands) (org-tangle-commands)
       (list
-        (maybe "execute-src-block" 'execute) (maybe "execute" 'execute)
+        (maybe "execute-src-block" 'execute 'src) (maybe "execute" 'execute)
+        (maybe "lob-execute" 'execute 'call)
         (maybe "expand-src-block" 'expand) (maybe "load-in-session" 'load)
         (maybe "hide-result-toggle" 'fold-result)
         (cmd "execute-src-block" "Run this trusted source block and replace results." '#("C-c C-v e" "C-c C-v C-e") 'execute)

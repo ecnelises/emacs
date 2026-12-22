@@ -375,6 +375,7 @@ existing relative directory under the local document directory.
 | `d` | Split a block at point or around a region. Outside a block, wrap the region or insert a new block. A prefix adds a heading. |
 | `g`, `r` | Select a named block or a named result |
 | `I`, `j`, `v` | Inspect headers, add an argument, preview expanded code |
+| `i`, `TAB` | Import the named source blocks in a local Org file |
 | `e`, `s`, `b` | Execute the current block, subtree or buffer |
 | `l` | Load code into a named session without inserting results |
 | `k` | Remove this block's recognized results |
@@ -397,6 +398,19 @@ the code under point and replaces its adjacent `{{{results(=42=)}}}`.
 line. Use a full block for tables and structured output. Batch execution
 includes inline code in document order and ignores literal examples,
 links, result macros and disabled blocks.
+
+A named block with `:var x=3 y=4` accepts positional or named
+arguments in `#+call: mult(2,5)` or `call_mult(y=5)`. Inner and
+outer headers can set variables and format the result. Calls use
+literal values and named tables from the calling document. Nested
+function applications are unsupported. The definition's `:eval never`
+remains in force. Each prompt identifies an imported definition's file.
+
+Local definitions take precedence over the Library of Babel. Import
+with `C-c C-v i` to take an in-memory snapshot, including unsaved edits
+if the file is open. Importing runs no code. Import the file again to
+refresh its definitions or run `org-babel-lob-clear` to forget all imports.
+Opening a document never imports a library automatically.
 
 `:session NAME` keeps an interpreter for the same document, language,
 directory and session name. Variables survive between blocks.

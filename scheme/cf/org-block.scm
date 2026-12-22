@@ -2,7 +2,7 @@
 ;; Org block indexing, header precedence and noweb expansion are data-only.
 ;; Nothing in this module reads files, starts programs or calls a reader.
 (library (cf org-block)
-  (export org-blocks block-inline block-first block-last block-name block-language block-indent
+  (export org-blocks block-inline block-call bind-call block-first block-last block-name block-language block-indent
           block-at block-by-name block-headers block-param block-vars block-text
           block-expand block-body-range block-escaped block-words block-mode block-language-mode
           code-line common-code-indent code-preserved? code-margin
@@ -22,7 +22,7 @@
     (filter (lambda (item) (not (string=? item "")))
             (org-formula-split (list->string (map (lambda (c) (if (char=? c #\tab) #\space c))
                                                    (string->list s))) " ")))
-  (define-record-type block (fields first last name language indent arguments inline))
+  (define-record-type block (fields first last name language indent arguments inline call))
   (define languages
     '(("python" python "py") ("python3" python "py") ("ruby" ruby "rb")
       ("scheme" scheme "scm") ("chez" scheme "scm") ("chezscheme" scheme "scm")
@@ -57,8 +57,15 @@
               ((and row (or (org-directive row "#+CAPTION:") (org-directive row "#+ATTR_")))
                (loop (- i 1) name headers))
               ((and row (block-result-index row)) #f)
-              (else (make-block first last name lang (substring s 0 a) headers #f)))))))
+              (else (make-block first last name lang (substring s 0 a) headers #f #f)))))))
     (define inline? (and (pair? include-inline?) (car include-inline?)))
+    (define calls? (procedure? inline?))
+    (define (objects i)
+      (let* ((row (at i)) (s (trim-left (row-body row))))
+        (cond ((or (row-literal? row) (starts? s "#") (starts? s ": ")) '())
+              ((and calls? (find-string s "call_" 0))
+               (filter (lambda (item) (or (inline-language item) (inline-call item))) (inline-spans row)))
+              (else (inline-code-spans row)))))
     (let loop ((i 0) (out '()) (results? #f))
       (cond ((>= i n) (reverse out))
             ((row-source? (at i))
@@ -73,12 +80,18 @@
                   (let ((s (trim-left (row-body (at i)))))
                     (or (row-literal? (at i)) (org-table-line? s) (org-list-marker s) (starts? s ": "))))
              (loop (+ 1 i) out #t))
+            ((and calls? (call-line (at i)))
+             => (lambda (item)
+                  (let ((b (inline? i item #t))) (loop (+ 1 i) (if b (cons b out) out) #f))))
             (inline?
              (loop (+ 1 i)
-               (fold-left (lambda (rest item)
-                            (cons (make-block i i #f (string-downcase (inline-language item)) ""
-                                              (block-words (inline-args item)) item) rest))
-                          out (inline-code-spans (at i))) #f))
+               (fold-left
+                 (lambda (rest item)
+                   (let ((b (if (inline-call item) (inline? i item #f)
+                                (make-block i i #f (string-downcase (inline-language item)) ""
+                                            (block-words (inline-args item)) item #f))))
+                     (if b (cons b rest) rest)))
+                 out (objects i)) #f))
             (else (loop (+ i 1) out #f)))))
   (define (block-at blocks i . position)
     (or (find (lambda (b)
@@ -88,13 +101,27 @@
                                         (< (car position) (inline-end x))))))) blocks)
         (error 'babel "Place point in a source block")))
   (define (block-by-name blocks name)
-    (let ((hits (filter (lambda (b) (equal? name (block-name b))) blocks)))
+    (let ((hits (filter (lambda (b) (and (not (block-call b)) (equal? name (block-name b)))) blocks)))
       (when (pair? hits)
         (unless (null? (cdr hits)) (error 'babel "Ambiguous source block name" name)))
       (and (pair? hits) (car hits))))
   (define (block-param headers name default)
     (cond ((assoc name headers) => cdr) (else default)))
+  (define (bind-call rows i item standalone? name lang params definition origin body)
+    (define s (row-body (vector-ref rows i)))
+    (define indent (if standalone? (substring s 0 (skip-space s 0)) ""))
+    (define inline (and (not standalone?) item))
+    (define caller (make-block i i name lang indent (block-words (inline-args item)) inline #f))
+    (define headers (append params (block-headers rows caller) definition))
+    ;; A caller cannot lift a disabled definition's evaluation policy.
+    (define disabled?
+      (exists (lambda (h) (and (equal? (car h) "eval") (member (string-downcase (cdr h)) '("no" "never" "nil" "false"))))
+              headers))
+    (make-block i i name lang indent (if disabled? (cons '("eval" . "never") headers) headers)
+                inline (cons origin body)))
   (define (block-headers rows b)
+    (if (block-call b) (block-arguments b) (read-headers rows b)))
+  (define (read-headers rows b)
     (define result '())
     (define (put name value)
       (set! result (cons (cons name value) result)))
@@ -195,7 +222,8 @@
     (define (find-blocks name)
       (let ((one (block-by-name blocks name)))
         (if one (list one)
-            (let ((hits (filter (lambda (other) (equal? name (block-param (block-headers rows other) "noweb-ref" #f)))
+            (let ((hits (filter (lambda (other) (and (not (block-call other))
+                                    (equal? name (block-param (block-headers rows other) "noweb-ref" #f))))
                                 blocks)))
               (when (null? hits) (error 'babel "Unknown noweb reference" name)) hits))))
     (define (expand b stack)
@@ -233,10 +261,12 @@
                     (find-blocks name)))
                 (loop (+ stop 2)))))))
     (let ((flag (block-param (block-headers rows b) "noweb" "no")))
-      (if (or (member flag '("yes" "no-export" "strip-export"))
+      (cond ((block-call b) (force (cdr (block-call b))))
+            ((or (member flag '("yes" "no-export" "strip-export"))
               (and (eq? purpose 'tangle) (equal? flag "tangle"))
               (and (eq? purpose 'execute) (equal? flag "eval")))
-          (expand b '()) (block-text rows b))))
+             (expand b '()))
+            (else (block-text rows b)))))
 
   (define (block-vars rows headers)
     (define seen '())

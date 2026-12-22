@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf org)
   (export org-commands)
-  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (only (cf org-inline-syntax) inline-code-at) (cf org-startup) (cf org-time) (cf org-note) (cf org-statistics) (cf org-archive) (cf org-archive-file) (cf org-edit) (cf org-list) (cf org-list-edit)
+  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (only (cf org-inline-syntax) inline-code-at babel-call-at) (cf org-startup) (cf org-time) (cf org-note) (cf org-statistics) (cf org-archive) (cf org-archive-file) (cf org-edit) (cf org-list) (cf org-list-edit)
           (cf org-table) (cf org-sheet) (cf org-export) (cf org-footnote) (cf org-sort) (cf org-clock) (cf org-clock-edit) (cf org-dynamic) (cf org-clock-report) (cf org-column-report) (cf org-columns) (cf org-property-actions) (cf org-sparse) (cf org-subtree) (cf org-wrap) (cf org-traverse) (cf org-navigation) (cf org-prose) (only (cf org-properties) org-property-at) (cf org-capture) (cf org-links) (cf org-attach)
           (only (cf extensions) define-minor-mode! minor-mode-set-key!) (only (cf org-formula) org-formula-line?)
           (only (cf org-log) task-settings) (only (cf org-calendar) advance-day)
@@ -133,6 +133,8 @@
                    (ctx 'call "org-mode-restart"))
                   ((and (eq? op 'auto) (starts? (row-body row) "[fn:"))
                    (ctx 'call "org-footnote-action"))
+                  ((and (eq? op 'auto) (babel-call-at row p))
+                   (ctx 'call "org-babel-lob-execute-maybe"))
                   ((and (eq? op 'auto) (inline-code-at row p))
                    (ctx 'call "org-babel-execute-src-block"))
                   ((and (eq? op 'auto) (row-literal? row)
