@@ -724,6 +724,43 @@ Selecting a result selects the original match for editing. Use `C-x p G`
 to search recursively from the focused file's directory instead of the
 project root. See [project limits](#navigate-a-project-from-scheme).
 
+### Comparing and merging
+
+`M-x ediff-files` and `ediff-buffers` compare two live documents.
+Append `3` to compare a third. `ediff-current-file` compares the active
+buffer (A) to a read-only snapshot of the file on disk (B). The top
+panes follow the current difference. The bottom control buffer shows
+the original hunks until you refresh.
+
+| Control key | Action |
+| --- | --- |
+| `n`, `SPC`, `p`, `j` | Next, next, previous or numbered difference |
+| `a`, `b` | Copy A to B or B to A |
+| `a b`, `c a` etc. | In three-way comparisons type source and destination |
+| `=`, `#` | Refine a two-way hunk to characters or toggle whitespace filtering |
+| `u`, `r a`, `r b`, `r c` | Restore the original hunk on every side or one side |
+| `w a`, `w b`, `w c` | Save the chosen source |
+| `g`, `q` | Rescan live sources or close and restore the previous layout |
+
+Copy and restore make undoable edits. Source edits outside Ediff
+require a rescan. No file is written when you leave. For very dissimilar
+files a bounded search can group several edits into one larger hunk.
+
+Use `ediff-merge-files-with-ancestor` or
+`ediff-merge-buffers-with-ancestor` to select A, B and their common
+ancestor. Independent and identical changes merge automatically.
+`ediff-merge-files` and `ediff-merge-buffers` mark every difference
+when there is no ancestor. Both paths create a new `*Merge*` draft.
+Choose its destination with `C-x C-w`.
+
+`M-x smerge-mode` provides the `C-c ^` prefix in files with conflict
+markers. Merge results with conflicts enable it automatically. Follow
+the prefix with `n` or `p` to navigate, `u`, `l`, `b`, `a` or `RET`
+to keep upper, lower, base, all or the current side. `r` tries a clean
+resolution, `C` combines adjacent conflicts and `R` highlights character
+differences. `E` opens a comparison. Use `a`, `b` or `o` there to
+choose upper, lower or base, or `q` to return without editing.
+
 ### Reviewing Git changes
 
 `C-c g` runs the optional `git` executable on PATH in the nearest local

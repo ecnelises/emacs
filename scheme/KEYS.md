@@ -159,6 +159,16 @@ In a prompt `C-g` cancels just that prompt.
   [Workbench](WORKBENCH.md) for optional commands and [the daily guide](DAILY.md)
   for recovery, multi-buffer editing and profile reload.
 
+## Comparison and conflicts
+
+| Command or prefix | Action |
+| --- | --- |
+| `M-x ediff-files` / `ediff-buffers` / `ediff-current-file` | [Compare files, buffers or the on-disk version](DAILY.md#comparing-and-merging) |
+| `n` / `p` / `a` / `b` in Ediff | Next / previous difference, copy A to B / B to A |
+| `u` / `g` / `q` in Ediff | Restore hunk / rescan / close |
+| `M-x ediff-merge-files-with-ancestor` | Merge A and B using a common ancestor |
+| `C-c ^` in `smerge-mode` | `n` / `p` navigate, `u` / `l` / `b` keep upper / lower / base, `E` compare |
+
 ## Projects, Scheme and Org
 
 | Keys | Action |
@@ -200,7 +210,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c ?` / `C-c }` / `C-c +` | Inspect a field / show coordinates / copy the column sum |
 | `C-c C-x f` / `C-u C-c C-x f` | Insert or visit a footnote / open footnote actions |
 | `C-c C-z` / `C-c C-x C-b` | Add a dated note / toggle a checkbox |
-| `C-c C-x C-v` / `C-c C-x C-l` | Toggle Cocoa image previews / simple math previews |
+| `C-c C-x C-v` / `C-c C-x C-l` | Toggle Cocoa image previews / math previews |
 | `C-c C-x C-t` / `C-c C-x \` | Toggle custom timestamps / Unicode entities |
 | `RET` / `M-RET` in a table field | Move down in this column / split the field into the row below |
 | `C-c C-t` / `C-c C-w` | Change task state / refile within this document |

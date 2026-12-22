@@ -182,6 +182,27 @@
           (string-append (tab-status) (if close? "Tab closed" "Tab switched")))))
     (define (replace-active next)
       (transform tree (lambda (node) (if (= focus (car node)) next node))))
+    ;; Keep the controller focused. Reuse live panes across hunk jumps
+    ;; so a Cocoa comparison never tears down the two source views.
+    (define reveal '())
+    (define (show-comparison targets point)
+      (define control (current))
+      (define nodes
+        (map (lambda (target)
+               (let ((i (car target)))
+                 (or (find (lambda (node) (eqv? i (slot node))) (all)) (leaf i)))) targets))
+      (define columns
+        (if (= (length nodes) 2) (cons 'right nodes)
+            (list 'right (car nodes) (cons 'right (cdr nodes)))))
+      (define layout (list 'below columns control))
+      (unless (equal? layout tree) (publish! layout focus))
+      (set! reveal (map car nodes))
+      (for-each
+        (lambda (node target)
+          (let ((i (car target)) (a (cadr target)) (b (caddr target)))
+            (view 'restore-selection i (car node) a (and (< a b) b))))
+        nodes targets)
+      (view 'seek point #f))
     (define (split! axis)
       (when (>= (length (all)) 128) (error 'panes "Too many visible panes"))
       (let* ((i (active))
@@ -393,6 +414,10 @@
         ((open) (select-buffer! (workspace 'open (car args))))
         ((select) (select-buffer! (car args)))
         ((other-buffer) (other-buffer! (car args)))
+        ((comparison) (apply show-comparison args))
+        ((take-reveal)
+         (and (memv (car args) reveal)
+              (begin (set! reveal (remv (car args) reveal)) #t)))
         ((label)
          (let ((i (car args)))
            (format "~a ~a ~a" (+ 1 i) (if (workspace 'dirty? i) "*" "-")

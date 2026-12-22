@@ -484,14 +484,15 @@
                     ((rev) (revision))
                     ((rect?)(and m (with-buffer (car rev) (mode-name (workspace 'mode slot))
                                      (lambda () (buffer-value 'rectangle-mark-mode #f)))))
+                    ((reveal?) (panes 'take-reveal id))
                     ((version) (list rev p (and (not rect?) m)))
                     ((last) (hashtable-ref versions id #f)))
         (define (send full start end s)
           (let ((data (string->utf8 s)))
-            (when (zero? (send-text data (bytevector-length data) id full start end
+            (when (zero? (send-text data (bytevector-length data) id (+ full (if reveal? 2 0)) start end
                                     (view 'to-utf16 (if rect? p (or m p))) (view 'to-utf16 p)))
               (error 'gui "invalid text or selection"))))
-        (unless (equal? version last)
+        (when (or reveal? (not (equal? version last)))
           (cond ((and last (equal? rev (car last))) (send 0 0 0 ""))
                 ((and last (pair? delta) (equal? (car last) (car delta))
                       (eq? (caar delta) (car rev)) (= (caddar delta) (caddr rev)))

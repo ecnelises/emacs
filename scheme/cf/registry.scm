@@ -6,7 +6,7 @@
           which-key-deadline which-key-lines key-prompt-lines)
   (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel)
           (only (cf hooks) registered-modes mode-name mode-indent) (cf editing) (cf document-motion)
-          (cf file-commands) (cf directory-edit) (cf ibuffer) (cf writing) (cf structural) (cf occur) (cf kmacro) (cf rectangle) (cf registers)
+          (cf file-commands) (cf smerge) (cf ediff) (cf directory-edit) (cf ibuffer) (cf writing) (cf structural) (cf occur) (cf kmacro) (cf rectangle) (cf registers)
           (only (cf cells) columns) (cf project-commands)
           (only (cf arguments) current-prefix-argument)
           (only (cf runtime) runtime-ref mode-default-key! buffer-value set-default! with-buffer))
@@ -417,14 +417,17 @@
 
   ;; Both front ends implement the same trie traversal. A string denotes
   ;; a pending prefix. A complete binding returns the registered entry.
-  (define (resolve-key entries prefix token pick)
+  (define (resolve-key entries prefix token pick . fallback)
     (let ((key (if prefix (string-append prefix " " token) token)))
       (cond ((find (lambda (entry) (member key (vector->list (vector-ref (car entry) 2)))) entries))
             ((and prefix (member token '("?" "C-h"))) (binding-picker entries prefix pick))
             ((exists (lambda (entry)
                        (exists (lambda (k) (prefix? key k)) (vector->list (vector-ref (car entry) 2))))
                      entries) key)
-            (else (error 'keys (string-append "Unbound key " key))))))
+            ((and prefix (null? fallback)
+                  (assoc token '(("C-m" . "RET") ("RET" . "C-m") ("C-i" . "TAB") ("TAB" . "C-i"))))
+             => (lambda (alt) (resolve-key entries prefix (cdr alt) pick key)))
+            (else (error 'keys (string-append "Unbound key " (if (null? fallback) key (car fallback))))))))
 
   (define (read-binding entries prefix next pick . first)
     (let loop ((prefix prefix) (pending first))
@@ -432,8 +435,6 @@
              (token (cond ((eq? ch 'copy) "M-w")
                           ((eqv? ch #\space) "SPC")
                           ((eqv? ch 0) "C-SPC")
-                          ((and (eqv? ch 13) (equal? prefix "C-x")) "RET")
-                          ((and (eqv? ch 9) (equal? prefix "C-x C-k")) "TAB")
                           ((char? ch) (string ch))
                           ((memv ch '(7 cancel)) (error 'keys "Cancelled"))
                           ((symbol? ch) (symbol->string ch))
@@ -486,7 +487,7 @@
           ("M-S-up" "org-shiftmetaup") ("M-S-down" "org-shiftmetadown")))
       (babel-commands))
     (define handlers
-      (append (editor-actions entries) (editing-commands) (file-commands) (rectangle-commands)
+      (append (editor-actions entries) (editing-commands) (file-commands) (smerge-commands) (ediff-commands) (rectangle-commands)
               (register-commands) (directory-edit-commands) (ibuffer-commands) (writing-commands) (structure-commands) (occur-commands) (kmacro-commands) (major-mode-commands entries)
               (if (assq 'diff (registered-modes)) (diff-motion-commands) '())
               (extension-commands) (scheme-commands) (semantic-commands)

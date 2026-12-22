@@ -28,7 +28,7 @@ if(UNIX)
   find_package(ZLIB REQUIRED)
   set(chez_native_sources src/core/chez-server.cpp src/core/chez-codec.cpp src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-job.cpp
                           src/core/chez-terminal.cpp src/core/chez-syntax.cpp src/core/chez-actions.cpp
-                          src/core/chez-regexp.cpp)
+                          src/core/chez-regexp.cpp src/core/chez-diff.cpp)
   # Keep standalone packages relocatable. Grammars are loaded only from
   # an explicitly configured directory, never from a visited project.
   option(EMACS_CHEZ_TREESITTER "Use an installed static Tree-sitter runtime" ON)
@@ -154,6 +154,9 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/test/core/minibuffer.scm" "${PROJECT_SOURCE_DIR}/scheme")
     add_test(NAME core.chez-source COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-source.scm" "${PROJECT_SOURCE_DIR}/scheme")
+    add_test(NAME core.chez-changes COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
+      "${PROJECT_SOURCE_DIR}/test/core/chez-changes.scm" "$<TARGET_FILE:chez_text>"
+      "${PROJECT_SOURCE_DIR}/scheme")
     add_test(NAME core.chez-native COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-native.scm" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/scheme/init.scm")

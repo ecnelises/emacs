@@ -1691,7 +1691,7 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
 // Replace only the changed span, preserving layout outside it. Full
 // reconciliation is reserved for initial display and error recovery.
 int
-cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteger start,
+cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInteger start,
              NSUInteger end, NSUInteger anchor, NSUInteger point)
 {
   @autoreleasepool
@@ -1700,6 +1700,7 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
       NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
       NSTextView *v = host.panes[@(pane)].documentView;
       BOOL peer = v != host.view;
+      BOOL full = flags & 1, reveal = flags & 2;
       if (!v)
         return 0;
       NSUInteger n = v.string.length;
@@ -1748,7 +1749,7 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
           ((CFCodeView *)v).anchor = anchor;
           if (!NSEqualRanges (v.selectedRange, NSMakeRange (a, b - a)))
             v.selectedRange = NSMakeRange (a, b - a);
-          if (!peer || full)
+          if (!peer || full || reveal)
             [v scrollRangeToVisible:NSMakeRange (point, 0)];
         }
       @finally

@@ -37,6 +37,27 @@ attribute (NSTextView *v, NSString *token, NSString *key)
   return [v.layoutManager temporaryAttribute:key atCharacterIndex:range.location effectiveRange:NULL];
 }
 
+static int
+visibleComparisonSides (NSView *parent, NSString *token)
+{
+  int count = 0;
+  if ([parent isKindOfClass:NSTextView.class])
+    {
+      NSTextView *v = (NSTextView *)parent;
+      NSRange r = [v.string rangeOfString:token];
+      if (r.length && [v.string containsString:@"Line 1600 in a long document."])
+        {
+          NSUInteger g = [v.layoutManager glyphIndexForCharacterAtIndex:r.location];
+          NSRect rect = [v.layoutManager lineFragmentRectForGlyphAtIndex:g effectiveRange:NULL];
+          rect.origin.y += v.textContainerOrigin.y;
+          if (NSIntersectsRect (rect, v.visibleRect) && NSLocationInRange (r.location, v.selectedRange))
+            ++count;
+        }
+    }
+  for (NSView *v in parent.subviews) count += visibleComparisonSides (v, token);
+  return count;
+}
+
 static BOOL
 ready (NSView *v)
 {
@@ -1040,6 +1061,7 @@ cf_ui_test (void)
       }
     else if (step == 97)
       {
+        if (v.isFieldEditor) return;
         REQUIRE (v == pane && !w.documentEdited);
         REQUIRE (v.selectedRange.location == NSMaxRange ([v.string rangeOfString:@"First"]));
         key (w, @"%", 23, meta | NSEventModifierFlagShift);
@@ -1142,9 +1164,80 @@ cf_ui_test (void)
         key (second, @"5", 23, 0);
         key (second, @"o", 31, 0);
       }
-    else
+    else if (step == 115)
       {
         REQUIRE ([bar.string containsString:@"Only one frame"]);
+        v.selectedRange = [v.string rangeOfString:@"First body"];
+        [v insertText:@"Edited First body" replacementRange:v.selectedRange];
+      }
+    else if (step == 116)
+      {
+        v.selectedRange = [v.string rangeOfString:@"Another body"];
+        [v insertText:@"Changed Another body" replacementRange:v.selectedRange];
+      }
+    else if (step == 117)
+      {
+        REQUIRE (w.documentEdited && [v.string containsString:@"Edited First body"] &&
+                 [v.string containsString:@"Changed Another body"]);
+        key (w, @"x", 7, meta);
+      }
+    else if (step == 118)
+      {
+        if (!v.isFieldEditor) return;
+        [v insertText:@"ediff-current-file" replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+      }
+    else if (step == 119 || step == 120)
+      {
+        if (v.isFieldEditor) return;
+        NSString *token = step == 119 ? @"First body" : @"Another body";
+        REQUIRE ([v.string containsString:@"@@ -"]);
+        REQUIRE (visibleComparisonSides (w.contentView, token) == 2);
+        if (step == 119) key (w, @"n", 45, 0);
+        else key (w, @"b", 11, 0);
+      }
+    else if (step == 121)
+      {
+        REQUIRE ([bar.string containsString:@"Copied B to A"]);
+        key (w, @"q", 12, 0);
+      }
+    else if (step == 122)
+      {
+        REQUIRE ([v.string containsString:@"Edited First body"] && ![v.string containsString:@"Changed Another body"]);
+        key (w, @"z", 6, cmd);
+      }
+    else if (step == 123)
+      {
+        NSLog (@"Ediff undo copy %@ %@", w.title, bar.string);
+        REQUIRE (w.documentEdited && [v.string containsString:@"Edited First body"] && [v.string containsString:@"Changed Another body"]);
+        key (w, @"z", 6, cmd);
+      }
+    else if (step == 124)
+      {
+        NSLog (@"Ediff undo second edit %@ %@", w.title, bar.string);
+        REQUIRE (w.documentEdited && [v.string containsString:@"Edited First body"] && ![v.string containsString:@"Changed Another body"]);
+        key (w, @"z", 6, cmd);
+      }
+    else if (step == 125)
+      {
+        NSLog (@"Ediff undo first edit %@ %@", w.title, bar.string);
+        REQUIRE (!w.documentEdited && ![v.string containsString:@"Edited First body"]);
+        for (int i = 0; i < 3; ++i) key (w, @"z", 6, cmd | NSEventModifierFlagShift);
+        key (w, @"x", 7, ctrl);
+        key (w, @"=", 24, 0);
+      }
+    else if (step == 126)
+      {
+        if (![bar.string containsString:@"U+"]) return;
+        REQUIRE (w.documentEdited && [v.string containsString:@"Edited First body"] &&
+                 ![v.string containsString:@"Changed Another body"]);
+        for (int i = 0; i < 3; ++i) key (w, @"z", 6, cmd);
+      }
+    else
+      {
+        if (w.documentEdited) return;
+        REQUIRE (![v.string containsString:@"Edited First body"] && ![v.string containsString:@"Changed Another body"]);
+        NSLog (@"Ediff source scroll, copy, layout restoration and undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

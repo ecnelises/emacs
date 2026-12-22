@@ -577,7 +577,7 @@
         ((window)
          (case (car args)
            ((other-buffer) (navigate 'other-buffer (cadr args)))
-           ((new-frame other-frame select-frame delete-frame visit-frame)
+           ((new-frame other-frame select-frame delete-frame visit-frame comparison)
             (apply navigate args))
            ((switch-project) (switch-project!))
            ((save-layout load-layout) (navigate (car args) (root-of)))
