@@ -135,13 +135,15 @@
       (and (< at (string-length line)) (char=? (string-ref line at) #\|))))
   ;; Return the end of the bullet, before whitespace and any checkbox.
   ;; A star in column zero belongs to a heading.
-  (define (org-list-marker s)
+  (define (org-list-marker s . alpha?)
     (define n (string-length s))
     (define a (skip-space s 0))
     (define b
       (and (< a n)
            (let ((c (string-ref s a)))
              (cond ((or (memv c '(#\- #\+)) (and (> a 0) (char=? c #\*))) (+ a 1))
+                   ((and (pair? alpha?) (car alpha?) (or (char<=? #\a c #\z) (char<=? #\A c #\Z))
+                         (< (+ a 1) n) (memv (string-ref s (+ a 1)) '(#\. #\)))) (+ a 2))
                    ((char-numeric? c)
                     (let loop ((i (+ a 1)))
                       (and (< i n)

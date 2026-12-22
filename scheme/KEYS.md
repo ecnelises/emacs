@@ -247,6 +247,10 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c C-M-w` | Refile in reverse note order |
 | `C-c C-x n` / `C-c C-x c` | Insert a sibling / child TODO |
 | `C-c C-x u` / `C-c C-x d` | Move the subtree up / down |
+| `M-up` / `M-down` on a list | Move the item, including its children |
+| `M-left` / `M-right` on a list | Outdent / indent an item, add Shift for its children |
+| `C-c -` / `C-c *` / `C-c C-*` | Cycle bullets or toggle items / toggle headings / make a list into a subtree |
+| `C-c C-x C-r` | Select one radio checkbox among siblings |
 | `C-c C-x l` / `C-c C-x r` | Promote / demote |
 | `C-c '` in a source block | Edit in the block's language mode. Repeat to return, or use `C-c C-k` to abort |
 | `C-c C-v e` / `C-c C-v s` / `C-c C-v b` | Execute a trusted block / subtree / document |

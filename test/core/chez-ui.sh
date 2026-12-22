@@ -5,12 +5,12 @@ set -eu
 dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
-unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP
+unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT
 if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
-trap 'rm -f "$dir/hints.c" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$long"; rmdir "$dir/folder" "$dir"' EXIT
+trap 'rm -f "$dir/lists.org" "$dir/hints.c" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$long"; rmdir "$dir/folder" "$dir"' EXIT
 mkdir "$dir/folder"
 cp "$(dirname "$0")/../../doc/lispintro/cons-3.png" "$dir/folder/preview.png"
 touch "$long"
@@ -52,6 +52,9 @@ cat >>"$dir/.ui.scm" <<'SCM'
 ((foreign-procedure "cf_ui_test" () void))
 SCM
 if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
+  printf '* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n' > "$dir/lists.org"
+  CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+  if [ -n "${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then exit 0; fi
   "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"
   echo "Default GPU text, Org first draw and folding, M-x, named buffers, file minibuffer and Dired passed"
 fi

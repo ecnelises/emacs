@@ -276,9 +276,95 @@ checkLanguageUI (void)
   }];
 }
 
+static void
+checkOrgEditingUI (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    const NSEventModifierFlags ctrl = NSEventModifierFlagControl;
+    const NSEventModifierFlags opt = NSEventModifierFlagOption;
+    const NSEventModifierFlags fn = NSEventModifierFlagFunction;
+    const NSEventModifierFlags shift = NSEventModifierFlagShift;
+    if (++attempts > 120) { NSLog (@"Org edit timeout at %d", step); exit (2); }
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    if (!w || ![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    NSTextView *v = (NSTextView *)w.firstResponder;
+    NSTextView *bar = find (w.contentView, @"ChezModeLine");
+    if (!ready (v) || ![v.string containsString:@"第二项"]) return;
+    NSRange item = [v.string rangeOfString:@"第二项"];
+    NSString *original = @"* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n";
+    switch (step)
+      {
+      case 0:
+        REQUIRE ([v.string isEqual:original]);
+        v.selectedRange = NSMakeRange (item.location, 0);
+        key (w, @"\uf70c", 101, fn);
+        break;
+      case 1:
+        if (![bar.string containsString:@"Set breakpoint at lists.org:3"]) return;
+        REQUIRE (!w.documentEdited);
+        key (w, @"\uf70c", 101, fn);
+        break;
+      case 2:
+        if (![bar.string containsString:@"Removed breakpoint"]) return;
+        key (w, @"\uf700", 126, opt | fn);
+        break;
+      case 3:
+        if (![v.string containsString:@"第二项\n  + Child\n- [X] First"]) return;
+        REQUIRE (item.location == v.selectedRange.location);
+        key (w, @"\uf701", 125, opt | fn);
+        break;
+      case 4:
+        if (![v.string isEqual:original]) return;
+        key (w, @"\uf703", 124, opt | shift | fn);
+        break;
+      case 5:
+        if (![v.string containsString:@"  - [ ] 第二项\n    + Child"]) return;
+        REQUIRE (v.selectedRange.location == item.location);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 6:
+        if (![v.string isEqual:original]) return;
+        v.selectedRange = NSMakeRange (item.location, 0);
+        key (w, @"c", 8, ctrl);
+        key (w, @"-", 27, 0);
+        break;
+      case 7:
+        if (![v.string containsString:@"+ [ ] 第二项"]) return;
+        REQUIRE ([v.string containsString:@"+ [X] First"]);
+        key (w, @"c", 8, ctrl);
+        key (w, @"*", 28, ctrl | shift);
+        break;
+      case 8:
+        if (![v.string containsString:@"** TODO 第二项\n*** Child"]) return;
+        REQUIRE ([v.string containsString:@"** DONE First"]);
+        capture (v, @"org-list-headings.png");
+        for (int i = 0; i < 2; ++i) key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 9:
+        if (![v.string isEqual:original]) return;
+        // Moving up and down produced identical bytes in two revisions.
+        // Undo both moves to return to the initial saved revision.
+        REQUIRE (w.documentEdited);
+        for (int i = 0; i < 2; ++i) key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      default:
+        if (w.documentEdited) return;
+        REQUIRE ([v.string isEqual:original]);
+        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings and undo passed");
+        [timer invalidate];
+        key (w, @"q", 12, NSEventModifierFlagCommand);
+      }
+    step++;
+  }];
+}
+
 void
 cf_ui_test (void)
 {
+  if (getenv ("CF_UI_ORG_EDIT")) { checkOrgEditingUI (); return; }
   if (getenv ("CF_UI_LSP")) { checkLanguageUI (); return; }
   [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(NSTimer *timer) {
     static int step = -2, attempts;

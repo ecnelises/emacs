@@ -164,6 +164,35 @@ in Cocoa to insert a heading or TODO after the subtree. The corresponding
 commands are `org-insert-heading-respect-content` and
 `org-insert-todo-heading-respect-content`.
 
+### Plain lists
+
+`M-up` and `M-down` move an item with its continuation lines and
+children. `M-left` and `M-right` change one level. Add Shift to carry
+the whole item tree. You can select sibling items before indenting.
+On the first item of the outer list, Shift moves the entire list
+one column. `org-next-item` and `org-previous-item` skip descendants.
+Use `org-beginning-of-item`, `org-end-of-item` and their `-list`
+variants for exact bounds.
+
+`C-c -` cycles sibling bullets or converts ordinary lines into items.
+Shift-Left and Shift-Right cycle in opposite directions on an item.
+`C-c *` toggles headings and `C-c C-*` turns a whole list into a
+subtree, mapping checkbox states to task keywords. These contextual
+keys retain the existing table operations. Use `M-x org-list-make-subtree`
+in terminals that cannot send Control-asterisk.
+
+Use `org-list-repair` after editing bullets by hand. It renumbers
+siblings, observes `[@6]` resets, realigns child items and updates
+checkboxes. Set `org-list-allow-alphabetical` for alphabetic numbering,
+`org-list-indent-offset` for extra child indentation or
+`org-list-use-circular-motion` to wrap at either end.
+
+`C-c C-x C-r` selects a radio checkbox and clears its siblings.
+For repeated use, put `#+ATTR_ORG: :radio t` above a list or enable
+`org-list-checkbox-radio-mode`. `org-reset-checkbox-state-subtree`
+clears all checkboxes under the current heading. On a heading,
+`C-c C-x C-b` toggles the section's boxes as a group.
+
 ### Task workflows
 
 `C-c C-t` cycles the active workflow, by default TODO, DONE and no

@@ -267,10 +267,10 @@
                                         'calculate-all op))))))))
     (list
       (command "org-table-align" "Align this Org table." '#() 'align)
-      (command "org-table-recalculate" "Recalculate a row, or the whole table with a prefix." '#("C-c *") 'calculate)
+      (command "org-table-recalculate" "Recalculate a row, or the whole table with a prefix." '#() 'calculate)
       (command "org-table-iterate" "Recalculate a table until stable." '#() 'iterate)
       (command "org-table-next-field" "Align and move to the next table field." '#() 'next)
       (command "org-table-next-row" "Align and move down in this column." '#() 'down)
       (command "org-table-previous-field" "Align and move back one field." '#("C-c C-x b") 'previous)
-      (command "org-table-insert-hline" "Insert a horizontal rule below." '#("C-c -") 'rule)))
+      (command "org-table-insert-hline" "Insert a horizontal rule below." '#() 'rule)))
 )

@@ -4,7 +4,8 @@
 (library (cf org-sheet)
   (export org-sheet-commands org-field-formula?)
   (import (chezscheme) (cf org-outline) (cf org-grid) (cf org-calc) (cf org-formula)
-          (cf org-table) (cf org-table-refs) (only (cf org-inline) org-table-display!) (cf interactive) (only (cf arguments) current-prefix-argument)
+          (cf org-table) (cf org-table-refs) (only (cf org-list) org-item-marker)
+          (only (cf org-list-edit) org-list-meta) (only (cf org-inline) org-table-display!) (cf interactive) (only (cf arguments) current-prefix-argument)
           (only (cf runtime) with-buffer runtime-set! runtime-ref) (only (cf files) load-source))
 
   (define (trim s) (trim-right (trim-left s)))
@@ -586,8 +587,9 @@
         (lambda (ctx)
           (with-outline ctx
             (lambda (rows i p parents)
-              (if (table? (vector-ref rows i)) (change ctx (sheet-here rows i p) op)
-                  (ctx 'call fallback)))))))
+              (cond ((table? (vector-ref rows i)) (change ctx (sheet-here rows i p) op))
+                    ((org-item-marker (vector-ref rows i)) (org-list-meta ctx rows i p op))
+                    (else (ctx 'call fallback))))))))
     (list
       (meta "org-metaleft" 'left "backward-word")
       (meta "org-metaright" 'right "forward-word")

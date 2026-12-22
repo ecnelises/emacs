@@ -23,3 +23,30 @@ def upstream(home, source, forms):
     return subprocess.check_output(
         [os.environ.get("GNU_EMACS", "emacs"), "-Q", "--batch", "-L", reference, "--eval", script],
         env=dict(os.environ, HOME=home, ORG_SOURCE=str(reference)), text=True, cwd=home)
+
+
+def reference_edits(home, cases, setup=""):
+    """Run many independent fixed Org command examples in a single GNU session.
+
+    Each case is (document with | at point, Lisp form). Keep the reference
+    editor out of the ordinary test dependency set. The caller also checks
+    its own expected document so an unavailable reference cannot mask drift.
+    """
+    forms = []
+    for source, command in cases:
+        left, marker, right = source.partition("|")
+        assert marker, source
+        raw = json.dumps(left + right, ensure_ascii=False)
+        forms.append(f"({raw} {1+len(left)} {command})")
+    script = r"""(require 'json)
+      (dolist (item '(%s))
+        (with-temp-buffer
+          (insert (car item)) (org-mode) (goto-char (nth 1 item))
+          %s
+          (eval (nth 2 item))
+          (princ (json-encode-string (concat (buffer-substring-no-properties 1 (point))
+                        "|" (buffer-substring-no-properties (point) (point-max)))))
+          (terpri)))""" % ("\n".join(forms), setup)
+    results = [json.loads(line) for line in upstream(home, "", script).splitlines()]
+    assert len(results) == len(cases)
+    return results

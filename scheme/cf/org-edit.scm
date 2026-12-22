@@ -4,7 +4,7 @@
 (library (cf org-edit)
   (export org-edit-commands)
   (import (chezscheme) (cf org-outline) (cf org-startup) (cf org-log) (cf org-planning) (cf org-properties)
-          (cf interactive) (cf org-note) (cf org-tags) (cf org-tree) (cf orderless)
+          (cf interactive) (cf org-note) (cf org-tags) (cf org-tree) (only (cf org-list-edit) org-insert-list-item!) (cf orderless)
           (only (cf registers) track! visit-mark) (only (cf runtime) buffer-value runtime-ref) (only (cf org-table) org-table-edit org-table-field?)
           (only (cf arguments) current-prefix-argument)
           (only (cf org-sources) for-each-org-source) (only (cf recovery) content-id)
@@ -263,60 +263,6 @@
       (reveal-range! ctx (+ end (string-length prefix)) (+ (cdr inherited) (string-length prefix))))
     (if todo? "New TODO" "New heading"))
 
-  (define (insert-item ctx rows i p checkbox?)
-    (define row (vector-ref rows i))
-    (define body (row-body row))
-    (define marker (org-list-marker body))
-    (define indent (skip-space body 0))
-    (define sep (string-ref body (- marker 1)))
-    (define ordered? (memv sep '(#\. #\))))
-    (define start (row-start row))
-    (define eol (if (string=? (row-eol row) "") (org-newline rows) (row-eol row)))
-    (define before? (<= p (+ start (skip-space body marker))))
-    (define edits '())
-    ;; Only renumber bullets at this depth. Stop at a heading, literal
-    ;; block or non-list paragraph and leave nested lists alone.
-    (define (peer j)
-      (let* ((r (vector-ref rows j)) (s (row-body r)) (k (skip-space s 0))
-             (end (org-list-marker s)))
-        (cond ((or (row-literal? r) (positive? (row-level r)) (string=? s "")) #f)
-              ((> k indent) 'child)
-              ((and (= k indent) end (char=? sep (string-ref s (- end 1)))) end)
-              (else #f))))
-    (define number
-      (and ordered?
-           (let loop ((j (- i 1)) (n 1))
-             (let ((kind (and (>= j 0) (peer j))))
-               (cond ((not kind) n) ((eq? kind 'child) (loop (- j 1) n))
-                     (else (loop (- j 1) (+ n 1))))))))
-    (define (prefix n)
-      (string-append (substring body 0 indent) (if ordered? (number->string n) "")
-                     (string sep) " "))
-    (define new (string-append (prefix (and number (if before? number (+ number 1))))
-                               (if checkbox? "[ ] " "")))
-    (define split (min (string-length body) (max 0 (- p start))))
-    (define first (if before? "" (string-append (if ordered? (prefix number) (substring body 0 (+ marker 1)))
-                                                (substring body (+ marker 1) split) eol)))
-    (define following
-      (if before?
-          (string-append eol (if ordered? (string-append (prefix (+ 1 number))
-                                                        (substring body (+ marker 1) (string-length body))) body))
-          (trim-left (substring body split (string-length body)))))
-    (when (row-literal? row) (error 'org "Move outside the block or drawer first"))
-    (when ordered?
-      (let loop ((j (+ i 1)) (n (+ 2 number)))
-        (let ((kind (and (< j (vector-length rows)) (peer j))))
-          (cond ((eq? kind 'child) (loop (+ j 1) n))
-                (kind
-                 (let ((a (row-start (vector-ref rows j))))
-                   (set! edits (cons (vector (+ a indent) (+ a kind -1) (number->string n)) edits)))
-                 (loop (+ j 1) (+ n 1)))))))
-    (ctx 'apply
-      (list->vector (cons (vector start (+ start (string-length body)) (string-append first new following))
-                          (reverse edits)))
-      (+ start (string-length first) (string-length new)) #f)
-    "New item")
-
   ;; Normal text needs just the current line. Parse the outline only
   ;; for a structural action, where table-like source must stay literal.
   (define (org-return ctx)
@@ -361,13 +307,13 @@
             (let ((head (and (pair? parents) (car parents))))
               (when (and head (> (max p (or m p)) (org-pos rows (org-end rows head))))
                 (error 'org "Select only one Org subtree"))
-              (cond ((and (memq op '(meta meta-todo item))
-                          (org-list-marker (row-body (vector-ref rows i))))
-                     (insert-item ctx rows i p (eq? op 'meta-todo)))
-                    ((eq? op 'item) (error 'org "Move to a list item first"))
-                    ((and (eq? op 'meta) (org-table-line? (row-body (vector-ref rows i))))
+              (cond ((and (eq? op 'meta) (org-table-line? (row-body (vector-ref rows i))))
                      (if (org-table-field? (vector-ref rows i) p)
                          (org-table-edit ctx rows i p 'split) ""))
+                    ((and (memq op '(meta meta-todo item))
+                          (org-insert-list-item! ctx rows (org-row-at rows p) p
+                            (or (eq? op 'meta-todo) (and (eq? op 'item) (current-prefix-argument))))))
+                    ((eq? op 'item) (error 'org "Move to a list item first"))
                     ((memq op '(meta meta-todo heading subheading todo-heading todo-subheading))
                      (insert-heading ctx rows i head p op))
                     ((not head) (error 'org "No Org heading at point"))
