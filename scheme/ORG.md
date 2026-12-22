@@ -353,6 +353,32 @@ elsewhere. To override it, set `CHEZ_EDITOR_ORG_BROWSER` to an absolute
 program path before launch. After confirmation, the program receives the
 URL as its sole argument. HTTP hosts use ASCII names without user info.
 
+### Indenting and joining lines
+
+Use `TAB` in prose or a source body to indent the line, and
+`C-M-\` to indent a selected region. `org-indent-block` and
+`org-indent-drawer` work on a complete element. `org-unindent-buffer`
+removes common margins in the accessible text. It preserves relative
+spacing inside lists and blocks. A star bullet keeps at least one
+space, so unindenting a list cannot turn an item into a heading.
+
+`RET` splits a heading's title while retaining priority, workflow
+keyword and aligned tags. `M-^` joins lines, putting new text before
+any tags. A prefix joins the following line. `C-j` reverses the
+normal electric indentation choice. `org-return-follows-link` is off
+by default. Turning it on lets Return follow links and visit the
+calendar at timestamps.
+
+`org-adapt-indentation` accepts `#f` (default), `#t`, or
+`'headline-data`. Visual indent mode, including `#+STARTUP: indent`,
+suppresses automatic heading margins in the file. Explicit source
+indentation still applies. Set `org-src-content-indentation` to change
+the default two-space source margin. The earlier Rev setting
+`org-edit-src-content-indentation` supplies the fallback.
+`org-src-tab-acts-natively` controls language indentation. Python
+region indentation preserves relative whitespace, and `-i` suppresses
+the common Org margin. Editing and indenting never execute code.
+
 ### Display and previews
 
 `M-x org-indent-mode` and `M-x org-num-mode` toggle visual prefixes.

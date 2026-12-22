@@ -2,12 +2,22 @@
 ;; Shared, pure operations on scanned Org subtrees. Keep syntax and
 ;; metadata edits independent of the file, buffer or agenda caller.
 (library (cf org-tree)
-  (export shifted-subtree org-tree-insert-at org-splice org-directive org-join
+  (export shifted-subtree org-tree-insert-at org-splice org-rewrite org-directive org-join
           org-entry-properties org-aligned-heading org-all-tags)
   (import (chezscheme) (cf org-outline) (cf org-tags) (cf org-properties)
           (only (cf org-planning) org-local-tags org-planning-end org-tags-edit)
           (only (cf cells) columns) (only (cf runtime) buffer-value))
 
+  (define (org-rewrite s edits)
+    (define out (open-output-string))
+    (let loop ((a 0) (rest edits))
+      (if (null? rest)
+          (begin (display (substring s a (string-length s)) out) (get-output-string out))
+          (let* ((edit (car rest)) (start (vector-ref edit 0)) (end (vector-ref edit 1)))
+            (unless (<= a start end (string-length s)) (error 'org "Overlapping source edits"))
+            (display (substring s a start) out)
+            (display (vector-ref edit 2) out)
+            (loop end (cdr rest))))))
   (define (org-splice s edit)
     (string-append (substring s 0 (vector-ref edit 0)) (vector-ref edit 2)
                    (substring s (vector-ref edit 1) (string-length s))))

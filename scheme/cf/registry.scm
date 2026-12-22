@@ -533,6 +533,8 @@
           ("C-S-left" "org-shiftcontrolleft") ("C-S-right" "org-shiftcontrolright")
           ("C-S-up" "org-shiftcontrolup") ("C-S-down" "org-shiftcontroldown")
           ("C-a" "org-beginning-of-line") ("C-e" "org-end-of-line")
+          ("C-M-\\" "org-indent-region")
+          ("C-j" "org-return-and-maybe-indent") ("M-^" "org-delete-indentation")
           ("C-k" "org-kill-line") ("C-o" "org-open-line") ("M-q" "org-fill-paragraph")
           ("M-a" "org-backward-sentence") ("M-e" "org-forward-sentence")
           ("C-M-S-right" "org-increase-number-at-point") ("C-M-S-left" "org-decrease-number-at-point")

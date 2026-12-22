@@ -272,36 +272,6 @@
 
   ;; Normal text needs just the current line. Parse the outline only
   ;; for a structural action, where table-like source must stay literal.
-  (define (org-return ctx)
-    (define (newline) (ctx 'call "newline-indent") "")
-    (define (insert-at at row rows)
-      (let ((eol (if (string=? (row-eol row) "") (org-newline rows) (row-eol row))))
-        (ctx 'apply (vector (vector at at eol)) (+ at (string-length eol)) #f) ""))
-    (let*-values (((p m) (ctx 'selection))
-                  ((r) (ctx 'view 'line-at p))
-                  ((start) (vector-ref r 2)) ((end) (vector-ref r 3))
-                  ((s) (and (<= (- end start) 32768) (ctx 'view 'read start end))))
-      (cond
-        ((or (not (eq? (ctx 'mode) 'org)) (positive? (ctx 'view 'scope))
-             (and m (not (= m p))) (current-prefix-argument) (not s)
-             (not (or (org-table-line? s)
-                      (and (starts? s "*") (< start p) (<= (- p start) (+ (org-heading-depth s) 5))))))
-         (newline))
-        (else
-         (let* ((rows (guard (c (else #f)) (org-scan (ctx 'view 'visible))))
-                (i (and rows (org-row-at rows p))) (row (and i (vector-ref rows i)))
-                (stop (and row (+ start (string-length (row-body row))))))
-           (cond
-             ((or (not row) (row-literal? row)) (newline))
-             ((org-table-line? s)
-              (if (< (+ start (skip-space s 0)) p stop)
-                  (org-table-edit ctx rows i p 'down) (insert-at p row rows)))
-             ((and (positive? (row-level row))
-                   (let ((state (org-task-state (org-title row) (org-task-keywords rows))))
-                     (<= p (+ start (row-level row) (if state (+ 1 (string-length state)) 0)))))
-              (insert-at stop row rows))
-             (else (newline))))))))
-
   (define (org-edit-commands require-org)
     (define (command name label keys op)
       (session-command name label keys
@@ -352,7 +322,6 @@
                      (append-heading ctx rows head (eq? op 'child) (not (eq? op 'after))))
                     (else (reorder ctx rows head p m op))))))))
     (list
-      (session-command "org-return" "Insert a newline or move down in an Org table." '#() org-return)
       (command "org-meta-return" "Split a field or insert a list item or heading." '#() 'meta)
       (command "org-insert-item" "Insert a list item at point." '#() 'item)
       (command "org-insert-todo-heading-or-item" "Insert a checkbox item or TODO heading." '#() 'meta-todo)

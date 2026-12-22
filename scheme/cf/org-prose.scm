@@ -2,7 +2,7 @@
 ;; Text editing inside an Org outline. Keep line operations cheap when
 ;; special behavior is disabled or a line contains no structural marker.
 (library (cf org-prose)
-  (export org-prose-commands org-paragraph-ranges)
+  (export org-prose-commands org-paragraph-ranges (rename (title-start org-title-start)))
   (import (chezscheme) (cf interactive) (cf org-outline) (cf org-element) (cf org-list)
           (cf org-bracket) (cf org-table) (cf org-formula) (cf org-tree) (cf text-flow)
           (only (cf org-planning) org-local-tags) (only (cf cells) columns)

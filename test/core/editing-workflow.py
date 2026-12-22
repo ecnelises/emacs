@@ -192,7 +192,7 @@ with TemporaryDirectory() as tmp:
          "|name|value|\n|aaa|123|\n", "org")
     edit(forward * 2 + b"\r", "| 甲 | 乙 |\r\n|    |    |\r\n", "|甲|乙|\r\n", "org")
     edit(forward * 2 + b"\x1b\r" + undo, "|name|value|\r\n", "|name|value|\r\n", "org")
-    edit(down + forward * 2 + b"\r", "#+begin_src text\n|a\nb|cd|\n#+end_src\n",
+    edit(down + forward * 2 + b"\r", "#+begin_src text\n  |a\n  b|cd|\n#+end_src\n",
          "#+begin_src text\n|ab|cd|\n#+end_src\n", "org")
     print("Org fold boundaries, heading movement, search, TODO, list and table editing passed")
 

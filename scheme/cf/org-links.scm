@@ -2,7 +2,7 @@
 ;; Bracket links are data. Opening one never evaluates a form, searches
 ;; for an executable in the document directory, or constructs shell text.
 (library (cf org-links)
-  (export org-link-commands org-store-link! org-open-target (rename (web-host org-web-host) (render org-bracket-string)))
+  (export org-link-commands (rename (plain-at org-plain-link-at)) org-store-link! org-open-target (rename (web-host org-web-host) (render org-bracket-string)))
   (import (chezscheme) (cf interactive) (cf org-outline) (cf orderless)
           (cf files) (only (cf org-navigation) org-push-location!) (cf org-id) (cf org-attach-path) (cf org-properties) (cf org-bracket)
           (only (cf runtime) runtime-ref runtime-set! buffer-value) (only (cf recovery) content-id) (only (cf regexp) with-regexp-first))

@@ -5,7 +5,7 @@
   (export org-blocks block-inline block-call bind-call block-first block-last block-name block-language block-indent
           block-at block-by-name block-headers block-param block-vars block-text
           block-expand block-body-range block-escaped block-words block-mode block-language-mode
-          code-line common-code-indent code-preserved? code-margin
+          code-line common-code-indent code-preserved? code-margin org-code-indent
           block-result-index block-language-extension block-join)
   (import (chezscheme) (cf org-outline) (cf org-inline-syntax) (cf org-properties) (cf org-grid)
           (only (cf org-table) org-table-cells) (only (cf org-calc) calc-number)
@@ -192,10 +192,12 @@
           (let* ((s (row-body (vector-ref rows i))) (n (skip-space s 0)))
             (loop (+ 1 i) (cond ((= n (string-length s)) width)
                                 (width (min n width)) (else n)))))))
+  (define (org-code-indent)
+    (or (buffer-value 'org-src-content-indentation #f) (buffer-value 'org-edit-src-content-indentation)))
   (define (code-margin header)
     (if (code-preserved? header) ""
         (string-append (substring header 0 (skip-space header 0))
-                       (make-string (buffer-value 'org-edit-src-content-indentation) #\space))))
+                       (make-string (org-code-indent) #\space))))
   (define (block-text rows block)
     (let ((x (block-inline block)))
       (if x (let* ((row (vector-ref rows (block-first block))) (base (row-start row)))
