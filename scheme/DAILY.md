@@ -449,6 +449,13 @@ the current buffer with `C-c l i`.
 | Follow a project-local definition | C-c l . | Server Definition |
 | Visit a server diagnostic | C-c l n | Server Diagnostics |
 | Review a symbol rename | C-c l R | Review Server Rename |
+| Choose a text change / quick fix | C-c l a / C-c l q | Review Code Actions / Quick Fix |
+| Refactor a selection / fix all | C-c l e / C-c l x | Refactor Selection / Fix All |
+| Organize imports | C-c l o | Organize Imports |
+| Preview formatting of the buffer / region | C-c l F / C-c l g | Review Server Formatting / Review Region Formatting |
+| Find declaration / implementation / type | C-c l D / C-c l I / C-c l t | Find Declaration / Find Implementation / Find Type Definition |
+| Visit a reference / inspect a signature | C-c l u / C-c l ( | Server References / Signature Help |
+| Search document / workspace symbols | C-c l S / C-c l w | Document Symbols / Workspace Symbols |
 | Check project structure without a server | C-c l d | Project → Check Sources |
 
 ### Completion while typing
@@ -537,8 +544,9 @@ macro-expansion annotations and tail-position overlays are unavailable.
 Switch buffers with `C-x b RET` or ⌘]. Unsaved changes synchronize on idle
 and before requests. The editor handles UTF-16 positions and keeps
 diagnostics per document. `C-c l n` needs a server that publishes
-diagnostics. Hover shows the first returned text. Definition uses the
-first local location. Completion inserts a matching identifier suffix
+diagnostics. Hover shows the first returned text. When a query returns
+several locations, filter the list and press Return. Use `M-,` to go
+back. Completion inserts a matching identifier suffix
 without running snippets or server commands.
 
 Continue editing while waiting. A new query supersedes the previous one.
@@ -547,6 +555,28 @@ Requests time out after about 4.5 seconds. A transport failure is
 isolated to the affected connection. `C-c l r` restarts that server.
 A successful profile reload disconnects all servers and cancels pending
 external commands. A rejected profile keeps the active session.
+
+### Review a code action
+
+Use `C-c l a` at point or over a selection. The server sees a UTF-16
+range and the current diagnostics intersecting it. If several actions
+apply, filter by title or kind. A star marks the preferred fix.
+The editor requests missing edits with `codeAction/resolve` when
+available. `C-c l F` and `C-c l g` use the server's formatting rules
+and the same review. `C-c l f` still uses the configured stdin formatter.
+
+Read the complete line diff in `*Code Action*`. Use `n` and `p` for
+changes. Press `C-c C-c` to apply one undo group or `q` to discard it.
+Changes stay in buffers until saved. A closed target opens only on
+approval. Changes to reviewed sources invalidate the proposal.
+Only text edits in regular local files in the same project and using
+the same server are supported. File operations, command-based actions,
+change annotations and unsolicited workspace edits are refused.
+
+The `eglot`, `eglot-rename`, `eglot-code-actions`,
+`eglot-code-action-quickfix`, `eglot-code-action-organize-imports`
+and `eglot-format` command names use this Chez client. Use
+`editor-server!` in your Scheme profile to configure its executable.
 
 ### Review a rename
 

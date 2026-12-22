@@ -93,9 +93,10 @@
                            (vector->list (vector-ref spec 2)))))
        ;; Keep the native shortcuts on the Workbench aliases. The matching
        ;; project commands still participate in M-x and key resolution.
-       (unless (and (equal? group "Project") (not binding)
-                    (member name '("project-find-file" "project-search" "project-compile"
-                                   "project-shell" "project-visit-buffer")))
+       (unless (or (equal? group "Aliases")
+                   (and (equal? group "Project") (not binding)
+                        (member name '("project-find-file" "project-search" "project-compile"
+                                       "project-shell" "project-visit-buffer"))))
          (menu (if org? "Org" group)
                (if (member group '("Scheme" "Modes")) name (vector-ref spec 1))
                (cond ((equal? binding "s-RET") "\r")

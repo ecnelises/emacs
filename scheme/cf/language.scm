@@ -2,59 +2,9 @@
 ;; Explicit local and native SSH LSP connections. Each pair of project root and argv
 ;; gets a separate stream. No server-supplied commands or settings are executed.
 (library (cf language)
-  (export make-language-service visit-language-result uri-path)
+  (export make-language-service)
   (import (chezscheme) (cf tools) (cf json) (cf hooks) (cf files) (cf ssh)
-          (cf navigator) (cf recovery) (cf orderless) (cf rpc))
-
-  (define (uri path)
-    (let ((b (string->utf8 path)))
-      (with-output-to-string
-        (lambda ()
-          (display "file://")
-          (do ((i 0 (+ i 1))) ((= i (bytevector-length b)))
-            (let* ((v (bytevector-u8-ref b i)) (c (integer->char v)))
-              (if (or (<= 65 v 90) (<= 97 v 122) (<= 48 v 57) (memv c '(#\- #\. #\_ #\~ #\/)))
-                  (write-char c) (printf "%~2,'0x" v))))))))
-  (define (uri-path s)
-    (unless (and (string? s) (prefix? "file:///" s)) (error 'lsp "Expected a local file URI"))
-    (let ((b (string->utf8 s)))
-      (let-values (((out finish) (open-bytevector-output-port)))
-        (let loop ((i 7))
-          (cond ((= i (bytevector-length b)) (tool-text (finish)))
-                ((= 37 (bytevector-u8-ref b i))
-                 (let ((v (and (< (+ i 2) (bytevector-length b))
-                               (string->number
-                                 (string (integer->char (bytevector-u8-ref b (+ i 1)))
-                                         (integer->char (bytevector-u8-ref b (+ i 2)))) 16))))
-                   (unless (and (fixnum? v) (<= 1 v 255)) (error 'lsp "Invalid file URI escape"))
-                   (put-u8 out v))
-                 (loop (+ i 3)))
-                (else (put-u8 out (bytevector-u8-ref b i)) (loop (+ i 1))))))))
-
-  (define (visit-language-result op result pick jump path)
-    (define (location file range label)
-      (let ((at (field range "start")))
-        (jump file (field at "line") (field at "character"))
-        label))
-    (define (hover text)
-      (cond ((string? text) text)
-            ((and (vector? text) (> (vector-length text) 0)) (hover (vector-ref text 0)))
-            (else (or (field text "value") "No hover information"))))
-    (case op
-      ((diagnostics)
-       (let ((items (vector->list result)))
-         (if (null? items) "No server diagnostics"
-             (let* ((rows (map (lambda (d) (cons (field d "message") d)) items))
-                    (d (if (null? (cdr rows)) (cdar rows)
-                           (pick "Diagnostics" (orderless-filter rows)))))
-               (location path (field d "range") (field d "message"))))))
-      ((hover) (hover (field result "contents")))
-      ((definition)
-       (let ((d (if (vector? result) (and (> (vector-length result) 0) (vector-ref result 0))
-                    result)))
-         (unless (field d "uri") (error 'lsp "No server definition"))
-         (location (uri-path (field d "uri")) (field d "range") "Server definition")))
-      (else result)))
+          (cf navigator) (cf recovery) (cf lsp-protocol) (cf rpc))
 
   (define-record-type document
     (fields id path uri mode (mutable stamp) (mutable version) (mutable diagnostics)))
@@ -171,10 +121,7 @@
       (set! stream (make-language-stream channel receive!))
       (ask! 'initialize "initialize"
         (json-object "processId" 'null "rootUri" (uri root)
-          "capabilities" (json-object
-            "general" (json-object "positionEncodings" '#("utf-16"))
-            "workspace" (json-object "workspaceEdit" (json-object "documentChanges" #t))
-            "textDocument" (json-object "publishDiagnostics" (json-object "versionSupport" #t))))
+          "capabilities" (client-capabilities))
         #f #f)
       "Starting language server…")
     (define (synchronize!)
@@ -221,24 +168,21 @@
                        "contentChanges" (vector (json-object "text" (text (workspace 'lookup id))))))))))
             files))
         (set! snapshot current)))
-    (define (request! op path p new-name deliver)
+    (define (request! op path p argument deliver)
       (cond
         ((and pending (eq? (request-op pending) 'initialize)) "Language server initializing…")
         (else
          (cancel!)
          (synchronize!)
-         (let* ((d (or (find-path path) (error 'lsp "Document unavailable")))
-                (line (view 'line-at p))
-                (col (- (view 'to-utf16 p) (view 'to-utf16 (vector-ref line 2))))
-                (params (json-object "textDocument" (json-object "uri" (document-uri d))
-                          "position" (json-object "line" (vector-ref line 0) "character" col))))
+         (let ((d (or (find-path path) (error 'lsp "Document unavailable"))))
            (case op
              ((start) (format "~a ready  ~a documents" (car argv) (length docs)))
              ((diagnostics) (ask! op #f #f d deliver) "Checking diagnostics…")
              (else
-              (ask! op (string-append "textDocument/" (symbol->string op))
-                    (if new-name (cons (cons "newName" new-name) params) params) d deliver)
-              (format "Requesting ~a…" op)))))))
+              (let-values (((method params) (language-request op (document-uri d) view p argument
+                                                             (document-diagnostics d))))
+                (ask! op method params d deliver)
+                (format "Requesting ~a…" op))))))))
     (define (poll! budget)
       (stream 'poll budget)
       (cond
@@ -316,7 +260,7 @@
         (let ((s (make-session key channel (make-peer channel key sources workspace view text))))
           (set! sessions (cons s sessions))
           (call! s 'connect))))
-    (define (request! op dir path mode p new-name deliver)
+    (define (request! op dir path mode p argument deliver)
       (define args (server-program mode (native-ssh-path? dir)))
       (define key (cons dir args))
       (define s (lookup key))
@@ -333,7 +277,7 @@
         (else
          (invalidate! #f)
          (set! sessions (cons s (remq s sessions)))
-         (call! s op path p new-name deliver))))
+         (call! s op path p argument deliver))))
     (define (poll!)
       ;; Share the existing per-turn transport budget. Stop after one UI
       ;; callback so that no picker runs with a superseded workspace view.

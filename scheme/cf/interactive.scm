@@ -84,7 +84,9 @@
             ((stamp) (view 'stamp (if (pair? args) (car args) i)))
             ((scope) (view 'scope (if (pair? args) (car args) i)))
             ((lookup-id) (workspace 'lookup (car args)))
-            ((find-document) (workspace 'open-existing (car args)))
+            ((find-document)
+             (if (null? (cdr args)) (workspace 'open-existing (car args))
+                 (workspace 'open (car args) (cadr args))))
             ((comparison-shadow)
              (let ((j (workspace 'make-auxiliary "*File on disk*" (car args) 'comparison-shadow)))
                (with-buffer (workspace 'id j) 'fundamental (lambda () (set-local! 'buffer-read-only #t)))
@@ -276,7 +278,10 @@
              (submit!)
              (dispatch ((car args) (filter (lambda (h) (not (eq? h entry))) (handlers)) #f pick) 1))
             ((complete) (submit!) (run "insert-text" (project 'complete)) "Completed")
-            ((language) (submit!) (project 'language (car args)))
+            ((language)
+             (submit!)
+             (project 'language (car args)
+               (lambda (finish) (dispatch (session-command name "" '#() finish) 1))))
             ;; Publish results only after the session command returns.
             ;; Capture a document identity, never an actionable live context.
             ((session? close-session) (project op (cons (workspace 'id i) (car args))))
