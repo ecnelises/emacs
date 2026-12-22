@@ -26,7 +26,8 @@
 @property CFMetalTextView *status;
 @property NSArray<NSColor *> *syntaxColors;
 @property NSMenu *commands;
-@property NSSet<NSString *> *keyRoots;
+@property NSSet<NSString *> *keyRoots, *rightKeyRoots;
+@property NSTextField *keyHints;
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
 @property int action;
@@ -43,6 +44,14 @@
 
 static CFEditingWindow *host;
 
+// A prefix is still being read by the document. This overlay must not
+// become first responder, intercept a click, or modify the text storage.
+@interface CFKeyHints : NSTextField
+@end
+@implementation CFKeyHints
+- (NSView *)hitTest:(NSPoint)point { return nil; }
+@end
+
 // NSTextView.font can be nil for mixed text, or reflect the fallback
 // face at point. Widgets must always start with the configured family.
 static NSFont *
@@ -58,19 +67,29 @@ editor_font (BOOL proportional, CGFloat delta, BOOL bold)
 }
 
 static NSFont *
-configured_font (const char *name, CGFloat size, const char *han, BOOL variable)
+configured_font (const char *name, CGFloat size, const char *han, BOOL variable, NSFontWeight weight)
 {
   NSString *family = [NSString stringWithUTF8String:name];
   NSFont *font = [NSFont fontWithName:family size:size];
   if (!font) font = [NSFontManager.sharedFontManager fontWithFamily:family traits:0 weight:5 size:size];
-  if (!font) font = variable ? [NSFont systemFontOfSize:size] :
-    [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular];
+  NSDictionary *traits = @{NSFontWeightTrait:@(weight)};
+  if (font.familyName.length && weight != NSFontWeightRegular)
+    {
+      NSFontDescriptor *descriptor = [NSFontDescriptor fontDescriptorWithFontAttributes:
+        @{NSFontFamilyAttribute:font.familyName, NSFontTraitsAttribute:traits}];
+      NSFont *face = [NSFont fontWithDescriptor:descriptor size:size];
+      if ([face.familyName isEqual:font.familyName]) font = face;
+    }
+  if (!font) font = variable ? [NSFont systemFontOfSize:size weight:weight] :
+    [NSFont monospacedSystemFontOfSize:size weight:weight];
   NSMutableArray *cascade = [NSMutableArray array];
   // Specifying a single Han face as the entire cascade cuts off symbol
   // and emoji fallback. Retain Core Text's language-aware list too.
-  for (NSString *fallback in @[[NSString stringWithUTF8String:han], @"Apple Symbols", @"Apple Color Emoji"])
-    if (fallback.length)
-      [cascade addObject:[NSFontDescriptor fontDescriptorWithFontAttributes:@{NSFontFamilyAttribute:fallback}]];
+  if (*han)
+    [cascade addObject:[NSFontDescriptor fontDescriptorWithFontAttributes:
+      @{NSFontFamilyAttribute:[NSString stringWithUTF8String:han], NSFontTraitsAttribute:traits}]];
+  for (NSString *fallback in @[@"Apple Symbols", @"Apple Color Emoji"])
+    [cascade addObject:[NSFontDescriptor fontDescriptorWithFontAttributes:@{NSFontFamilyAttribute:fallback}]];
   NSArray *defaults = CFBridgingRelease (CTFontCopyDefaultCascadeListForLanguages (
     (__bridge CTFontRef)font, NULL));
   if (defaults) [cascade addObjectsFromArray:defaults];
@@ -103,6 +122,25 @@ styled_font (NSFont *base, NSFontTraitMask traits, const char *han)
 // change fonts where a style actually changed, so scrolling and editing
 // don't repeatedly invalidate the layout of the entire document.
 static NSAttributedStringKey const styledFace = @"CFStyledFace";
+
+// An insertion can inherit the font run just before it (including a Han
+// fallback face) even when the input method supplied no marked text. Only
+// inspect the inserted range. The usual single, unstyled run needs no edit.
+static void
+plain_inserted_face (CFCodeView *v, NSRange range)
+{
+  if (!range.length || !v.fixedFace) return;
+  NSTextStorage *storage = v.textStorage;
+  NSRange run;
+  NSDictionary *attrs = [storage attributesAtIndex:range.location effectiveRange:&run];
+  if (NSMaxRange (run) >= NSMaxRange (range) && !attrs[styledFace]
+      && [v.fixedFace isEqual:attrs[NSFontAttributeName]])
+    return;
+  [storage beginEditing];
+  [storage removeAttribute:styledFace range:range];
+  [storage addAttribute:NSFontAttributeName value:v.fixedFace range:range];
+  [storage endEditing];
+}
 
 static void
 apply_face (CFCodeView *v, NSRange range, unsigned traits)
@@ -554,9 +592,32 @@ void cf_gui_scroll_to (int pane, size_t index)
         break;
       }
 }
+// AppKit can derive typing attributes from the last Han fallback run, or
+// an input method's attributed preedit. Neither is a document style.
+- (void)setTypingAttributes:(NSDictionary<NSAttributedStringKey, id> *)attributes
+{
+  if (self.fixedFace && attributes
+      && (attributes[styledFace] || ![self.fixedFace isEqual:attributes[NSFontAttributeName]]))
+    {
+      NSMutableDictionary *typing = [attributes mutableCopy];
+      [typing removeObjectForKey:styledFace];
+      typing[NSFontAttributeName] = self.fixedFace;
+      attributes = typing;
+    }
+  [super setTypingAttributes:attributes];
+}
 - (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)range
 {
   if (self == host.view) host.composed = YES;
+  // Keep clause boundaries, underlines and input-method metadata intact.
+  if (self.fixedFace && [text isKindOfClass:NSAttributedString.class])
+    {
+      NSMutableAttributedString *marked = [text mutableCopy];
+      NSRange all = NSMakeRange (0, marked.length);
+      [marked removeAttribute:styledFace range:all];
+      [marked addAttribute:NSFontAttributeName value:self.fixedFace range:all];
+      text = marked;
+    }
   [super setMarkedText:text selectedRange:selection replacementRange:range];
 }
 - (void)insertText:(id)text replacementRange:(NSRange)range
@@ -575,6 +636,9 @@ void cf_gui_scroll_to (int pane, size_t index)
           return;
         }
     }
+  // This is a plain-text editor. A commit may carry a proportional font
+  // even without a preceding setMarkedText: (e.g. direct English input).
+  if ([text isKindOfClass:NSAttributedString.class]) text = [text string];
   [super insertText:text replacementRange:range];
 }
 - (void)insertNewline:(id)sender
@@ -965,7 +1029,7 @@ cf_gui_status (const char *path, const char *status, const char *message, int di
 // Display settings never modify the Scheme document or its undo state.
 void
 cf_gui_appearance (int pane, int theme, int numbers, const char *family, int size, const char *han,
-                   const char *variable, int cursor, const unsigned char *colors)
+                   const char *variable, int weight, int cursor, const unsigned char *colors)
 {
   @autoreleasepool
     {
@@ -979,8 +1043,10 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       scroll.appearance = appearance;
       CFCodeView *code = (CFCodeView *)v;
       code.cursorStyle = cursor;
-      code.fixedFace = configured_font (family, size, han, NO);
-      code.variableFace = configured_font (variable, size, han, YES);
+      NSFontWeight faceWeight = weight == 3 ? NSFontWeightBold : weight == 2 ? NSFontWeightSemibold
+        : weight == 1 ? NSFontWeightMedium : NSFontWeightRegular;
+      code.fixedFace = configured_font (family, size, han, NO, faceWeight);
+      code.variableFace = configured_font (variable, size, han, YES, faceWeight);
       code.styleFonts = @[code.fixedFace, styled_font (code.fixedFace, NSBoldFontMask, han),
                           styled_font (code.fixedFace, NSItalicFontMask, han),
                           styled_font (code.fixedFace, NSBoldFontMask | NSItalicFontMask, han)];
@@ -995,11 +1061,12 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       if (v.string.length)
         [v.textStorage addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange (0, v.string.length)];
       NSMutableDictionary *attributes = [v.typingAttributes mutableCopy];
+      attributes[NSFontAttributeName] = code.fixedFace;
       attributes[NSParagraphStyleAttributeName] = style;
       v.typingAttributes = attributes;
       // Matches store! in (cf palette). Copy into AppKit values before
       // returning to Chez. Rendering another keystroke needs no decoding.
-      uint32_t p[11];
+      uint32_t p[19];
       memcpy (p, colors, sizeof p);
       v.textColor = theme ? rgb (p[0]) : NSColor.textColor;
       v.backgroundColor = theme ? rgb (p[1]) : NSColor.textBackgroundColor;
@@ -1012,7 +1079,10 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
             NSColor.systemOrangeColor, NSColor.systemBlueColor, NSColor.systemRedColor];
       BOOL night = theme ? dark : [[v.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
-      code.orgColors = night
+      code.orgColors = p[11]
+        ? @[v.textColor, rgb (p[11]), rgb (p[12]), rgb (p[13]), rgb (p[14]),
+            rgb (p[15]), rgb (p[16]), rgb (p[17]), rgb (p[18])]
+        : night
         ? @[v.textColor, rgb (0x83bdff), rgb (0x55d6c7), rgb (0xc2a1ff), rgb (0xf3bc68),
             rgb (0xf297ce), rgb (0x91d080), rgb (0x9aaaff), rgb (0xff887f)]
         : @[v.textColor, rgb (0x175baf), rgb (0x006d69), rgb (0x7041aa), rgb (0x935310),
@@ -1030,9 +1100,8 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
           scroll.hasHorizontalRuler = NO;
           scroll.hasVerticalRuler = YES;
         }
-      CGFloat points = MAX (10, size - 3);
-      ruler.labelFont = [NSFontManager.sharedFontManager convertFont:code.fixedFace toSize:points];
-      ruler.currentFont = [NSFontManager.sharedFontManager convertFont:ruler.labelFont toHaveTrait:NSBoldFontMask];
+      ruler.labelFont = code.fixedFace;
+      ruler.currentFont = code.styleFonts[1];
       ruler.numberColor = theme ? rgb (p[5]) : NSColor.secondaryLabelColor;
       ruler.numberStyle = numbers ? (ruler.numberStyle ?: 1) : 0;
       [ruler measure];
@@ -1263,8 +1332,11 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
               v.needsDisplay = YES;
             }
           else if (end != start || s.length)
-            [v.textStorage replaceCharactersInRange:NSMakeRange (start, end - start)
-                                                withString:s];
+            {
+              [v.textStorage replaceCharactersInRange:NSMakeRange (start, end - start)
+                                            withString:s];
+              plain_inserted_face ((CFCodeView *)v, NSMakeRange (start, s.length));
+            }
           if (full || end != start || s.length)
             invalidate_lines (v, start);
           ((CFCodeView *)v).anchor = anchor;
@@ -1283,14 +1355,60 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
     }
 }
 
-// The effective keymap includes built-ins and any profile overrides.
+unsigned
+cf_gui_hint_size (void)
+{
+  @autoreleasepool
+    {
+      NSFont *font = editor_font (NO, -2, NO);
+      CGFloat cell = [@"0" sizeWithAttributes:@{NSFontAttributeName:font}].width;
+      NSRect bounds = host.window.contentView.bounds;
+      int cols = (NSWidth (bounds) - 32) / MAX (1, cell);
+      int rows = NSHeight (bounds) / (2 * ceil (font.ascender - font.descender + font.leading + 2));
+      return (MIN (12, MAX (2, rows)) << 16) | MIN (65535, MAX (1, cols));
+    }
+}
+
 void
-cf_gui_keymap (const char *tokens)
+cf_gui_which_key (const char *text)
+{
+  @autoreleasepool
+    {
+      [host.keyHints removeFromSuperview];
+      host.keyHints = nil;
+      if (!text || !*text) return;
+      NSView *parent = host.window.contentView;
+      CFKeyHints *hints = [[CFKeyHints alloc] initWithFrame:NSZeroRect];
+      hints.identifier = @"ChezWhichKey";
+      hints.editable = hints.selectable = hints.bezeled = hints.bordered = NO;
+      hints.drawsBackground = YES;
+      hints.backgroundColor = host.status.backgroundColor;
+      hints.textColor = host.view.textColor ?: NSColor.textColor;
+      hints.font = editor_font (NO, -2, NO);
+      hints.lineBreakMode = NSLineBreakByClipping;
+      hints.stringValue = [NSString stringWithUTF8String:text];
+      hints.accessibilityLabel = @"Available keys";
+      CGFloat width = NSWidth (parent.bounds) - 16;
+      NSSize size = [hints.cell cellSizeForBounds:NSMakeRect (0, 0, width, CGFLOAT_MAX)];
+      hints.frame = NSMakeRect (8, NSMaxY (host.status.frame) + 4, width,
+                                MIN (ceil (size.height) + 8, NSHeight (parent.bounds) * 0.65));
+      hints.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+      [parent addSubview:hints positioned:NSWindowAbove relativeTo:nil];
+      host.keyHints = hints;
+    }
+}
+
+// The effective keymaps include built-ins and any profile overrides.
+void
+cf_gui_keymap (const char *tokens, const char *right)
 {
   @autoreleasepool
     {
       host.keyRoots = tokens && *tokens ? [NSSet setWithArray:
         [[NSString stringWithUTF8String:tokens] componentsSeparatedByCharactersInSet:
+          NSCharacterSet.whitespaceAndNewlineCharacterSet]] : nil;
+      host.rightKeyRoots = right && *right ? [NSSet setWithArray:
+        [[NSString stringWithUTF8String:right] componentsSeparatedByCharactersInSet:
           NSCharacterSet.whitespaceAndNewlineCharacterSet]] : nil;
     }
 }
@@ -1357,6 +1475,9 @@ cf_gui_next (unsigned char *result)
                 if (edit)
                   {
                     NSRange range = NSMakeRange (a, v.string.length - host.suffix - a);
+                    // An IME can also commit by unmarking in place. Only
+                    // repair the changed span, after composition has ended.
+                    plain_inserted_face ((CFCodeView *)v, range);
                     NSString *s = [v.string substringWithRange:range];
                     host.payload = [s dataUsingEncoding:NSUTF8StringEncoding];
                     if (!host.payload)
@@ -1468,15 +1589,10 @@ cf_gui_next (unsigned char *result)
             BOOL option = (event.modifierFlags & NSEventModifierFlagOption) != 0;
             BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
             BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
-            // Keep the physical right Option key for symbols and dead keys.
-            if (option && !ctrl && !command && !host.pendingKey
-                && (event.modifierFlags & NX_DEVICERALTKEYMASK)
-                && host.window.firstResponder == v && (event.keyCode < 123 || event.keyCode > 126))
-              {
-                [NSApp sendEvent:event];
-                [NSApp updateWindows];
-                continue;
-              }
+            // Match the unmodified key on either side. Unbound Option
+            // combinations still go to AppKit, including dead keys.
+            NSSet *roots = option && (event.modifierFlags & NX_DEVICERALTKEYMASK)
+              ? host.rightKeyRoots : host.keyRoots;
             if (!host.pendingKey && !command)
               {
                 if (!ctrl && !option && !v.editable && host.window.firstResponder == v
@@ -1487,8 +1603,10 @@ cf_gui_next (unsigned char *result)
                     NSString *token = shift ? @"S-TAB" : @"TAB";
                     if ([host.keyRoots containsObject:token]) return publish_key (token, result, 45);
                   }
-                if (option && !ctrl && [key isEqualToString:@"x"]
-                    && [host.keyRoots containsObject:@"M-x"]) return 37;
+                // In documents M-x follows the effective Scheme keymap,
+                // including local replacements, just like other Meta keys.
+                if (cf_page_focused () && option && !ctrl && !shift && [key isEqualToString:@"x"]
+                    && [roots containsObject:@"M-x"]) return 37;
                 if (!option && !ctrl && !shift && host.window.firstResponder == v
                     && event.keyCode == 51 && [host.keyRoots containsObject:@"DEL"])
                   return publish_key (@"DEL", result, 45);
@@ -1503,10 +1621,10 @@ cf_gui_next (unsigned char *result)
                       case 126: return publish_key (@"C-p", result, 45);
                       }
                   }
-                if ((ctrl || option) && host.window.firstResponder == v && host.keyRoots.count)
+                if ((ctrl || option) && host.window.firstResponder == v && roots.count)
                   {
                     NSString *token = modified_key (event, ctrl, option, shift);
-                    if ([host.keyRoots containsObject:token])
+                    if ([roots containsObject:token])
                       return publish_key (token, result, 45);
                   }
                 if (ctrl && !option && [key isEqualToString:@"s"]) return 56;
@@ -1618,7 +1736,9 @@ cf_gui_font_at (NSUInteger point)
         {
           NSDictionary *attrs = (__bridge NSDictionary *)CTRunGetAttributes ((__bridge CTRunRef)value);
           NSFont *font = attrs[NSFontAttributeName];
-          if (font.fontName.length) [fonts addObject:font.fontName];
+          if (font.fontName.length)
+            [fonts addObject:[NSString stringWithFormat:@"%@  %g pt  %@", font.fontName,
+                              (double)font.pointSize, [font isFixedPitch] ? @"fixed pitch" : @"variable pitch"]];
         }
       CFRelease (line);
       if (!fonts.count) return "";

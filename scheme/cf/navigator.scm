@@ -2,9 +2,9 @@
 ;; Shared local traversal for the file picker, directory browser and
 ;; project searches. The picker carries typed targets, never parsed labels.
 (library (cf navigator)
-  (export project-root walk-project prefix? project-file known-projects make-sidebar
+  (export project-root project-override walk-project prefix? project-file project-directory known-projects make-sidebar
           regular-file-stamp check-buffer-path! directory-entries directory-info)
-  (import (chezscheme) (cf orderless) (cf files) (cf recovery))
+  (import (chezscheme) (cf orderless) (cf files) (cf recovery) (cf git-query))
 
   (define info (foreign-procedure "cf_path_info" (string u8*) int))
 
@@ -31,22 +31,67 @@
         (error 'file (if closed? "Path is already open. Close the buffer first"
                          "Save changes to this file first")))))
 
+  (define project-override (make-parameter #f))
+  (define (git-root? root)
+    (let ((git (path-build root ".git")))
+      (and (not (file-symbolic-link? git))
+           (or (file-regular? git) (file-regular? (path-build git "HEAD"))))))
   (define (project-root dir)
-    (let loop ((d dir))
-      (cond ((or (file-exists? (path-build d ".chez-project"))
-                 (file-exists? (path-build d ".git"))) (values d #t))
-            ((equal? (path-parent d) d) (values dir #f))
-            (else (loop (path-parent d))))))
+    (define (marker? d names) (exists (lambda (s) (file-exists? (path-build d s))) names))
+    ;; Prefer an explicit or version-controlled root over an embedded
+    ;; package. A project without version control can still have a manifest.
+    (let loop ((d dir) (manifest #f))
+      (cond ((or (marker? d '(".chez-project" ".projectile" ".hg" ".svn" ".bzr" ".jj"))
+                 (git-root? d))
+             (values d #t))
+            (else
+             (let ((fallback (or manifest
+                                 (and (marker? d '("Cargo.toml" "go.mod" "pyproject.toml" "package.json"
+                                                   "CMakeLists.txt" "build.zig" "mix.exs" "Package.swift"))
+                                      d))))
+               (if (equal? (path-parent d) d) (values (or fallback dir) (and fallback #t))
+                   (loop (path-parent d) fallback)))))))
 
   (define (prefix? prefix s)
     (let ((n (string-length prefix)))
       (and (<= n (string-length s)) (equal? prefix (substring s 0 n)))))
 
+  ;; Git supplies membership only. The ordinary no-follow directory
+  ;; walker still verifies every path component before opening a file.
+  (define (git-members root)
+    (and (git-root? root)
+           (let* ((s (git-query root 3 "")) (n (string-length s))
+                  (members (make-hashtable string-hash string=?)))
+             (let loop ((i 0) (a 0))
+               (cond ((= i n) members)
+                     ((memv (string-ref s i) '(#\nul #\/))
+                      (hashtable-set! members (path-build root (substring s a i)) #t)
+                      (loop (+ i 1) (if (char=? (string-ref s i) #\nul) (+ i 1) a)))
+                     (else (loop (+ i 1) a)))))))
+
   ;; Every project operation visits live buffers first and traverses the
   ;; same files on disk. Open buffers keep their identity and unsaved text.
-  (define (walk-project workspace root recursive? visit skip! check!)
+  (define (walk-project workspace root recursive? visit skip! check! . fallback)
     (define prefix (if (equal? root "/") "/" (string-append root "/")))
     (define open (make-hashtable string-hash string=?))
+    ;; A file picker can fall back to a visibly marked directory listing.
+    ;; Never broaden a search or a batch replacement when Git fails.
+    (define members
+      (and recursive?
+           (guard (e ((pair? fallback) ((car fallback)) #f))
+             (git-members root))))
+    (define (included? path name)
+      (if members (hashtable-contains? members path) (not (prefix? "." name))))
+    (define (descend? path name)
+      (and recursive?
+           (or members (not (member name '("out" "build" "target" "node_modules" "vendor"))))
+           (not (file-exists? (path-build path ".git")))))
+    (define (live-member? path)
+      (and (prefix? prefix path) (included? path (path-last path))
+           (let loop ((dir (path-parent path)))
+             (or (equal? dir root)
+                 (and (prefix? prefix dir) (included? dir (path-last dir)) (descend? dir (path-last dir))
+                      (loop (path-parent dir)))))))
     (define (offer path slot)
       (visit path slot (substring path (string-length prefix) (string-length path))))
     (define scratch (make-bytevector 24))
@@ -55,22 +100,19 @@
         (for-each
           (lambda (name)
             (check!)
-            (unless (prefix? "." name)
-              (let ((p (path-build d name)))
+            (let ((p (path-build d name)))
+              (when (included? p name)
                 (case (info p scratch)
                   ((1) (unless (hashtable-contains? open p) (offer p #f)))
-                  ((2) (when (and recursive?
-                                  (not (member name '("out" "build" "target" "node_modules" "vendor")))
-                                  (not (file-exists? (path-build p ".git"))))
-                         (walk-dir p)))
+                  ((2) (when (descend? p name) (walk-dir p)))
                   ((-1) (skip!))))))
           (list-sort string<? files))))
     (for-each
       (lambda (i)
-        (unless (workspace 'untitled? i)
+        (unless (or (workspace 'untitled? i) (ssh-path? (workspace 'path i)))
           (check!)
           (let ((p (guard (c (else (skip!) #f)) (absolute-path (workspace 'path i)))))
-            (when (and p (prefix? prefix p) (or recursive? (equal? root (path-parent p))))
+            (when (and p (live-member? p) (not (file-symbolic-link? p)))
               (hashtable-set! open p i)
               (offer p i)))))
       (iota (workspace 'count)))
@@ -80,7 +122,7 @@
   ;; database, startup crawl, or reading source files to fill a menu.
   (define (known-projects paths)
     (let loop ((rest paths) (seen '()) (dirs '()) (n 0))
-      (if (or (null? rest) (= n 8)) (reverse seen)
+      (if (or (null? rest) (= n 300)) (reverse seen)
           (let ((dir (path-parent (car rest))))
             (if (or (member dir dirs) (not (file-directory? dir)))
                 (loop (cdr rest) seen dirs n)
@@ -93,6 +135,7 @@
     (define rows '())
     (define n 0)
     (define partial? #f)
+    (define fallback? #f)
     (define deadline (+ (milliseconds) 1500))
     (call/cc
       (lambda (stop)
@@ -103,9 +146,30 @@
           (lambda () (set! partial? #t))
           (lambda ()
             (when (or (>= n 100000) (>= (milliseconds) deadline))
-              (set! partial? #t) (stop #f))))))
+              (set! partial? #t) (stop #f)))
+          (lambda () (set! fallback? #t)))))
     (when (null? rows) (error 'project "No files available"))
-    (pick (if partial? "Files (partial)" "Files") (path-filter (reverse rows))))
+    (pick (cond (fallback? "Files (Git unavailable)") (partial? "Files (partial)") (else "Files"))
+          (path-filter (reverse rows))))
+
+  (define (project-directory workspace pick root)
+    (define rows (list (cons "./" root)))
+    (define seen (make-hashtable string-hash string=?))
+    (define fallback? #f)
+    (define deadline (+ (milliseconds) 3000))
+    (define (offer path slot name)
+      (let loop ((relative (path-parent name)))
+        (unless (or (string=? relative "") (hashtable-contains? seen relative))
+          (hashtable-set! seen relative #t)
+          (set! rows (cons (cons (string-append relative "/") (path-build root relative)) rows))
+          (loop (path-parent relative)))))
+    (walk-project workspace root #t offer void
+      (lambda ()
+        (when (or (>= (milliseconds) deadline) (> (hashtable-size seen) 100000))
+          (error 'project "Too many directories. Select a smaller project")))
+      (lambda () (set! fallback? #t)))
+    (pick (if fallback? "Project directory (Git unavailable)" "Project directory")
+          (path-filter (reverse rows))))
 
   (define directory-info (foreign-procedure "cf_directory_info" (string u8*) int))
   (define-record-type node (fields name path kind attributes size time))

@@ -250,6 +250,16 @@ cf_git_start (const char *dir, int mode, const char *file)
   auto append = args;
   while (*append)
     ++append;
+  if (mode == 3)
+    {
+      *append++ = "ls-files";
+      *append++ = "--cached";
+      *append++ = "--others";
+      *append++ = "--exclude-standard";
+      *append++ = "-z";
+      *append = nullptr;
+      return launch (git, "git", args, false);
+    }
   if (mode == 0)
     {
       *append++ = "status";

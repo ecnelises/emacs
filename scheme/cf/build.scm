@@ -152,7 +152,7 @@
       (let* ((dir (root-of))
              (key (string-append (symbol->string kind) dir))
              (script (and (eq? kind 'script) (script-path)))
-             (suggestion (and (not script) (suggest dir kind)))
+             (suggestion (and (memq kind '(compile test)) (suggest dir kind)))
              (previous (hashtable-ref commands key #f))
              (default (if (and previous (equal? (car previous) suggestion)) (cdr previous) suggestion))
              (input (prompt (if script (format "Run saved ~a? Type yes" (path-last script))
@@ -212,7 +212,7 @@
         line))
     (lambda (op)
       (case op
-        ((compile test script) (start op))
+        ((compile test script shell) (start op))
         ((poll) (poll))
         ((running?) active)
         ((stop) (if active (begin (cancel root) (finish "Job stopped")) status))

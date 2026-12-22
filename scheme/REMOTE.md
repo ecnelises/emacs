@@ -81,10 +81,10 @@ actions and live sidebar are unavailable on these URLs.
 | `C-x p g` / `C-x p G` | Literal search below the project root or current file's directory |
 | `M-,` | Return to a previous location |
 | `C-x p c` / `C-x p t` | Enter a remote compile or test command and confirm with `yes` |
-| `C-x p o` | Inspect the latest job output in this root. Return on a build location jumps to the source |
+| `C-x p O` | Inspect the latest job output in this root. Return on a build location jumps to the source |
 | `M-g n` / `M-g p` | Visit the next / previous build or test diagnostic |
-| `C-x p n` / `C-x p p` | Alternate keys for the same actions |
-| `C-x p k` | Cancel the remote job |
+| `C-x p n` / `C-x p P` | Alternate keys for the same actions |
+| `C-x p K` | Cancel the remote job |
 | `C-c g` | Choose Git status, working-tree diff or index diff and confirm with `yes` |
 | `C-g` | Cancel the active request |
 | `C-x p R` | Fetch and verify the latest remote version, with undoable replacement |
@@ -201,7 +201,7 @@ their parent. Check the remote state before starting a replacement job.
 1. From a native buffer press `C-x p c`. Enter a command such as
    `c++ -std=c++17 -fsyntax-only src/main.cpp` and confirm with `yes`.
 2. When it exits, press `M-g n` or `` C-x ` `` for the next project
-   location. `M-g p` moves backward. Both wrap. From `C-x p o` use the
+   location. `M-g p` moves backward. Both wrap. From `C-x p O` use the
    arrow keys and Return to choose a diagnostic. A nested file inherits
    the same working root. Use `M-,` to return to the previous position.
 3. Fix the error and save with `C-x C-s`. In `C-x p c` press Return to

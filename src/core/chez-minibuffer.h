@@ -193,6 +193,32 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
 
 - (void)resized:(NSNotification *)note { [self updateLayout]; }
 
+// AppKit lends NSTextField a shared field editor. Text committed by an
+// input method can leave a different font both on the new English text
+// and in typingAttributes. Leave marked text and CJK-only runs alone.
+- (void)restoreInputFont:(NSTextView *)input
+{
+  NSFont *font = self.field.font;
+  if (!input || !font || input.hasMarkedText) return;
+  NSTextStorage *storage = input.textStorage;
+  for (NSUInteger i = 0; i < storage.length;)
+    {
+      NSRange run;
+      NSFont *actual = [storage attribute:NSFontAttributeName atIndex:i effectiveRange:&run];
+      if (![font isEqual:actual]
+          && [storage.string rangeOfCharacterFromSet:[NSCharacterSet characterSetWithRange:NSMakeRange (32, 95)]
+                                             options:0 range:run].location != NSNotFound)
+        [storage addAttribute:NSFontAttributeName value:font range:run];
+      i = NSMaxRange (run);
+    }
+  if (![font isEqual:input.typingAttributes[NSFontAttributeName]])
+    {
+      NSMutableDictionary *typing = [input.typingAttributes mutableCopy] ?: [NSMutableDictionary dictionary];
+      typing[NSFontAttributeName] = font;
+      input.typingAttributes = typing;
+    }
+}
+
 - (void)updateLayout
 {
   NSSize size = self.superview.bounds.size;
@@ -219,6 +245,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   // Keep the path stationary when the field editor substitutes a taller
   // font for Han or marked text. The cell alone doesn't know its baseline.
   NSTextView *input = (NSTextView *)self.field.currentEditor;
+  [self restoreInputFont:input];
   if (input.string.length)
     {
       NSLayoutManager *manager = input.layoutManager;
@@ -409,6 +436,10 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
       else if (!editor.hasMarkedText)
         {
           if (event.keyCode == 53) self.action = -1;
+          else if (self.capture == 5 && flags == NSEventModifierFlagOption
+                   && [key isEqualToString:@"p"]) self.action = 14;
+          else if (self.capture == 5 && flags == NSEventModifierFlagOption
+                   && [key isEqualToString:@"n"]) self.action = 15;
           else if (self.capture == 3 && ctrl && [key isEqualToString:@"s"]) self.action = 10;
           else if (self.capture == 3 && ctrl && [key isEqualToString:@"r"]) self.action = 11;
           else if (self.capture == 3 && ctrl && [key isEqualToString:@"u"])
@@ -431,7 +462,8 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
               [editor insertText:@"\t" replacementRange:editor.selectedRange];
               return;
             }
-          else if (self.capture && editor && event.keyCode == 48 && !flags && !editor.string.length)
+          else if ((self.capture == 1 || self.capture == 2) && editor
+                   && event.keyCode == 48 && !flags && !editor.string.length)
             {
               self.token = (event.modifierFlags & NSEventModifierFlagShift) ? @"S-TAB" : @"TAB";
               self.action = 9;

@@ -308,7 +308,7 @@
                   (pick? title)
                   (else (string-append title " (no locations in project)")))))))
     (define (start op root current?)
-      (when (jobs 'running?) (error 'remote "Remote job pending. C-x p k to stop"))
+      (when (jobs 'running?) (error 'remote "Remote job pending. C-x p K to stop"))
       (let* ((git? (eq? op 'git))
              (kind (if git? (vector-ref '#(STATUS DIFF INDEX)
                               (choose "Remote Git" '#("Status" "Working tree diff" "Index diff") 0))
@@ -342,7 +342,7 @@
                 (set! history (cons (list root result build) history))
                 (when (> (length history) 8) (set-cdr! (list-tail history 7) '()))
                 (if (and git? (current?)) (show 'output root)
-                    (string-append status "  C-x p o output"))))))))
+                    (string-append status "  C-x p O output"))))))))
     (lambda (op . args)
       (case op
         ((compile test git) (apply start op args))

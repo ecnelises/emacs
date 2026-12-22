@@ -6,7 +6,7 @@
   (export make-pages)
   (import (chezscheme) (cf hooks) (cf files) (cf navigator) (cf orderless) (cf minibuffer)
           (cf actions) (cf workbench-history) (cf interactive) (cf special)
-          (only (cf runtime) runtime-ref))
+          (only (cf runtime) runtime-ref) (cf org-agenda) (only (cf recovery) content-id))
 
   (define (short path)
     (let ((home (getenv "HOME")))
@@ -24,7 +24,7 @@
   ;; attached to a row. Resolve the command name again at activation.
   (define-record-type special (fields name render keys hint (mutable selected)))
 
-  (define (make-pages workspace focused navigate project pick read-path! handlers invoke)
+  (define (make-pages workspace view focused navigate project pick read-path! handlers invoke)
     (define page #f)
     (define index 0)
     (define row 0)
@@ -48,11 +48,26 @@
     (define (lookup name)
       (find (lambda (s) (equal? (special-name s) name)) specials))
     (define (current-special) (and (pair? (active)) (lookup (cdr (active)))))
-    (define (base)
-      (or (dir)
-          (if (or (workspace 'remote? (focused)) (workspace 'untitled? (focused)))
-              (if (equal? (current-directory) "/") (or (getenv "HOME") "/") (current-directory))
-              (path-parent (absolute-path (workspace 'path (focused)))))))
+    (define (agenda?) (equal? (active) '(special . "*Org Agenda*")))
+    (define (agenda-command name)
+      (and (agenda?)
+           (cond ((assoc name '(("save-buffer" . "org-save-all-org-buffers")
+                                ("org-todo" . "org-agenda-todo")
+                                ("org-refile" . "org-agenda-refile")
+                                ("org-refile-to-file" . "org-agenda-refile-to-file")
+                                ("org-schedule" . "org-agenda-schedule")
+                                ("org-deadline" . "org-agenda-deadline")
+                                ("org-priority" . "org-agenda-priority")
+                                ("org-set-tags" . "org-agenda-set-tags")
+                                ("org-set-property" . "org-agenda-set-property")
+                                ("org-clock-in" . "org-agenda-clock-in")
+                                ("org-clock-out" . "org-agenda-clock-out")
+                                ("org-clock-cancel" . "org-agenda-clock-cancel")
+                                ("org-archive-subtree-by-month" . "org-agenda-archive"))) => cdr)
+                 ((member name '("org-agenda-schedule" "org-agenda-deadline" "org-agenda-refile"
+                                 "org-save-all-org-buffers")) name)
+                 (else #f))))
+    (define (base) (or (project-override) (dir) (workspace 'directory (focused))))
     (define (read! label directory?) (read-path! label (base) directory?))
     (define (read-visit! label directory?)
       (parameterize ((remote-path-completer (lambda (uri) (project 'complete-remote uri))))
@@ -94,9 +109,11 @@
         (when (eq? old page) (close!))
         answer))
     (define (help? name)
-      (member name '("describe-mode" "describe-key" "describe-variable" "describe-function" "where-is")))
+      (member name '("describe-mode" "describe-key" "describe-variable" "describe-function" "where-is"
+                     "describe-command" "apropos-command" "list-command-history")))
     (define (allowed? name)
       (or (not page)
+          (agenda-command name)
           (help? name)
           (and (current-special)
                (or (exists (lambda (key) (equal? name (cdr key))) (special-keys (current-special)))
@@ -106,8 +123,13 @@
                               (loop (+ i 1)))))))
           (member name '("reload-profile" "find-file" "dired" "dired-jump" "workbench-open-workbench" "workbench-find-file"
                          "workbench-scratch" "consult-buffer" "switch-to-buffer" "new-buffer"
+                         "switch-to-buffer-other-window" "scratch-buffer"
                          "consult-recent-file" "workbench-open-notes"
-                         "workbench-project-find-file" "consult-org-agenda" "org-agenda-today" "org-agenda-week"
+                         "workbench-project-find-file" "project-find-file" "project-dired" "project-list-buffers"
+                         "project-switch-to-buffer" "consult-org-agenda" "org-agenda-today" "org-agenda-week"
+                         "org-agenda" "org-agenda-list" "org-todo-list" "org-tags-view" "org-search-view"
+                         "org-agenda-overview" "org-agenda-list-stuck-projects"
+                         "org-agenda-unscheduled" "org-agenda-done" "org-agenda-todo-keyword" "org-tags-view-todo"
                          "renderer-status" "metal-mode"))
           (and (eq? (active) 'home) (workspace 'untitled? (focused))
                (let ((h (command name)))
@@ -116,13 +138,20 @@
                (member name '("workbench-search" "workbench-project-terminal" "workbench-git-status"
                               "org-capture" "org-capture-today" "workbench-github-dispatch" "workbench-freshrss"
                               "workbench-project-search" "workbench-project-compile"
+                              "project-switch-project" "project-find-dir" "project-find-regexp" "project-shell"
+                              "project-vc-dir" "project-compile"
                               "workbench-project-test")))))
     (define (invoke-visible entry count)
       (define name (vector-ref (car entry) 0))
       (unless (allowed? name)
         (error 'page "Read-only. Press q to return to the document"))
       (cond
-        ((and page (equal? name "workbench-project-find-file"))
+        ((agenda-command name) =>
+         (lambda (command)
+           (if (equal? command "org-save-all-org-buffers")
+               (invoke (require-action command) 1)
+               (run-action! (require-action command) count))))
+        ((and page (member name '("workbench-project-find-file" "project-find-file")))
          (leave-on-success
            (lambda ()
              (let-values (((root found?) (project-root (base))))
@@ -174,20 +203,51 @@
       (define value (and action? (current-special) (target) (vector-ref (target) 1)))
       (lambda (op . args)
         (cond
-          ((memq op '(path buffer-path buffer-label buffer-name)) (string->immutable-string (apply ctx op args)))
-          ((memq op '(mode selection slot count buffer-mode buffer-order dirty? commands page-list
-                           page-available? recent available? projects visible-size visible view))
+          ((memq op '(path buffer-path buffer-label buffer-name buffer-directory default-directory project-root))
+           (string->immutable-string (apply ctx op args)))
+          ((memq op '(mode selection slot count buffer-id buffer-mode buffer-order dirty? untitled? agenda-files commands page-list
+                           page-available? recent available? projects project-buffers visible-size visible view))
            (apply ctx op args))
           ((not action?) (error 'page "Read-only page renderer" op))
           ((eq? op 'page-value)
            (ctx 'slot) ; check lifetime before accessing the selection
            value)
-          ((memq op '(prompt choose pick confirm)) (apply ctx op args))
+          ((memq op '(prompt choose pick confirm read-key)) (apply ctx op args))
           ((and (eq? op 'page) (memq (car args) '(show visit home scratch jump directory find refresh)))
            (apply ctx op args))
-          ((memq op '(jump open open-path open-recent visit-file-at new))
+          ((memq op '(jump open open-path open-recent visit-file-at new other-buffer))
            (leave-on-success (lambda () (apply ctx op args))))
           (else (error 'page "Read-only page action" op)))))
+    ;; Only the renderer that issued the selected link can request this
+    ;; transition. No page receives a live editing context or arbitrary
+    ;; command dispatch. Recheck the source before moving point or editing.
+    (define (agenda-action! request)
+      (define s (current-special))
+      (define file (agenda-visit-file request))
+      (define revision (agenda-visit-revision request))
+      (define action (agenda-visit-action request))
+      (define edit (case action
+                     ((todo) "org-todo") ((schedule) "org-schedule") ((deadline) "org-deadline")
+                     ((tags) "org-set-tags") ((priority) "org-priority") ((visit) #f)
+                     ((priority-up) "org-priority-up") ((priority-down) "org-priority-down")
+                     ((property) "org-set-property") ((archive) "org-archive-subtree-by-month")
+                     ((refile) "org-refile") ((refile-other) "org-refile-to-file")
+                     ((clock-in) "org-clock-in") ((clock-out) "org-clock-out")
+                     ((clock-cancel) "org-clock-cancel")
+                     (else (error 'org-agenda "Unknown agenda action"))))
+      (unless (and s (eq? (special-render s) (agenda-visit-renderer request)))
+        (error 'org-agenda "Open the Org agenda first"))
+      (let ((i (or (agenda-visit-slot request) (workspace 'open file revision))))
+        (unless (and (< i (workspace 'count)) (string=? file (workspace 'path i))
+                     (string=? revision (content-id (view 'visible i))))
+          (error 'org-agenda "Agenda changed. Press g to refresh"))
+        (project 'visit i (agenda-visit-point request))
+        (if edit
+            (let ((selected index) (answer (invoke (require-action edit) 1)))
+              (render! s)
+              (when (positive? (vector-length (targets))) (select! selected))
+              (string-append (if (string? answer) answer "Updated") "   C-x C-s saves Org files"))
+            (close!))))
     (define (run-action! entry count)
       (unless (session-action? (cdr entry))
         (error 'page "Text command unavailable in a read-only page"))
@@ -195,7 +255,13 @@
              (invoke (session-command (vector-ref (car entry) 0) "" '#()
                        (lambda (ctx)
                          ((session-action-proc (cdr entry)) (restricted ctx #t)))) count)))
-        (cond ((string? answer) answer)
+        (cond ((agenda-visit? answer) (agenda-action! answer))
+              ((agenda-batch? answer)
+               (let* ((s (current-special))
+                      (message (apply-agenda-batch! answer (and s (special-render s)) workspace view project)))
+                 (render! s)
+                 message))
+              ((string? answer) answer)
               ((and (eq? answer 'reload) (equal? (vector-ref (car entry) 0) "reload-profile")) answer)
               (else ""))))
     (define (render! s)
@@ -207,7 +273,9 @@
       ;; Validate every row and command before publishing the new snapshot.
       (build! (cons 'special name) name (special-hint s) (special-selected s)
         (lambda (add) (for-each (lambda (row) (emit-row! add row #f)) rows)))
-      (special-selected-set! s (position))
+      ;; An empty list has no selection. Restoring row zero on a later
+      ;; nonempty render would select a heading instead of its first link.
+      (special-selected-set! s (and (or (> (vector-length (targets)) 0) (> row 0)) (position)))
       "")
     (define (show! name render keys hint)
       (unless (and (string? name) (>= (string-length name) 3)
@@ -359,9 +427,8 @@
                                      (not (workspace 'remote? (focused)))
                                      (absolute-path (workspace 'path (focused))))))))
     (define (scratch!)
-      (let ((i (find (lambda (i) (workspace 'untitled? i)) (iota (workspace 'count)))))
-        (navigate 'select (or i (workspace 'new)))
-        (close!) "Scratch"))
+      (navigate 'select (workspace 'new "*scratch*"))
+      (close!) "Scratch")
     (define (open! path)
       (cond ((and (not (ssh-path? path)) (file-directory? path)) (directory! path #f))
             (else (leave-on-success (lambda () (project 'open-path path))))))
@@ -489,7 +556,8 @@
                                       (select! (vector-length (targets)))))
                   ((eq? key 'return) (activate!))
                   ((eqv? key #\g) (refresh!))
-                  ((eqv? key #\b) (call "consult-buffer"))
+                  ((eq? key 'buffers) (call "consult-buffer"))
+                  ((eqv? key #\b) (call (if (agenda?) "org-agenda-earlier" "consult-buffer")))
                   ((dir) (dired-key key))
                   ((eq? key 'tab) (step-link! 1))
                   ((current-special)
@@ -542,5 +610,6 @@
                                                (cons 'page (string-copy (car x))))) directories)))
         ((open) (open! (car args)))
         ((read-file) (read! (car args) #f))
+        ((read-directory) (read! (car args) #t))
         ((destination) (read! "Save as new file" #f))
         (else (apply request op args))))))

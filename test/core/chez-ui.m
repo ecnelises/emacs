@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Inspect pixels produced by the default editor, never a reference bitmap.
 #import <Cocoa/Cocoa.h>
+#import <IOKit/hidsystem/IOLLEvent.h>
 
 static void
 textKey (NSWindow *w, NSString *text, NSString *s, int code, NSEventModifierFlags flags)
@@ -193,6 +194,9 @@ cf_ui_test (void)
         if (![v isKindOfClass:NSTextView.class] || !ready (v) || !ready (bar)) return;
         pane = v;
         fixed = [v valueForKey:@"fixedFace"];
+        NSMenu *org = [NSApp.mainMenu itemWithTitle:@"Org"].submenu;
+        REQUIRE ([org itemWithTitle:@"org-agenda"] && [org itemWithTitle:@"org-capture"]);
+        REQUIRE ([[NSApp.mainMenu itemWithTitle:@"Project"].submenu itemWithTitle:@"Switch Project"]);
         NSFont *variable = [v valueForKey:@"variableFace"];
         REQUIRE (bar && !bar.editable && bar.string.length && !w.documentEdited);
         REQUIRE ([[bar valueForKey:@"metalMetrics"][@"height"] integerValue] <= 32 * w.backingScaleFactor);
@@ -338,6 +342,9 @@ cf_ui_test (void)
       {
         NSRulerView *ruler = v.enclosingScrollView.verticalRulerView;
         if (!ruler || !ready (ruler)) return;
+        NSFont *body = [v valueForKey:@"fixedFace"];
+        REQUIRE ([[ruler valueForKey:@"labelFont"] isEqual:body]);
+        REQUIRE ([(NSFont *)[ruler valueForKey:@"currentFont"] pointSize] == body.pointSize);
         REQUIRE ([[ruler valueForKey:@"metalMetrics"][@"outlineGlyphs"] integerValue] > 16);
         capture (ruler, @"numbers.png");
         key (w, @"c", 8, NSEventModifierFlagControl);
@@ -389,6 +396,7 @@ cf_ui_test (void)
       {
         NSLog (@"Character at point %@", bar.string);
         REQUIRE ([bar.string containsString:@"U+1F600"] && [bar.string containsString:@"Emoji"]);
+        REQUIRE ([bar.string containsString:@" pt "] && [bar.string containsString:@"pitch"]);
         v.selectedRange = NSMakeRange ([v.string rangeOfString:@"* TODO"].location, 0);
       }
     else if (step == 20 || step == 21 || step == 22 || step == 23)
@@ -547,13 +555,31 @@ cf_ui_test (void)
     else if (step == 48)
       {
         REQUIRE ([v.string containsString:@":work:计划:\n\n正文内容"]);
-        [v insertText:@"新增正文 New paragraph" replacementRange:v.selectedRange];
+        NSFont *foreign = [NSFont systemFontOfSize:23];
+        NSDictionary *attrs = @{NSFontAttributeName:foreign, NSUnderlineStyleAttributeName:@1};
+        NSAttributedString *marked = [[NSAttributedString alloc] initWithString:@"xin" attributes:attrs];
+        NSRange here = v.selectedRange;
+        [v setMarkedText:marked selectedRange:NSMakeRange (3, 0) replacementRange:here];
+        REQUIRE (v.hasMarkedText);
+        NSFont *preedit = [v.textStorage attribute:NSFontAttributeName atIndex:here.location effectiveRange:NULL];
+        REQUIRE ([preedit.fontName isEqual:fixed.fontName]);
+        NSAttributedString *commit = [[NSAttributedString alloc] initWithString:@"新增正文 New"
+                                                                      attributes:attrs];
+        [v insertText:commit replacementRange:v.markedRange];
+        REQUIRE (!v.hasMarkedText);
+        [v insertText:@" paragraph" replacementRange:v.selectedRange];
       }
     else if (step == 49)
       {
         REQUIRE ([v.string containsString:@":work:计划:\n新增正文 New paragraph\n正文内容"]);
         REQUIRE (traits (v, @"Review 本周") & NSBoldFontMask);
         REQUIRE (!(traits (v, @"New paragraph") & (NSBoldFontMask | NSItalicFontMask)));
+        NSRange english = [v.string rangeOfString:@"New paragraph"];
+        for (NSUInteger i = english.location; i < NSMaxRange (english); ++i)
+          {
+            NSFont *font = [v.textStorage attribute:NSFontAttributeName atIndex:i effectiveRange:NULL];
+            REQUIRE ([font.fontName isEqual:fixed.fontName] && font.pointSize == fixed.pointSize);
+          }
         REQUIRE (!attribute (v, @"新增正文", NSForegroundColorAttributeName));
         REQUIRE (hasInk (v, @"新增正文", v.textColor) && hasInk (v, @"New paragraph", v.textColor));
         REQUIRE (NSMaxY (lineAt (v, @"Review 本周", NO)) == NSMinY (lineAt (v, @"新增正文", NO)));
@@ -612,11 +638,27 @@ cf_ui_test (void)
       {
         REQUIRE (v == pane && !v.string.length && !w.documentEdited);
         REQUIRE ([w.title isEqualToString:@"draft"] && [bar.string containsString:@"fundamental"]);
-        [v insertText:@"one two three\n你好abc\n12345678\n" replacementRange:v.selectedRange];
+        // Direct English commits from an IME need not have a marked phase.
+        [v insertText:@"one two three\n你好" replacementRange:v.selectedRange];
+        NSMutableDictionary *foreign = [v.typingAttributes mutableCopy];
+        foreign[NSFontAttributeName] = [NSFont systemFontOfSize:23];
+        v.typingAttributes = foreign;
+        REQUIRE ([v.typingAttributes[NSFontAttributeName] isEqual:[v valueForKey:@"fixedFace"]]);
+        [v insertText:[[NSAttributedString alloc] initWithString:@"abc" attributes:foreign]
+           replacementRange:v.selectedRange];
+        [v insertText:@"\n12345678\n" replacementRange:v.selectedRange];
       }
     else if (step == 58)
       {
         REQUIRE (w.documentEdited && v.selectedRange.location == v.string.length);
+        NSRange english = [v.string rangeOfString:@"abc"];
+        REQUIRE (english.length == 3);
+        NSFont *body = [v valueForKey:@"fixedFace"];
+        for (NSUInteger i = english.location; i < NSMaxRange (english); ++i)
+          {
+            NSFont *font = [v.textStorage attribute:NSFontAttributeName atIndex:i effectiveRange:NULL];
+            REQUIRE ([font.fontName isEqual:body.fontName] && font.pointSize == body.pointSize);
+          }
         key (w, @"<", 43, meta | NSEventModifierFlagShift);
       }
     else if (step == 59)
@@ -794,7 +836,7 @@ cf_ui_test (void)
     else if (step == 90)
       {
         REQUIRE (v == pane && !v.string.length && !w.documentEdited);
-        key (w, @"x", 7, meta);
+        textKey (w, @"≈", @"x", 7, meta | NX_DEVICERALTKEYMASK);
       }
     else if (step == 91)
       {
@@ -806,11 +848,18 @@ cf_ui_test (void)
       {
         REQUIRE (v == pane && !v.editable && [bar.string containsString:@"special"]);
         key (w, @"x", 7, ctrl);
+      }
+    else if (step == 93 && !v.editable)
+      {
+        NSTextField *keys = find (w.contentView, @"ChezWhichKey");
+        if (!keys) return;
+        REQUIRE ([keys.stringValue containsString:@"C-x"] && v == pane);
         key (w, @"q", 12, ctrl);
+        return;
       }
     else if (step == 93)
       {
-        REQUIRE (v.editable);
+        REQUIRE (v.editable && !find (w.contentView, @"ChezWhichKey"));
         key (w, @"x", 7, ctrl);
         key (w, @"q", 12, ctrl);
       }

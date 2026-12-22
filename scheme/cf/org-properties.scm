@@ -2,7 +2,7 @@
 ;; Emit one edit against original scalar positions. User edits and repeat
 ;; completion share the same validation and preservation rules.
 (library (cf org-properties)
-  (export org-drawer-edit org-property-edit)
+  (export org-drawer-edit org-property-edit org-property-values)
   (import (chezscheme) (cf org-outline) (cf orderless))
 
   (define (trim s) (trim-right (trim-left s)))
@@ -44,6 +44,19 @@
                       (error 'org (format "Duplicate ~a property" key)))
                     (hashtable-set! seen key #t)
                     (loop (+ i 1) (cons (cons key item) out)))))))))
+
+  ;; Read-only callers use exactly the key and value boundaries used by
+  ;; edits. A malformed drawer in one entry need not hide an entire file.
+  (define (org-property-values rows previous)
+    (let ((at (+ previous 1)))
+      (if (and (< at (vector-length rows)) (row-properties? (vector-ref rows at)))
+          (guard (e (else '()))
+            (let-values (((end entries) (read-drawer rows at)))
+              (map (lambda (pair)
+                     (let* ((item (cdr pair)) (line (row-body (vector-ref rows (entry-index item)))))
+                       (cons (car pair) (substring line (entry-start item) (entry-end item)))))
+                   entries)))
+          '())))
 
   (define (org-drawer-edit rows previous choose)
     (define first (+ previous 1))

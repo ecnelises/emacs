@@ -2,24 +2,65 @@
 ;; Public interface for init.scm and live, trusted Scheme. The same
 ;; definitions participate in M-x, key resolution, Help and undo.
 (library (cf extensions)
-  (export define-interactive editor-command! define-minor-mode!
+  (export define-interactive editor-command! define-minor-mode! commandp call-interactively current-prefix-argument
           global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
           mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook!
           buffer-value set-local! set-default! mode-default! kill-local-variable! local-variable?
           define-face! overlay-put! overlay-delete! overlay-clear! overlays-at-point
           point mark region-string buffer-substring insert! replace-region! run-process!
+          default-directory project-current project-root project-name project-files project-buffers
+          project-known-project-roots
           show-page! page-heading page-text page-action page-link workbench-action!
           extension-commands)
-  (import (chezscheme) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive) (cf orderless) (cf hooks))
+  (import (chezscheme) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
+          (only (cf command-reader) command-history) (only (cf arguments) current-prefix-argument)
+          (cf orderless) (cf hooks))
 
   ;; Coalesce any number of insertions at the original selection. No text
   ;; goes to the core until the entire command has returned successfully.
   (define current-context (make-parameter #f))
   (define pending (make-parameter #f))
   (define pending-process (make-parameter #f))
+  (define pending-command (make-parameter #f))
+  (define delegated-commands (make-parameter '()))
   (define (context)
     (or (current-context) (error 'editor "This operation needs an interactive command")))
   (define (point) (let-values (((p m) ((context) 'selection))) p))
+  ;; A project value is its absolute local root. Never expose slot numbers
+  ;; to an extension as stable identifiers, since killing a buffer shifts them.
+  (define (default-directory) ((context) 'default-directory))
+  (define (project-current) ((context) 'project-current))
+  (define project-root
+    (case-lambda
+      (() (project-root (project-current)))
+      ((root)
+       (unless (and (string? root) (path-absolute? root) (file-directory? root))
+         (error 'project-root "Expected a local project"))
+       (string->immutable-string root))))
+  (define (project-name . args) (path-last (apply project-root args)))
+  (define (project-files . args) ((context) 'project-files (apply project-root args)))
+  (define (project-buffers . args)
+    (let ((ctx (context)))
+      (map (lambda (i) (string->immutable-string (ctx 'buffer-name i)))
+           (ctx 'project-buffers (apply project-root args)))))
+  (define (project-known-project-roots)
+    (let ((ctx (context)))
+      (map string->immutable-string (ctx 'projects (ctx 'recent)))))
+  (define (commandp name)
+    (and (or (symbol? name) (string? name))
+         ((context) 'available? (if (symbol? name) (symbol->string name) name))))
+  ;; Like a process launch, delegate only after a successful evaluation.
+  ;; A trailing error must never leave an edit or a prompt behind.
+  (define (call-interactively name . prefix)
+    (unless (commandp name) (error 'call-interactively "Unknown interactive command" name))
+    (when (pending-command) (error 'call-interactively "Only one command per evaluation"))
+    (unless (or (null? prefix)
+                (and (null? (cdr prefix)) (or (not (car prefix))
+                    (and (fixnum? (car prefix)) (<= -100000 (car prefix) 100000)))))
+      (error 'call-interactively "Expected one optional numeric prefix argument"))
+    (let ((command (if (symbol? name) (symbol->string name) (string->immutable-string name))))
+      (when (member command (delegated-commands)) (error 'call-interactively "Recursive command delegation"))
+      (pending-command (cons command (if (pair? prefix) (car prefix) (current-prefix-argument))))))
   (define (mark) (let-values (((p m) ((context) 'selection))) m))
   (define (buffer-substring a b) ((context) 'view 'read a b))
   (define (overlay-put! name from to face) (set-overlay! (context) name from to face))
@@ -51,7 +92,7 @@
                     (procedure? finish) (bitwise-bit-set? (procedure-arity-mask finish) 1))
          (error 'run-process! "Expected an argument list, input text and a one-argument callback"))
        (when (pending-process) (error 'run-process! "One process per command"))
-       (let ((dir (path-parent (absolute-path ((context) 'path))))
+       (let ((dir (default-directory))
              (args (map string->immutable-string argv)) (text (string->immutable-string input))
              (p (point)) (m (mark)))
          (define (deliver fresh output)
@@ -65,11 +106,18 @@
   (define (extension-call ctx thunk)
     (with-runtime
       (lambda ()
-        (parameterize ((current-context ctx) (pending '()) (pending-process #f)
+        (parameterize ((current-context ctx) (pending '()) (pending-process #f) (pending-command #f)
                        (exit-handler (lambda args (error 'eval "Cannot exit from an editor command"))))
           (let ((answer (thunk)))
             (validate-bindings!)
             (cond
+              ((pending-command)
+               (when (or (pair? (pending)) (pending-process))
+                 (error 'call-interactively "Cannot combine a command with pending edits or a process"))
+               (let ((call (pending-command)))
+                 (parameterize ((current-prefix-argument (cdr call))
+                                (delegated-commands (cons (car call) (delegated-commands))))
+                   (ctx 'call (car call)))))
               ((pending-process)
                (when (pair? (pending))
                  (error 'run-process! "Put edits in the process callback"))
@@ -233,6 +281,18 @@
           (list (page-heading (symbol->string name))
                 (if (variable-source name) (variable-row name) (page-text "Unbound"))
                 (page-text (format "Buffer local    ~a" (local-variable? name))))))))
+  (define (command-apropos ctx)
+    (let* ((query (ctx 'prompt "Apropos command: ")) (matches? (orderless-matcher query)))
+      (help ctx
+        (lambda (view)
+          (cons (page-heading (string-append "Commands matching " query))
+            (filter values
+              (map (lambda (spec)
+                     (let ((line (format "~a    ~a    ~a" (key-name spec)
+                                         (if (pair? (keys spec)) (car (keys spec)) "")
+                                         (vector-ref spec 1))))
+                       (and (matches? (string-foldcase line)) (page-text line))))
+                   (view 'commands))))))))
   (define (extension-commands)
     (list (session-command "clear-overlays" "Clear Scheme overlays in this buffer." '#() clear-overlays!)
           (session-command "highlight-region" "Highlight the region until edited or cleared." '#()
@@ -257,6 +317,13 @@
             (lambda (ctx) (describe-command ctx #t)))
           (session-command "describe-function" "Inspect a registered command." '#("C-h f")
             (lambda (ctx) (describe-command ctx #f)))
+          (session-command "describe-command" "Inspect a registered command and its bindings." '#()
+            (lambda (ctx) (describe-command ctx #f)))
+          (session-command "apropos-command" "Search commands, keys and descriptions." '#("C-h a") command-apropos)
+          (session-command "list-command-history" "Show the names of recent M-x commands." '#()
+            (lambda (ctx)
+              (help ctx (lambda (view)
+                          (cons (page-heading "Command history") (map page-text (command-history)))))))
           (session-command "where-is" "Find keys for a command." '#("C-h w")
             (lambda (ctx) (describe-command ctx #f)))
           (session-command "describe-variable" "Inspect an editor variable." '#("C-h v") describe-variable))))

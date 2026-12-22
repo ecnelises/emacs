@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/remote-test")
 file(MAKE_DIRECTORY "${dir}")
+# The save protocol rejects a group-writable containing directory.
+# Keep this temporary fixture private even with a developer umask of 002.
+file(CHMOD "${dir}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
 set(path "${dir}/sample 中.txt")
 string(LENGTH "${path}" length)
 string(REPEAT "x" 32767 prefix)

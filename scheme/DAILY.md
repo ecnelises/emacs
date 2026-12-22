@@ -34,6 +34,12 @@ out/daily/emacs -nw notes.txt second.txt
 out/daily/emacs --gui notes.txt second.txt
 ```
 
+On a resource-constrained Linux host, configure with
+`-DEMACS_CHEZ_SLOW_TEST_HOST=ON`, build with `--parallel 1` and run
+`ctest --preset daily -j1`. The option allows more time for repeated
+process launches, especially when Chez compiles the source libraries
+at each invocation. Normal interactive keystroke deadlines still apply.
+
 The executable embeds Chez, its native editor primitives and, on macOS,
 the Cocoa front end. It loads Scheme sources and two boot images from
 `share/chez-emacs`. No Lisp tree, dump, worker, native module or separate
@@ -193,6 +199,14 @@ for a list of open files and drafts. In profiles binding `consult-buffer`
 to `C-x b`, `RET` accepts the selected match and `C-j` uses the typed
 name even when there are partial matches.
 
+`C-x b RET` offers `*scratch*` when the current file is the only
+buffer. Killing the final document also leaves a fresh scratch buffer.
+Scratch starts in Scheme mode. Other named buffers start in Fundamental
+mode and inherit the current local directory for opening and saving.
+Use `C-x 4 b` to switch or create in another window. `M-x rename-buffer`
+changes only the name, and `M-x generate-new-buffer` creates a unique
+name even if the original is already open.
+
 Type part of a command name to filter as you go. An exact name ranks
 first. Press Return on an empty prompt to browse commands or enter
 `2 duplicate` to pass a count. The names omit `chez-edit-`.
@@ -272,9 +286,20 @@ rejects missing files. With `CHEZ_EDITOR_STATE=off` use in-memory history.
 `sh-mode`, `python-mode`, `js-mode`, `makefile-mode` or `markdown-mode`.
 Selecting a mode changes editing behavior and highlighting for the
 current buffer without changing its text or file name. `normal-mode`
-or `set-auto-mode` restores file-name rules. A profile reload keeps an
+or `set-auto-mode` restores automatic selection. A profile reload keeps an
 explicit mode while its declaration exists. Save As applies the new
 path's rules. See [custom modes](EXTENSIONS.md#major-modes).
+
+On visit, a recognized `#!` interpreter takes precedence over the file
+name. This works with direct paths, versioned Python names and forms
+such as `#!/usr/bin/env -S python3 -u`. The editor only reads the first
+line. It never runs the interpreter. After editing that line use
+`M-x normal-mode` to check it again.
+
+`.toml` files use the built-in `toml-mode`. Use `M-g i` to jump to a
+table or array of tables. Quoted keys, multiline strings, comments
+and numbers have built-in highlighting. `M-x toml-ts-mode` requests
+the optional grammar and reports when the Scheme scanner is in use.
 
 Use `M-x cc-mode` for a C family picker or run `c-mode`, `c++-mode`,
 `objc-mode`, `objc++-mode`, `java-mode`, `csharp-mode`, `awk-mode`,
@@ -305,7 +330,13 @@ language servers and compilers. `lisp-interaction-mode` edits Lisp
 source. The extension and evaluation language is Chez Scheme.
 
 `RET` and `TAB` use a bounded indentation context in Lisp modes.
-Python `TAB` uses the preceding nonblank line and block delimiters.
+Python mode infers the indentation step from block headers and bodies
+in the first 65,536 characters. It skips comment lines and alignment
+inside parentheses. `RET`, `TAB` and indentation shifts use that
+buffer's step, including literal tabs for tab-indented suites. Without
+evidence the default is four spaces. To override it from Scheme use
+`(set-local! 'python-indent-offset 2)` in the Python buffer. To keep a
+fixed default, use `(mode-default! 'python 'python-indent-offset 4)`.
 The default pair mode inserts matching delimiters, surrounds selections
 and skips an existing closer. Press `C-q` before a literal character.
 Toggle these behaviors in the current buffer with `M-x electric-pair-mode`
@@ -470,9 +501,30 @@ selects the Lacold Blue light palette, source gutters, syntax colors,
 Cocoa font, size and CJK fallback. The native monospaced font is used
 when the named font is absent. Use `'dark` or `'system` for other
 palettes and `#t` or `#f` instead of `'code` for all or no gutters.
-The terminal uses its own fonts and background, with matching indexed
-foreground colors. Cocoa uses temporary attributes for syntax. The
-first structural issue gets a gutter indicator. Automatic highlighting
+Use `M-x load-theme RET solarized-dark RET` or `M-x solarized-light`
+without a profile. `C-c ; T` switches between the two. The bundled
+profile remembers a manual choice in `~/.chez-editor/theme.local`
+or the directory set by `CHEZ_EDITOR_STATE`. Set `CHEZ_EDITOR_STATE=off`
+to disable state. Launch with `CONFIG_THEME=solarized-dark` or
+`CONFIG_THEME=solarized-light` to override the preference for a session.
+Solarized sets the terminal text, background and Org accents. It uses
+RGB with `COLORTERM=truecolor` or `24bit` and indexed colors otherwise.
+Other palettes keep the terminal background. Fonts in a terminal are
+controlled by the terminal application.
+
+Cocoa requests medium weight for Latin and Han text. Line numbers use
+the same font and size as the document, with a bold current line.
+Use `M-x set-frame-font RET Menlo-18 RET` to try a different family
+and point size in the current session. Omit the size to keep it or
+submit an empty prompt to see the requested family and size.
+`M-x set-font-weight` offers regular, medium, semibold and bold. Actual
+weights depend on the installed family. Input methods can supply
+attributed text. The editor keeps composition feedback and uses the
+document font for English text committed after CJK input. File names
+and command prompts also restore their font after composition. Use
+`C-x =` on a letter to inspect the actual font name, point size and
+whether the font reports a fixed pitch. Cocoa uses temporary attributes
+for syntax. The first structural issue gets a gutter indicator. Automatic highlighting
 covers accessible source buffers up to 65,536 scalars. Narrow larger
 files to highlight a region. Plain text and larger files remain editable.
 
@@ -480,7 +532,7 @@ Use `C-c ; t` for palette selection, `C-c ; T` to toggle, `C-c ; n` for
 buffer-local numbers, C-c ; R for relative numbers and C-c ; s for
 buffer-local syntax colors. Terminals sending CSI-u or modifyOtherKeys
 for Control-semicolon can use `C-;` as the prefix. Cocoa exposes View
-menu actions and ⌘⇧L. Interactive preferences reset on profile reload.
+menu actions and ⌘⇧L. Session font settings reset on profile reload.
 
 | Action | Terminal or Cocoa prefix | Cocoa shortcut |
 | --- | --- | --- |
@@ -543,7 +595,7 @@ agenda files and [Workbench history](WORKBENCH.md#startup-and-history).
 | Scheme command | Terminal | Cocoa |
 | --- | --- | --- |
 | `workbench-open-workbench` for actions, recent files and projects | C-c W | ⌘⇧W |
-| `workbench-project-find-file` for ranked paths | C-c f or C-x p f | ⌘P |
+| `project-find-file` and `workbench-project-find-file` for ranked paths | C-x p f or C-c f | ⌘P |
 | `dired` to choose a directory | C-x d | C-x d |
 | `dired-jump` at the current file | C-x C-j | ⌘⇧J |
 | `workbench-directory-search` from this file's directory | C-x p G | ⌘⇧D |
@@ -555,11 +607,13 @@ agenda files and [Workbench history](WORKBENCH.md#startup-and-history).
 | `consult-imenu` for source definitions and Org headings | M-g i | ⌘⇧I |
 | `consult-buffer` for documents, pages and recent files | C-c b | ⌘⇧B |
 | `consult-recent-file` for closed files | C-x C-r | ⌘⇧O |
-| `consult-org-agenda` for open TODOs | C-c a | ⌘⇧Y |
+| `org-agenda-list` / `org-todo-list` | C-c a a / C-c a t | C-c a a / C-c a t |
+| `consult-org-agenda` for open TODOs | C-c a o | ⌘⇧Y |
 | `org-ctrl-c-ctrl-c` on a list checkbox or heading | C-c C-c | ⌘Return |
 | `org-todo` on the enclosing heading | C-c C-t | ⌘⇧T |
-| `org-mark-subtree` including descendants | C-c , m | Scheme menu |
-| `org-capture` to append a TODO in this file | C-c o | ⌘⇧N |
+| `org-mark-subtree` including descendants | C-c , m | Org menu |
+| `org-capture` template picker | C-c c or C-c a c with a selection | ⌘⇧N |
+| `org-capture-quick` for a TODO | C-c o | C-c o |
 | `org-archive-subtree-by-month` | C-c $ or C-c C-x C-s | ⌘⇧A |
 
 ### One Workbench for both front ends
@@ -589,12 +643,11 @@ replacement and recovery operate on documents. Use `C-c b` to revisit
 
 These workflows use Scheme and the editor's local file primitives.
 No `fzf`, `rg`, `ls`, Dired extensions or Transient installation is needed.
-Use `M-s r` or `C-x p g` for a case-sensitive literal. With multiple
+Use `M-s r` for a case-sensitive literal or `C-x p g` for a regexp. With multiple
 hits, type more terms to filter by relative path, location or snippet.
 Selecting a result selects the original match for editing. Use `C-x p G`
 to search recursively from the focused file's directory instead of the
-project root. These commands do not interpret regular expressions or
-Git ignore files. See [project limits](#navigate-a-project-from-scheme).
+project root. See [project limits](#navigate-a-project-from-scheme).
 
 ### Reviewing Git changes
 
@@ -637,10 +690,29 @@ copy. Set `(kill-ring-limit! 1)` for just the latest transfer.
 Type ESC then s then l for M-s l. Try `beta 文档 !old` to require both
 words in any order and exclude lines containing `old`. Matching ignores
 case and treats terms literally. M-x applies the same rules to command
-names. Both filter as you type. Use ↑ or ↓ to move, Return to
+names, then searches descriptions and keys. Both filter as you type. Use ↑ or ↓ to move, Return to
 jump and C-g in the terminal or Escape on Cocoa to cancel. C-p, C-n and
 C-u move up, move down and clear the terminal filter. Point stays put
 until you choose. M-, or ⌘Y returns to the previous location.
+
+Try `M-x s-t-b RET` for `switch-to-buffer`. `TAB` completes a common
+prefix or the selected name. `M-p` and `M-n` recall previous names and
+return to the draft. `M-X` narrows the list to mode commands and local
+bindings. `M-x list-command-history` shows up to 100 distinct names in
+this session. `repeat-complex-command` lets you select one and prompts
+for its arguments again. `C-h a` searches descriptions without running
+commands. M-x uses the interactive Scheme registry. Replace Elisp
+`(defun ... (interactive) ...)` with `define-interactive` and use
+`(commandp 'name)` or `(call-interactively 'name)` inside M-: or an
+interactive definition. A delegated command runs after evaluation
+succeeds. Keep it separate from edits and process launches. The
+default prefix is `(current-prefix-argument)`. To supply one explicitly
+use `(call-interactively 'forward-char -2)`, for example.
+
+Pause 0.45 seconds after a prefix for a list of next keys. Press `?`
+or `C-h` for the searchable list, or `C-g` to cancel. Toggle hints with
+`M-x which-key-mode`. Scheme settings are `which-key-mode` and
+`which-key-idle-delay` (seconds).
 
 The line picker counts all matches and shows the first 200. The
 `M-x` picker lets you browse the entire command list. The pickers search
@@ -685,8 +757,8 @@ Search still works past both limits.
 
 ### Editing and archiving Org tasks
 
-See [planning, subtree editing and source blocks](WORKBENCH.md#planning-and-outline-editing)
-for the full key list.
+See [Org editing](ORG.md) for sorting, templates, calendar views,
+clocks and changes across files. Cocoa lists the commands in the Org menu.
 
 Use a `.org` or `.org_archive` buffer and widen before structural edits.
 Try the following text with point on a list item.
@@ -697,13 +769,14 @@ Try the following text with point on a list item.
 - [ ] Review the changes
 ```
 
-Toggle a box with the keyboard or click its marker in the focused Cocoa
-view. The first fraction or percentage in the heading updates with that
+Toggle a box with the keyboard or click its marker in Cocoa or the
+terminal. The first fraction or percentage in the heading updates with that
 edit. Counts include list items up to the next heading. Parent headings
 and parent checkboxes do not roll up child counts. List markers include
 `-`, `+`, indented `*`, `2)` and `a.`. The scanner skips source blocks,
-dynamic blocks, property drawers and logbooks. Headings cycle through
-TODO, DONE and no keyword. Capture appends a top-level TODO and leaves it unsaved.
+dynamic blocks, property drawers and logbooks. Headings follow the
+file's TODO keywords, defaulting to TODO, DONE and no keyword.
+Captures stay unsaved until you save the destination buffer.
 
 Archive asks for confirmation and writes a copy to `archive.org` beside
 the source. It groups entries under `* 2026` and `** 2026 March`, for
@@ -937,23 +1010,49 @@ source lookup.
 | Action | Terminal | Cocoa Project menu |
 | --- | --- | --- |
 | Find file by part of its path | C-x p f or C-c f | ⌘P |
-| Find literal text | C-x p g | ⌘G |
-| Check source structure | C-x p d or C-c l d | ⌘; |
+| Switch projects | C-x p p | Project → Switch Project |
+| Project directory / Dired at root | C-x p d / C-x p D | Project |
+| Switch / list project buffers | C-x p b / C-x p C-b | Project |
+| Find literal text | M-s r | ⌘G |
+| Find regexp / query replace | C-x p g / C-x p r | Project |
+| Check source structure | C-x p l or C-c l d | ⌘; |
 | Go to definition | M-. or C-x p . | ⌘, |
-| Find identifier occurrences | M-? or C-x p r | ⌘U |
+| Find identifier occurrences | M-? | ⌘U |
 | List definitions | C-x p i | ⌘I |
 | Return to previous location | M-, or C-x p , | ⌘Y |
 
-The first three bindings mirror Workbench. No project.el, xref, Flymake,
-ripgrep or language server is required. Place an empty `.chez-project` in
-a directory to scope recursive lookup. The nearest such marker or `.git`
-above the focused file wins. Without either marker only siblings are
-searched. Disk traversal skips hidden names, symlinks, nested repositories,
-build, out, target, vendor and node_modules. Content scans skip disk files
-over 2 MiB, NUL bytes and invalid UTF-8. In-scope open buffers take priority,
-including unsaved edits. The file picker folds case. Text search is literal
-and case sensitive. Project search selects matches for editing. The existing
-multi-buffer replace still operates only on open buffers.
+The built-in commands run in Scheme. The nearest `.chez-project`,
+`.projectile` or version-control marker sets the project root. In their
+absence, a package manifest such as `pyproject.toml`, `Cargo.toml`,
+`go.mod`, `package.json` or `CMakeLists.txt` can establish the root.
+Without a root marker, file search defaults to the current directory.
+In a Git repository `git ls-files` includes tracked files and non-ignored
+untracked files. Other projects skip hidden entries and common build
+directories. Disk traversal skips symbolic links and nested Git
+repositories. Content scans skip files over 2 MiB, NUL bytes and invalid
+UTF-8. The same membership check applies to open files, which supply
+their live, unsaved text. An ignored file can still be visited with
+`C-x C-f`. If Git cannot supply a file list, the file and directory
+pickers label their fallback listings. Project searches and replacements
+stop instead of silently including ignored files.
+
+In `project-switch-project` choose a project, then `f` for files, `b` for
+buffers, `d` for a directory, `D` for Dired, `g` for regexp search or
+`v` for Git status. RET returns to an open buffer or prompts for a file.
+Use `project-remember-project`, `project-remember-projects-under` and
+`project-forget-project` to manage the list. With state disabled these
+choices last only for the session. `C-x p k` asks before closing a
+project's buffers. `C-x p o` opens M-x with paths relative to the root.
+
+Local regexp commands use POSIX extended regular expressions and also
+accept `\(…\)`, `\|` and `\{…\}`. Lowercase patterns ignore case by
+default. Set `case-fold-search` to `#f` for case-sensitive matches. In
+`project-query-replace-regexp` use `\&` for the match and `\1` through
+`\9` for groups. Answer `y`, `n` or `!` for all remaining matches. `q`
+finishes with accepted edits, `C-g` cancels everything. The command
+reviews up to 4096 edits in 128 files. It opens the selected files,
+checks revisions, then applies one undoable batch. Review and save with
+`C-x s`. Native SSH search still uses literal text.
 
 Use a selection or place point on an identifier. One match jumps directly.
 Choose among multiple results with the arrows and Return or cancel with
@@ -980,9 +1079,20 @@ trees, place a closer marker inside the project.
 | Compile | C-x p c | ⌘9 |
 | Test | C-x p t | ⌘8 |
 | Run saved Scheme script | C-x p e | ⌘5 |
-| Show output | C-x p o | ⌘7 |
+| Run a shell command in the project / buffer directory | C-x p ! / M-! | Project |
+| Start a project shell command in the background | C-x p & | Project |
+| Show output | C-x p O | ⌘7 |
 | Next error | C-x p n or C-x followed by backtick | ⌘6 |
-| Stop job | C-x p k | ⌘. |
+| Stop job | C-x p K | ⌘. |
+
+Use `C-x p !` at the project root or `M-!` in the current buffer's
+directory. The editor stays responsive and `C-g` cancels the command.
+A single line is echoed. Longer output opens a read-only page with
+the most recent 1,000 lines. Use `C-u` before either command to insert
+standard output at point as one undoable change. The document and
+selection must still match. These commands accept up to 4 MiB of UTF-8
+output and run for up to two minutes. Use `C-x p &` for a background
+job with a retained output log.
 
 Compile and Test retain the Workbench keys and suggest commands for Make,
 Cargo, npm, Bundler, Go, Python and Mix. Press Return to use the displayed

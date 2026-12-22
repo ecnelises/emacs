@@ -217,7 +217,8 @@ with tempfile.TemporaryDirectory() as tmp:
         send(b"\r", b"Rename cancelled")
         send(save_all, b"Saved 0 buffers")
         send(b"\x18\x1b[C\x18k", b"Buffer closed")
-        send(b"\x18\x1b[C" + lsp + b"Rclosecheck\r", b"Apply 2 edits in 2 files")
+        # Closing other.c returns directly to the last visited file.c.
+        send(lsp + b"Rclosecheck\r", b"Apply 2 edits in 2 files")
         other.write_text("square + external")
         send(b"\x0e\r", b"changed on disk")
         send(save_all, b"Saved 0 buffers")
@@ -345,7 +346,7 @@ with tempfile.TemporaryDirectory() as tmp:
         send(b"\x18k", b"Buffer closed")
         assert_reaped(pid, timeout=8)
         assert (projects[0] / "c.closed").exists()
-        send(cycle * 7 + connect, ready)
+        send(connect, ready)  # The last visited buffer was p8.
         send(hover, f"p8/c {newest(projects[8])}".encode())
     for project in projects[1:]:
         assert_reaped(newest(project))

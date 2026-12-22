@@ -474,6 +474,7 @@
             ((pane-selection)
              (let* ((id (car args)) (p (peer-position d id 0)) (m (peer-position d id 1)))
                (if (negative? p) (selection) (values p (and (>= m 0) m)))))
+            ((slot) focus)
             ((point)
              (let ((doc (vector-ref (car current) (car args))))
                (+ (origin doc) (point doc))))

@@ -1,10 +1,17 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tty)
-  (export with-terminal tty-size tty-key tty-width make-tty-shell-reader)
+  (export with-terminal tty-size tty-key tty-width make-tty-shell-reader tty-mouse!
+          mouse? mouse-action mouse-x mouse-y mouse-shift?)
   (import (chezscheme))
 
   (define start (foreign-procedure "cf_tty_begin" () int))
   (define finish (foreign-procedure "cf_tty_end" () void))
+  (define tracking (foreign-procedure "cf_tty_mouse" (int) int))
+  (define tracking? #f)
+  (define (tty-mouse! on?)
+    (unless (eq? tracking? on?)
+      (when (zero? (tracking (if on? 1 0))) (error 'tty "Cannot change mouse tracking"))
+      (set! tracking? on?)))
   (define erase-byte (foreign-procedure "cf_tty_erase" () int))
   (define tty-size (foreign-procedure "cf_tty_size" () unsigned))
   (define tty-width (foreign-procedure "cf_tty_width" (unsigned) int))
@@ -15,7 +22,7 @@
   (define (with-terminal thunk)
     (dynamic-wind
       (lambda ()
-        (set! index 0) (set! limit 0)
+        (set! index 0) (set! limit 0) (set! tracking? #f)
         (when (zero? (start)) (error 'tty "requires an interactive terminal")))
       thunk finish))
 
@@ -101,6 +108,30 @@
                    (if (= b 27) (loop 1)
                        (begin (put-u8 out b) (loop 0))))))))))
 
+  ;; SGR mouse reports use one-based screen cells. Keep them distinct
+  ;; from pasted text (a pair) even in prompts which ignore mouse events.
+  (define-record-type mouse (fields action x y shift?))
+  (define (decode-mouse b x y release?)
+    (if (or (not tracking?) (not (<= 0 b 127)) (not (<= 1 x 65535)) (not (<= 1 y 65535)))
+        'idle
+        (let ((action (case (bitwise-and b #x63)
+                        ((0) (if release? 'release 'press))
+                        ((1) (and (not release?) 'paste))
+                        ((3) 'release)
+                        ((32) 'drag) ((64) 'wheel-up) ((65) 'wheel-down)
+                        (else #f))))
+          (if action (make-mouse action (- x 1) (- y 1) (bitwise-bit-set? b 2)) 'idle))))
+  (define (sgr-mouse s final)
+    (define end (string-length s))
+    (let loop ((i 1) (start 1) (value 0) (fields '()))
+      (cond ((= i end)
+             (if (and (> i start) (= (length fields) 2))
+                 (decode-mouse (cadr fields) (car fields) value (= final 109)) 'idle))
+            ((char<=? #\0 (string-ref s i) #\9)
+             (loop (+ i 1) start (+ (* 10 value) (- (char->integer (string-ref s i)) 48)) fields))
+            ((and (> i start) (char=? #\; (string-ref s i)))
+             (loop (+ i 1) (+ i 1) 0 (cons value fields)))
+            (else 'idle))))
   (define (escape)
     (let ((b (byte 50)))
       (cond ((eqv? b 119) 'copy)
@@ -134,6 +165,14 @@
                        ((<= 64 b 126)
                         (let ((key (string-append s (string (integer->char b)))))
                           (cond ((equal? key "200~") (paste))
+                                ((and (memv b '(77 109)) (positive? (string-length s))
+                                      (char=? (string-ref s 0) #\<))
+                                 (sgr-mouse s b))
+                                ;; Terminals that ignore 1006 may send X10.
+                                ((equal? key "M")
+                                 (let* ((button (byte 100)) (x (byte 100)) (y (byte 100)))
+                                   (if (and (integer? button) (integer? x) (integer? y))
+                                       (decode-mouse (- button 32) (- x 32) (- y 32) #f) 'idle)))
                                 ((member key '("59;5u" "27;5;59~")) 'appearance)
                                 ((member key '("104;5u" "27;5;104~")) 8)
                                 ((member key '("13;3u" "27;3;13~")) 'M-RET)
@@ -160,8 +199,8 @@
                                 ((equal? key "C") 'right) ((equal? key "D") 'left)
                                 ((equal? key "H") 'home) ((equal? key "F") 'end)
                                 (else 'cancel))))
-                       (else (loop (if (< (string-length s) 16)
-                                       (string-append s (string (integer->char b))) s))))))))))
+                       (else (loop (if (< (string-length s) 32)
+                                       (string-append s (string (integer->char b))) "invalid"))))))))))
 
   ;; Group printable input already queued in the same read. Finish an
   ;; incomplete UTF-8 scalar before handing the string to the editor.

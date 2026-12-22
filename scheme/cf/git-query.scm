@@ -1,0 +1,33 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Fixed read-only Git operations shared by the browser and project index.
+(library (cf git-query)
+  (export git-query)
+  (import (chezscheme) (only (cf recovery) milliseconds))
+
+  (define launch (foreign-procedure "cf_git_start" (string int string) int))
+  (define receive (foreign-procedure "cf_git_poll" (u8* int) int))
+  (define cancel (foreign-procedure "cf_git_cancel" () void))
+
+  (define (git-query root mode path)
+    (define timeout (+ (milliseconds) 2000))
+    (define chunk (make-bytevector 32768))
+    (let-values (((out finish) (open-bytevector-output-port)))
+      (dynamic-wind
+        (lambda ()
+          (when (zero? (launch root mode path))
+            (error 'git "Cannot start Git. Check Git on PATH")))
+        (lambda ()
+          (let loop ((total 0))
+            (when (>= (milliseconds) timeout) (error 'git "Git query exceeded two seconds"))
+            (let ((n (receive chunk (bytevector-length chunk))))
+              (cond ((= n -1)
+                     (let* ((bytes (finish)) (s (utf8->string bytes)))
+                       (unless (bytevector=? bytes (string->utf8 s))
+                         (error 'git "Git returned non-UTF-8 data"))
+                       s))
+                    ((< n 0) (error 'git "Git query failed. Check the local repository"))
+                    ((zero? n) (sleep (make-time 'time-duration 2000000 0)) (loop total))
+                    ((> (+ total n) 2097152) (error 'git "Git output exceeds 2 MiB"))
+                    (else (put-bytevector out chunk 0 n) (loop (+ total n)))))))
+        cancel)))
+)

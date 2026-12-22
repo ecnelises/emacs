@@ -3,7 +3,7 @@
 (import (chezscheme))
 (library-directories (cons (path-parent (car (command-line))) (library-directories)))
 (import (cf peer) (cf daily) (cf editor) (cf hooks) (cf org) (cf consult) (cf workbench)
-        (cf actions) (cf services) (cf profile))
+        (cf actions) (cf services) (cf profile) (cf palette))
 
 ;; Set to #f in a personal profile to skip optional packages on reload.
 (define workbench-enabled? #t)
@@ -15,6 +15,11 @@
 (anzu-mode! #t)
 (automatic-completion! #t)
 (editor-display! 'light 'code #t "IBM Plex Mono" 17 "PingFang SC")
+;; Store an explicit choice beside editor state. A fresh installation
+;; keeps the palette selected by editor-display! above until then.
+(let* ((home (getenv "HOME"))
+       (state (or (getenv "CHEZ_EDITOR_STATE") (and home (path-build home ".chez-editor")))))
+  (editor-theme! #f (and state (path-absolute? state) (path-build state "theme.local"))))
 
 (editor-defaults!)
 

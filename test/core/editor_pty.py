@@ -18,7 +18,8 @@ save, undo, redo, cancel = b"\x18\x13", b"\x18u", b"\x18r", b"\x07"
 
 
 @contextmanager
-def editor(path, content, extra="", *, initial=None, greeting=b"C-x C-s save", **local):
+def editor(path, content, extra="", *, initial=None, greeting=b"C-x C-s save", on_exit=b"",
+           size=(20, 132), **local):
     path.write_bytes(content.encode())
     home = path.parent
     env = dict(HOME=str(home), CHEZ_EDITOR_STATE="off", XDG_CONFIG_HOME=str(home),
@@ -51,13 +52,14 @@ def editor(path, content, extra="", *, initial=None, greeting=b"C-x C-s save", *
         assert file.read_bytes() == expected.encode(), (keys, file.read_bytes(), expected)
 
     try:
-        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 20, 132, 0, 0))
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
         with subprocess.Popen([exe, "-nw", initial or path], stdin=slave, stdout=slave, stderr=slave,
                               cwd=home, env=env) as child:
             try:
-                send(b"", greeting)
+                send(b"", greeting, int(os.environ.get("CHEZ_TEST_STARTUP_TIMEOUT", 5)))
                 yield send, check
-                send(b"\x18\x03", b"\x1b[?1049l")
+                closing = send(b"\x18\x03", b"\x1b[?1049l")
+                assert on_exit in closing
                 assert child.wait(timeout=2) == 0
             finally:
                 if child.poll() is None:

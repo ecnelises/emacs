@@ -9,17 +9,17 @@
           focus-unit! focus-unit install-theme! theme-writer
           editor-formatter! editor-server! editor-remote-server! editor-remote-helper! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
-          editor-mode! registered-modes mode-for-file mode-name mode-indent mode-comment current-edit-mode)
+          editor-mode! editor-interpreter! registered-modes mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme))
 
   ;; Publish a complete profile only after loading and validation succeed.
   (define-record-type registry
     (fields (mutable hooks) (mutable places?) (mutable modes) (mutable recents)
             (mutable anzu?) (mutable kills) (mutable tools) (mutable display) (mutable completion?)
-            (mutable focus-unit) (mutable theme-writer) (mutable options)))
+            (mutable focus-unit) (mutable theme-writer) (mutable options) (mutable interpreter)))
   (define staged (make-parameter #f))
   (define (empty-registry)
-    (make-registry '() #f '() 0 #f 1 '() '#(system #f #f "" 15 "" 15 #f) #f 'sentence #f '()))
+    (make-registry '() #f '() 0 #f 1 '() '#(system #f #f "" 15 "" 15 #f) #f 'sentence #f '() #f))
   (define live (empty-registry))
   (define (standalone-profile?) (and (staged) #t))
   (define (install-file-hooks! load! . activate)
@@ -81,19 +81,38 @@
           (cons (cons test (make-mode name (and comment (string->immutable-string comment)) indent))
                 (registry-modes (staged)))))))
 
+  (define (editor-interpreter! detect)
+    (unless (and (procedure? detect) (bitwise-bit-set? (procedure-arity-mask detect) 1))
+      (error 'editor-interpreter! "Expected a procedure taking the interpreter line"))
+    (when (staged) (registry-interpreter-set! (staged) detect)))
+
+  ;; Like interpreter-mode-alist, a recognized #! precedes suffix rules.
+  ;; Ignore unregistered results. No PATH lookup, shell or file-local eval.
+  (define (script-rule text detect)
+    (define n (string-length text))
+    (and (>= n 3) (string=? "#!" (substring text 0 2))
+         (let loop ((i 2))
+           (cond ((or (= i n) (memv (string-ref text i) '(#\return #\newline)))
+                  (let ((name (detect (substring text 2 i))))
+                    (and name (assq name (registered-modes)))))
+                 ((or (>= i 4096) (char=? #\nul (string-ref text i))) #f)
+                 (else (loop (+ i 1)))))))
   (define (mode-for-file path . prefix)
     (let* ((n (string-length path))
            (sample (and (pair? prefix) (delay (string->immutable-string ((car prefix))))))
-           (rule (find (lambda (rule)
+           (detect (registry-interpreter live))
+           (rule (or (and sample detect (script-rule (force sample) detect))
+                     (find (lambda (rule)
                          (let ((s (car rule)))
                            (if (procedure? s) (s (string->immutable-string path) sample)
                                (let ((i (- n (string-length s))))
                                  (and (>= i 0) (string-ci=? s (substring path i n)))))))
-                       (registry-modes live))))
+                           (registry-modes live)))))
       (if rule (cdr rule) plain)))
 
   (define (editor-display! palette numbers color? font size han)
-    (unless (and (memq palette '(system light dark)) (memq numbers '(code #f #t))
+    (unless (and (memq palette '(system light dark solarized solarized-light solarized-dark))
+                 (memq numbers '(code #f #t))
                  (boolean? color?) (string? font) (string? han) (fixnum? size) (<= 9 size 42))
       (error 'editor-display! "Invalid palette, gutter, syntax or font setting"))
     (when (staged)
@@ -103,7 +122,7 @@
   (define (install-theme! name writer)
     (when (staged)
       (let ((next (vector-copy (registry-display (staged)))))
-        (vector-set! next 0 name)
+        (when name (vector-set! next 0 name))
         (registry-display-set! (staged) next)
         (registry-theme-writer-set! (staged) writer))))
   (define (theme-writer) (registry-theme-writer live))

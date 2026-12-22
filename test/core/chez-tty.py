@@ -15,6 +15,7 @@ import termios
 import time
 
 
+startup_timeout = int(os.environ.get("CHEZ_TEST_STARTUP_TIMEOUT", 3))
 embedded = sys.argv[1] == "--embedded"
 if embedded:
     chez = Path(sys.argv[2]).resolve()
@@ -45,8 +46,8 @@ class Screen:
         while data:
             data = data[os.write(self.master, data):]
 
-    def expect(self, marker):
-        deadline = time.monotonic() + 3
+    def expect(self, marker, seconds=3):
+        deadline = time.monotonic() + seconds
         while marker not in self.pending:
             if not select.select([self.master], [], [], max(0, deadline - time.monotonic()))[0]:
                 raise AssertionError((marker, self.pending[-800:]))
@@ -65,7 +66,7 @@ def editor(*paths, crash=False, greeting=b"C-x C-s save"):
         with subprocess.Popen([*command, *paths], stdin=slave, stdout=slave,
                               stderr=slave) as child:
             try:
-                tty.expect(greeting)
+                tty.expect(greeting, startup_timeout)
                 yield tty
                 if crash:
                     child.kill()
@@ -209,13 +210,13 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"first-ready")
         tty.send(b"\x1d\x18\x1b[C\x18pcecho SECOND\r")
         tty.expect(b"compile exited 0")
-        tty.send(b"\x18po")
+        tty.send(b"\x18pO")
         tty.expect(b"SECOND")
         tty.send(b"\x07\x03t")
         tty.expect(b"Terminal   C-] editor")
         tty.send(b"echo $$ > second; printf 'second-%s\\n' ready\r")
         tty.expect(b"second-ready")
-        tty.send(b"\x1d\x18\x1b[C\x18pk")
+        tty.send(b"\x1d\x18\x1b[C\x18pK")
         tty.expect(b"Job stopped")
         tty.send(b"\x03t")
         tty.expect(b"Terminal   C-] editor")
@@ -322,6 +323,8 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Line numbers off")
         tty.send(b"\x03;s")
         tty.expect(b"Syntax colors off")
+        tty.send(b"\x03;T")
+        tty.expect(b"Theme light")
         tty.send(quit_keys)
     print("Chinese, combining characters, emoji clusters, theme and gutter passed")
 
@@ -435,7 +438,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 tty.expect(b"Opened notes.org")
                 tty.send(b"\x18\x0a/start.txt\r\r")
                 tty.expect(b"Opened start.txt")
-                tty.send(b"\x18pgdistinct\r")
+                tty.send(b"\x1bsrdistinct\r")
                 tty.expect(b"search  1")
                 tty.send(b"\x1b," + quit_keys)
         finally:
@@ -533,7 +536,7 @@ with tempfile.TemporaryDirectory() as tmp:
             tty.expect(b"Git change")
             tty.send(b"!" + save)
             tty.expect(b"Saved")
-            tty.send(b"\x1b,\x18pk")
+            tty.send(b"\x1b,\x18pK")
             tty.expect(b"stopped")
             tty.send(b"\x03grenamed old name\ropen\r")
             tty.expect(b"Opened new name.txt")
@@ -667,7 +670,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Lines 1/3")
         tty.send(b"\x07")
         tty.expect(b"Cancelled")
-        tty.send(b"\x182\x03a")
+        tty.send(b"\x182\x03ao")
         tty.expect(b"Open TODOs 1/3")
         tty.send("编译".encode() + b"\r")
         tty.expect(b"Open TODOs 1/1")
@@ -881,7 +884,7 @@ with tempfile.TemporaryDirectory() as tmp:
             time.sleep(.03)
 
     def refused(marker, *args):
-        r = subprocess.run([*command, *args], capture_output=True, timeout=3)
+        r = subprocess.run([*command, *args], capture_output=True, timeout=startup_timeout)
         assert r.returncode and marker in r.stderr, r.stderr
 
     # Names that look like paths still have independent scratch locks.
@@ -1044,7 +1047,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x1f" + open_key + bytes(late) + b"\r")
         tty.expect(b"Chez - 2/2")
         tty.send(close_key + close_key)
-        tty.expect(b"Last buffer")
+        tty.expect(b"*scratch*")
         tty.send(quit_keys)
     assert late.read_bytes() == b"OK" and not drafts()
 
@@ -1269,15 +1272,15 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Saved")
         tty.expect(b"Previous location")
         tty.expect(b"Saved")
-        tty.send(proj + b"r")
+        tty.send(b"\x1b?")
         tty.expect(b"references  2")
-        tty.send(b"\x07" + proj + b"d")
+        tty.send(b"\x07" + proj + b"l")
         tty.expect(b"Unexpected closing delimiter")
-        tty.send(b"\x04)" + save + proj + b"d")
+        tty.send(b"\x04)" + save + proj + b"l")
         tty.expect(b"diagnostics  0")
         tty.send(proj + b"fmain.scm\r")
         tty.expect(b"Opened main.scm")
-        tty.send(proj + b"g* n n\r")
+        tty.send(b"\x1bsr* n n\r")
         tty.expect(b"search  1")
         tty.send(b"+ n n" + save + quit_keys)
     assert caller.read_text() == "(cube 5)\n"
@@ -1286,12 +1289,12 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # Re-index equal-length edits even if the writer preserves the mtime.
     with editor(caller) as tty:
-        tty.send(proj + b"d")
+        tty.send(proj + b"l")
         tty.expect(b"diagnostics  0")
         stamp = broken.stat()
         broken.write_text("(test ]\n")
         os.utime(broken, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-        tty.send(proj + b"d")
+        tty.send(proj + b"l")
         tty.expect(b"Unexpected closing delimiter")
         tty.send(quit_keys)
     broken.write_text("(test )\n")
@@ -1299,7 +1302,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # A result selected from an older disk scan must never replace a
     # different range after the file changes while the picker is open.
     with editor(caller) as tty:
-        tty.send(proj + b"gcube\r")
+        tty.send(b"\x1bsrcube\r")
         tty.expect(b"search  2")
         target.write_text("external change")
         tty.send(b"\x0e\r")
@@ -1331,17 +1334,17 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"[make test]")
         tty.send(b"\r")
         tty.expect(b"test exited 0")
-        tty.send(proj + b"o")
+        tty.send(proj + b"O")
         tty.expect(b"tested")
         tty.send(b"\x07" + proj + b"csleep 15\r")
         tty.expect(b"compile running on disk")
         tty.send(proj + b"t")
         tty.expect(b"A job is running")
-        tty.send(proj + b"k")
+        tty.send(proj + b"K")
         tty.expect(b"Job stopped")
         tty.send(proj + b"chead -c 300000 /dev/zero; echo; echo tail-message\r")
         tty.expect(b"compile exited 0 (truncated)")
-        tty.send(proj + b"o")
+        tty.send(proj + b"O")
         tty.expect(b"tail-message")
         tty.send(b"\x07")
         tty.send(proj + b"cecho lib.scm:2:2: problem\r")
@@ -1395,7 +1398,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Save or reconcile")
         tty.send(save + proj + b"eyes\r")
         tty.expect(b"script exited 0")
-        tty.send(proj + b"o")
+        tty.send(proj + b"O")
         tty.expect(b"good")
         tty.send(b"\x07" + quit_keys)
     assert script.read_text() == '(display "good")\n(newline)\n'
@@ -1406,7 +1409,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\r")
         tty.expect(b"compile running on disk")
         time.sleep(.1)
-        tty.send(proj + b"o")
+        tty.send(proj + b"O")
         tty.expect(b"active-output")
         tty.send(b"\x07" + quit_keys)
 
@@ -1515,7 +1518,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Saved 2 buffers")
         tty.send(proj + b"eyes\r")
         tty.expect(b"script exited 0")
-        tty.send(proj + b"o")
+        tty.send(proj + b"O")
         tty.expect(b"answer=49")
         tty.send(b"\x07" + proj + b"s")
         tty.expect(b"Terminal   C-] editor")
@@ -1591,8 +1594,8 @@ with tempfile.TemporaryDirectory() as tmp:
             tty.expect(b"\x1b[?25h")
             timings = {b"diagnostics  0": [], b"search  0": []}
             for _ in range(21):
-                for keys, marker in ((proj + b"d", b"diagnostics  0"),
-                                     (proj + b"gabsent\r", b"search  0")):
+                for keys, marker in ((proj + b"l", b"diagnostics  0"),
+                                     (b"\x1bsrabsent\r", b"search  0")):
                     start = time.perf_counter_ns()
                     tty.send(keys)
                     tty.expect(marker)

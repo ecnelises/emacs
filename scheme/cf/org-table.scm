@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Keep a table edit and its new field position in the same transaction.
 (library (cf org-table)
-  (export org-table-commands org-table-edit org-table-field?)
+  (export org-table-commands org-table-edit org-table-field? org-table-cells
+          (rename (current-field org-table-column)))
   (import (chezscheme) (cf cells) (cf org-outline) (cf interactive))
 
   (define (table-row? row)
@@ -42,6 +43,10 @@
     (let ((s (row-body row)))
       (and (table-row? row) (< (skip-space s 0) (- p (row-start row)) (string-length s))
            (parse-cells row))))
+
+  (define (org-table-cells row)
+    (let ((cells (and (table-row? row) (parse-cells row))))
+      (and cells (vector-map field-text cells))))
 
   ;; A column containing at least half numbers (excluding empty fields)
   ;; is right aligned, including its heading. Do not read arbitrary Scheme

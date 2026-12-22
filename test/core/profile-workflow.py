@@ -192,7 +192,7 @@ with TemporaryDirectory() as tmp:
     start = root / "start.scm"
     with editor(start) as send:
         send(b"\x03n", b"Notes")
-        send(b"\x03a", b"Open TODOs 1/1")
+        send(b"\x03ao", b"Open TODOs 1/1")
         send(b"\x07\x18b", b"Buffers")
         send(b"start.scm\r" + "测试".encode() + save, b"Saved")
         assert start.read_text() == "测试"

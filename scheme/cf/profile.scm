@@ -35,7 +35,7 @@
     (editor-mode! 'json '(".json") #f 2)
     (editor-mode! 'yaml '(".yaml" ".yml") "#" 2)
     (editor-mode! 'typst '(".typ") "//" 2)
-    (editor-mode! 'python '(".py") "#" 4)
+    (editor-mode! 'python '(".py" ".pyw" ".pyi" ".pyx") "#" 4)
     (editor-mode! 'shell '(".sh" ".zsh" ".bash") "#" 2)
     (editor-mode! 'ruby '(".rb") "#" 2)
 

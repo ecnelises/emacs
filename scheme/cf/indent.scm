@@ -1,8 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Compute indentation from a bounded prefix, without evaluating source.
 (library (cf indent)
-  (export lisp-mode? mode-indent-column org-body-column)
-  (import (chezscheme) (only (cf source) scan-source)
+  (export lisp-mode? mode-indent-column org-body-column python-indentation python-line-end)
+  (import (chezscheme) (only (cf source) scan-source find-string) (only (cf syntax) c-structure)
           (only (cf cells) columns) (only (cf org-outline) skip-space starts? trim-right org-list-marker))
 
   (define (lisp-mode? mode) (memq mode '(scheme racket elisp lisp lisp-interaction)))
@@ -50,17 +50,75 @@
                      ((and arg (not (equal? head ""))) (column arg))
                      (else (+ offset 1))))))))
 
+  ;; Comments have a distinct mask. A string literal, including a
+  ;; triple-quoted docstring, counts as a statement at its opening column.
+  (define (code-end s a b)
+    (if (and (> b a) (memv (string-ref s (- b 1)) '(#\space #\tab #\return #\x1)))
+        (code-end s a (- b 1)) b))
+  (define (python-line-end line)
+    (let* ((s (c-structure 'python line #t)) (end (code-end s 0 (string-length s))))
+      (and (> end 0) (string-ref s (- end 1)))))
+
+  ;; A logical statement can span several physical rows. The first
+  ;; row sets its indentation, the final row determines if a suite opens.
+  ;; Share this rule between guessing the file style, RET and TAB.
+  (define (python-lines sample visit)
+    (define s (c-structure 'python sample #t))
+    (define n (string-length s))
+    (let loop ((a 0) (depth 0) (first #f) (head #f) (end #f))
+      (if (>= a n)
+          (when first (visit (substring s first head) s head end #t))
+          (let* ((b (or (find-string s "\n" a) n)) (start (skip-space s a))
+                 (k (code-end s start b)))
+            (if (<= k start)
+                (loop (+ b 1) depth first head end)
+                (let scan ((i start) (d depth))
+                  (cond ((< i k)
+                         (scan (+ i 1) (case (string-ref s i)
+                                         ((#\( #\[ #\{) (+ d 1))
+                                         ((#\) #\] #\}) (max 0 (- d 1)))
+                                         (else d))))
+                        ((or (positive? d) (char=? (string-ref s (- k 1)) #\\))
+                         (loop (+ b 1) d (or first a) (or head start) k))
+                        (else
+                         (visit (substring s (or first a) (or head start)) s (or head start) k #f)
+                         (loop (+ b 1) 0 #f #f #f)))))))))
+
+  (define (python-indentation sample)
+    (define votes '())
+    (define suite #f)
+    (define (vote! before pad)
+      (when (starts? pad before)
+        (let* ((extra (substring pad (string-length before) (string-length pad)))
+               (width (string-length extra))
+               (choice (cond ((equal? extra "\t") '(8 . #t))
+                             ((and (<= 1 width 16) (equal? extra (make-string width #\space)))
+                              (cons width #f))
+                             (else #f))))
+          (when choice
+            (cond ((assoc choice votes) => (lambda (row) (set-cdr! row (+ 1 (cdr row)))))
+                  (else (set! votes (append votes (list (cons choice 1))))))))))
+    (python-lines sample
+      (lambda (pad s head end continuing?)
+        (when suite (vote! suite pad))
+        (set! suite (and (not continuing?) (char=? (string-ref s (- end 1)) #\:) pad))))
+    ;; Prefer the first observation on ties.
+    (car (fold-left (lambda (best row) (if (> (cdr row) (cdr best)) row best)) '(#f . 0) votes)))
+
   (define (python-column prefix line width)
-    (define before (previous prefix))
-    (define base (skip-space before 0))
-    (define head (substring before base (string-length before)))
-    (define end (and (positive? (string-length head)) (string-ref head (- (string-length head) 1))))
-    (define open? (memv end '(#\: #\( #\[ #\{)))
-    (define close? (or (exists (lambda (s) (starts? line s))
-                               '(")" "]" "}" "else:" "elif " "except " "except:" "finally:"))
-                       (and (not open?) (exists (lambda (s) (or (equal? head s) (starts? head (string-append s " "))))
-                                                '("return" "pass" "raise" "break" "continue")))))
-    (max 0 (+ (columns (substring before 0 base)) (if open? width 0) (if close? (- width) 0))))
+    (define before "")
+    (define head "")
+    (define open? #f)
+    (python-lines prefix
+      (lambda (pad s start end continuing?)
+        (set! before pad)
+        (set! head (substring s start (min (+ start 16) end)))
+        (set! open? (or continuing? (char=? (string-ref s (- end 1)) #\:)))))
+    (let ((close? (or (exists (lambda (s) (starts? line s))
+                              '(")" "]" "}" "else:" "elif " "except " "except:" "finally:"))
+                      (and (not open?) (exists (lambda (s) (or (equal? head s) (starts? head (string-append s " "))))
+                                              '("return" "pass" "raise" "break" "continue"))))))
+      (max 0 (+ (columns before) (if open? width 0) (if close? (- width) 0)))))
 
   (define (org-body-column line)
     (let* ((bullet (org-list-marker line)) (i (skip-space line (or bullet 0))))

@@ -61,6 +61,7 @@
         ((reload) (reset!) (trim!))
         ((clear) (reset!) (set! entries '()) "Kill ring cleared")
         ((copy) (record! (car args)))
+        ((current) (and (pair? entries) (car entries)))
         ((yank-start) (and previous (equal? previous (location)) start))
         ((kill)
          (let* ((append? (and last-kill (equal? last-kill (location))))

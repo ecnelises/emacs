@@ -2,7 +2,7 @@
 (library (cf consult)
   (export consult-commands)
   (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf org-planning) (only (cf org-calendar) advance-day) (cf syntax)
-          (cf files) (cf recovery))
+          (cf files) (cf recovery) (cf org-sources) (cf org-agenda))
 
   ;; Only inspect a chosen match, never move point or create a buffer
   ;; while previewing. Retain the original revision for the final jump.
@@ -106,57 +106,32 @@
     (define day (org-day now))
     (define dates (if week? (map (lambda (d) (advance-day now d)) (iota 7)) (list now)))
     (define entries '())
-    (define seen (make-hashtable string-hash string=?))
-    (define size 0)
-    (define (reserve! n)
-      (set! size (+ size n))
-      (when (> size 4194304) (error 'consult "Agenda exceeds 4M characters")))
     (define (scan file s target)
-      (let ((rows (org-scan s)))
+      (let* ((rows (org-scan s)) (keys (org-task-keywords rows)))
         (do ((j 0 (+ j 1))) ((= j (vector-length rows)))
           (let* ((row (vector-ref rows j)) (heading? (> (row-level row) 0))
-                 (state (and heading? (org-task-state (org-title row)))))
+                 (state (and heading? (org-task-state (org-title row) keys)))
+                 (done? (and state (cdr (assoc state keys)))))
             (define (add key date detail)
               (let ((label (string-append (if week? (string-append date "  ") "")
                                           (path-last file) "  " (row-body row) detail)))
                 (set! entries (cons (cons key (cons label (target (row-start row)))) entries))))
-            (when (and heading? (not (equal? state "DONE")) (or calendar? (equal? state "TODO")))
+            (when (and heading? (not done?) (or calendar? state))
               (let-values (((rank plan) (org-planning-label rows j day)))
-                (when (and (equal? state "TODO") (or rank (not calendar?)))
+                (when (and state (or rank (not calendar?)))
                   (add (if week? (string-append day rank) rank) day plan))
                 (when calendar?
-                  (let ((range (if (and rank (equal? state "TODO")) (cdr dates) dates)))
+                  (let ((range (if (and rank state) (cdr dates) dates)))
                     (unless (null? range)
                       (for-each
                         (lambda (entry)
                           (add (string-append (if week? (car entry) "") "3") (car entry)
                                (string-append "  " (cdr entry))))
                         (org-calendar-days rows j range)))))))))))
-    ;; Prefer the live view, including narrowing and unsaved edits. Keep
-    ;; unopened files off the buffer list until a result is accepted.
-    (for-each
-      (lambda (i)
-        (when (eq? (ctx 'buffer-mode i) 'org)
-          (let ((file (ctx 'buffer-path i)))
-            (unless (or (null? files) (ssh-path? file)) (hashtable-set! seen (absolute-path file) #t))
-            (reserve! (ctx 'visible-size i))
-            (scan file (ctx 'visible i) (lambda (pos) (cons i pos))))))
-      (iota (ctx 'count)))
-    (for-each
-      (lambda (file)
-        (let ((path (if (starts? file "~/")
-                        (path-build (getenv "HOME") (substring file 2 (string-length file)))
-                        file)))
-          (when (file-exists? path)
-            (let ((name (absolute-path path)))
-              (unless (hashtable-contains? seen name)
-                (when (file-symbolic-link? name) (error 'consult "Use the real agenda file path"))
-                (hashtable-set! seen name #t)
-                (let* ((s (or (load-source name) (error 'consult "Agenda file disappeared")))
-                       (revision (content-id s)))
-                  (reserve! (string-length s))
-                  (scan name s (lambda (pos) (vector name revision pos)))))))))
-      files)
+    (for-each-org-source ctx files
+      (lambda (file s i)
+        (let ((revision (and (not i) (content-id s))))
+          (scan file s (lambda (pos) (if i (cons i pos) (vector file revision pos)))))))
     (let* ((all (reverse entries))
            (sorted (if calendar? (list-sort (lambda (a b) (string<? (car a) (car b))) all) all)))
       (jump ctx (case scope ((week) "Agenda 7 days") ((today) "Agenda today") (else "Open TODOs"))
@@ -168,6 +143,7 @@
     (define files (if toggle? (cdr options) options))
     (unless (for-all (lambda (s) (and (string? s) (positive? (string-length s)))) files)
       (error 'consult "Expected agenda file names"))
+    (append (org-agenda-commands files (lambda (ctx) (tasks ctx files preview? 'all)))
     (list
       (session-command "consult-preview-mode" "Toggle context before jumping to a line, symbol or task."
                        '#("M-s p")
@@ -193,9 +169,9 @@
                               (ctx 'clear-recent)
                               "History cleared"))
       (session-command "consult-org-agenda" "Jump to a TODO in an open or configured Org file."
-                       '#("C-c a" "s-Y") (lambda (ctx) (tasks ctx files preview? 'all)))
+                       '#("C-c a o" "s-Y") (lambda (ctx) (tasks ctx files preview? 'all)))
       (session-command "org-agenda-today" "Open today's appointments and outstanding TODOs."
                        '#("C-c A") (lambda (ctx) (tasks ctx files preview? 'today)))
       (session-command "org-agenda-week" "Today and six days ahead, including repeated tasks."
-                       '#("C-c C-a") (lambda (ctx) (tasks ctx files preview? 'week)))))
+                       '#("C-c C-a") (lambda (ctx) (tasks ctx files preview? 'week))))))
 )

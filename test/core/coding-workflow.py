@@ -25,10 +25,10 @@ def editor(*paths):
     master, slave = pty.openpty()
     pending = b""
 
-    def send(keys, match):
+    def send(keys, match, seconds=8):
         nonlocal pending
         os.write(master, keys)
-        end = time.monotonic() + 8.0
+        end = time.monotonic() + seconds
         while match not in pending:
             if not select.select([master], [], [], max(0, end - time.monotonic()))[0]:
                 raise AssertionError((match, pending[-700:]))
@@ -39,7 +39,7 @@ def editor(*paths):
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 15, 135, 0, 0))
         with subprocess.Popen([*cmd, *paths], env=env, stdin=slave, stdout=slave, stderr=slave) as child:
             try:
-                send(b"", b"C-x C-s save")
+                send(b"", b"C-x C-s save", int(os.environ.get("CHEZ_TEST_STARTUP_TIMEOUT", 8)))
                 yield send
                 send(b"\x18\x03", b"\x1b[?1049l")
                 assert child.wait(timeout=3) == 0
@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as tmp:
         send(reload_keys, b"Reloaded Scheme")
         send(b"\x18pc", b"[echo custom-build]")
         send(b"\r", b"compile exited 0")
-        send(b"\x18po", b"custom-build")
+        send(b"\x18pO", b"custom-build")
         send(b"\x07\x18pt", b"[echo custom-test]")
         send(b"\x07", b"cancelled")
     assert target.read_text() == "head\na!bc\n"

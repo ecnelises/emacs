@@ -3,8 +3,20 @@
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons (cadr (command-line)) (library-directories)))
 (import (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline)
-        (cf org-font-lock) (cf orderless))
+        (cf org-font-lock) (cf org-match) (cf orderless) (cf indent) (cf hooks) (cf development))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
+(let ()
+  (define (match? s)
+    ((org-tag-matcher s) '("Remote" "work") "NEXT"
+      (lambda (key) (cond ((assoc key '(("LEVEL" . "2") ("OWNER" . "A/B + C") ("POINTS" . "3.5")
+                                         ("DEADLINE" . "2026-12-31"))) => cdr) (else #f)))))
+  (for-each (lambda (s) (check (match? s) s))
+    '("work-home+LEVEL=2/NEXT" "home|+remote+OWNER=\"A/B + C\"" "POINTS>=3.5/-WAITING-DONE"
+      "DEADLINE<=\"<2026-12-31>\"" "+remote/!TODO|NEXT" "LEVEL/=3" "LEVEL<>1"))
+  (for-each (lambda (s) (check (not (match? s)) s))
+    '("work-REMOTE" "work+POINTS<2" "work/NOW" "OWNER!=\"A/B + C\"" "ESTIMATE<*5"
+      "DEADLINE>\"<2026-12-31>\""))
+  (check (guard (e (else #t)) (org-tag-matcher "OWNER=\"incomplete") #f)))
 (let ((s "😀 '(define hello 1) (quote (hello)) ; (define (fake) hello)\n(define-syntax hello (syntax-rules ()))\n(define (世界 x) (hello #\\) x))\n#| #| (define hidden 0) |# |#\n\"(hello)\""))
   (let-values (((defs refs issue) (scheme-index s "hello")))
     (check (not issue) issue)
@@ -27,6 +39,37 @@
 (let-values (((defs refs issue) (language-index 'c "int add(int x) { return x + 1; } // add\n" "add")))
   (check (equal? (map cdr defs) '("add")) defs)
   (check (equal? refs '(4)) refs))
+(install-file-hooks!
+  (lambda ()
+    (development-defaults!)
+    (editor-mode! 'python '(".py") "#" 4)
+    (editor-mode! 'shell '(".sh") "#" 2)
+    (editor-mode! 'scheme '(".scm") ";;" 2)))
+(for-each
+  (lambda (sample name)
+    (let ((actual (mode-name (mode-for-file "tool.sh" (lambda () sample)))))
+      (check (eq? actual name) actual sample)))
+  '("#!/usr/bin/env -S python3.14 -u\r\n" "#! /opt/bin/pypy3"
+    "#!/usr/bin/env --split-string=python3.13t -u" "#!/usr/bin/env -Snode --inspect"
+    "#!/usr/bin/env -i -u LANG A=1 /bin/chez --script" "#!/usr/bin/node"
+    "#!/bin/python-helper" "\n#!/usr/bin/python" "#! /usr/bin/env -u python" "#!unknown")
+  '(python python python javascript scheme javascript shell shell shell shell))
+(for-each
+  (lambda (sample expected)
+    (let ((style (python-indentation sample)))
+      (check (equal? style expected) style sample)))
+  '("if x:  # hello\r\n   # comment\r\n  pass\r\n"
+    "def f(\n        x, y):\n  '''doc\n    if x:\n        test\n  '''\n  return x"
+    "if foo:\n\tif bar:\n\t\treturn True"
+    "d = {\n   'hello':\n      1,\n}\n# fake:\n  # skip\nx = 'abc:'"
+    "if x:\n    pass\nif y:\n  pass\nif z:\n  pass")
+  '((2 . #f) (2 . #f) (8 . #t) #f (2 . #f)))
+(let* ((text "[package]\nname = 'a#b'\n[[a.\"b]c\"]] # ok\nk = [1,\n  [2]]\nmultiline = \"\"\"\n[fake]\n\"\"\"\n")
+       (data (analyze-source 'toml text)))
+  (check (not (syntax-issue data)) (syntax-issue data))
+  (check (equal? (map cdr (syntax-definitions data)) '("package" "a.\"b]c\"")))
+  (check (= 1 (length (filter (lambda (row) (= (vector-ref row 2) 3))
+                              (vector->list (syntax-styles data)))))))
 (let ((dir (path-build (cadr (command-line)) "cf")))
   (for-each
     (lambda (file)

@@ -5,12 +5,40 @@
 (define profile-path (caddr (command-line)))
 (library-directories (cons (path-parent profile-path) (library-directories)))
 (load-shared-object module)
-(import (cf native) (cf peer) (cf daily) (cf editor))
+(import (cf native) (cf peer) (cf daily) (cf editor) (cf regexp))
 
 (define (same a b) (unless (equal? a b) (error 'test "mismatch" a b)))
 (define (fails thunk)
   (unless (guard (c (else #t)) (thunk) #f) (error 'test "expected failure")))
 (define commands (load-profile profile-path))
+;; Native matching uses byte offsets. Its public results count Unicode
+;; scalars, even after an empty match or a newline. Detached procedures
+;; must not retain a usable pointer after a search ends.
+(let ()
+  (define detached #f)
+  (define (check pattern replacement text expected)
+    (define found '())
+    (with-project-regexp pattern replacement
+      (lambda (scan)
+        (scan text 0 (string-length text) (lambda entry (set! found (cons entry found))))))
+    (same (reverse found) expected))
+  (check "foo([0-9]+)" "xx\\1" "文😀foo99\nFOO42" '((2 7 "xx99") (8 13 "xx42")))
+  (check "^." #f "你好\n😀e\n" '((0 1) (3 4)))
+  (check "x*" #f "文😀x" '((0 0) (1 1) (2 3) (3 3)))
+  (check "\\(foo\\|bar\\)" "[\\&]" "文foo😀bar" '((1 4 "[foo]") (5 8 "[bar]")))
+  (check "$" #f "行\n" '((1 1) (2 2)))
+  (check "^$" #f "" '((0 0)))
+  (with-regexp-first "[A-Z]+"
+    (lambda (match)
+      (same (match "😀abcDEF ghiJK") '(4 . 7))
+      (same (match "none") #f)
+      (set! detached match)))
+  (fails (lambda () (detached "X")))
+  (fails (lambda () (with-regexp-first "[error" void)))
+  (fails (lambda ()
+           (with-project-regexp "." #f
+             (lambda (scan)
+               (scan (make-string 10001 #\a) 0 10001 (lambda args (void))))))))
 ;; Logical line count includes the EOF row, even in an empty or narrowed
 ;; view. Offsets are scalar positions, including both characters in CRLF.
 (call-with-editor-view commands '#("" "甲\n" "b\r\n\r\n" "🍎a\r\nz")

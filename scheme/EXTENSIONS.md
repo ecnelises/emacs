@@ -124,6 +124,14 @@ match using the first 65,536 characters of an open document. It runs
 only after the path predicate matches. A path-only lookup skips rules
 that need document text. Later declarations still take precedence.
 
+The bundled profile recognizes interpreter lines before file names.
+To replace the built-in mapping, call `editor-interpreter!` after
+`editor-defaults!` with a procedure taking the first line after `#!`
+and returning a registered mode symbol or `#f` for ordinary file rules.
+For Python, the buffer-local `python-indent-offset` and `indent-tabs-mode`
+are ready when mode hooks run. Set `python-indent-guess-indent-offset`
+to `#f` to disable detection.
+
 ## Commands and keymaps
 
 - Define an interactive procedure with define-interactive or call
@@ -158,6 +166,27 @@ that need document text. Later declarations still take precedence.
   "Label") for path completion. See [interactive.scm](cf/interactive.scm)
   for the single-submission interface and [DAILY.md](DAILY.md) for
   asynchronous work and file hooks. Never store a live ctx for later.
+
+## Local projects
+
+In `M-:` and interactive commands, `(project-current)` returns the
+absolute local root or `#f` outside a recognized project. Keep this
+string to query the same project after switching buffers. The following
+queries take that string, or use the current project when omitted.
+
+```scheme
+(let ((p (project-current)))
+  (and p (list (project-name p) (project-root p)
+               (project-buffers p) (length (project-files p)))))
+```
+
+`project-buffers` returns live buffer names in most-recent-first order.
+`project-files` returns sorted absolute paths using the same ignore
+rules as project search. It reports an error if the scan is incomplete.
+`(project-known-project-roots)` lists the available roots.
+`(default-directory)` is the working directory for `run-process!`.
+Named buffers inherit it from their creator. `C-x p o` temporarily sets
+it to the project root for one command.
 
 ## Local variables and display
 
@@ -215,6 +244,10 @@ pages show the page name and selected entry. A long command message
 temporarily occupies the Cocoa mode line.
 
 Keep `editor-display!` for the main font, point size and Han fallback.
+Its first argument also accepts `'solarized-light` or `'solarized-dark`.
+Use `(set-default! 'font-weight 'regular)` for the previous regular
+weight. The new default is `'medium`. Other options are `'semibold` and
+`'bold`. The line number face follows the main size and weight.
 The new proportional family applies to page headings, hints, messages and
 the sidebar. File names, the prompt, input and matches use the fixed family.
 Install the requested fonts locally. Missing faces use the system family
@@ -326,8 +359,11 @@ after `(editor-defaults!)`. Reload with `C-c , R`.
   (lambda (path) (set-local! 'display-line-numbers 'relative)))
 ```
 
-The default left Option key supplies Meta. Right Option can still enter
-symbols. If you choose `'none`, use ⌘⇧P for commands. Explicit Scheme
+By default both Option keys supply Meta. To use only right Option for
+native symbols, set `(set-default! 'ns-right-option-modifier 'none)`.
+To use only right Option for Meta, set `ns-option-modifier` to `'none`
+and `ns-right-option-modifier` to `'meta`. Its default `'inherit` follows
+`ns-option-modifier`. With Meta disabled, use ⌘⇧P for commands. Explicit Scheme
 key bindings take priority. In keyboard tests and macros that expect a
 selected search result, replace `C-s text RET` with `C-s text C-j`.
 To repeat a search in a macro, use `C-s C-s RET`. The old `C-s RET`
@@ -341,6 +377,9 @@ For changes to subtree and table command names, see [Org](ORG.md).
 | Older Elisp idiom | Chez equivalent in this fork |
 | --- | --- |
 | defun with interactive | define-interactive and ctx queries |
+| commandp / call-interactively | `(commandp 'forward-char)` / `(call-interactively 'forward-char -2)` |
+| project-current / project-root | `(project-current)` returns a root path or `#f`, `(project-root)` uses the current project |
+| org-capture-templates | `(set-default! 'org-capture-templates ...)` with [Scheme templates](WORKBENCH.md) |
 | global-set-key / local-set-key | global-set-key! / local-set-key! |
 | define-key on a mode map | mode-set-key! or minor-mode-set-key! |
 | setq-default / setq-local | set-default! / set-local! |
@@ -350,6 +389,13 @@ For changes to subtree and table command names, see [Org](ORG.md).
 | make-overlay and a face | overlay-put! and define-face! |
 | start-process with a sentinel | run-process! and a completion procedure |
 | eval-expression / load-file | M-: / C-c z L with trusted Scheme |
+
+`M-x` lists registered interactive commands, including those added
+with `define-interactive`. Use `M-X` to narrow the list to a buffer's
+mode and local bindings. A Scheme command can delegate once per
+evaluation. The selected command runs after successful evaluation, so
+keep the call separate from `insert!` and `run-process!`. The numeric
+prefix defaults to `(current-prefix-argument)`.
 
 There is no Elisp runtime or package ABI. This interface covers commands,
 scoped settings, modes, hooks and navigable pages. It has no general

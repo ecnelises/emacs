@@ -2,7 +2,7 @@
 ;; A short, private, newline-delimited list of absolute paths. Never pass
 ;; history data to the Scheme reader, or open files merely to display it.
 (library (cf recentf)
-  (export make-recent-files)
+  (export make-recent-files make-path-history)
   (import (chezscheme) (cf hooks) (cf files))
 
   (define (take items count)
@@ -19,6 +19,47 @@
                 (else (error 'recentf "Malformed history file")))))))
   (define (encode paths)
     (with-output-to-string (lambda () (for-each (lambda (s) (display s) (newline)) paths))))
+
+  ;; Explicit additions and exclusions take precedence over inferred
+  ;; paths. Projects, agenda files and recent files have independent locks.
+  (define (make-path-history root lock unlock name available?)
+    (define memory '())
+    (define file (and root (path-build (path-build root name) "paths")))
+    (define (read-choices text)
+      (let ((port (open-string-input-port (or text ""))))
+        (let loop ((out '()))
+          (let ((s (get-line port)))
+            (cond ((eof-object? s) (reverse out))
+                  ((and (> (string-length s) 1) (memv (string-ref s 0) '(#\+ #\-))
+                        (char=? (string-ref s 1) #\/))
+                   (loop (cons (cons (substring s 1 (string-length s)) (string-ref s 0)) out)))
+                  (else (error 'history "Malformed path list" name)))))))
+    (define (combine entries roots)
+      (append (map car (filter (lambda (e) (and (char=? (cdr e) #\+) (available? (car e)))) entries))
+              (remp (lambda (name) (assoc name entries)) roots)))
+    (lambda (op arg)
+      (let ((handle (and root (lock root name))))
+        (when (and handle (<= handle 0)) (error 'history "Cannot lock path list" name))
+        (dynamic-wind void
+          (lambda ()
+            (when (and file (file-symbolic-link? file)) (error 'history "Invalid path list" name))
+            (let* ((old (and file (load-source file))) (entries (if file (read-choices old) memory)))
+              (if (eq? op 'list)
+                  (combine entries arg)
+                  (let ((next
+                         (take (fold-right
+                                 (lambda (name rest)
+                                   (unless (and (path-absolute? name)
+                                                (not (exists (lambda (c) (char<? c #\space)) (string->list name))))
+                                     (error 'history "Invalid path"))
+                                   (cons (cons name (if (eq? op 'remember) #\+ #\-))
+                                         (remp (lambda (row) (string=? name (car row))) rest)))
+                                 entries arg) 300)))
+                    (if file
+                        (let ((s (encode (map (lambda (e) (string-append (string (cdr e)) (car e))) next))))
+                          (unless (equal? s old) (save-text file old s)))
+                        (set! memory next))))))
+          (lambda () (when handle (unlock handle)))))))
 
   (define (make-recent-files root lock unlock)
     (define file (and root (string-append root "/recent/paths")))

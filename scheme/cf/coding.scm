@@ -12,7 +12,15 @@
 
   (define (space? c) (memv c '(#\space #\tab)))
   (define (plain?) (memq (mode-name (current-edit-mode)) '(text fundamental)))
-  (define (unit) (if (plain?) 8 (max 1 (mode-indent (current-edit-mode)))))
+  (define (python?) (eq? (mode-name (current-edit-mode)) 'python))
+  (define (unit)
+    (cond ((plain?) 8)
+          ((python?) (buffer-value 'python-indent-offset (max 1 (mode-indent (current-edit-mode)))))
+          (else (max 1 (mode-indent (current-edit-mode))))))
+  (define (indent-pad width)
+    (if (and (python?) (buffer-value 'indent-tabs-mode))
+        (string-append (make-string (quotient width 8) #\tab) (make-string (modulo width 8) #\space))
+        (make-string width #\space)))
 
   ;; Find leading whitespace in bounded reads, including on long lines.
   (define (leading v a b)
@@ -148,9 +156,11 @@
                   ((row n start end) (buffer-line-at v a))
                   ((head) (leading v start a))
                   ((prev) (and (> a head)
-                               (if (and (c-mode?) (<= (- a head) 8192))
-                                   (c-end (editor-query v 'read head a))
-                                   (string-ref (editor-query v 'read (- a 1) a) 0))))
+                               (cond ((and (c-mode?) (<= (- a head) 8192))
+                                      (c-end (editor-query v 'read head a)))
+                                     ((and (python?) (<= (- a head) 8192))
+                                      (python-line-end (editor-query v 'read head a)))
+                                     (else (string-ref (editor-query v 'read (- a 1) a) 0)))))
                   ((name) (mode-name (current-edit-mode)))
                   ((change)
                    (cond ((not prev) 0)
@@ -174,6 +184,10 @@
          (insert! v a b (repeat-input eol (current-prefix-argument))))
         ((and (buffer-value 'electric-indent-mode) (lisp-mode? name) (<= (- a start) 32768))
          (lisp-return v name start head a b eol paired?))
+        ((and (python?) (buffer-value 'electric-indent-mode)
+              (memv prev '(#\: #\\ #\) #\] #\})) (<= (- a start) 32768))
+         (let ((column (mode-indent-column name (indent-prefix v a) "" (unit))))
+           (insert! v a b (string-append eol (indent-pad column)))))
         (paired?
          (let* ((indent? (buffer-value 'electric-indent-mode))
                 (paren? (and (c-mode?) (not (char=? prev #\{))))
@@ -181,9 +195,9 @@
                             (paren? (make-string (columns (editor-query v 'read start (- a 1))) #\space))
                             (else (editor-query v 'read start head))))
                 (inside (string-append eol base
-                          (make-string (cond ((or (not indent?) (plain?) (zero? (mode-indent (current-edit-mode)))) 0)
-                                             ((or paren? (memq name '(scheme racket elisp lisp lisp-interaction))) 1)
-                                             (else (unit))) #\space))))
+                          (indent-pad (cond ((or (not indent?) (plain?) (zero? (mode-indent (current-edit-mode)))) 0)
+                                            ((or paren? (memq name '(scheme racket elisp lisp lisp-interaction))) 1)
+                                            (else (unit)))))))
            (editor-request v 'submit (vector (vector a b (string-append inside eol base))))
            (vector (+ a (string-length inside)) '#() 0)))
         ((and (c-mode?) (buffer-value 'electric-indent-mode) (<= (- a start) 32768))
@@ -217,7 +231,7 @@
         (else
          (let ((keep (max start (+ head (* (min 0 change) (unit))))))
            (insert! v a b (string-append eol (editor-query v 'read start keep)
-                                        (make-string (if (> change 0) (unit) 0) #\space))))))))
+                                        (indent-pad (if (> change 0) (unit) 0)))))))))
 
   ;; Indentation edits are accumulated backwards against the original
   ;; line table. Preserve the direction and both ends of a selection.
@@ -239,7 +253,7 @@
     (let*-values (((lo) (min p (or m p))) ((hi) (max p (or m p)))
                   ((first n a b) (buffer-line-at v lo))
                   ((last rows x y) (buffer-line-at v (max lo (- hi 1))))
-                  ((width) (unit)) ((padding) (make-string width #\space)))
+                  ((width) (unit)) ((padding) (indent-pad width)))
       (let loop ((line first) (edits '()))
         (if (> line last)
             (apply-indent v p m edits)
@@ -325,8 +339,8 @@
                                       (mode-indent-column mode prefix
                                         (if (eq? mode 'org) line (substring line (- head start) (string-length line)))
                                         (unit)))))
-             (if (and width (not (= width (- head start))))
-                 (apply-indent v p #f (list (vector start head (make-string width #\space))))
+             (if (and width (not (string=? (indent-pad width) (substring line 0 (- head start)))))
+                 (apply-indent v p #f (list (vector start head (indent-pad width))))
                  (begin (editor-request v 'submit)
                         (vector (if width (max head p) p) '#() 0)))))
           (else (tab v p m))))

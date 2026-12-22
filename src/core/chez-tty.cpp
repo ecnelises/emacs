@@ -23,6 +23,7 @@
 namespace {
 termios saved;
 bool active;
+bool mouse;
 
 bool
 send_all (int fd, const char *p, size_t n)
@@ -130,11 +131,25 @@ cf_draft_unlock (int handle)
     close (handle - 1);
 }
 
+int
+cf_tty_mouse (int enable)
+{
+  if (!active) return 0;
+  if (mouse == bool (enable)) return 1;
+  constexpr char start[] = "\033[?1006h\033[?1002h";
+  constexpr char stop[] = "\033[?1002l\033[?1006l";
+  if (enable) mouse = true; // End must also reset a partially written sequence.
+  if (!send_all (1, enable ? start : stop, sizeof start - 1)) return 0;
+  mouse = enable;
+  return 1;
+}
+
 void
 cf_tty_end ()
 {
   if (active)
     {
+      cf_tty_mouse (0);
       active = false;
       tcsetattr (0, TCSANOW, &saved);
       constexpr char reset[] = "\033[0m\033[?25h\033[?2004l\033[?1049l";

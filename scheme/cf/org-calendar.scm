@@ -2,7 +2,7 @@
 ;; Keep recurrence in civil days. Local clock changes must not shift dates.
 (library (cf org-calendar)
   (export org-day parse-day read-day stamp-day clock? repeat-rule
-          advance-day repeat-after-completion repeat-on-day?)
+          advance-day advance-month days-between repeat-after-completion repeat-on-day?)
   (import (chezscheme) (cf org-outline))
 
   (define (org-day d)
@@ -55,6 +55,9 @@
 
   (define (civil-utc d)
     (date->time-utc (civil (date-day d) (date-month d) (date-year d))))
+
+  (define (days-between a b)
+    (div (- (time-second (civil-utc b)) (time-second (civil-utc a))) 86400))
 
   (define (advance-day date days)
     (let ((d (time-utc->date (add-duration (civil-utc date) (make-time 'time-duration 0 (* 86400 days))) 0)))

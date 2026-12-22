@@ -269,7 +269,7 @@ exec "$HELPER" "$mode"
         send(b"\x18pc", b"Remote compile command")
         send(b"test -f sample.cpp && printf 'built bytes'\r", b"Type yes")
         send(b"yes\r", b"Remote BUILD exited 0")
-        send(b"\x18po", b"built bytes")
+        send(b"\x18pO", b"built bytes")
         send(b"\r", b"built bytes")
         if shutil.which("c++", path=env["PATH"]):
             send(b"\x18pc", b"Remote compile command")
@@ -288,7 +288,7 @@ exec "$HELPER" "$mode"
         send(b"\x18pt", b"Remote test command")
         send(b"sleep 1\r", b"Type yes")
         send(b"yes\r", b"Remote TEST running")
-        send(b"\x18pk", b"Cancelled remote job")
+        send(b"\x18pK", b"Cancelled remote job")
         send(b"x" + save, b"Saved SSH file")
         assert sample.read_text() == "xint two;\n"
     print("Confirmed remote build/test, cancellation and read-only Git passed")
@@ -308,7 +308,7 @@ exec "$HELPER" "$mode"
     nested_file.write_bytes(nested_text.encode())
     sample.write_text("first\nsecond\n")
     (work / "alias").symlink_to(src)
-    next_error, previous_error = b"\x18pn", b"\x18pp"
+    next_error, previous_error = b"\x18pn", b"\x18pP"
     first = "Remote diagnostic  ./src/中文 header.hpp:2:3:".encode()
     second = f"Remote diagnostic  {sample}:1:2:".encode()
     with editor(source, "local", override, initial=url(sample)[:-1].decode(),
@@ -320,7 +320,7 @@ exec "$HELPER" "$mode"
         send(b"\x1bgn", second)
         send(previous_error, first)
         send(b"\x1b,", b"Previous location")
-        send(b"\x18po", b"Remote BUILD exited 1")
+        send(b"\x18pO", b"Remote BUILD exited 1")
         send(b"\r", first)
         if os.getenv("EMACS_CHEZ_REMOTE_BENCH") == "1":
             elapsed = []
@@ -383,7 +383,7 @@ exec "$HELPER" "$mode"
         send(b"\x18pt", b"Remote test command")
         send(b"sleep 1\r", b"Type yes")
         send(b"yes\r", b"Remote TEST running")
-        send(b"\x18pk", b"Cancelled remote job")
+        send(b"\x18pK", b"Cancelled remote job")
         send(next_error, b"No completed remote job output")
 
         # An older ER3 job channel still offers output without unsafe jumps.
@@ -391,7 +391,7 @@ exec "$HELPER" "$mode"
         (root / "old-jobs").touch()
         try:
             remote_build("echo plain", code=0)
-            send(b"\x18po", b"plain")
+            send(b"\x18pO", b"plain")
             send(cancel, b"Cancelled")
             send(next_error, b"Update emacs-remote")
         finally:

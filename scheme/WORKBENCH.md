@@ -37,7 +37,7 @@ variables need new Scheme code.
 | `macos-keys`, `editor-tools` | [Movement and selection](KEYS.md), `C-c d` duplicate, undo/redo, contextual help and kill history share the Scheme command table. AppKit handles native input and pasteboard operations. |
 | `completion-stack`, `navigation-tools` | `M-s l` lines, `M-s r` project search, `M-g i` symbols, `M-g g` go to line, `M-g e` diagnostics. `C-.` lists context actions. `C-h B` searches bindings. |
 | `file-actions`, `file-tools` | [Find file](DAILY.md#opening-files-and-directories) completes paths. `C-x d` chooses a directory. `C-x C-j` locates the current file in [Dired](#files-and-git). `C-; b` toggles the sidebar. |
-| `window-layout`, `project-tools` | `C-c w` window prefix, `C-x t p` new tab, `C-c w p` switch project. `C-x p f/g/G/c/t/d/s` selects files, searches, builds, tests, checks and opens the terminal. `C-c e` and `C-c E` share the project terminal in the editor. |
+| `window-layout`, `project-tools` | `C-c w` window prefix, `C-x t p` new tab, `C-c w p` switch open projects. `C-x p f/g/G/c/t/l/s` selects files, searches, builds, tests, checks and opens the terminal. `C-c e` and `C-c E` share the project terminal in the editor. |
 | `language-support`, `buffer-format` | [Mode rules](cf/development.scm), indentation, completion, project commands, explicit language server connections and optional format-on-save. |
 | `org-support`, `org-checkbox-click`, `org-monthly-archive` | Capture, agenda, outline edits, checkbox and progress updates, mouse toggling in AppKit and monthly archiving. |
 | `workbench-github`, `workbench-freshrss`, `gnus-ui` | Explicit [GitHub and FreshRSS reads](#github-and-freshrss) and [local mail](#local-mail). No account setup or background synchronization. |
@@ -160,7 +160,8 @@ leaves the last working commands in place.
 | --- | --- |
 | `C-c n` | Open the configured notes file. |
 | `C-c o` | Choose a template and enter a title from any buffer. |
-| `C-c a` | Filter TODOs by file, title, tags or the planning line. |
+| `C-c a a` / `C-c a t` | Show the [agenda](ORG.md#agenda) or active tasks. |
+| `C-c a o` | Filter TODOs by file, title, tags or the planning line. |
 | `C-c C-c` | Toggle the checkbox or task at point. |
 | `C-c C-t` | Cycle TODO, DONE and no keyword on the enclosing heading. |
 | `C-c $` | Archive a subtree under its year and month. |
@@ -168,17 +169,52 @@ leaves the last working commands in place.
 | `M-g i` | Choose a definition or Org heading. |
 | `M-s p` | Toggle context previews for lines, definitions and agenda entries. |
 
-Without these custom arguments, capture appends a TODO to the current Org
-buffer and the agenda uses open buffers. Capture produces one undoable
-edit. Use `C-x C-s` to save it. The archive command writes the destination
+With the bundled profile, `C-c c` or `M-x org-capture` offers Task, Today,
+Deadline, Event, Note, Journal and Link. Press the template letter, edit the
+entry and use `C-c C-c` to finish or `C-c C-k` to abort. Captures go to
+the current Org buffer or `~/inbox.org` from other modes. `C-c o` keeps
+quick TODO entry. In a terminal `C-c c` with a selection still copies it.
+Use `C-c a c` or `M-x org-capture` to include selected text in a template.
+
+Use `C-x C-s` to save changes. The archive command writes the destination
 on confirmation and leaves the source edit unsaved. A relative archive
 path resolves beside the source file.
 
-A template starts with a top-level heading. Use exactly one `%?` for
+In legacy label/pattern pairs, use a top-level heading and one `%?` for
 the entered title, `%u` or `%U` for an inactive date or date and time,
 `%t` or `%T` for an active date or date and time, and `%%` for a percent.
 Elisp expressions and shell commands in the old templates need a Scheme
 command of their own. The template expander never evaluates input.
+
+For editable templates, use keyed Scheme lists in the third argument
+to `org-commands` or set the variable in the profile. In this form
+`%?` places point. `%i` inserts the region, `%a` a file link, `%f` the
+file name, `%F` its path and `%n` the login name. `%^{Title|Default}`
+reads a field. Add more alternatives for a picker, for example
+`%^{Project|Blue|Green}`. Reuse the first answer with `%\1`
+(`"%\\1"` inside a Scheme string). Suffix a prompt with `t` or `u`
+to read a date and `T` or `U` for a date with a time. Use `%<%F %R>`
+for an ISO date and local time. A two-element entry starts a group
+whose members extend its key.
+
+```scheme
+(import (cf extensions))
+(set-default! 'org-capture-templates
+  '(("t" "Task" entry (file+headline "~/inbox.org" "Work")
+     "* TODO %?\nDEADLINE: %^{Due}t")
+    ("j" "Journal" entry (file+datetree "~/journal.org")
+     "* %<%H:%M> %?\n%i")
+    ("n" "Notes")
+    ("ns" "Shopping" checkitem (file+olp "~/inbox.org" "Home" "Shopping") "%?")))
+```
+
+Types include `entry`, `plain`, `item`, `checkitem` and `table-line`.
+Other targets include `default`, `current`, `(file "…")` and
+`(file+olp+datetree "…" "Heading")`. Missing headings are created.
+Supported options include `:prepend #t`, `:empty-lines 1`,
+`:empty-lines-before 1`, `:empty-lines-after 1` and `:immediate-finish #t`.
+Use `org-default-notes-file` to override the
+default destination.
 
 The optional first boolean in `consult-commands` controls preview at
 startup and reload. It defaults to `#f`. Filter with space-separated

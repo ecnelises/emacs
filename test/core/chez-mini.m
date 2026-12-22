@@ -215,6 +215,18 @@ main (void)
       CHECK (![mini control:mini.field textView:input doCommandBySelector:@selector(insertNewline:)]);
       [input unmarkText];
       CHECK (!input.hasMarkedText && [input.string containsString:@"拼音"]);
+      NSFont *foreign = [NSFont systemFontOfSize:23];
+      [input insertText:@"abc" replacementRange:NSMakeRange (input.string.length, 0)];
+      NSRange english = [input.string rangeOfString:@"abc"];
+      CHECK (english.length == 3);
+      [input.textStorage addAttribute:NSFontAttributeName value:foreign range:english];
+      input.typingAttributes = @{ NSFontAttributeName:foreign };
+      NSRange selection = input.selectedRange;
+      [mini updateLayout];
+      CHECK ([mini.field.font isEqual:input.typingAttributes[NSFontAttributeName]]);
+      CHECK ([mini.field.font isEqual:[input.textStorage attribute:NSFontAttributeName
+                 atIndex:english.location effectiveRange:NULL]]);
+      CHECK (NSEqualRanges (selection, input.selectedRange) && aligned (input));
       [mini.rows[2] performClick:nil];
       CHECK (mini.action == 102);
       mini.action = 0;

@@ -2,13 +2,16 @@
 
 `C-` means Control. In a terminal, `M-f` means Meta-f or Escape followed
 by f. Modified arrows require a terminal that sends xterm-style sequences.
-In Cocoa, left Option acts as Meta. Right Option remains available for
-symbols and dead keys. ⌥S and ⌥G start the `M-s` and `M-g`
+In Cocoa, either Option key acts as Meta for bound keys. Unbound
+combinations still go to the input source. ⌥S and ⌥G start the `M-s` and `M-g`
 prefixes. To run a named command use `M-x` (⌥X on Cocoa) or ⌘⇧P.
+Use `M-X` for mode-specific commands. Pause after a prefix such as
+`C-x p` for which-key hints. Press `?` to search the entire prefix.
 
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
 | Switch or create by name | C-x b | C-x b or ⌘B |
+| Switch or create in another window | C-x 4 b | C-x 4 b |
 | Return to the most recently used buffer | C-x b RET | C-x b RET |
 | Cycle between buffers | C-x ← / C-x → | C-x ← / C-x → |
 | List open buffers | C-x C-b | C-x C-b |
@@ -54,7 +57,13 @@ prefixes. To run a named command use `M-x` (⌥X on Cocoa) or ⌘⇧P.
 
 Press C-g to discard a pending count. C-u alone supplies four.
 M-x accepts a leading count on commands that support it, for example
-M-x 3 forward-char RET. Bracketed paste bypasses pairing and indentation.
+M-x 3 forward-char RET or M-x -2 forward-char RET.
+Bracketed paste bypasses pairing and indentation.
+In terminal prompts, filters and file names, use the mouse, arrows,
+`C-a`, `C-e`, `C-b`, `C-f`, `M-b` or `M-f` to move. `C-k` cuts the rest,
+`C-w` or Meta-Backspace cuts the previous word, `C-y` inserts the last
+kill and `C-u` clears the field. In the file prompt, Meta-Backspace
+at the end still removes a path component.
 In `M-%` press `y` or Space to replace, `n` or Delete to skip, `!` for the
 rest, `.` for this one and stop, or `q` to finish. Undo with `C-x u`.
 
@@ -113,6 +122,19 @@ In a prompt `C-g` cancels just that prompt.
   change disk immediately and cannot be undone. `?` lists
   [directory actions](WORKBENCH.md#files-and-git).
 
+- Terminal mouse reporting is on by default. Click to position, drag
+  or Shift-click to select, and use the wheel to scroll a pane. Double-click
+  for a word, triple-click for a line or middle-click to yank. Click a
+  checkbox, a sidebar item, a Dired entry or a completion to activate it.
+  Toggle with `M-x xterm-mouse-mode`. Many terminal emulators reserve
+  Shift-drag for their own selection.
+- In Org, use `C-c ^` on a heading to sort its children, on a list item
+  to sort the list or inside a table column to sort between rules.
+  Use `a` for alphabetic order, `n` for numbers and `t` for timestamps.
+  Headings also accept `p` priority, `o` TODO order, `s` scheduled date,
+  `d` deadline, `c` CREATED and `r` property. Uppercase reverses the
+  order. Use a region to limit the sort or C-u for case-sensitive titles.
+
 ## Personal Workbench bindings
 
 - In Terminal, `C-c c` copies and keeps the region active. The personal
@@ -141,12 +163,24 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c l /` / `C-c l .` / `C-c l n` | Completion / definition / diagnostics |
 | `C-c l b` | Open a local executable in a debugger terminal |
 | `C-c l f` | Format the current buffer in the background |
+| `C-x p p` / `C-x p f` | Switch project / find file |
+| `C-x p b` / `C-x p C-b` / `C-x p k` | Switch / list / close project buffers |
+| `C-x p d` / `C-x p D` / `C-x p v` | Find directory / Dired at root / Git status |
+| `C-x p g` / `C-x p r` / `M-s r` | Project regexp / query replace / literal search |
+| `C-x p o` / `C-x p s` | M-x at root / project shell |
+| `C-x p !` / `C-x p &` / `M-!` | Run at project root / background project job / run in buffer directory |
 | `C-x p c` / `C-x p t` | Compile / test a local or native remote project |
-| `M-g n` / `M-g p` or `C-x p n` / `C-x p p` | Next / previous build or test diagnostic |
+| `C-x p O` / `C-x p K` / `C-x p l` | Build output / stop job / source diagnostics |
+| `M-g n` / `M-g p` or `C-x p n` / `C-x p P` | Next / previous build or test diagnostic |
 | `C-x p R` | Verify or reload a remote file, with confirmation for unsaved changes |
 | `C-g` | Cancel the newest background request when back in the editor |
-| `C-c a` / `C-c A` / `C-c C-a` | All open tasks / today / next seven days |
-| `C-c o` / `C-c C-x t` | Capture with a template / capture a task for today |
+| `C-c a a` / `C-c a t` / `C-c a m` / `C-c a s` | [Agenda](ORG.md#agenda), open tasks, tags or search |
+| `C-c a n` / `C-c a #` | Calendar with open tasks / stuck projects |
+| `C-c a o` / `C-c A` / `C-c C-a` | Quick pickers for tasks, today or next seven days |
+| `C-c [` / `C-c ]` | Include this Org file in the agenda / remove it |
+| `C-c C-x C-i` / `C-c C-x C-o` / `C-c C-x C-j` | Start / stop / jump to a task clock |
+| `C-c c` / `C-c a c` / `M-x org-capture` | Capture with templates. Use `C-c a c` for a selection. `C-c C-c` finishes, `C-c C-k` aborts |
+| `C-c o` / `C-c C-x t` | Quick TODO / capture a task for today |
 | `TAB` / `S-TAB` | Cycle an Org subtree / the whole outline, or move between table fields |
 | M-RET / M-S-RET | Insert a heading or list item / a TODO or checkbox item |
 | C-RET / C-S-RET | Insert a sibling heading / TODO after the entire subtree in Cocoa |
@@ -155,6 +189,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c C-c` / `C-c -` | Toggle a checkbox or align a table / insert a table separator |
 | `RET` / `M-RET` in a table field | Move down in this column / split the field into the row below |
 | `C-c C-t` / `C-c C-w` | Change task state / refile within this document |
+| `C-u C-c C-w` / `W` in Agenda | Refile in another Org file |
 | `C-c C-l` / `C-c C-o` | Insert / follow an Org link |
 | `C-c C-s` / `C-c C-d` / `C-c C-q` | Schedule / deadline / tags |
 | `C-c C-x p` / `C-c C-x P` / `C-c C-x a` | Set a property / delete a property / change priority |

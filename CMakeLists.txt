@@ -25,7 +25,8 @@ target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_B
 
 if(UNIX)
   set(chez_native_sources src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-job.cpp
-                          src/core/chez-terminal.cpp src/core/chez-syntax.cpp src/core/chez-actions.cpp)
+                          src/core/chez-terminal.cpp src/core/chez-syntax.cpp src/core/chez-actions.cpp
+                          src/core/chez-regexp.cpp)
   # Keep standalone packages relocatable. Grammars are loaded only from
   # an explicitly configured directory, never from a visited project.
   option(EMACS_CHEZ_TREESITTER "Use an installed static Tree-sitter runtime" ON)
@@ -68,6 +69,20 @@ target_compile_features(hexl PRIVATE c_std_11)
 target_compile_definitions(hexl PRIVATE HEXL_STANDALONE)
 
 include(CTest)
+option(EMACS_CHEZ_SLOW_TEST_HOST "Allow slow startup in Chez integration tests" OFF)
+function(chez_pty_timeout name seconds)
+  # A source-only session recompiles all libraries on every launch. Allow
+  # for this on small builders without changing interactive key deadlines.
+  if(EMACS_CHEZ_SLOW_TEST_HOST)
+    if(name STREQUAL "core.chez-tty")
+      set(seconds 3600)
+    else()
+      set(seconds 600)
+    endif()
+    set_property(TEST ${name} APPEND PROPERTY ENVIRONMENT "CHEZ_TEST_STARTUP_TIMEOUT=45")
+  endif()
+  set_tests_properties(${name} PROPERTIES TIMEOUT ${seconds})
+endfunction()
 set(EMACS_CHEZ_EXECUTABLE "" CACHE FILEPATH "Path to the Chez Scheme interpreter")
 set(chez_default OFF)
 if(UNIX)
@@ -121,7 +136,11 @@ if(BUILD_TESTING)
     add_test(NAME core.chez-native COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-native.scm" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/scheme/init.scm")
-    set_tests_properties(core.chez-native PROPERTIES TIMEOUT 15)
+    if(EMACS_CHEZ_SLOW_TEST_HOST)
+      set_tests_properties(core.chez-native PROPERTIES TIMEOUT 90)
+    else()
+      set_tests_properties(core.chez-native PROPERTIES TIMEOUT 15)
+    endif()
     if(TARGET chez_cocoa)
       foreach(probe scene-record glyph-atlas chez-metal chez-grid chez-mini chez-canvas)
         add_executable(${probe}_test EXCLUDE_FROM_ALL test/core/${probe}.m)
@@ -183,10 +202,11 @@ if(BUILD_TESTING)
       add_test(NAME core.chez-coding COMMAND "${CHEZ_TEST_PYTHON}"
         "${PROJECT_SOURCE_DIR}/test/core/coding-workflow.py" "${EMACS_CHEZ_EXECUTABLE}"
         --script "${PROJECT_SOURCE_DIR}/scheme/tty.scm" "$<TARGET_FILE:chez_text>")
-      set_tests_properties(core.chez-tty core.chez-coding PROPERTIES TIMEOUT 90)
       if(NOT chez_has_treesitter)
-        set_tests_properties(core.chez-tty PROPERTIES ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")
+        set_property(TEST core.chez-tty APPEND PROPERTY ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")
       endif()
+      chez_pty_timeout(core.chez-tty 90)
+      chez_pty_timeout(core.chez-coding 90)
     endif()
   endif()
   if(TARGET emacs-remote)

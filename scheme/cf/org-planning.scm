@@ -2,7 +2,7 @@
 ;; Work in civil days. Local timezone changes must not turn +1 into +0 or +2.
 (library (cf org-planning)
   (export org-day org-planning-label org-plan-edit org-tags-edit org-repeat-edits org-calendar-days
-          org-planning-end)
+          org-planning-end org-task-edits org-section-events event-day event-rule event-label event-suffix event-until)
   (import (chezscheme) (cf org-outline) (cf org-calendar) (cf org-properties))
 
   ;; Each member points into the unmodified planning line. The range for
@@ -120,6 +120,32 @@
     (let ((edits (filter values (map advance fields))))
       (if (null? edits) '() (append edits (list (last-repeat-edit rows fields now))))))
 
+  ;; A missing state cycles. A supplied state must be valid in this
+  ;; particular file, including when a batch spans several keyword sets.
+  (define (org-task-edits rows head keywords requested now)
+    (define row (vector-ref rows head))
+    (define s (row-body row))
+    (define i (skip-space s (row-level row)))
+    (define at (+ (row-start row) i))
+    (define old (or (org-task-state (org-title row) keywords) ""))
+    (define current (assoc old keywords))
+    (define after (and current (cdr (memq current keywords))))
+    (define next (cond (requested (if (equal? requested "-") "" requested))
+                       ((not current) (caar keywords)) ((pair? after) (caar after)) (else "")))
+    (define target (assoc next keywords))
+    (define repeat (and current (not (cdr current)) target (cdr target) (org-repeat-edits rows head now)))
+    (unless (or target (equal? next "")) (error 'org (string-append "Unknown task keyword: " next)))
+    (cond
+      ((equal? old next) (values '() "Unchanged"))
+      ((pair? repeat) (values repeat "Repeated TODO"))
+      (else
+       (let ((end (if (string=? next "") (+ (row-start row) (skip-space s (+ i (string-length old))))
+                      (+ at (string-length old))))
+             (text (cond (current next)
+                         ((= i (row-level row)) (string-append " " next))
+                         (else (string-append next " ")))))
+         (values (list (vector at end text)) (if (string=? next "") "TODO state cleared" next))))))
+
   ;; Read only the contiguous metadata following the heading. An ambiguous
   ;; timestamp can still be found in the full agenda, but never counts as due.
   (define (org-planning-label rows head today)
@@ -153,23 +179,53 @@
                 ((2) (if (string=? scheduled today) "scheduled today" "pending"))
                 ((3) "upcoming") ((4) "undated") (else "invalid date")) "]")))
 
-  (define-record-type event (fields day rule label suffix))
+  (define-record-type event (fields day rule label suffix until))
+
+  (define (series f)
+    (let ((row (row-body (field-row f))))
+      (make-event (field-day f) (guard (e (else #f)) (field-repeat f)) (field-name f)
+                  (substring row (field-date-end f) (- (field-end f) 1)) #f)))
+
+  (define (read-stamp s a end until)
+    (and (<= (+ a 11) end)
+         (or (= (+ a 11) end) (> (skip-space s (+ a 11)) (+ a 11)))
+         (let* ((day (substring s (+ a 1) (+ a 11)))
+                (parts (tokens (substring s (+ a 11) end))))
+           (and (parse-day day)
+                (let ((tail (if (and (pair? parts) (for-all char-alphabetic? (string->list (car parts))))
+                                (cdr parts) parts)))
+                  (make-event day (guard (e (else #f)) (exists repeat-rule parts)) "Event"
+                    (apply string-append (map (lambda (s) (string-append " " s)) tail)) until))))))
+
+  ;; The full agenda includes every active stamp, even in sections
+  ;; with planning fields. Ignore drawers, comments and example blocks.
+  (define (org-section-events rows head)
+    (define fields (call/cc (lambda (return) (read-fields rows head (lambda (_) (return '()))))))
+    (define (scan s out)
+      (let loop ((i 0) (out out))
+        (let* ((a (find-string s "<" i)) (b (and a (find-string s ">" (+ a 1)))))
+          (if (not b) out
+              (let* ((next (+ b 1)) (second (+ b 3))
+                     (end (and (<= (+ second 12) (string-length s))
+                               (string=? (substring s next (+ second 1)) "--<")
+                               (find-string s ">" (+ second 11))))
+                     (stop (and end (read-stamp s second end #f)))
+                     (event (read-stamp s a b (and stop (event-day stop)))))
+                (loop (if (and event stop) (+ end 1) next) (if event (cons event out) out)))))))
+    (let loop ((i head) (out (reverse (map series fields))))
+      (if (or (= i (vector-length rows)) (and (> i head) (> (row-level (vector-ref rows i)) 0)))
+          (reverse out)
+          (let* ((row (vector-ref rows i)) (s (trim-left (row-body row))))
+            (loop (+ i 1)
+              (if (or (row-literal? row) (starts? s "#") (key-at s 0)) out (scan s out)))))))
 
   ;; A bare timestamp on a heading or at the start of a body line is an
   ;; appointment. Ignore inactive dates, drawers and examples. Retain only
   ;; the first appointment in a section, and never read a child's body.
   (define (appointment rows head)
-    (define (read-stamp s a)
+    (define (first-stamp s a)
       (let ((end (and (<= (+ a 12) (string-length s)) (find-string s ">" (+ a 11)))))
-        (and end
-             (or (= (+ a 11) end) (> (skip-space s (+ a 11)) (+ a 11)))
-             (let* ((day (substring s (+ a 1) (+ a 11)))
-                    (parts (tokens (substring s (+ a 11) end))))
-               (and (parse-day day)
-                    (let ((tail (if (and (pair? parts) (for-all char-alphabetic? (string->list (car parts))))
-                                    (cdr parts) parts)))
-                      (make-event day (guard (e (else #f)) (exists repeat-rule parts)) "Event"
-                        (apply string-append (map (lambda (s) (string-append " " s)) tail)))))))))
+        (and end (read-stamp s a end #f))))
     (let loop ((i head))
       (and (< i (vector-length rows))
            (let* ((row (vector-ref rows i)) (s (row-body row)))
@@ -177,7 +233,7 @@
                   (or (and (not (row-literal? row))
                            (let ((a (if (= i head) (find-string s "<" 0) (skip-space s 0))))
                              (and a (< a (string-length s)) (char=? (string-ref s a) #\<)
-                                  (read-stamp s a))))
+                                  (first-stamp s a))))
                       (loop (+ 1 i))))))))
 
   ;; Return at most one row per heading per civil day, even when a deadline
@@ -186,10 +242,6 @@
   (define (org-calendar-days rows head dates)
     (define fields (call/cc (lambda (return) (read-fields rows head (lambda (_) (return #f))))))
     (define planned (and fields (remp (lambda (f) (equal? (field-name f) "CLOSED:")) fields)))
-    (define (series f)
-      (let ((row (row-body (field-row f))))
-        (make-event (field-day f) (guard (e (else #f)) (field-repeat f)) (field-name f)
-                    (substring row (field-date-end f) (- (field-end f) 1)))))
     (define events
       (cond ((not planned) '())
             ((pair? planned) (map series planned))

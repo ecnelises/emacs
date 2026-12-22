@@ -1,13 +1,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf motion)
-  (export motion-commands)
+  (export motion-commands word-range)
   (import (chezscheme) (cf interactive) (cf prose) (only (cf decorations) visible-target))
 
   ;; Read one small neighborhood at a time, including when a long word
   ;; spans many reads. No project index or full-buffer string is needed.
-  (define (word-reader ctx)
-    (define n (ctx 'view 'size))
-    (define mode (ctx 'mode))
+  (define (make-word-reader n mode read-range)
     (define a 0)
     (define b 0)
     (define s "")
@@ -17,7 +15,7 @@
              (unless (<= a i (- b 1))
                (set! a (max 0 (- i 512)))
                (set! b (min n (+ i 512)))
-               (set! s (ctx 'view 'read a b)))
+               (set! s (read-range a b)))
              (let* ((c (string-ref s (- i a))) (u (char->integer c)))
                (cond
                  ((or (<= #x3400 u #x4dbf) (<= #x4e00 u #x9fff)
@@ -29,6 +27,9 @@
                       (and (char=? c #\_) (eq? mode 'markdown))) 'word)
                  (else #f)))))))
 
+  (define (word-reader ctx)
+    (make-word-reader (ctx 'view 'size) (ctx 'mode) (lambda (a b) (ctx 'view 'read a b))))
+
   (define (edge word? n p backward?)
     (let ((delta (if backward? -1 1)))
       (let loop ((i p) (kind #f))
@@ -37,6 +38,12 @@
               (cond ((eq? next 'accent) (loop (+ i delta) kind))
                     ((and kind (not (eq? next kind))) i)
                     (else (loop (+ i delta) next))))))))
+
+  ;; Double-click should not jump across punctuation to an adjacent word.
+  (define (word-range view mode p)
+    (define n (view 'size))
+    (define word? (make-word-reader n mode (lambda (a b) (view 'read a b))))
+    (and (word? p) (cons (edge word? n (+ p 1) #t) (edge word? n p #f))))
 
   (define (target ctx unit p backward?)
     (define (view . args) (apply ctx 'view args))
