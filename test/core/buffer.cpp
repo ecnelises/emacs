@@ -538,9 +538,41 @@ replay_anchors ()
   check (doc.commit (divergence) == Result::committed && !doc.redo ());
 }
 
+static void
+published_splices ()
+{
+  for (size_t history : {0, 2})
+    {
+      Buffer doc ("a中b𠀀cdef", history);
+      auto view = doc.view ();
+      view.narrow (1, 7);
+      Transaction tx (doc.snapshot ());
+      tx.replace (2, 3, "Test");
+      tx.insert (5, "🙂");
+      std::vector<emacs_rope_delta> applied;
+      check (view.commit (tx, SIZE_MAX, &applied) == Result::committed);
+      check (applied.size () == 2);
+      check (applied[0].start == 2 && applied[0].end == 3
+             && applied[0].characters == 4 && applied[0].first_byte == 4);
+      check (applied[1].start == 5 && applied[1].end == 5
+             && applied[1].characters == 1 && applied[1].bytes == 4);
+      check (view.commit (tx, SIZE_MAX, &applied) == Result::stale);
+      Transaction tx2 (doc.snapshot ());
+      tx2.insert (0, "x");
+      check (view.commit (tx2, SIZE_MAX, &applied) == Result::invalid);
+      check (applied.size () == 2 && applied[1].start == 5);
+      if (history)
+        {
+          check (doc.undo () && doc.snapshot ().text ().read (0, 8) == "a中b𠀀cdef");
+          check (doc.redo () && doc.snapshot ().text ().read (0, 12) == "a中Test𠀀c🙂def");
+        }
+    }
+}
+
 int
 main ()
 {
+  published_splices ();
   random_history ();
   branch_history ();
   shared_transactions ();

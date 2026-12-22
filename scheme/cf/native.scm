@@ -21,6 +21,7 @@
   (define restore-peer (foreign-procedure "cf_text_restore_peer" (void* unsigned-64 size_t iptr) int))
   (define peer-position (foreign-procedure "cf_text_peer_position" (void* unsigned-64 int) iptr))
   (define splice (foreign-procedure "cf_text_splice" (void* void* u8*) int))
+  (define relocate (foreign-procedure "cf_text_relocate" (void* void* size_t) iptr))
   (define edit-bounds (foreign-procedure "cf_text_edit_bounds" (void* void* u8*) void))
   (define join-edits! (foreign-procedure "cf_text_join_edits" (void* void*) void))
   (define convert (foreign-procedure "cf_text_convert" (void* size_t int) iptr))
@@ -565,41 +566,39 @@
                              (pair? (runtime-ref 'tracked-points))))
           (do ((i 0 (+ i 1))) ((= i count))
             (let ((before (vector-ref (car current) i)) (after (vector-ref next i)))
-              (when (and (not (= (stamp before) (stamp after)))
-                         (= (scope before) (scope after))
-                         (or (display-stamp (id-at i)) (pair? (marks-for (id-at i) before))
-                             (exists (lambda (r) (eq? (cadr r) (id-at i))) (runtime-ref 'tracked-points))))
-                (let ((fields (make-bytevector 24)))
-                  (edit-bounds before after fields)
-                  (let ((a (bytevector-u64-native-ref fields 0))
-                        (b (bytevector-u64-native-ref fields 8))
-                        (end (bytevector-u64-native-ref fields 16)))
-                    ;; Store register and bookmark points in absolute
-                    ;; coordinates so narrowing never reinterprets a mark.
-                    (when (pair? (runtime-ref 'tracked-points))
-                      (runtime-set! 'tracked-points
-                        (map (lambda (r)
-                               (if (not (eq? (cadr r) (id-at i))) r
-                                   (let ((p (- (cddr r) (origin before))))
-                                     (cons* (car r) (cadr r)
-                                       (+ (origin after) (cond ((<= p a) p)
-                                                               ((>= p b) (+ p (- end b)))
-                                                               (else a)))))))
-                             (runtime-ref 'tracked-points))))
-                    (let ((marks (marks-for (id-at i) before)))
+              (define (rebase pos)
+                (let ((at (relocate before after pos)))
+                  (if (negative? at) (min pos (total after)) at)))
+              (when (not (= (stamp before) (stamp after)))
+                ;; Registers and bookmarks use absolute positions across
+                ;; narrowing, widening, grouped typing and history replay.
+                (let ((points (runtime-ref 'tracked-points)) (id (id-at i)))
+                  (when (exists (lambda (r) (eq? (cadr r) id)) points)
+                    (runtime-set! 'tracked-points
+                      (map (lambda (r) (if (eq? (cadr r) id) (cons* (car r) id (rebase (cddr r))) r))
+                           points)))
+                  (when (= (scope before) (scope after))
+                    (let ((marks (marks-for id before)))
                       (when (pair? marks)
-                        (set-marks! (id-at i) after
-                          (map (lambda (p) (cond ((<= p a) p) ((>= p b) (+ p (- end b))) (else a)))
-                               marks))))
-                    (when (display-stamp (id-at i))
-                      (let ((line (line-info before b #t)))
-                        (rebase-display! (id-at i) (stamp before) (scope before) (stamp after)
-                          a b end (vector-ref line 3) (delay (read-range before 0 (size before)))
-                          (lambda (old new)
-                            (let ((from (vector-ref line 2))
-                                  (to (vector-ref (line-info after new #t) 2)))
-                              (values from (read-range before from old)
-                                      to (read-range after to new))))))))))))))
+                        (set-marks! id after
+                          (map (lambda (p) (- (rebase (+ (origin before) p)) (origin after))) marks))))
+                    ;; A display invalidation bounds the entire operation.
+                    ;; It may span many disjoint edits and is unsuitable
+                    ;; for moving individual points between those edits.
+                    (when (display-stamp id)
+                      (let ((fields (make-bytevector 24)))
+                        (edit-bounds before after fields)
+                        (let* ((a (bytevector-u64-native-ref fields 0))
+                               (b (bytevector-u64-native-ref fields 8))
+                               (end (bytevector-u64-native-ref fields 16))
+                               (line (line-info before b #t)))
+                          (rebase-display! id (stamp before) (scope before) (stamp after)
+                            a b end (vector-ref line 3) (delay (read-range before 0 (size before)))
+                            (lambda (old new)
+                              (let ((from (vector-ref line 2))
+                                    (to (vector-ref (line-info after new #t) 2)))
+                                (values from (read-range before from old)
+                                        to (read-range after to new)))))))))))))))
       ;; Check only buffers whose contents change. This covers a sibling
       ;; touched by a batch or a history operation as well as direct input.
       (define (check-writable! target slots)

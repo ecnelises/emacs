@@ -147,7 +147,8 @@ Buffer::commit (const Transaction &tx, size_t limit)
 }
 
 Result
-Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
+Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit,
+                     std::vector<emacs_rope_delta> *applied)
 {
   if (tx.base.version != head.version || tx.base.storage.root != head.storage.root)
     return Result::stale;
@@ -175,7 +176,7 @@ Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
       edits.push_back ({a, b, data, s.size (), chars});
     }
   size_t allocated;
-  std::vector<emacs_rope_delta> changes (markers || undo_limit ? edits.size () : 0);
+  std::vector<emacs_rope_delta> changes (markers || undo_limit || applied ? edits.size () : 0);
   bool too_large = false;
   auto root = tx.exchange
     ? emacs_rope_transpose (head.storage.root.get (), *tx.exchange, &allocated)
@@ -194,7 +195,14 @@ Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
   Snapshot next (std::move (storage), next_version ());
   if (next.storage.bytes () > limit)
     return Result::too_large;
-  publish (writer, std::move (next), std::move (changes), tx.exchange);
+  // A writer with its own undo journal can take the existing vector.
+  // With native undo, publish transfers ownership to the history record.
+  std::vector<emacs_rope_delta> copy;
+  if (applied && undo_limit)
+    copy = changes;
+  publish (writer, std::move (next), changes, tx.exchange);
+  if (applied)
+    applied->swap (undo_limit ? copy : changes);
   return Result::committed;
 }
 
@@ -273,7 +281,8 @@ View::text () const
 }
 
 Result
-View::commit (const Transaction &tx, size_t limit)
+View::commit (const Transaction &tx, size_t limit,
+              std::vector<emacs_rope_delta> *applied)
 {
   if (!live () || tx.base.revision () != owner->head.revision ())
     return Result::stale;
@@ -285,7 +294,7 @@ View::commit (const Transaction &tx, size_t limit)
   for (const auto &edit : tx.changes)
     if (outside (edit.start, edit.end))
       return Result::invalid;
-  return owner->commit_from (&state, tx, limit);
+  return owner->commit_from (&state, tx, limit, applied);
 }
 
 void
@@ -353,7 +362,7 @@ touches_splice (size_t at, std::span<const emacs_rope_delta> edits, bool backwar
 }
 
 void
-Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta> changes,
+Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta> &changes,
                  std::optional<emacs_transposition> exchange)
 {
   // Perform all fallible work before changing a live position.  The

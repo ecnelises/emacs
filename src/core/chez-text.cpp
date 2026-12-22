@@ -11,6 +11,38 @@ using namespace emacs::text;
 
 namespace {
 std::atomic<uint64_t> serial {0};
+// Adjacent typing events may share one undo step. Preserve each
+// transaction's original coordinate space. This map contains scalar
+// deltas only, never an old snapshot or replacement text.
+struct EditMap
+{
+  std::shared_ptr<const EditMap> previous;
+  std::vector<std::vector<emacs_rope_delta>> batches;
+
+  size_t forward (size_t at) const noexcept
+  {
+    if (previous)
+      at = previous->forward (at);
+    for (const auto &changes : batches)
+      for (auto i = changes.rbegin (); i != changes.rend (); ++i)
+        if (i->start < at)
+          at = emacs_map_offset (at, i->start, i->end, i->characters, EMACS_POSITION_BEFORE);
+    return at;
+  }
+  size_t backward (size_t at) const noexcept
+  {
+    for (auto batch = batches.rbegin (); batch != batches.rend (); ++batch)
+      for (const auto &e : *batch)
+        {
+          if (e.start >= at)
+            break;
+          at = emacs_map_offset (at, e.start, e.start + e.characters,
+                                 e.end - e.start, EMACS_POSITION_BEFORE);
+        }
+    return previous ? previous->backward (at) : at;
+  }
+};
+
 struct Draft
 {
   uint64_t stamp = 0;
@@ -26,6 +58,7 @@ struct Draft
   {
     uint64_t parent, scope;
     size_t prefix, suffix;
+    std::shared_ptr<EditMap> positions;
   };
   std::optional<Edit> edit;
   bool editing = false;
@@ -83,7 +116,7 @@ struct Draft
   {
     if (!editing)
       {
-        edit = Edit { stamp, restriction, a, length () - b };
+        edit = Edit { stamp, restriction, a, length () - b, std::make_shared<EditMap> () };
         editing = true;
       }
     else
@@ -221,10 +254,30 @@ cf_text_join_edits (const Draft *middle, Draft *child) noexcept
       && next->scope == prior->scope && next->scope == middle->restriction
       && next->scope == child->restriction)
     {
+      // Only an immediate, unjoined child can gain a predecessor.
+      if (next->positions->previous || next->positions == prior->positions)
+        return;
+      next->positions->previous = prior->positions;
       next->parent = prior->parent;
       next->prefix = std::min (prior->prefix, next->prefix);
       next->suffix = std::min (prior->suffix, next->suffix);
     }
+}
+
+// Absolute scalar positions include text outside a temporary restriction.
+// The two drafts must be adjacent in this buffer's undo journal.
+ptrdiff_t
+cf_text_relocate (const Draft *before, const Draft *after, size_t at) noexcept
+{
+  if (at > before->buffer.snapshot ().text ().characters ())
+    return -1;
+  if (before->stamp == after->stamp)
+    return at;
+  if (after->edit && after->edit->parent == before->stamp)
+    return after->edit->positions->forward (at);
+  if (before->edit && before->edit->parent == after->stamp)
+    return before->edit->positions->backward (at);
+  return -1;
 }
 
 // Only used within one buffer. Unknown ancestry invalidates decorations
@@ -348,7 +401,10 @@ int
 cf_text_commit (Draft *d) noexcept
 try
   {
-    if (!d->pending || d->view.commit (*d->pending) != Result::committed)
+    if (!d->pending)
+      return 0;
+    auto &deltas = d->edit->positions->batches.emplace_back ();
+    if (d->view.commit (*d->pending, SIZE_MAX, &deltas) != Result::committed)
       return 0;
     d->window.reset ();
     d->stamp = ++serial;

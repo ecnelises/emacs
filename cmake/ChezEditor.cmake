@@ -100,6 +100,8 @@ add_custom_target(daily-editor ALL DEPENDS emacs)
 if(BUILD_TESTING)
   find_program(CHEZ_TEST_PYTHON python3)
   if(CHEZ_TEST_PYTHON)
+    add_test(NAME core.positions COMMAND "${CHEZ_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/test/core/positions.py" "$<TARGET_FILE:chez_text>")
     add_test(NAME core.changes COMMAND "${CHEZ_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/test/core/changes.py" "$<TARGET_FILE:chez_text>")
     add_test(NAME core.emacs COMMAND "${CHEZ_TEST_PYTHON}"

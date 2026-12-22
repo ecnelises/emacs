@@ -54,6 +54,22 @@
              (and (< point field)
                   (let ((new (org-aligned-heading row tags)))
                     (and (not (equal? new next)) (cons (format-edit s new) (min point (string-length new))))))))))
+  ;; Keep a direct keystroke separate from its padding adjustment. A
+  ;; single replacement spanning both would move markers and selections
+  ;; in all other windows to the start of the replaced text.
+  (define (typing-edits base s a b input full)
+    (define (absolute i j t) (vector (+ base i) (+ base j) t))
+    (define (replace e)
+      (string-append (substring s 0 (vector-ref e 0)) (vector-ref e 2)
+                     (substring s (vector-ref e 1) (string-length s))))
+    (let* ((typed (vector a b input)) (end (+ a (string-length input)))
+           (adjust (format-edit (replace typed) (replace full)))
+           (i (vector-ref adjust 0)) (j (vector-ref adjust 1)) (text (vector-ref adjust 2)))
+      (cond
+        ((and (= i j) (equal? text "")) (vector (absolute a b input)))
+        ((and (>= i end) (> (+ b (- i end)) a))
+         (vector (absolute a b input) (absolute (+ b (- i end)) (+ b (- j end)) text)))
+        (else (vector (absolute (vector-ref full 0) (vector-ref full 1) (vector-ref full 2)))))))
   (define (rewrite size read line p q input target)
     (define base (vector-ref line 2))
     (define limit (vector-ref line 3))
@@ -81,8 +97,7 @@
                              (not (row-literal? (vector-ref (org-scan (read 0 size)) (vector-ref line 0))))))
                        (let ((edit (car result)))
                          (when (typing-context) (set-cdr! (typing-context) base))
-                         (cons (vector (+ base (vector-ref edit 0)) (+ base (vector-ref edit 1)) (vector-ref edit 2))
-                               (+ base (cdr result))))))))))
+                         (cons (typing-edits base s a b input edit) (+ base (cdr result))))))))))
   (define (org-self-insert! view p m input)
     (and (eq? (current-major-mode) 'org) (self-inserting?) (= p m)
          (positive? (string-length input)) (<= (string-length input) 4096)
@@ -93,7 +108,7 @@
            (when (pair? target) (runtime-set! 'org-table-target '()))
            (and change
                 (begin
-                  (editor-request view 'submit (vector (car change)))
+                  (editor-request view 'submit (car change))
                   (vector (cdr change) '#() 0))))))
   (define (delete ctx back?)
     (let*-values (((p m) (ctx 'selection))
@@ -102,7 +117,7 @@
                   ((change)
                    (and (eq? (ctx 'mode) 'org) (not m) (= 1 (ctx 'argument)) (not (= p q))
                         (rewrite n (lambda (a b) (ctx 'view 'read a b)) (ctx 'view 'line-at p) p q "" '()))))
-      (if change (begin (ctx 'apply (vector (car change)) (cdr change) #f) "")
+      (if change (begin (ctx 'apply (car change) (cdr change) #f) "")
           (ctx 'call (if back? "backward-delete-char" "delete-char")))))
   (define (insert ctx literal?)
     (let* ((s (string (ctx 'read-key "Insert character")))

@@ -46,6 +46,13 @@ with TemporaryDirectory() as tmp:
         check(first+b"\x00\x06\x06"+r+b"sb"+end+r+b"ib", "Xab!cdefXa")
         check(end+b"\x153"+r+b"nc"+r+b"+c"+r+b"ic","Xab!cdefXa4")
         send(r+b"ww\x183"+r+b"jw", b"Restored window configuration")
+    # Keep marks between disjoint edits through a grouped insert,
+    # undo and redo. The blank area before the tags changes separately.
+    for history, title in [(b"", "ABCDxxEF!GH"), (undo, "ABCDEF!GH"), (undo+redo, "ABCDxxEF!GH")]:
+        settings = "(import (cf extensions)) (set-default! 'org-tags-column 20)"
+        with editor(root/"marks.org", "* ABCDEFGH          :tag:\n", settings) as (send,check):
+            check(b"\x06"*8+r+b" a\x02\x02xx"+history+r+b"ja!",
+                  ("* "+title).ljust(20)+":tag:\n")
     state=str(root/"state")
     with editor(path,"abcdef",CHEZ_EDITOR_STATE=state) as (send,check):
         send(b"\x06\x06"+r+"m任务\r".encode(),b"Bookmark set")

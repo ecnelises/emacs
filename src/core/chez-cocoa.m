@@ -42,6 +42,9 @@
 @property NSUInteger clickOffset;
 @property NSRange lastSelection;
 @property NSData *payload;
+// A changed selection is delivered and acknowledged before a queued key.
+// Keep its input independent of the payload of the event being delivered.
+@property NSData *pendingInput;
 @property NSData *copied;
 @property BOOL pasted, composed;
 @end
@@ -701,8 +704,8 @@ void cf_gui_scroll_to (int pane, size_t index)
       NSString *s = [text isKindOfClass:NSAttributedString.class] ? [text string] : text;
       if (host.numericArgument || host.writingMode || (s.length == 1 && [@"()[]{}\"'" containsString:s]))
         {
-          host.payload = [s dataUsingEncoding:NSUTF8StringEncoding];
-          host.action = host.payload ? (host.numericArgument ? 59 : 61) : -1;
+          host.pendingInput = [s dataUsingEncoding:NSUTF8StringEncoding];
+          host.action = host.pendingInput ? (host.numericArgument ? 59 : 61) : -1;
           return;
         }
     }
@@ -1995,6 +1998,8 @@ cf_gui_next (unsigned char *result)
                   }
                 else if (action == 59 || action == 61)
                   {
+                    host.payload = host.pendingInput;
+                    host.pendingInput = nil;
                     uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
                     memcpy (result, fields, sizeof fields);
                   }

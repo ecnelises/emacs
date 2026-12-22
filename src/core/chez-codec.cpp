@@ -19,7 +19,8 @@ cf_transcode (const char *from, const char *to, char *input, size_t length,
   if (!std::strcmp (from, "GB18030") || !std::strcmp (to, "GB18030"))
     {
       auto encoding = [] (const char *name) -> CFStringEncoding {
-        return !std::strcmp (name, "GB18030") ? kCFStringEncodingGB_18030_2000 : kCFStringEncodingUTF8;
+        if (!std::strcmp (name, "GB18030")) return kCFStringEncodingGB_18030_2000;
+        return kCFStringEncodingUTF8;
       };
       auto s = CFStringCreateWithBytes (nullptr, reinterpret_cast<const UInt8 *> (input),
                                         length, encoding (from), false);

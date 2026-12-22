@@ -138,7 +138,10 @@ public:
   void narrow (size_t first, size_t last);
   void widen ();
   TextStorage text () const;
-  Result commit (const Transaction &tx, size_t byte_limit = SIZE_MAX);
+  // Optionally return the validated absolute splices, without retaining
+  // their payloads. Failed commits leave the caller's vector untouched.
+  Result commit (const Transaction &tx, size_t byte_limit = SIZE_MAX,
+                 std::vector<emacs_rope_delta> *applied = nullptr);
 };
 
 // One writer owns publication.  Readers can retain snapshots across edits,
@@ -169,8 +172,9 @@ class Buffer
   bool replay (bool backward, std::uint64_t branch = 0);
   emacs_marker *markers = nullptr;
   void detach_markers () noexcept;
-  Result commit_from (emacs_view *writer, const Transaction &tx, size_t limit);
-  void publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta> changes,
+  Result commit_from (emacs_view *writer, const Transaction &tx, size_t limit,
+                      std::vector<emacs_rope_delta> *applied = nullptr);
+  void publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta> &changes,
                 std::optional<emacs_transposition> exchange);
   size_t undo_limit;
   std::uint64_t next_version () const;
