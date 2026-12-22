@@ -1,5 +1,41 @@
 # Standalone editing experiments
 
+## Org reference for Rev Emacs, December 22, 2026
+
+The compatibility target is [GNU ELPA Org 9.8.13](https://elpa.gnu.org/packages/org-9.8.13.tar)
+(`org-version` reports `9.8.13-e24d7f`), run under GNU Emacs 31.1 on
+Apple Silicon. The reference tarball has SHA-256
+`58b0d27649837d4053ff57e13165f3468b07e6b835ff46100b4caf6b0098f1e9`.
+Keep this version pinned for comparisons. Record any change of reference
+and regenerate expectations before interpreting differences as regressions.
+
+Use an unpacked release as ORG_SOURCE. Check the load path as well as
+the version so the system Org library cannot silently become the reference.
+
+```sh
+emacs -Q --batch -L "$ORG_SOURCE" --eval "(progn (require 'org) (princ (org-version nil t)))"
+GNU_EMACS="$(command -v emacs)" ORG_SOURCE="$ORG_SOURCE" \
+  python3 test/core/org-options-workflow.py --embedded out/daily/emacs out/daily/share/chez-emacs
+python3 test/core/org-reference.py "$(command -v emacs)" "$ORG_SOURCE" > org-commands.tsv
+```
+
+The second command compares the same four formula tables with both
+editors. Without ORG_SOURCE, CTest compares Rev against the recorded
+results. The source tests also check the 71 names returned by
+`(mapcar #'car org-startup-options)`, line visibility and numbering.
+See [Org coverage](ORG.md#upstream-comparison) for differences that a
+name check cannot detect. Only the GNU reference process runs Elisp.
+
+The third command compares names against Rev's bundled profile after a
+daily build. On December 22, the GNU process loaded 725 interactive
+`org-*` commands from the pinned tree. Rev registered 137 of the same
+names and lacked 588. Among them, 43 of 137 commands from org-agenda.el
+and 8 of 74 from org-table.el had exact name matches. The
+[inventory script](../test/core/org-reference.py) lists the modules it
+requires. It includes their dependencies, filters out unloaded autoloads
+and keeps compatibility aliases. Commands exposed through other names
+can have similar behavior. Matching names still require behavioral tests.
+
 ## Embedded editor on Apple Silicon
 
 Release, Chez 10.4.1, local filesystem. Reproduce with the same PTY

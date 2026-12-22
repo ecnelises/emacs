@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Direct Metal text. Core Text supplies outlines in the selected fallback
-   font. Small glyphs on 1x displays use the system's grid fitting.
+   font. Editor text uses Core Text masks at the display scale.
    The CPU flattens other curves into edges, never a view-sized bitmap.
    The GPU integrates each directed edge over the pixel square. This
    gives horizontal strokes continuous coverage even at small sizes.
@@ -158,7 +158,7 @@ mask_element (void *opaque, const CGPathElement *element)
 @public
   id font;
   CGFloat scale;
-  BOOL italic, color, fit;
+  BOOL italic, color, fit, smooth;
   NSMutableDictionary<NSNumber *, NSNumber *> *slots;
   NSMutableData *quads;
 }
@@ -262,26 +262,26 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
   encoded = NO;
 }
 
-- (EmacsMaskFace *)face:(CTFontRef)font scale:(CGFloat)scale italic:(BOOL)italic
+- (EmacsMaskFace *)face:(CTFontRef)font scale:(CGFloat)scale italic:(BOOL)italic smooth:(BOOL)smooth
 {
   if (!font || !(scale > 0) || !isfinite (scale)) return nil;
   if (recent && recent->font == (__bridge id)font && recent->scale == scale
-      && recent->italic == italic)
+      && recent->italic == italic && recent->smooth == smooth)
     return recent;
   for (EmacsMaskFace *face in faces)
-    if (face->scale == scale && face->italic == italic
+    if (face->scale == scale && face->italic == italic && face->smooth == smooth
         && CFEqual (font, (__bridge CTFontRef)face->font))
       return recent = face;
   if (faces.count >= 512) return nil;
   EmacsMaskFace *face = [EmacsMaskFace new];
   face->scale = scale;
   face->italic = italic;
+  face->smooth = smooth;
   face->font = (__bridge id)font;
   face->color = (CTFontGetSymbolicTraits (font) & kCTFontColorGlyphsTrait) != 0;
-  /* Core Text fits small stems to the 1x pixel grid. Avoid building an
-     unfitted path just to measure them. Synthetic italic still needs the
-     shear in our outline transform. */
-  if (scale == 1 && CTFontGetSize (font) < 20 && !italic && !face->color)
+  /* Cover the full editor-display! range. Synthetic italic still needs
+     the shear in our outline transform. */
+  if ((scale == 1 || scale == 2) && CTFontGetSize (font) <= 42 && !italic && !face->color)
     {
       NSNumber *format = CFBridgingRelease (CTFontCopyAttribute (font, kCTFontFormatAttribute));
       face->fit = format.integerValue != kCTFontFormatBitmap;
@@ -294,7 +294,7 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
 
 /* Draw one font's new glyphs together on a reusable 64 KiB alpha surface.
    The destinations are byte offsets because images can grow while staging. */
-- (BOOL)flushFittedGlyphs:(CTFontRef)font
+- (BOOL)flushFittedGlyphs:(EmacsMaskFace *)face
 {
   if (!fitCount) return YES;
   if (!fitContext)
@@ -302,13 +302,18 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
       fitContext = CGBitmapContextCreate (NULL, maskSide, maskSide, 8, maskSide,
                                          NULL, (CGBitmapInfo)kCGImageAlphaOnly);
       if (!fitContext) return NO;
-      CGContextSetShouldSmoothFonts (fitContext, false);
+      CGContextSetAllowsFontSmoothing (fitContext, true);
       CGContextSetAllowsFontSubpixelPositioning (fitContext, true);
       CGContextSetShouldSubpixelQuantizeFonts (fitContext, false);
     }
   unsigned height = fitY + fitHeight;
   CGContextClearRect (fitContext, CGRectMake (0, maskSide - height, maskSide, height));
-  CTFontDrawGlyphs (font, fitIDs, fitPositions, fitCount, fitContext);
+  // The packing coordinates and clear rectangle stay in backing pixels.
+  CGContextSaveGState (fitContext);
+  CGContextSetShouldSmoothFonts (fitContext, face->smooth);
+  CGContextScaleCTM (fitContext, face->scale, face->scale);
+  CTFontDrawGlyphs ((__bridge CTFontRef)face->font, fitIDs, fitPositions, fitCount, fitContext);
+  CGContextRestoreGState (fitContext);
   const unsigned char *source = CGBitmapContextGetData (fitContext);
   unsigned char *dest = images.mutableBytes;
   for (unsigned i = 0; i < fitCount; ++i)
@@ -399,9 +404,10 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
               fitX = fitHeight = 0;
             }
           if ((fitCount == capacity || fitY + q->height > maskSide)
-              && ![self flushFittedGlyphs:font]) return NO;
+              && ![self flushFittedGlyphs:face]) return NO;
           fitIDs[fitCount] = g.glyph;
-          fitPositions[fitCount] = (CGPoint){phase + fitX - q->x, maskSide - (int)fitY + q->y};
+          fitPositions[fitCount] = CGPointMake ((phase + fitX - q->x) / scale,
+                                                (maskSide - (int)fitY + q->y) / scale);
           fitRects[fitCount++] = (struct quad){fitX, fitY, offset, q->width, q->height};
           fitX += q->width;
           fitHeight = MAX (fitHeight, q->height);
@@ -441,9 +447,9 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
 }
 
 - (BOOL)stage:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
-         font:(CTFontRef)font scale:(CGFloat)scale italic:(BOOL)italic
+         font:(CTFontRef)font scale:(CGFloat)scale italic:(BOOL)italic smooth:(BOOL)smooth
 {
-  EmacsMaskFace *face = [self face:font scale:scale italic:italic];
+  EmacsMaskFace *face = [self face:font scale:scale italic:italic smooth:smooth];
   if (!face || encoded || !glyphs || !count || count > 65536) return NO;
   fitCount = fitX = fitY = fitHeight = 0;
   for (NSUInteger i = 0; i < count; ++i)
@@ -463,7 +469,7 @@ enum { colorMask = 0x80000000u, bitmapMask = 0x40000000u };
           ++entries;
         }
     }
-  return !fitCount || [self flushFittedGlyphs:font];
+  return !fitCount || [self flushFittedGlyphs:face];
 }
 
 - (BOOL)encode:(id<MTLCommandBuffer>)command

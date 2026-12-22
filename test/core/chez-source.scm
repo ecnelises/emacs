@@ -2,7 +2,7 @@
 (import (chezscheme))
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons (cadr (command-line)) (library-directories)))
-(import (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline)
+(import (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline) (cf org-startup) (cf org-calendar) (cf org-layout)
         (cf org-font-lock) (cf org-match) (cf orderless) (cf indent) (cf hooks) (cf development))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
 (let ()
@@ -79,6 +79,12 @@
             (check (and (pair? defs) (not issue)) file issue)))))
     (directory-list dir)))
 ;; Archive dating is driven by metadata of this heading alone.
+(check (equal? (org-datetree (parse-day "2021-01-01") '(year quarter week day))
+               '("2020" "2020-Q4" "2020-W53" "2021-01-01 Friday")))
+(check (equal? (org-datetree (parse-day "2024-12-30") '(year quarter month week day))
+               '("2025" "2025-Q1" "2025-01 January" "2025-W01" "2024-12-30 Monday")))
+(check (equal? (org-datetree (parse-day "2024-04-01") 'week)
+               '("2024" "2024-W14" "2024-04-01 Monday")))
 (define now (make-date 0 0 0 12 14 3 2032 0))
 (for-each
   (lambda (metadata expected)
@@ -100,6 +106,9 @@
   (let-values (((a b title result) (org-archive-plan "* Task\n" 0 old now))) result))
 (define (rejects? thunk)
   (guard (e ((error? e) #t)) (thunk) #f))
+(let ((odd (archive-entry "#+STARTUP: odd\n")))
+  (check (starts? odd "#+STARTUP: odd\n* 2032\n*** 2032 March\n***** Task\n"))
+  (check (rejects? (lambda () (archive-entry odd)))))
 (let* ((header "* 2032\n** 2032 March\n")
        (entry "*** Task\n:PROPERTIES:\n:PATH: \n:END:\n")
        (once (string-append header entry)))
@@ -168,4 +177,76 @@
   (set! changed 0)
   (string-set! text 0 #\!)
   (expect 1 12 0 at 'org-level-2 at))
+
+;; Visible line numbers from Org 9.8.13 in GNU Emacs -Q, (invisible-p (point)).
+(let ()
+  (define fixture
+    (string-append "\npre\n* A\nbody\n** B\nsub\n*** C\nnested\n* P\n:PROPERTIES:\n"
+      ":VISIBILITY: children\n:END:\ntext\n** Q\nqtext\n*** D\ndtext\n* Archived :ARCHIVE:\n"
+      "old\n** hidden\n* Tail\n#+begin_src ruby\nputs 1\n#+end_src\n:FOO:\nprivate\n:END:\nlast\n"))
+  (define (visible text)
+    (define rows (org-scan text))
+    (define options (org-startup-options rows))
+    (define (get key default) (cond ((assq key options) => cdr) (else default)))
+    (define folds (org-startup-ranges rows (get 'visibility 'showeverything)
+                    (get 'drawers #t) (get 'blocks #f)))
+    (filter (lambda (n)
+              (let ((p (org-pos rows (- n 1))))
+                (and (< p (string-length text))
+                     (not (exists (lambda (r) (< (car r) p (+ 1 (cdr r)))) folds)))))
+            (cdr (iota (+ 1 (vector-length rows))))))
+  (for-each
+    (lambda (case)
+      (let ((actual (visible (string-append "#+STARTUP: " (car case) fixture))))
+        (check (equal? actual (cdr case)) case actual)))
+    (list (cons "showeverything" (cdr (iota 29))) (cons "hideblocks" (cdr (iota 29)))
+          '("showall" 1 2 3 4 5 6 7 8 9 10 13 14 18 21 22 23 24 25 28)
+          '("nofold" 1 2 3 4 5 6 7 8 9 10 13 14 18 21 22 23 24 25 28)
+          '("showall hideblocks" 1 2 3 4 5 6 7 8 9 10 13 14 18 21 22 25 28)
+          '("content" 1 2 3 5 7 9 10 13 14 18 21)
+          '("overview" 1 2 3 9 10 13 14 18 21)
+          '("fold" 1 2 3 9 10 13 14 18 21)
+          '("show2levels" 1 2 3 5 9 10 13 14 18 21)
+          '("show3levels" 1 2 3 5 7 9 10 13 14 18 21)
+          '("showall nohidedrawers" 1 2 3 4 5 6 7 8 9 10 11 12 13 14 18 21 22 23 24 25 26 27 28)))
+  (check (equal? (visible "#+STARTUP: fold\n* Root\nbody\n** Child\n:PROPERTIES:\n:VISIBILITY: all\n:END:\nbody2\n*** Grand\nbody3\n* Tail\n")
+                 '(1 2 4 5 8 9 10 11)))
+  (check (equal? (visible "#+startup: show5levels\r\n#+StartUp: unknown SHOW4LEVELS\r\n#+begin_example\r\n#+STARTUP: showall\r\n#+end_example\r\n* 中😀\r\n**** Four\r\n***** Five\r\n隐藏")
+                 '(1 2 3 4 5 6 7))))
+
+;; (mapcar #'car org-startup-options) from GNU ELPA Org 9.8.13.
+(let ((names '(
+    fold overview nofold showall show2levels show3levels show4levels show5levels showeverything
+    content indent noindent num nonum hidestars showstars odd oddeven align noalign shrink
+    descriptivelinks literallinks inlineimages noinlineimages linkpreviews nolinkpreviews
+    latexpreview nolatexpreview customtime logdone lognotedone nologdone lognoteclock-out
+    nolognoteclock-out logrepeat lognoterepeat logdrawer nologdrawer logstatesreversed
+    nologstatesreversed nologrepeat logreschedule lognotereschedule nologreschedule
+    logredeadline lognoteredeadline nologredeadline logrefile lognoterefile nologrefile
+    fninline nofninline fnlocal fnauto fnprompt fnconfirm fnplain fnadjust nofnadjust fnanon
+    constcgs constSI noptag hideblocks nohideblocks hidedrawers nohidedrawers beamer
+    entitiespretty entitiesplain)))
+  (check (= 71 (length names)))
+  (for-each
+    (lambda (name)
+      (let ((options (org-startup-options (org-scan (string-append "#+STARTUP: " (symbol->string name))))))
+        (check (= 1 (length options)) name)))
+    names)
+  (let* ((rows (org-scan "#+STARTUP: inlineimages nolinkpreviews latexpreview nolatexpreview constcgs constSI\n"))
+         (settings (org-startup-options rows)))
+    (check (not (cdr (assq 'org-startup-with-link-previews settings))))
+    (check (not (cdr (assq 'org-startup-with-latex-preview settings))))
+    (check (eq? (cdr (assq 'constants-unit-system settings)) 'SI))))
+
+;; org-indent-add-properties and org-num-mode in Org 9.8.13, including skipped levels.
+(let* ((rows (org-scan "pre\n* One\nbody\n*** Three\nbody\n***** Five\ntext\n*** Next\n* Two\n** Third\nbody\n"))
+       (index (org-layout rows #t #f #t #f 2))
+       (odd (org-layout rows #t #f #t #t 2)))
+  (check (not (org-line-layout index 0)))
+  (check (equal? (vector-map heading-label index) '#("1 " "1.0.1 " "1.0.1.0.1 " "1.0.2 " "2 " "2.1 ")))
+  (check (equal? (vector-map heading-label odd) '#("1 " "1.1 " "1.1.1 " "1.2 " "2 " "2.1 ")))
+  (check (equal? (vector-map heading-pad index) '#(0 2 4 2 0 1)))
+  (check (equal? (vector-map body-pad index) '#(2 6 10 6 2 4)))
+  (check (equal? (vector-map hidden-stars odd) '#(0 2 4 2 0 1)))
+  (check (= 6 (body-pad (org-line-layout index (org-pos rows 4))))))
 (display "Scheme, Org and Workbench source checks passed\n")

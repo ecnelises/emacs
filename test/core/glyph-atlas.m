@@ -703,16 +703,16 @@ grid (EmacsGlyphAtlas *atlas, id<MTLCommandQueue> queue, CTFontRef han,
       CFAbsoluteTime startTime = CFAbsoluteTimeGetCurrent ();
       [atlas beginFrame];
       id<MTLCommandBuffer> cmd = [queue commandBuffer];
-      CHECK ([atlas stageGlyphs:glyphs count:n font:han scale:scale bold:NO italic:NO]);
-      CHECK ([atlas stageGlyphs:&retained count:1 font:large scale:scale bold:NO italic:NO]);
+      CHECK ([atlas stageGlyphs:glyphs count:n font:han scale:scale bold:NO italic:NO smooth:YES]);
+      CHECK ([atlas stageGlyphs:&retained count:1 font:large scale:scale bold:NO italic:NO smooth:NO]);
       CHECK ([atlas encodeMasks:cmd]);
       CHECK (frame ? atlas.rasterizedMasks == 0 : atlas.rasterizedMasks >= n-1);
-      CHECK (atlas.hintedMasks == (scale == 1 ? atlas.rasterizedMasks : 0));
+      CHECK (atlas.hintedMasks == atlas.rasterizedMasks);
       id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
       vector_float4 ink = {1, 0, 0, 1};
-      CHECK ([atlas drawGlyphs:glyphs count:n font:han scale:scale bold:NO italic:NO
+      CHECK ([atlas drawGlyphs:glyphs count:n font:han scale:scale bold:NO italic:NO smooth:YES
                           color:ink size:size encoder:encoder]);
-      CHECK ([atlas drawGlyphs:&retained count:1 font:large scale:scale bold:NO italic:NO
+      CHECK ([atlas drawGlyphs:&retained count:1 font:large scale:scale bold:NO italic:NO smooth:NO
                           color:ink size:size encoder:encoder]);
       [encoder endEncoding];
       [cmd commit];
@@ -741,36 +741,37 @@ grid (EmacsGlyphAtlas *atlas, id<MTLCommandQueue> queue, CTFontRef han,
             for (unsigned x = 0; x < w; ++x)
               ink[y/cell*cols+x/cell] += alpha[4*(w*y+x)];
           for (unsigned i = 0; i < n; ++i) CHECK (ink[i] > 1000);
-          if (scale == 1)
-            {
-              /* Draw each glyph independently. Compare every cell after
-                 packing, wrapping and flushing multiple 1x mask batches. */
-              CGContextRef ctx = CGBitmapContextCreate (NULL, w, w, 8, w, NULL,
-                                                        (CGBitmapInfo)kCGImageAlphaOnly);
-              CHECK (ctx);
-              CGContextClearRect (ctx, CGRectMake (0, 0, w, w));
-              CGContextSetShouldSmoothFonts (ctx, false);
-              CGContextSetAllowsFontSubpixelPositioning (ctx, true);
-              CGContextSetShouldSubpixelQuantizeFonts (ctx, false);
-              for (unsigned i = 0; i < n; ++i)
-                {
-                  struct emacs_scene_glyph g = glyphs[i];
-                  CGPoint p = {g.x + g.phase / (CGFloat)EMACS_GLYPH_PHASES, w - g.baseline};
-                  CTFontDrawGlyphs (han, &g.glyph, &p, 1, ctx);
-                }
-              const unsigned char *expected = CGBitmapContextGetData (ctx);
-              unsigned error[n] = {0}, total = 0;
-              for (unsigned y = 0; y < w; ++y)
-                for (unsigned x = 0; x < w; ++x)
-                  error[y/cell*cols+x/cell] += abs (alpha[4*(w*y+x)] - expected[w*y+x]);
-              for (unsigned i = 0; i < n; ++i)
-                {
-                  total += error[i];
-                  CHECK (error[i] < ink[i] / 50);
-                }
-              printf ("CJK single-glyph reference, 1x, total alpha difference %u\n", total);
-              CGContextRelease (ctx);
-            }
+          {
+            /* Draw each glyph independently. Compare every cell after
+               packing, wrapping and flushing multiple mask batches. */
+            CGContextRef ctx = CGBitmapContextCreate (NULL, w, w, 8, w, NULL,
+                                                      (CGBitmapInfo)kCGImageAlphaOnly);
+            CHECK (ctx);
+            CGContextClearRect (ctx, CGRectMake (0, 0, w, w));
+            CGContextSetShouldSmoothFonts (ctx, true);
+            CGContextSetAllowsFontSubpixelPositioning (ctx, true);
+            CGContextSetShouldSubpixelQuantizeFonts (ctx, false);
+            CGContextScaleCTM (ctx, scale, scale);
+            for (unsigned i = 0; i < n; ++i)
+              {
+                struct emacs_scene_glyph g = glyphs[i];
+                CGPoint p = {(g.x + g.phase / (CGFloat)EMACS_GLYPH_PHASES) / scale,
+                             (w - g.baseline) / scale};
+                CTFontDrawGlyphs (han, &g.glyph, &p, 1, ctx);
+              }
+            const unsigned char *expected = CGBitmapContextGetData (ctx);
+            unsigned error[n] = {0}, total = 0;
+            for (unsigned y = 0; y < w; ++y)
+              for (unsigned x = 0; x < w; ++x)
+                error[y/cell*cols+x/cell] += abs (alpha[4*(w*y+x)] - expected[w*y+x]);
+            for (unsigned i = 0; i < n; ++i)
+              {
+                total += error[i];
+                CHECK (error[i] < ink[i] / 50);
+              }
+            printf ("CJK single-glyph reference, %.0fx, total alpha difference %u\n", scale, total);
+            CGContextRelease (ctx);
+          }
           for (unsigned y = 50; y < height; ++y)
             for (unsigned x = 0; x < width; ++x)
               {
@@ -844,10 +845,10 @@ direct_masks (CGFloat scale)
 
   /* An encoded, abandoned frame must never be reused as a valid mask. */
   [atlas beginFrame];
-  CHECK ([atlas stageGlyphs:glyphs count:4 font:latin scale:scale bold:NO italic:NO]);
+  CHECK ([atlas stageGlyphs:glyphs count:4 font:latin scale:scale bold:NO italic:NO smooth:NO]);
   CHECK ([atlas encodeMasks:[queue commandBuffer]]);
   CHECK (atlas.rasterizedMasks == 3);
-  CHECK (atlas.hintedMasks == (scale == 1 ? 3 : 0));
+  CHECK (atlas.hintedMasks == 3);
   unsigned regular = 0;
   for (int frame = 0; frame < 4; ++frame)
     {
@@ -856,15 +857,15 @@ direct_masks (CGFloat scale)
       id<MTLCommandBuffer> cmd = [queue commandBuffer];
       for (unsigned i = 0; i < 4; ++i)
         CHECK ([atlas stageGlyphs:glyphs + start[i] count:start[i+1]-start[i]
-                             font:fonts[i] scale:scale bold:bold italic:italic]);
+                             font:fonts[i] scale:scale bold:bold italic:italic smooth:NO]);
       CHECK ([atlas encodeMasks:cmd]);
       CHECK (atlas.rasterizedMasks == (frame == 0 || italic ? 7 : 0));
-      CHECK (atlas.hintedMasks == (frame == 0 && scale == 1 ? 6 : 0));
+      CHECK (atlas.hintedMasks == (frame == 0 ? 7 : 0));
       id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
       vector_float4 ink = {1, 0, 0, 1};
       for (unsigned i = 0; i < 4; ++i)
         CHECK ([atlas drawGlyphs:glyphs + start[i] count:start[i+1]-start[i]
-                           font:fonts[i] scale:scale bold:bold italic:italic color:ink size:size encoder:encoder]);
+                           font:fonts[i] scale:scale bold:bold italic:italic smooth:NO color:ink size:size encoder:encoder]);
       CHECK (atlas.outlineGlyphs == 7 && atlas.bitmapGlyphs == 1 && atlas.colorGlyphs == 1);
       [encoder endEncoding];
       id<MTLBlitCommandEncoder> copy = [cmd blitCommandEncoder];
@@ -906,7 +907,7 @@ direct_masks (CGFloat scale)
           CHECK (diff < expected / 4);
           /* Exercise the small text on its own. The 42pt sample
              contributes most of the reference ink in this fixture. */
-          CHECK (smallInk && smallDiff < smallInk / (scale == 1 ? 50 : 10));
+          CHECK (smallInk && smallDiff < smallInk / 50);
         }
       if (bold) CHECK (inked > regular * 1.15);
       if (italic) CHECK (diff > expected / 3 && abs ((int)inked-(int)regular) < regular / 20);

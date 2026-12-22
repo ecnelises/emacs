@@ -62,7 +62,12 @@
                          (when handlers (error 'profile "duplicate registration"))
                          (set! handlers commands))))
         (load path))
-      (or handlers (error 'profile "no commands"))))
+      (unless handlers (error 'profile "no commands"))
+      ;; A raw profile can install minor-mode bindings to commands
+      ;; returned by profile-serve. Make them visible to key validation
+      ;; even when the caller does not add the daily coding commands.
+      (runtime-set! 'base handlers)
+      handlers))
 
   ;; Evaluate trusted profile top-level definitions in a fresh environment.
   ;; A failed load must not redefine globals used by the live handlers.

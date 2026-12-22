@@ -187,10 +187,16 @@ In a prompt `C-g` cancels just that prompt.
 | C-c C-n / C-c C-p | Next / previous visible heading in Org or Outline |
 | C-c C-f / C-c C-b / C-c C-u | Next sibling / previous sibling / parent heading |
 | `C-c C-c` / `C-c -` | Toggle a checkbox or align a table / insert a table separator |
+| `C-c *` / `C-u C-c *` | Recalculate this table row / the whole table |
+| `C-c C-x f` / `C-u C-c C-x f` | Insert or visit a footnote / open footnote actions |
+| `C-c C-z` / `C-c C-x C-b` | Add a dated note / toggle a checkbox |
+| `C-c C-x C-v` / `C-c C-x C-l` | Toggle Cocoa image previews / simple math previews |
+| `C-c C-x C-t` / `C-c C-x \` | Toggle custom timestamps / Unicode entities |
 | `RET` / `M-RET` in a table field | Move down in this column / split the field into the row below |
 | `C-c C-t` / `C-c C-w` | Change task state / refile within this document |
 | `C-u C-c C-w` / `W` in Agenda | Refile in another Org file |
 | `C-c C-l` / `C-c C-o` | Insert / follow an Org link |
+| `C-c C-e` | [Export](ORG.md#export) HTML, Markdown or UTF-8 text |
 | `C-c C-s` / `C-c C-d` / `C-c C-q` | Schedule / deadline / tags |
 | `C-c C-x p` / `C-c C-x P` / `C-c C-x a` | Set a property / delete a property / change priority |
 | `C-c C-x n` / `C-c C-x c` | Insert a sibling / child TODO |

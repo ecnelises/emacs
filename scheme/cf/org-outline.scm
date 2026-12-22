@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Structural edits use scalar offsets into the original document.
 (library (cf org-outline)
-  (export org-scan row-body row-level row-literal? row-source? row-properties? row-logbook? row-eol row-start
+  (export org-scan row-body row-level row-literal? row-source? row-properties? row-logbook? row-opener row-eol row-start
           org-row-at org-end org-parents org-pos org-title org-heading-name org-index org-newline org-task-state org-task-keywords
           org-fold-ranges org-table-line? org-priority? org-list-marker (rename (depth org-heading-depth))
           starts? find-string trim-left trim-right skip-space)
@@ -18,7 +18,7 @@
   (define (starts? s prefix)
     (let ((len (string-length prefix)))
       (and (<= len (string-length s)) (string=? prefix (substring s 0 len)))))
-  (define-record-type row (fields start body eol level literal? source? properties? logbook?))
+  (define-record-type row (fields start body eol level literal? source? properties? logbook? opener))
   (define (depth s)
     (let loop ((i 0))
       (cond ((= i (string-length s)) i)
@@ -33,6 +33,30 @@
           ((starts? s "#+begin:") "#+end:")
           ((member s '(":properties:" ":logbook:")) ":end:")
           (else #f)))
+  ;; A custom drawer needs a matching :END: in this section. A lone
+  ;; colon-delimited line must not consume the rest of a document.
+  (define (custom-drawers! rows)
+    (let loop ((i 0) (start #f))
+      (if (= i (vector-length rows)) rows
+          (let* ((r (vector-ref rows i)) (s (trim-right (trim-left (row-body r))))
+                 (n (string-length s)))
+            (cond
+              ((or (row-literal? r) (positive? (row-level r))) (loop (+ i 1) #f))
+              ((string-ci=? s ":end:")
+               (when start
+                 (do ((j start (+ j 1))) ((> j i))
+                   (let ((old (vector-ref rows j)))
+                     (vector-set! rows j
+                       (make-row (row-start old) (row-body old) (row-eol old)
+                                 0 #t #f #f #f (and (= j start) ":end:"))))))
+               (loop (+ i 1) #f))
+              ((and (not start) (> n 2) (char=? (string-ref s 0) #\:)
+                    (char=? (string-ref s (- n 1)) #\:)
+                    (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c)
+                                             (memv c '(#\_ #\-))))
+                             (string->list (substring s 1 (- n 1)))))
+               (loop (+ i 1) i))
+              (else (loop (+ i 1) start)))))))
   (define (org-scan s)
     (define n (string-length s))
     (let loop ((a 0) (stop #f) (rows '()))
@@ -50,12 +74,12 @@
                              (if literal? 0 (depth body)) literal?
                              (and (not stop) (equal? end "#+end_src"))
                              (and (not stop) (equal? token ":properties:"))
-                             (and (not stop) (equal? token ":logbook:")))))
+                             (and (not stop) (equal? token ":logbook:")) (and (not stop) end))))
         (when (and (equal? stop ":end:") (> (depth body) 0))
           (error 'org "Heading inside an unclosed Org drawer"))
         (cond (lf (loop (+ lf 1) end (cons item rows)))
               (end (error 'org (string-append "Unclosed Org block. Expected " end)))
-              (else (list->vector (reverse (cons item rows))))))))
+              (else (custom-drawers! (list->vector (reverse (cons item rows)))))))))
   (define (org-newline rows)
     (let ((eol (row-eol (vector-ref rows 0))))
       (if (equal? eol "") "\n" eol)))
@@ -127,7 +151,7 @@
   (define default-keywords '(("TODO" . #f) ("DONE" . #t)))
   ;; A file can define active and completed keywords, optionally followed
   ;; by quick keys and logging options in parentheses.
-  (define (org-task-keywords rows)
+  (define (org-task-keywords rows . record)
     (define (keywords s a)
       (let loop ((a (skip-space s a)) (done? #f) (out '()))
         (if (>= a (string-length s))
@@ -140,7 +164,9 @@
                          (rest (skip-space s b)))
                     (cond ((string=? k "|") (loop rest #t out))
                           ((string=? k "") (loop rest done? out))
-                          (else (loop rest done? (cons (cons k done?) out))))))))))
+                          (else
+                           (when (pair? record) ((car record) word k))
+                           (loop rest done? (cons (cons k done?) out))))))))))
     (let loop ((i 0) (out '()))
       (if (= i (vector-length rows)) (if (pair? out) out default-keywords)
           (let* ((r (vector-ref rows i)) (s (row-body r))

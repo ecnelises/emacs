@@ -92,6 +92,7 @@ save = b"\x18\x13"
 quit_keys = b"\x18\x03"
 prefix = b"\x03,"
 with tempfile.TemporaryDirectory() as tmp:
+    os.environ["HOME"] = tmp  # Keep the default ~/org agenda out of this fixture.
     os.environ.pop("CHEZ_EDITOR_PROFILE", None)
     os.environ["CHEZ_EDITOR_STATE"] = str(Path(tmp, "state"))
     # One descriptor supplies nested prefixes, live key help and M-x.

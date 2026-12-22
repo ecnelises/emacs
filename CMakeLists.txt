@@ -54,7 +54,7 @@ if(UNIX)
     set_target_properties(chez_metal PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED YES)
     target_compile_options(chez_metal PRIVATE -fobjc-arc)
     target_link_libraries(chez_metal PUBLIC emacs_core "-framework Cocoa"
-      "-framework CoreText" "-framework IOSurface" "-framework QuartzCore" "-framework Metal")
+      "-framework CoreText" "-framework IOSurface" "-framework QuartzCore" "-framework Metal" "-framework ImageIO")
     add_library(chez_cocoa MODULE src/core/chez-cocoa.m)
     target_link_libraries(chez_cocoa PRIVATE chez_metal)
     target_compile_options(chez_cocoa PRIVATE -fobjc-arc)

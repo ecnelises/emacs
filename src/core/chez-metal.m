@@ -4,6 +4,9 @@
 #import "../nsmetal.h"
 #include "jank.h"
 
+NSAttributedStringKey const CFOrgNumberAttribute = @"CFOrgNumber";
+NSAttributedStringKey const CFOrgInlineAttribute = @"CFOrgInline";
+
 // TextKit knows the actual fallback font, shaped glyph IDs and positions.
 // Only copied geometry and retained CTFonts cross the queue boundary.
 @interface CFMetalLayoutManager : NSLayoutManager
@@ -79,6 +82,74 @@
         [_scene append:batch count:n font:(__bridge CTFontRef)font
                  scale:_scale ink:0 backdrop:(struct emacs_pixel_rect){0}];
     }
+}
+
+// Numbering occupies the extra advance on the heading separator.
+// Draw at the TextKit baseline in both the AppKit and atlas paths.
+- (void)drawGlyphsForGlyphRange:(NSRange)range atPoint:(NSPoint)origin
+{
+  [super drawGlyphsForGlyphRange:range atPoint:origin];
+  CFMetalTextView *view = (CFMetalTextView *)self.textContainers.firstObject.textView;
+  if (!range.length || !view.hasVirtualLabels) return;
+  NSRange chars = [self characterRangeForGlyphRange:range actualGlyphRange:NULL];
+  [self.textStorage enumerateAttributesInRange:chars options:0
+    usingBlock:^(NSDictionary *attrs, NSRange r, BOOL *stop) {
+      NSString *number = attrs[CFOrgNumberAttribute];
+      id label = number ?: attrs[CFOrgInlineAttribute];
+      if (!label) return;
+      NSUInteger glyph = [self glyphIndexForCharacterAtIndex:r.location];
+      if ([self propertyForGlyphAtIndex:glyph] & NSGlyphPropertyNull) return;
+      NSFont *font = attrs[NSFontAttributeName];
+      NSColor *ink = [self temporaryAttribute:NSForegroundColorAttributeName atCharacterIndex:r.location
+                               effectiveRange:NULL] ?: self.textContainers.firstObject.textView.textColor;
+      if (!font || !ink) return;
+      NSRect line = [self lineFragmentRectForGlyphAtIndex:glyph effectiveRange:NULL];
+      NSPoint pos = [self locationForGlyphAtIndex:glyph];
+      pos.x += origin.x + line.origin.x;
+      pos.y += origin.y + line.origin.y;
+      if ([label isKindOfClass:NSImage.class])
+        {
+          NSImage *image = label;
+          [image drawInRect:NSMakeRect (pos.x, pos.y - image.size.height, image.size.width, image.size.height)
+                   fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
+             respectFlipped:YES hints:nil];
+          return;
+        }
+      NSString *text = label;
+      if (!text.length) return;
+      if (number) pos.x += [attrs[NSKernAttributeName] doubleValue] / number.length;
+      NSDictionary *style = @{NSFontAttributeName:font, NSForegroundColorAttributeName:ink};
+      if (!self.frame)
+        {
+          [text drawAtPoint:NSMakePoint (pos.x, pos.y - [self defaultBaselineOffsetForFont:font])
+              withAttributes:style];
+          return;
+        }
+      NSAttributedString *string = [[NSAttributedString alloc] initWithString:text attributes:style];
+      CTLineRef shaped = CTLineCreateWithAttributedString ((__bridge CFAttributedStringRef)string);
+      for (id item in (__bridge NSArray *)CTLineGetGlyphRuns (shaped))
+        {
+          CTRunRef run = (__bridge CTRunRef)item;
+          NSDictionary *attributes = (__bridge NSDictionary *)CTRunGetAttributes (run);
+          CFIndex count = CTRunGetGlyphCount (run);
+          for (CFIndex i = 0; i < count; i += 64)
+            {
+              CGGlyph glyphs[64];
+              CGPoint points[64];
+              CFRange part = CFRangeMake (i, MIN (64, count - i));
+              CTRunGetGlyphs (run, part, glyphs);
+              CTRunGetPositions (run, part, points);
+              for (CFIndex j = 0; j < part.length; ++j)
+                {
+                  points[j].x += pos.x;
+                  points[j].y = pos.y - points[j].y;
+                }
+              [self.frame glyphs:glyphs positions:points count:part.length
+                            font:attributes[NSFontAttributeName] ?: font ink:ink bold:NO italic:NO];
+            }
+        }
+      CFRelease (shaped);
+    }];
 }
 
 - (void)fillBackgroundRectArray:(const NSRect *)rects count:(NSUInteger)count
@@ -329,9 +400,18 @@ static int requested = -1;
   // During background layout TextKit repeatedly grows a long document
   // below the viewport. The Metal sublayer covers only the visible area.
   // Repaint for content and viewport changes, not every new line group.
-  self.layerContentsRedrawPolicy = enabled && !verify
+  self.layerContentsRedrawPolicy = enabled && !verify && !self.hasImagePreviews
     ? NSViewLayerContentsRedrawOnSetNeedsDisplay : NSViewLayerContentsRedrawDuringViewResize;
   self.needsDisplay = YES;
+}
+
+// The glyph-only stream cannot encode arbitrary image pixels. Use the
+// existing mixed bitmap and text presenter for panes with image overlays.
+- (void)setHasImagePreviews:(BOOL)value
+{
+  if (_hasImagePreviews == value) return;
+  _hasImagePreviews = value;
+  [self applyRendererMode];
 }
 
 - (void)setFrameSize:(NSSize)size
@@ -536,7 +616,7 @@ static int requested = -1;
   CGFloat scale = self.window.backingScaleFactor;
   NSRect clipped = NSIntersectionRect (self.bounds, self.visibleRect);
   NSRect visible = [self convertRectFromBacking:NSIntegralRect ([self convertRectToBacking:clipped])];
-  if (!verify)
+  if (!verify && !self.hasImagePreviews)
     {
       [CATransaction begin];
       [CATransaction setDisableActions:YES];

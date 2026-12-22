@@ -191,8 +191,10 @@ to `org-commands` or set the variable in the profile. In this form
 `%?` places point. `%i` inserts the region, `%a` a file link, `%f` the
 file name, `%F` its path and `%n` the login name. `%^{Title|Default}`
 reads a field. Add more alternatives for a picker, for example
-`%^{Project|Blue|Green}`. Reuse the first answer with `%\1`
-(`"%\\1"` inside a Scheme string). Suffix a prompt with `t` or `u`
+`%^{Project|Blue|Green}`. Reuse the first text answer with `%\1`
+(`"%\\1"` inside a Scheme string). Use `%\*1` to count date and time
+prompts too. References count from one and follow their prompts.
+Suffix a prompt with `t` or `u`
 to read a date and `T` or `U` for a date with a time. Use `%<%F %R>`
 for an ISO date and local time. A two-element entry starts a group
 whose members extend its key.
@@ -211,6 +213,11 @@ whose members extend its key.
 Types include `entry`, `plain`, `item`, `checkitem` and `table-line`.
 Other targets include `default`, `current`, `(file "…")` and
 `(file+olp+datetree "…" "Heading")`. Missing headings are created.
+Date trees accept `:tree-type` followed by a list drawn from
+`(year quarter month week day)`. For example, `:tree-type (year week day)`
+uses ISO weeks. The symbols `month` and `week` abbreviate `(year month)`
+and `(year week day)`. The default is `(year month day)`.
+
 Supported options include `:prepend #t`, `:empty-lines 1`,
 `:empty-lines-before 1`, `:empty-lines-after 1` and `:immediate-finish #t`.
 Use `org-default-notes-file` to override the
@@ -231,8 +238,9 @@ a fresh search. Set the capture destination and its agenda entry to the
 same file. A captured task in an unlisted file can disappear from the
 agenda when you close that buffer.
 
-On Workbench use a for open TODOs, A for today, w for the next seven days,
-c for capture and C to schedule a new task for today. See [Org](ORG.md)
+On Workbench use `a` for the `org-agenda` dispatcher, `o` for open TODOs,
+`A` for today, `w` for the next seven days, `c` for capture and `C` to
+schedule a new task for today. See [Org](ORG.md)
 for folding, repeaters, table editing, links and moving a subtree.
 
 ## Planning and outline editing

@@ -4,7 +4,7 @@
 (library (cf org-clock)
   (export org-clock-commands org-clocks clock-start clock-end clock-duration
           clock-label clock-minutes-on)
-  (import (chezscheme) (cf interactive) (cf org-outline) (cf org-planning) (cf org-calendar))
+  (import (chezscheme) (cf interactive) (cf org-outline) (cf org-planning) (cf org-calendar) (cf org-startup) (cf org-log))
 
   (define-record-type (clock make-clock clock-record?) (fields row start end))
   (define (clock-label minutes)
@@ -111,8 +111,12 @@
            (a (row-start row)) (b (+ a (string-length (row-body row))))
            (now (current-date)) (duration (clock-duration (clock-start record) now)))
       (when (and (not cancel?) (< duration 0)) (error 'org-clock "Clock starts in the future"))
-      (let ((edit (if cancel? (remove-running rows row)
-                      (vector b b (string-append "--" (timestamp now) " =>  " (clock-label duration))))))
+      (let* ((note (and (not cancel?) (log-setting (org-startup-options rows) 'clock-out)
+                        (log-message (lambda (s) (ctx 'prompt s)))))
+             (edit (if cancel? (remove-running rows row)
+                       (vector b b (string-append "--" (timestamp now) " =>  " (clock-label duration)
+                                     (if (and note (not (equal? note "")))
+                                         (string-append (org-newline rows) "- " note) ""))))))
         (ctx 'apply (vector edit) (org-pos rows head) #f)
         (if cancel? "Clock cancelled" (string-append "Clock stopped  " (clock-label duration))))))
   (define (goto-clock ctx)

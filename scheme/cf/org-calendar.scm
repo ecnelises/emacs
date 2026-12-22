@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Keep recurrence in civil days. Local clock changes must not shift dates.
 (library (cf org-calendar)
-  (export org-day parse-day read-day stamp-day clock? repeat-rule
+  (export org-month-names org-day-names org-tree-levels org-datetree
+          org-day parse-day read-day stamp-day clock? repeat-rule
           advance-day advance-month days-between repeat-after-completion repeat-on-day?)
   (import (chezscheme) (cf org-outline))
 
@@ -63,6 +64,38 @@
     (let ((d (time-utc->date (add-duration (civil-utc date) (make-time 'time-duration 0 (* 86400 days))) 0)))
       (unless (<= 1 (date-year d) 9999) (error 'org "Date outside Org range"))
       d))
+
+  (define org-month-names '#("January" "February" "March" "April" "May" "June"
+                    "July" "August" "September" "October" "November" "December"))
+  (define org-day-names '#("Sunday" "Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday"))
+  (define (org-tree-levels grouping)
+    (define order '(year quarter month week day))
+    (cond ((or (not grouping) (null? grouping)) '(year month day))
+          ((eq? grouping 'month) '(year month))
+          ((eq? grouping 'week) '(year week day))
+          ((and (list? grouping) (for-all (lambda (item) (memq item order)) grouping))
+           (filter (lambda (item) (memq item grouping)) order))
+          (else #f)))
+
+  ;; ISO weeks belong to their Thursday's month and year. When the
+  ;; month is omitted, count 13-week quarters and put week 53 in Q4.
+  (define (org-datetree d grouping)
+    (define levels (or (org-tree-levels grouping) (error 'org "Invalid date tree")))
+    (define weekly? (memq 'week levels))
+    (define anchor (if weekly? (advance-day d (- 4 (+ 1 (mod (- (date-week-day d) 1) 7)))) d))
+    (define year (date-year anchor))
+    (define month (date-month anchor))
+    (define week (and weekly? (+ 1 (div (days-between (civil 1 1 year) anchor) 7))))
+    (define quarter (if (and weekly? (not (memq 'month levels)))
+                        (min 4 (+ 1 (div (- week 1) 13))) (+ 1 (div (- month 1) 3))))
+    (map (lambda (level)
+           (case level
+             ((year) (number->string year))
+             ((quarter) (format "~a-Q~a" year quarter))
+             ((month) (format "~a-~2,'0d ~a" year month (vector-ref org-month-names (- month 1))))
+             ((week) (format "~a-W~2,'0d" year week))
+             ((day) (string-append (org-day d) " " (vector-ref org-day-names (date-week-day d))))))
+         levels))
 
   (define (month-index d) (+ (* 12 (date-year d)) (- (date-month d) 1)))
 

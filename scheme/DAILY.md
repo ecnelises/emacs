@@ -8,8 +8,8 @@ for renderer selection and [Remote](REMOTE.md) for SSH workspaces.
 On macOS the default renderer is direct Metal. Inspect the current
 pane with `M-x renderer-status`. Toggle with `M-x metal-mode`. The
 mode line, cursor and proportional family use [Scheme display settings](EXTENSIONS.md#type-and-mode-line).
-The bundled profile uses IBM Plex Mono at 17 points, IBM Plex Sans
-for proportional text and PingFang SC for Han characters when installed.
+The bundled profile uses IBM Plex Mono at 17 points for text and the
+editor interface, with PingFang SC for Han characters when installed.
 The editor reads `init.scm` and its imports. Migrate settings from Elisp
 faces into these Scheme settings and keep the existing `editor-display!`
 call. No external theme package is needed.
@@ -512,13 +512,14 @@ RGB with `COLORTERM=truecolor` or `24bit` and indexed colors otherwise.
 Other palettes keep the terminal background. Fonts in a terminal are
 controlled by the terminal application.
 
-Cocoa requests medium weight for Latin and Han text. Line numbers use
-the same font and size as the document, with a bold current line.
+Cocoa requests regular weight for the main font and the Han fallback by default. Line numbers use the document font and size,
+with a bold current line.
 Use `M-x set-frame-font RET Menlo-18 RET` to try a different family
 and point size in the current session. Omit the size to keep it or
 submit an empty prompt to see the requested family and size.
-`M-x set-font-weight` offers regular, medium, semibold and bold. Actual
-weights depend on the installed family. Input methods can supply
+`M-x set-font-weight` offers regular, medium, semibold and bold for the
+main font. Set `han-font-weight` in your Scheme profile to adjust the
+Han fallback. Actual weights depend on the installed family. Input methods can supply
 attributed text. The editor keeps composition feedback and uses the
 document font for English text committed after CJK input. File names
 and command prompts also restore their font after composition. Use

@@ -27,10 +27,10 @@ struct emacs_fill_stats
    misses once before opening the render pass, then draw those same runs.
    One serial command queue per atlas. A NO abandons the entire frame. */
 - (BOOL)stageGlyphs:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
-               font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic;
+               font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic smooth:(BOOL)smooth;
 - (BOOL)encodeMasks:(id<MTLCommandBuffer>)command;
 - (BOOL)drawGlyphs:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
-              font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic
+              font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic smooth:(BOOL)smooth
              color:(vector_float4)color size:(MTLSize)size
            encoder:(id<MTLRenderCommandEncoder>)encoder;
 @property (readonly) NSUInteger outlineGlyphs;

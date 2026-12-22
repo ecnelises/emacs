@@ -18,7 +18,7 @@ case-insensitive. The title text has its own face.
 
 Use `*bold*`, `/italic/`, `_underline_`, `+strike+`, `~code~` and
 `=verbatim=` on one line. Text can touch Chinese characters on either
-side of the markup. Links stay visible and underlined. Emphasis nests
+side of the markup. Links show their descriptions by default. Emphasis nests
 up to six levels. Code and verbatim text suppress nested markup. The
 terminal needs support for the corresponding ANSI styles.
 
@@ -59,8 +59,73 @@ than 262,144 characters are left plain.
 
 ## Outline visibility
 
-Open an Org file or use `M-x org-mode` in any editable buffer. The initial
-view shows the text beneath each heading. Press `TAB` on a heading to
+### File settings
+
+For a two-level outline on open, put this in the Org file.
+
+```org
+#+STARTUP: show2levels
+```
+
+Open the file, run `M-x org-mode-restart` or press `C-c C-c` on a
+STARTUP line to apply the settings. Switching buffers and redrawing
+preserve manual folds. Keywords ignore case. The last setting in each
+group wins across lines. Unknown options and directives inside literal
+blocks are ignored. An unfinished block or drawer can prevent initial
+folding. The file still opens.
+
+| File option | Effect |
+| --- | --- |
+| `fold`, `overview` | Show top-level headings and the preamble. |
+| `content` | Show headings without their bodies. |
+| `show2levels`, `show3levels`, `show4levels`, `show5levels` | Limit visible headings by star count. |
+| `nofold`, `showall` | Show bodies and apply drawer, block, archive and property rules. |
+| `showeverything` | Show all text, bypassing those rules. This is the default. |
+| `hidedrawers`, `nohidedrawers` | Collapse or show drawers. The default is to collapse. |
+| `hideblocks`, `nohideblocks` | Collapse or show blocks. The default is to show. |
+| `odd`, `oddeven` | Use a two-star or one-star step for children, subtree moves, capture and archive. Existing descendants retain their relative star counts. |
+| `indent`, `noindent` | Indent headings and body text visually. Indent mode hides leading stars. |
+| `hidestars`, `showstars` | Mask or show the leading stars outside indent mode. |
+| `num`, `nonum` | Add or remove hierarchical heading numbers. |
+| `descriptivelinks`, `literallinks` | Show descriptions or full bracketed links. |
+| `entitiespretty`, `entitiesplain` | Display named entities such as `\alpha` as Unicode or source. |
+| `customtime` | Show dates as `MM/DD/YY Ddd` and preserve time and repeater text. |
+| `inlineimages`, `linkpreviews`, `noinlineimages`, `nolinkpreviews` | Toggle local image previews in Cocoa. These are one option group. |
+| `latexpreview`, `nolatexpreview` | Toggle Unicode previews of simple single-line math. |
+| `align`, `noalign` | Align all tables on an ordinary file visit, or leave their source alone. |
+| `shrink` | Clip table columns with width cookies such as `<4>` or `<r6>`. |
+| `constSI`, `constcgs` | Select the SI or CGS value of a configured table constant. |
+| `noptag` | Omit persistent tags from the picker. Keep the file's `#+TAGS` choices. |
+| `beamer` | Enable the Beamer environment picker on `C-c C-b`. |
+
+For example, `#+STARTUP: showall hideblocks` folds blocks while keeping
+body text visible. The `:VISIBILITY:` property accepts `folded`,
+`children`, `content`, `all` and `showall`. Archived subtrees stay
+folded unless the mode is `showeverything`.
+
+No profile change is required. For defaults in files without their own
+settings, use Scheme in `init.scm` before `profile-serve`.
+
+```scheme
+(import (cf extensions))
+(set-default! 'org-startup-folded 'show2levels)
+(set-default! 'org-hide-drawer-startup #t)
+(set-default! 'org-hide-block-startup #f)
+(set-default! 'org-startup-indented #t)
+(set-default! 'org-startup-numerated #t)
+(set-default! 'org-indent-indentation-per-level 2)
+(set-default! 'org-link-descriptive #t)
+(set-default! 'org-pretty-entities #t)
+```
+
+### Visibility commands
+
+Use `C-u C-u TAB` or `M-x org-cycle-set-startup-visibility` to restore
+file visibility without reloading the mode. `C-u C-u C-u TAB` shows
+everything. `C-u 3 S-TAB` shows three heading levels. Press `TAB` on
+the opening line of a drawer or block to toggle it.
+
+Press `TAB` on a heading to
 fold its subtree. Press it again to show the parent's own text and its
 direct child headings, then once more to reveal the full subtree.
 Headings with no children alternate between folded and expanded.
@@ -122,6 +187,44 @@ elsewhere. To override it, set `CHEZ_EDITOR_ORG_BROWSER` to an absolute
 program path before launch. After confirmation, the program receives the
 URL as its sole argument. HTTP hosts use ASCII names without user info.
 
+### Display and previews
+
+`M-x org-indent-mode` and `M-x org-num-mode` toggle visual prefixes.
+`M-x org-toggle-link-display`, `C-c C-x \` and `C-c C-x C-t` toggle link
+descriptions, named entities and custom timestamps. Inline displays
+reveal the original source on the editing line. Cursor positions,
+searches, copies and saves use the original characters.
+
+`C-c C-x C-v` (`org-link-preview`) toggles Cocoa previews of uncaptioned
+local raster links such as `[[file:images/chart.png]]`. Files must be
+within the document directory, at most 16 MiB each. Up to 32 links are
+tried per view. Thumbnails fit 320 by 200 points. A missing or remote
+image leaves the original link visible. The terminal keeps textual links.
+
+`C-c C-x C-l` (`org-latex-preview`) toggles text previews of `$...$`,
+`$$...$$`, `\(...\)` and `\[...\]`. Common scripts, symbols, fractions
+and roots use Unicode. Unsupported fragments retain their source. This
+does not run TeX or generate a PDF.
+
+## Footnotes
+
+Press `C-c C-x f` to insert a footnote, visit its definition or return to
+its reference. In a table this key retains the shortcut for the next
+field. Use `C-u C-c C-x f` followed by `n`, `d`, `r` or `s` for a new
+note, deletion, renumbering or sorting. `C-c C-c` on a definition also
+returns to its reference.
+
+| File option | Effect |
+| --- | --- |
+| `fninline`, `nofninline` | Put the definition inside the reference or in a separate paragraph. |
+| `fnlocal` | Put a separate definition in this section instead of the Footnotes heading. |
+| `fnauto`, `fnconfirm` | Pick the next unused number, or offer it as an editable suggestion. |
+| `fnplain`, `fnprompt`, `fnanon` | Ask for a label, or use an anonymous inline note with `fnanon`. |
+| `fnadjust`, `nofnadjust` | Enable or disable numeric renumbering and local sorting on insertion and deletion. |
+
+The scanner handles single-line definitions. Sorting reorders adjacent
+definitions. Avoid automated deletion or sorting for multi-paragraph notes.
+
 ## Tables
 
 Start a row with `|` and delimit fields with `|`. Put point on the table and
@@ -133,7 +236,8 @@ When a command changes the table, `C-x u` undoes it as a single edit.
 | `C-c C-c` | `org-table-align` | Align this table and keep point in the current field. |
 | `RET` in a field | `org-return` | Move down in the same column. Insert a row before a rule or at the table end. |
 | `M-RET` in a field | `org-meta-return` | Split at point and prepend the remainder to the field below. |
-| `C-c C-x f` | `org-table-next-field` | Align, skip separator lines and append a row if necessary. |
+| `TAB` or `C-c C-x f` | `org-table-next-field` | Align, skip separator lines and append a row if necessary. |
+| `C-c *` or `C-u C-c *` | `org-table-recalculate` | Recalculate this row or the whole table. On `#+TBLFM`, use `C-c C-c` for the whole table. |
 | `C-c C-x b` | `org-table-previous-field` | Return to the previous field. |
 | `M-x org-table-insert-row` | `org-table-insert-row` | Insert a row above point. |
 | `C-c C-x i` | `org-table-insert-row-below` | Insert a row below point. |
@@ -143,10 +247,42 @@ Numeric columns align to the right. Alignment uses terminal display widths for C
 emoji. Proportional fonts in Cocoa can have different pixel widths. Use
 `\vert{}` to write a literal vertical bar. Embedded tabs inside fields are
 rejected. Lines inside source blocks, examples or drawers are protected.
-Formulas, automatic number formatting and spreadsheet recalculation are
-outside this command set.
+
+`#+STARTUP: align` changes the buffer in one undoable edit. The on-disk
+file changes only on save. Read-only files, restored drafts and exact
+revision visits for other commands skip automatic alignment. `shrink`
+is display-only.
+
+```org
+| n | price | amount |
+|---+-------+--------|
+| 3 |  9.99 |        |
+| 5 |     4 |        |
+#+TBLFM: $3=$1*$2;%.2f
+```
+
+The example produces `29.97` and `20.00`. A single formula line supports
+`::` assignments, column and field targets, arithmetic and fixed decimal
+formatting. A total at the bottom can use `@>$2=vsum(@2$2..@-1$2)`.
+Other range functions include `vmean`, `vmin`, `vmax` and `vprod`.
+Use `#+CONSTANTS: rate=1.5` to define `$rate`. File values override the
+Scheme setting `(set-default! 'org-table-formula-constants '(("scale" 1 100)))`.
+Each entry takes a name, an SI value and an optional CGS value. Rev
+does not load constants.el. A rejected formula leaves the table unchanged.
+Opening a file never evaluates its formulas.
 
 ## Properties and priority
+
+`C-c C-q` (`org-set-tags-command`) offers `#+TAGS: home(h) work(w)` and
+configured tags such as `(set-default! 'org-tag-persistent-alist '("work" "home"))`.
+Choose a tag to toggle it, or choose **Edit all tags** to enter a list.
+Without choices the command prompts for the list directly.
+
+`M-x org-beamer-mode` temporarily changes `C-c C-b` to
+`org-beamer-select-environment`. Choosing an environment updates the
+`B_` tag and `BEAMER_ENV` property together. Choose it again to clear.
+Column width and againframe prompts collect the additional properties
+before editing. Turning off Beamer mode restores sibling navigation.
 
 From a heading or its body, press `C-c C-x p` (`org-set-property`).
 Choose a local property or type a new name, press Return, then enter
@@ -185,10 +321,33 @@ warning. You can include a 24-hour time and a repeater.
 Supported intervals are 1 to 9999 days (`d`), weeks (`w`), months (`m`)
 or years (`y`). An invalid day at month end moves to that month's last day.
 A scheduled TODO with a repeating timestamp stays TODO on `C-c C-t`.
-That command advances each repeating schedule or deadline and updates
-`:LAST_REPEAT:` in the entry's property drawer. These changes share one
+That command advances each repeating schedule or deadline. By default
+it also updates `:LAST_REPEAT:` and adds a state history line. These changes share one
 undo step. Unsupported or ambiguous repeaters stop completion before
 editing. Hourly intervals and habit ranges are unsupported.
+
+### Task history
+
+`C-c C-z` (`org-add-note`) adds a timestamped note. Notes use a single
+minibuffer line. Cancelling a note cancels the associated change.
+
+In `#+TODO: TODO(t) WAIT(w@/!) | DONE(d!)` the `@` requests a note
+when entering WAIT. The `/!` records the time when leaving it. An
+explicit destination rule takes precedence. A state record replaces
+the usual closing note while preserving CLOSED. An inherited
+`:LOGGING: nil` disables state, completion and repeat logging for the
+subtree. A value such as `logdone WAIT(@)` replaces those policies.
+
+| File option | Effect |
+| --- | --- |
+| `logdone`, `lognotedone`, `nologdone` | Record CLOSED on completion, also prompt for a closing note, or skip logging. |
+| `logrepeat`, `lognoterepeat`, `nologrepeat` | Log repeat completion, request a note as well, or advance dates without the state record and LAST_REPEAT update. |
+| `logdrawer`, `nologdrawer` | Write task history in LOGBOOK or below entry metadata. |
+| `logstatesreversed`, `nologstatesreversed` | Put newer state records first or append to existing records. |
+| `logreschedule`, `lognotereschedule`, `nologreschedule` | Log a schedule change with a timestamp, a note or neither. |
+| `logredeadline`, `lognoteredeadline`, `nologredeadline` | Apply those choices to deadline changes. |
+| `logrefile`, `lognoterefile`, `nologrefile` | Apply the destination's policy to a moved entry. |
+| `lognoteclock-out`, `nolognoteclock-out` | Ask for a note on clock-out or skip the prompt. |
 
 ## Sorting
 
@@ -261,6 +420,7 @@ In `*Org Agenda*` use `n` and `p` to move, RET to visit, `g` to refresh,
 | `M` / `S` | Match tags or search the entry text |
 | `E` / `G` / `A` | Toggle entry previews, a time grid or archived subtrees |
 | `t` / `:` / `P` | Change task state, tags or a property |
+| `z` or `C-c C-z` | Add a note to the source entry |
 | `C-c C-s` / `C-c C-d` | Schedule or set a deadline |
 | `,` / `+` / `-` | Set, raise or lower priority |
 | `a` | Archive the selected subtree after confirmation |
@@ -275,7 +435,8 @@ The page refreshes after an edit. If another program changes an unopened
 source, refresh with `g` before editing it. Use `C-u 3 C-c a a` for three
 days, or `v SPC` to restore the default calendar.
 
-Bulk edits ask for confirmation. A heading appearing on several days
+Bulk edits ask for confirmation. Note prompts identify the file and
+heading. Cancelling a later note cancels the entire batch. A heading appearing on several days
 counts once. Marks apply to the current results and expire when the
 heading's source changes. Use `-` to clear a field. The editor checks
 all revisions, keywords and edits before applying them. Nothing is
@@ -360,3 +521,51 @@ The editor checks both revisions before moving the subtree, adjusts
 the heading depths and uses the target's line endings. `C-x u` in the
 source undoes both edits. Save with `M-x org-save-all-org-buffers` or
 `s` in the agenda.
+
+## Export
+
+Press `C-c C-e` and choose an output. Uppercase final keys show a
+read-only preview. Press `q` to return to the source.
+
+| File | Preview | Command |
+| --- | --- | --- |
+| `h h` | `h H` | `org-html-export-to-html` |
+| `m m` | `m M` | `org-md-export-to-markdown` |
+| `t u` | `t U` | `org-ascii-export-to-ascii` with UTF-8 output |
+
+The file commands export the live document, including unsaved changes,
+to a sibling `.html`, `.md` or `.txt` file. Existing files require
+confirmation. The source stays open. A remote source prompts for a
+local destination. The exporter handles title, author, headings, lists,
+tables, quoted text, source blocks, basic emphasis and simple links.
+Use `#+OPTIONS: tags:nil todo:nil` to omit task labels and tags.
+`COMMENT` and `:noexport:` subtrees, drawers and planning lines are
+omitted. `#+EXCLUDE_TAGS:` replaces the default exclusion list.
+Export never executes blocks, expands includes or emits raw HTML directives.
+Nested list formatting, complex links, tables of contents and backend
+templates are incomplete.
+
+## Upstream comparison
+
+The reference is [GNU ELPA Org 9.8.13](https://elpa.gnu.org/packages/org-9.8.13.tar).
+The comparison uses org.el, org-cycle.el, org-fold.el, org-capture.el,
+org-datetree.el and the [9.8 release notes](https://orgmode.org/Changes.html).
+The parser recognizes all 71 entries in `org-startup-options`. The
+count includes aliases and negative forms. It measures keyword coverage
+only. See the [reference and reproduction notes](EDITING-NOTES.md#org-reference-for-rev-emacs-december-22-2026).
+The visible line fixtures in
+[chez-source.scm](../test/core/chez-source.scm) use GNU Emacs 31.1
+with that release loaded under `-Q`. They check each line start with
+`invisible-p` after entering Org mode.
+
+| Area | Remaining differences |
+| --- | --- |
+| Outline display | Parent cycling can lose nested fold states. Numbering does not yet implement every exclusion or restart property. |
+| Previews | Inline displays reveal the active line. Multiline links, arbitrary preview handlers, typeset TeX and custom date formats are missing. |
+| Tables | Numeric formulas cover a subset of Calc. Remote references, full format modes, Lisp formulas and the external constants catalog are unavailable. |
+| Tasks | Notes are single-line. Multiple TODO workflows still cycle as one sequence. Custom log drawers and full scheduling policy are incomplete. |
+| Capture | Function-valued targets and custom tree generators are unsupported. Missing paths append in capture order. |
+| Other modules | Multiline footnotes, tag groups, Beamer export, publishing, full export backends and extended Babel sessions remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
+
+File options and templates are data. Rev Emacs extensions use Chez
+Scheme. The editor does not load Elisp init files or evaluate capture forms.

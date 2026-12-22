@@ -173,7 +173,7 @@ void
 cf_ui_test (void)
 {
   [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(NSTimer *timer) {
-    static int step, attempts;
+    static int step = -2, attempts;
     static NSTextView *pane;
     static NSFont *fixed;
     static CGFloat column;
@@ -189,9 +189,76 @@ cf_ui_test (void)
     if (!w) return;
     NSTextView *v = (NSTextView *)w.firstResponder;
     NSTextView *bar = find (w.contentView, @"ChezModeLine");
+    if (step == -2)
+      {
+        if (![v isKindOfClass:NSTextView.class] || !ready (bar)) return;
+        NSUInteger at = [v.string rangeOfString:@"[[file:folder/preview.png]]"].location;
+        REQUIRE (at != NSNotFound && !w.documentEdited);
+        NSImage *image = [v.textStorage attribute:@"CFOrgInline" atIndex:at effectiveRange:NULL];
+        REQUIRE ([image isKindOfClass:NSImage.class] && image.size.width == 320);
+        NSRect row = lineAt (v, @"#+AUTHOR", NO);
+        REQUIRE (row.size.height >= image.size.height && row.size.height < image.size.height + 32);
+        NSString *dir = NSProcessInfo.processInfo.environment[@"CHEZ_TEST_SNAPSHOT_DIR"];
+        if (dir)
+          {
+            NSRect bounds = v.visibleRect;
+            NSImage *snapshot = [NSImage imageWithSize:bounds.size flipped:YES drawingHandler:^BOOL(NSRect dst) {
+              [v.backgroundColor setFill];
+              NSRectFill (dst);
+              NSPoint origin = v.textContainerOrigin;
+              NSRange glyphs = [v.layoutManager glyphRangeForBoundingRect:NSOffsetRect (bounds, -origin.x, -origin.y)
+                                                          inTextContainer:v.textContainer];
+              [v.layoutManager drawGlyphsForGlyphRange:glyphs atPoint:origin];
+              return YES;
+            }];
+            NSBitmapImageRep *buffer = [NSBitmapImageRep imageRepWithData:snapshot.TIFFRepresentation];
+            NSData *png = [buffer representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            REQUIRE ([png writeToFile:[dir stringByAppendingPathComponent:@"org-preview.png"] atomically:YES]);
+          }
+        REQUIRE ([[v valueForKey:@"inlineHidden"] containsIndex:at + 1]);
+        REQUIRE ([[v.textStorage attribute:@"CFOrgInline" atIndex:[v.string rangeOfString:@"$E="].location
+                             effectiveRange:NULL] isEqual:@"E=mc²"]);
+        key (w, @"c", 8, ctrl);
+        key (w, @"x", 7, ctrl);
+        key (w, @"v", 9, ctrl);
+        step++;
+        return;
+      }
+    if (step == -1)
+      {
+        if (![v isKindOfClass:NSTextView.class] || !ready (v) || !ready (bar)) return;
+        lineAt (v, @"First body", YES);
+        lineAt (v, @"第二级", NO);
+        lineAt (v, @"第三级", YES);
+        NSUInteger child = [v.string rangeOfString:@"** 第二级"].location;
+        CGFloat cell = v.defaultParagraphStyle.defaultTabInterval / 8;
+        CGFloat left = glyphPosition (v, 0).x;
+        CGFloat title = glyphPosition (v, child + 3).x;
+        capture (v, @"org-startup.png");
+        REQUIRE ([[v.textStorage attribute:@"CFOrgNumber" atIndex:child + 2 effectiveRange:NULL]
+                   isEqual:@"1.1 "]);
+        REQUIRE (fabs (title - left - 8 * cell) < 2);
+        REQUIRE ([[v valueForKey:@"maskedStars"] containsIndex:child]);
+        REQUIRE (!w.documentEdited);
+        for (int i = 0; i < 3; ++i) key (w, @"u", 32, ctrl);
+        key (w, @"\t", 48, 0);
+        step++;
+        return;
+      }
     if (!step)
       {
         if (![v isKindOfClass:NSTextView.class] || !ready (v) || !ready (bar)) return;
+        NSUInteger body = [v.string rangeOfString:@"正文内容"].location;
+        REQUIRE (fabs (glyphPosition (v, body).x - glyphPosition (v, 0).x
+                       - v.defaultParagraphStyle.defaultTabInterval / 4) < 2);
+        NSUInteger link = [v.string rangeOfString:@"[[file:daily.org]"].location;
+        REQUIRE ([[v valueForKey:@"inlineHidden"] containsIndex:link]);
+        REQUIRE (![[v valueForKey:@"inlineHidden"] containsIndex:[v.string rangeOfString:@"返回文档"].location]);
+        REQUIRE ([[v.textStorage attribute:@"CFOrgInline" atIndex:[v.string rangeOfString:@"\\alpha"].location
+                             effectiveRange:NULL] isEqual:@"α"]);
+        REQUIRE ([[v.textStorage attribute:@"CFOrgInline" atIndex:[v.string rangeOfString:@"2026-12-21"].location
+                             effectiveRange:NULL] isEqual:@"12/21/26 Mon"]);
+        capture (v, @"org-numbered.png");
         pane = v;
         fixed = [v valueForKey:@"fixedFace"];
         NSMenu *org = [NSApp.mainMenu itemWithTitle:@"Org"].submenu;
@@ -203,8 +270,17 @@ cf_ui_test (void)
         REQUIRE ([bar.string containsString:@"daily.org"] && hasInk (bar, @"daily.org", v.textColor));
         if ([NSFont fontWithName:@"IBM Plex Mono" size:17])
           REQUIRE ([fixed.familyName isEqual:@"IBM Plex Mono"]);
-        if ([NSFont fontWithName:@"IBM Plex Sans" size:17])
-          REQUIRE ([variable.familyName isEqual:@"IBM Plex Sans"]);
+        REQUIRE ([variable isEqual:fixed]);
+        for (NSFont *face in @[fixed, variable])
+          {
+            REQUIRE (![face.fontName containsString:@"Medium"]);
+            CTFontRef han = CTFontCreateForString ((__bridge CTFontRef)face, CFSTR ("中文"), CFRangeMake (0, 2));
+            REQUIRE (han);
+            NSString *name = CFBridgingRelease (CTFontCopyPostScriptName (han));
+            CFRelease (han);
+            if ([NSFont fontWithName:@"PingFangSC-Regular" size:17])
+              REQUIRE ([name isEqual:@"PingFangSC-Regular"]);
+          }
         NSMutableSet *colors = [NSMutableSet set];
         for (NSString *token in @[@"Review 本周", @"第二级", @"第三级", @"Next", @"Details",
                                   @"Implementation", @"Review\n", @"Finish"])
@@ -382,7 +458,42 @@ cf_ui_test (void)
         REQUIRE ([v.string hasPrefix:@"Workbench\n"]);
         NSFont *title = [v.textStorage attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
         REQUIRE ([title.familyName isEqual:[[pane valueForKey:@"variableFace"] familyName]]);
-        capture (v, @"workbench.png");
+        NSArray<NSValue *> *links = [v valueForKey:@"links"];
+        NSUInteger shortcuts = [[v valueForKey:@"shortcuts"] unsignedIntegerValue];
+        REQUIRE (shortcuts > 4);
+        CGFloat inset = 0;
+        for (NSUInteger i = 0; i < shortcuts; ++i)
+          {
+            NSRange link = links[i].rangeValue;
+            NSRange tab = [v.string rangeOfString:@"\t" options:0 range:link];
+            REQUIRE (tab.length);
+            NSFont *label = [v.textStorage attribute:NSFontAttributeName atIndex:NSMaxRange (tab) effectiveRange:NULL];
+            REQUIRE ([label.familyName isEqual:fixed.familyName]);
+            CGFloat dx = glyphPosition (v, NSMaxRange (tab)).x - glyphPosition (v, link.location).x;
+            if (!i) inset = dx;
+            REQUIRE (dx > 0 && fabs (dx - inset) < 1);
+          }
+        NSRange selected = [[v valueForKey:@"highlight"] rangeValue];
+        NSRange other = links[NSEqualRanges (links[0].rangeValue, selected) ? 1 : 0].rangeValue;
+        NSPoint pos = glyphPosition (v, other.location);
+        pos.x += v.textContainerOrigin.x + 3;
+        pos.y += v.textContainerOrigin.y + 12;
+        static NSUInteger hoverFrame;
+        NSUInteger frames = [[v valueForKey:@"metalMetrics"][@"readbacks"] unsignedIntegerValue];
+        if (hoverFrame && frames <= hoverFrame) return;
+        if (hoverFrame) capture (v, @"workbench-hover.png");
+        BOOL hover = !hoverFrame;
+        {
+            NSPoint location = [v convertPoint:hover ? pos : NSZeroPoint toView:nil];
+            [v mouseMoved:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:location
+                  modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber
+                  context:nil eventNumber:0 clickCount:0 pressure:0]];
+            REQUIRE (!![v.layoutManager temporaryAttribute:NSBackgroundColorAttributeName
+                        atCharacterIndex:other.location effectiveRange:NULL] == hover);
+            REQUIRE ([v.layoutManager temporaryAttribute:NSBackgroundColorAttributeName
+                        atCharacterIndex:selected.location effectiveRange:NULL]);
+          }
+        if (hover) { hoverFrame = frames; capture (v, @"workbench.png"); return; }
         key (w, @"q", 12, 0);
       }
     else if (step == 18)
@@ -513,6 +624,19 @@ cf_ui_test (void)
         if (step == 37)
           {
             REQUIRE ([bar.string containsString:@"org"]);
+            // Re-entering Org reapplies the file setting, even after
+            // manually disabling the inline image before switching modes.
+            static BOOL toggled;
+            if (!toggled)
+              {
+                REQUIRE ([[v valueForKey:@"hasImagePreviews"] boolValue]);
+                key (w, @"c", 8, ctrl);
+                key (w, @"x", 7, ctrl);
+                key (w, @"v", 9, ctrl);
+                toggled = YES;
+                return;
+              }
+            if (!ready (v)) return;
             REQUIRE (traits (v, @"Review 本周") & NSBoldFontMask);
             REQUIRE (hasInk (v, @"First body", v.textColor) && hasInk (v, @"正文内容", v.textColor));
           }

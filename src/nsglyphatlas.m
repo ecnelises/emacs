@@ -118,13 +118,13 @@ enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
 }
 
 - (BOOL)stageGlyphs:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
-               font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic
+               font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic smooth:(BOOL)smooth
 {
   if (!direct)
     direct = [[EmacsMaskCache alloc] initWithDevice:pipeline.device space:(__bridge CGColorSpaceRef)colorSpace];
   if (!direct) return NO;
   NSUInteger hits = direct->hits, misses = direct->misses;
-  BOOL ok = [direct stage:glyphs count:count font:font scale:scale italic:italic];
+  BOOL ok = [direct stage:glyphs count:count font:font scale:scale italic:italic smooth:smooth];
   _hits += direct->hits - hits;
   _misses += direct->misses - misses;
   return ok;
@@ -141,14 +141,14 @@ enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
 }
 
 - (BOOL)drawGlyphs:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
-              font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic
+              font:(CTFontRef)font scale:(CGFloat)scale bold:(BOOL)bold italic:(BOOL)italic smooth:(BOOL)smooth
              color:(vector_float4)color size:(MTLSize)size
            encoder:(id<MTLRenderCommandEncoder>)encoder
 {
   if (!direct || !direct->encoded || !encoder || !size.width || !size.height
       || !count || count > 65536 || !glyphs)
     return NO;
-  EmacsMaskFace *face = [direct face:font scale:scale italic:italic];
+  EmacsMaskFace *face = [direct face:font scale:scale italic:italic smooth:smooth];
   if (!face) return NO;
   const struct quad *entries = face->quads.bytes;
   vector_float2 extent = {size.width, size.height};

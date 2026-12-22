@@ -75,6 +75,51 @@ submit (ProbeCanvas *canvas, NSView *view, CFTextFrame *frame)
   [canvas submit:frame visible:view.bounds start:CACurrentMediaTime ()];
 }
 
+// The same glyph and phase cross a selection, then the colors swap.
+// Only Retina needs two cache entries. The second frame must reuse both.
+static int
+stroke_modes (NSView *view, unsigned scale)
+{
+  ProbeCanvas *canvas = [[ProbeCanvas alloc] initWithView:view visible:view.bounds scale:scale];
+  CHECK (canvas);
+  NSFont *font = [NSFont fontWithName:@"Menlo" size:17];
+  UniChar c = 'm';
+  CGGlyph glyphs[3];
+  CHECK (CTFontGetGlyphsForCharacters ((__bridge CTFontRef)font, &c, glyphs, 1));
+  glyphs[1] = glyphs[2] = glyphs[0];
+  CGPoint points[] = {{8,32}, {48,32}, {88,32}};
+  NSColor *ink = [NSColor colorWithSRGBRed:.5 green:.5 blue:.5 alpha:1];
+  for (int dark = 0; dark < 2; ++dark)
+    {
+      CFTextFrame *frame = [[CFTextFrame alloc] initWithView:view visible:view.bounds scale:scale];
+      [frame fill:view.bounds color:dark ? NSColor.blackColor : NSColor.whiteColor above:NO];
+      [frame fill:NSMakeRect (40,0,40,64) color:dark ? NSColor.whiteColor : NSColor.blackColor above:NO];
+      [frame glyphs:glyphs positions:points count:3 font:font ink:ink bold:NO italic:NO];
+      submit (canvas, view, frame);
+      CHECK (await (^BOOL{ return [canvas.metrics[@"completed"] intValue] == dark + 1; }));
+      // The canvas reports cumulative masks. The swapped frame must
+      // leave both counters at exactly the first frame's values.
+      CHECK ([canvas.metrics[@"hintedMasks"] intValue] == scale);
+      CHECK ([canvas.metrics[@"rasterizedMasks"] intValue] == scale);
+      CHECK (canvas.readback.length == 128 * 64 * scale * scale * 4);
+      const uint8_t *pixels = canvas.readback.bytes;
+      unsigned coverage[3] = {0};
+      for (unsigned y = 0; y < 64 * scale; ++y)
+        for (unsigned x = 0; x < 120 * scale; ++x)
+          {
+            unsigned cell = x / (40 * scale);
+            int value = pixels[4 * (128 * scale * y + x)];
+            coverage[cell] += (dark ^ (cell == 1)) ? value : 255 - value;
+          }
+      CHECK (coverage[0] && coverage[1] && coverage[0] == coverage[2]);
+      unsigned lightInk = coverage[dark], darkInk = coverage[!dark];
+      if (scale == 1) CHECK (abs ((int)lightInk - (int)darkInk) < lightInk / 20);
+      else CHECK (lightInk > darkInk);
+    }
+  [canvas detach];
+  return 0;
+}
+
 int
 main (void)
 {
@@ -160,6 +205,7 @@ main (void)
         if (pixels[i] < 128) ink++;
       CHECK (ink > 10);
       [restored detach];
+      CHECK (!stroke_modes (view, 1) && !stroke_modes (view, 2));
       [window close];
       puts ("Metal drawable recovery, bounded fallback, resize cancellation and shared mask rollback passed");
     }

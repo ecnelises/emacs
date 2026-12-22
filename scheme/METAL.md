@@ -47,16 +47,17 @@ minibuffer field, menus, window controls and accessibility use AppKit.
 * TextKit selects actual bold and italic faces for headings and emphasis.
   The file prompt and the editable path share a font. The field editor's
   shaped first glyph determines the baseline correction for fallback fonts.
-* On a cache miss the render worker usually flattens a font outline
-  into edges. A compute shader integrates the signed area of those
-  edges in each pixel. At 1×, Core Text fits stems to the pixel grid
-  for small type. For sizes below 20 pt the worker draws new glyphs
-  of the same face into a reusable 256 × 256 alpha surface and uploads
-  their masks together. `hintedMasks` counts this subset of newly
-  rasterized masks. Synthetic italics still use transformed outlines.
-  Bitmap-only glyphs and color emoji supply their own bitmap uploads.
-  The private cache is bounded at 24 MiB and keyed by font, backing
-  scale, slant, glyph ID and horizontal subpixel position.
+* For the full 9–42 pt editor range at 1× and 2×, Core Text rasterizes
+  new glyphs of the same face into a reusable 256 × 256 alpha surface.
+  The renderer uploads their masks together. `hintedMasks` counts these
+  new masks. Larger and synthetically slanted outlines use GPU area
+  integration. Color emoji and bitmap-only fonts keep their own paths.
+* At 2×, text lighter than its background uses thin strokes. Dark text
+  on light backgrounds and all 1× text use normal font smoothing.
+  Antialiasing stays on in both cases. Selection and terminal colors
+  count toward the local background. No profile changes are needed.
+  The 24 MiB cache distinguishes smoothing, font, backing scale, slant,
+  glyph ID and horizontal subpixel position.
 * Metal composites the background, selection rectangles, glyphs,
   decorations and cursor into a framebuffer-only drawable. The normal
   direct path performs no framebuffer readback. Each pane has one
@@ -103,7 +104,7 @@ the sidebar, line numbers, Workbench and emoji font selection. Set
 Only the fixture enables the direct readback switch. The last two targets
 exercise the editing workflow with the default and reference backends.
 
-## Local Release run, 2026-12-21
+## Baseline before 2× Core Text masks, 2026-12-21
 
 The direct atlas test renders the same 1,024 distinct CJK glyphs twice.
 These are medians from five runs, without Metal API validation. CPU

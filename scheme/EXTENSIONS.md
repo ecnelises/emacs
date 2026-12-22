@@ -207,7 +207,7 @@ Closing the document releases its local map.
 | buffer-read-only | Boolean, initially #f except in special mode. Also protects undo and redo |
 | ns-option-modifier | `'meta` (default) or `'none` for native Option text input |
 | mode-line-format | `'auto` or a list of field names and literal strings |
-| variable-pitch-font | Proportional font family for Cocoa, initially `"IBM Plex Sans"` |
+| variable-pitch-font | Cocoa interface family, follows the main font unless explicitly set |
 | cursor-type | `'bar`, `'box` or `'hbar` in the direct Metal editor |
 | cocoa-renderer | Window-wide default of `'auto`, `'metal`, `'appkit` or `'verify` |
 | A declared minor mode | #t or #f, also controlled with set-mode! |
@@ -245,11 +245,13 @@ temporarily occupies the Cocoa mode line.
 
 Keep `editor-display!` for the main font, point size and Han fallback.
 Its first argument also accepts `'solarized-light` or `'solarized-dark`.
-Use `(set-default! 'font-weight 'regular)` for the previous regular
-weight. The new default is `'medium`. Other options are `'semibold` and
+The main font and the Han fallback both default to `'regular`. Set `font-weight` and `han-font-weight` independently with
+`set-default!`. Both accept `'regular`, `'medium`, `'semibold` and
 `'bold`. The line number face follows the main size and weight.
-The new proportional family applies to page headings, hints, messages and
-the sidebar. File names, the prompt, input and matches use the fixed family.
+Page headings, hints, messages, the sidebar and Workbench labels and paths
+follow the main font. Set `variable-pitch-font` as above to opt into a separate
+family. Remove that setting to follow changes from `M-x set-frame-font` again.
+Dired file names, the prompt, input and matches use the fixed family.
 Install the requested fonts locally. Missing faces use the system family
 for that role. TextKit resolves CJK, symbols and emoji per run. The
 Metal cursor is steady and hides when focus leaves the editing pane.

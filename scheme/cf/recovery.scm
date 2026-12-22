@@ -2,6 +2,7 @@
 (library (cf recovery)
   (export open-workspace content-id milliseconds)
   (import (chezscheme) (cf runtime) (cf files) (cf hooks) (cf recentf)
+          (only (cf display-state) initialize-org-display!)
           (only (cf tools) milliseconds save-formatter format-edit format-point))
   (define file-key (foreign-procedure "cf_file_key" (string u8*) int))
   (define lock (foreign-procedure "cf_draft_lock" (string string) int))
@@ -172,9 +173,15 @@
                     (when (and expected (not (and base (or (eq? expected 'existing)
                                                            (equal? expected (content-id base))))))
                       (error 'project "Result changed on disk. Search again"))
-                    (append! (make-document (gensym) (unique-label (path-last path) #f)
-                                            path key handle dir #f #f base name draft 0 0)
-                             view))))))))
+                    (let* ((d (make-document (gensym) (unique-label (path-last path) #f)
+                                             path key handle dir #f #f base name draft 0 0))
+                           (i (append! d view)))
+                      ;; A project/agenda request carries offsets against
+                      ;; the exact disk revision. Do not reformat that visit.
+                      (when (and view (eq? (mode-name (buffer-edit-mode (document-id d) path)) 'org))
+                        (initialize-org-display! (document-id d) view i (or base "")
+                                                 (or (not expected) (eq? expected 'existing))))
+                      i))))))))
     ;; Separate lock slots let multiple blank windows coexist. A new launch
     ;; never claims a crashed scratch buffer without explicit recovery.
     (define (scratch! view recover . label)
@@ -221,6 +228,8 @@
         (let* ((prefix (delay (text i 65536))) (sample (lambda () (force prefix)))
                (mode (or explicit (mode-for-file path sample))))
           (activate-buffer! (document-id (doc i)) path event mode (and explicit #t) sample)
+          (when (eq? (mode-name mode) 'org)
+            (initialize-org-display! (document-id (doc i)) view i (view 'visible i) (eq? event 'change)))
           mode))
       (define (dirty? i) (not (= (view 'stamp i) (document-saved (doc i)))))
       (define (before-close i)
@@ -383,6 +392,13 @@
               (view 'restore s)
               (document-written-set! (doc i) (view 'stamp i)))))
         indices)
+      (for-each
+        (lambda (i)
+          (let* ((d (doc i)) (id (document-id d)))
+            (when (eq? (mode-name (buffer-edit-mode id (document-path d))) 'org)
+              (initialize-org-display! id view i (or (document-draft d) (document-original d) "")
+                                       (not (document-draft d))))))
+        indices)
       (switch 0)
       (view 'file-at (lambda (i) (document-path (doc i)))
                      (lambda (i) (document-id (doc i))))
@@ -402,6 +418,8 @@
                                           uri uri #f #f #f #f s #f #f 0 0))
                         (i (append! d view)))
                    (document-saved-set! d (view 'stamp i))
+                   (when (eq? (mode-name (buffer-edit-mode (document-id d) uri)) 'org)
+                     (initialize-org-display! (document-id d) view i s #t))
                    i))))
           ((remote-revert)
            ;; Capture the document object, not merely its path or slot.
@@ -427,6 +445,8 @@
                  ;; Only acknowledge after a successful transaction. Even
                  ;; if the text already matches, an interrupted write may
                  ;; have left an older base and a dirty stamp.
+                 (when (and (not same?) (eq? (mode-name (buffer-edit-mode (document-id d) path)) 'org))
+                   (initialize-org-display! (document-id d) view slot fresh #f))
                  (document-original-set! d fresh)
                  (document-saved-set! d (view 'stamp slot))
                  (if same? "Remote contents verified" "Reverted remote buffer. C-x u to undo")))))

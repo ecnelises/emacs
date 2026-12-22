@@ -14,6 +14,60 @@ def evaluate(form, expected):
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
     path = root / "daily.org"
+    startup = "#+STARTUP: show2levels\r\n* One\r\nbody\r\n** Two\r\n*** Three\r\nend"
+    with editor(path, startup) as (send, check):
+        first = send(b"\x03;s", b"Syntax colors off")
+        assert b"** Two" in first and b"Three" not in first and b"body" not in first
+        assert b"Three" in send(b"\x15\x15\x15\t", b"All text visible")
+        restored = send(b"\x15\x15\t", b"Startup visibility restored")
+        assert b"** Two" in restored and b"Three" not in restored
+        assert b"Three" in send(b"\x153\x1b[Z", b"Headings through level 3")
+        send(b"\x05 fold\x1bxorg-cycle-set-startup-visibility\r", b"Startup visibility restored")
+        send(b"\x03\x03", b"Major mode: org")
+        check(undo, startup)
+    with editor(path, "#+startup: showall hideblocks\n#+begin_example\nsecret\n#+end_example\n") as (send, check):
+        assert b"secret" in send(b"\x0e\t", b"Block or drawer expanded")
+        send(b"\t", b"Block or drawer folded")
+    numbered = "#+STARTUP: indent num\r\n* A\r\ntext\r\n** Child\r\nbody\r\n* B"
+    with editor(path, numbered) as (send, check):
+        frame = send(b"\x03;s", b"Syntax colors off")
+        assert b"* 1 A" in frame and b"  * 1.1 Child" in frame and b"* 2 B" in frame
+        check(b"\x0e\x0e\x0e\x05!", numbered.replace("Child", "Child!"))
+        check(undo, numbered)
+        frame = send(b"\x1bxorg-num-mode\r", b"Org numbering off")
+        assert b"  * Child" in frame and b"    body" in frame
+        frame = send(b"\x1bxorg-indent-mode\r", b"Org indentation off")
+        assert b"** Child" in frame and b"    body" not in frame
+        send(b"\x1bxorg-mode-restart\r", b"Major mode: org")
+        check(b"\x1b<\x0e\x05!", numbered.replace("* A", "* A!"))
+    projected = ("#+STARTUP: descriptivelinks entitiespretty customtime shrink\n* A\n"
+                 "[[file:hello][世界]] and \\alpha \\beta \\to <2026-12-22 Tue 10:20>\n"
+                 "| <4>   | data |\n| ABCDE | long |\n| 项目讨论 | x |\n"
+                 "#+begin_example\n\\alpha\n#+end_example\n")
+    with editor(path, projected) as (send, check):
+        frame = send(b"\x03;s", b"Syntax colors off").decode()
+        assert "世界 and α β → <12/22/26 Tue 10:20>" in frame and "| 项目…| x |" in frame
+        assert "\\alpha" in frame and "file:hello" not in frame
+        assert b"[[file:hello]" in send(b"\x0e\x0e", b"3:1")
+        check(b"\x05!", projected.replace("10:20>", "10:20>!"))
+        check(undo, projected)
+        send(b"\x1b<", b"1:1")
+        assert b"[[file:hello]" in send(b"\x1bxorg-toggle-link-display\r", b"Descriptive links off")
+        assert b"\\beta" in send(b"\x1bxorg-toggle-pretty-entities\r", b"Pretty entities off")
+        assert b"2026-12-22" in send(b"\x1bxorg-toggle-timestamp-overlays\r", b"Custom timestamps off")
+        check(b"", projected)
+    tables = ("#+STARTUP: align\r\n|名|Count|\r\n|--+--|\r\n|a|1|\r\n|wide|22|\r\n"
+              "#+begin_example\r\n|raw|1|\r\n#+end_example\r\n|x|4|")
+    aligned = ("#+STARTUP: align\r\n| 名   | Count |\r\n|------+-------|\r\n"
+               "| a    |     1 |\r\n| wide |    22 |\r\n"
+               "#+begin_example\r\n|raw|1|\r\n#+end_example\r\n| x | 4 |")
+    with editor(path, tables) as (send, check):
+        assert path.read_bytes() == tables.encode()
+        check(b"", aligned)
+        check(undo, tables)
+    literal = tables.replace(": align", ": align noalign")
+    with editor(path, literal, "(import (cf extensions)) (set-default! 'org-startup-align-all-tables #t)") as (send, check):
+        check(b"", literal)
     source = "* Header😀\r\nbody\r\n** Child\r\nchild text\r\n* Next\r\n"
     with editor(path, source) as (send, check):
         send(b"\x18=", b"U+002A")
@@ -62,13 +116,13 @@ with TemporaryDirectory() as tmp:
         check(undo, "| a|b |\n")
     print("Org TAB, global overview, navigation, search, table and CRLF passed")
     toggle = b"\x03;s"
-    fixture = ("#+Title: 日程📖\n* TODO 新建 [#A] :group:项目:\n"
+    fixture = ("#+Title: 日程📖\n#+STARTUP: literallinks\n* TODO 新建 [#A] :group:项目:\n"
                "** Two\n*** Three\n**** Four\n:PROPERTIES:\n:ID: ABC\n:END:\n"
                "中文*加粗* /italic/ _line_ +strike+ ~code~ =mono= [[file:abc][link]]\n"
                "  - [X] Mark [1/2]\nDEADLINE: <2026-12-20 Sun>\n"
                "#+begin_example\n* pseudo *no*\n#+end_example\n"
                "***** Five\n****** Six\n******* Seven\n******** Eight\n").replace("\n", "\r\n")
-    with editor(path, fixture) as (send, check):
+    with editor(path, fixture, size=(23, 132)) as (send, check):
         plain = send(toggle, b"Syntax colors off")
         assert b"* TODO " in plain and b"\x1b[38;5;" not in plain
         frame = send(toggle, b"Syntax colors on")

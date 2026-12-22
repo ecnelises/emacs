@@ -13,8 +13,8 @@
 struct TextRun
 {
   vector_float4 ink;
-  unsigned first, count;
-  BOOL bold, italic;
+  unsigned first, count, fontIndex;
+  BOOL bold, italic, smooth;
 };
 struct TextRect
 {
@@ -26,6 +26,30 @@ rgba (NSColor *color)
 {
   NSColor *c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
   return (vector_float4){c.redComponent, c.greenComponent, c.blueComponent, c.alphaComponent};
+}
+
+static float
+brightness (vector_float4 color)
+{
+  return .299f * color.r + .587f * color.g + .114f * color.b;
+}
+
+// Composite only the scanline needed for this baseline. Respect the same
+// ordering and alpha as the Metal background pass, including selections.
+static void
+background_row (float *row, unsigned width, int y, float paper,
+                const struct TextRect *rects, NSUInteger count)
+{
+  for (unsigned x = 0; x < width; ++x) row[x] = paper;
+  for (NSUInteger i = 0; i < count; ++i)
+    {
+      vector_float4 r = rects[i].bounds;
+      if (y < r.y || y >= r.y + r.w) continue;
+      float a = rects[i].rgba.a, value = brightness (rects[i].rgba) * a;
+      unsigned end = MIN (width, r.x + r.z);
+      for (unsigned x = r.x; x < end; ++x)
+        row[x] = value + (1 - a) * row[x];
+    }
 }
 
 @implementation CFTextFrame
@@ -80,7 +104,8 @@ rgba (NSColor *color)
             g, exact - left * EMACS_GLYPH_PHASES, left, lround (y)};
         }
       if (!count) continue;
-      struct TextRun run = { color, (unsigned)(geometry.length / sizeof batch[0]), count, bold, italic };
+      struct TextRun run = { color, (unsigned)(geometry.length / sizeof batch[0]), count,
+                             (unsigned)fonts.count, bold, italic, YES };
       [geometry appendBytes:batch length:count * sizeof batch[0]];
       [fonts addObject:font];
       [runs appendBytes:&run length:sizeof run];
@@ -97,6 +122,55 @@ rgba (NSColor *color)
       MAX (1, round ((NSMaxX (r) - NSMinX (viewport)) * scale) - x),
       MAX (1, round ((NSMaxY (r) - NSMinY (viewport)) * scale) - y)}, rgba (color)};
   [(above ? aboveText : behind) appendBytes:&item length:sizeof item];
+}
+
+// Resolve after recording all fills. A single TextKit or terminal run can
+// cross several backgrounds. Keep staging and drawing on the same face.
+- (NSData *)runsForWidth:(unsigned)width
+{
+  if (scale < 2 || !runs.length) return runs;
+  const struct emacs_scene_glyph *glyphs = geometry.bytes;
+  struct TextRun *items = runs.mutableBytes;
+  float base = brightness (paper);
+  NSUInteger backgrounds = behind.length / sizeof (struct TextRect);
+  if (!backgrounds)
+    {
+      for (NSUInteger i = 0; i < fonts.count; ++i)
+        items[i].smooth = brightness (items[i].ink) <= base;
+      return runs;
+    }
+
+  NSMutableData *resolved = [NSMutableData dataWithCapacity:runs.length];
+  NSMutableData *storage = [NSMutableData dataWithLength:width * sizeof (float)];
+  float *row = storage.mutableBytes;
+  int cachedY = INT_MIN;
+  for (NSUInteger i = 0; i < fonts.count; ++i)
+    {
+      struct TextRun run = items[i];
+      float ink = brightness (run.ink);
+      unsigned end = run.first + run.count;
+      for (unsigned j = run.first; j < end; ++j)
+        {
+          // Sample just inside the cell, above the baseline.
+          int x = glyphs[j].x + 1, y = glyphs[j].baseline - 1;
+          if (cachedY != y)
+            {
+              background_row (row, width, y, base, behind.bytes, backgrounds);
+              cachedY = y;
+            }
+          BOOL smooth = ink <= ((unsigned)x < width ? row[x] : base);
+          if (j != run.first && smooth != run.smooth)
+            {
+              run.count = j - run.first;
+              [resolved appendBytes:&run length:sizeof run];
+              run.first = j;
+            }
+          run.smooth = smooth;
+        }
+      run.count = end - run.first;
+      [resolved appendBytes:&run length:sizeof run];
+    }
+  return resolved;
 }
 @end
 
@@ -186,16 +260,17 @@ static NSString *const paint =
         target:(id<MTLTexture>)target detached:(const atomic_bool *)detached
 {
   [atlas beginFrame];
-  const struct TextRun *runs = frame->runs.bytes;
+  __attribute__((objc_precise_lifetime)) NSData *resolved = [frame runsForWidth:(unsigned)target.width];
+  const struct TextRun *runs = resolved.bytes;
   const struct emacs_scene_glyph *glyphs = frame->geometry.bytes;
-  NSUInteger n = frame->fonts.count;
+  NSUInteger n = resolved.length / sizeof *runs;
   for (NSUInteger i = 0; i < n; ++i)
     {
       if (atomic_load (detached)) return NO;
       struct TextRun run = runs[i];
       if (![atlas stageGlyphs:glyphs + run.first count:run.count
-                         font:(__bridge CTFontRef)frame->fonts[i] scale:frame->scale
-                         bold:run.bold italic:run.italic]) return NO;
+                         font:(__bridge CTFontRef)frame->fonts[run.fontIndex] scale:frame->scale
+                         bold:run.bold italic:run.italic smooth:run.smooth]) return NO;
     }
   if (atomic_load (detached) || ![atlas encodeMasks:command]) return NO;
   MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -214,8 +289,8 @@ static NSString *const paint =
     {
       struct TextRun run = runs[i];
       if (atomic_load (detached) || ![atlas drawGlyphs:glyphs + run.first count:run.count
-                        font:(__bridge CTFontRef)frame->fonts[i] scale:frame->scale
-                        bold:run.bold italic:run.italic color:run.ink size:size encoder:encoder])
+                        font:(__bridge CTFontRef)frame->fonts[run.fontIndex] scale:frame->scale
+                        bold:run.bold italic:run.italic smooth:run.smooth color:run.ink size:size encoder:encoder])
         { ok = NO; break; }
     }
   if (ok) [self rectangles:frame->aboveText size:size encoder:encoder];

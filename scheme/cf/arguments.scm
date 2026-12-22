@@ -1,8 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf arguments)
-  (export make-argument-reader current-prefix-argument repeat-input argument-keys self-inserting? read-quoted)
+  (export universal-prefix? make-argument-reader current-prefix-argument repeat-input argument-keys self-inserting? read-quoted)
   (import (chezscheme))
   ;; #f distinguishes "no argument" from an explicit one for C-k, etc.
+  (define universal-prefix? (make-parameter #f))
   (define current-prefix-argument (make-parameter #f))
   ;; A typed key may invoke electric editing. Pasted or programmatically
   ;; inserted text must always go through unchanged.
@@ -34,6 +35,11 @@
     (define factor #f) (define negative #f) (define number #f)
     (define (clear!) (set! factor #f) (set! negative #f) (set! number #f))
     (define (value) (* (if negative -1 1) (or number (and negative 1) factor)))
+    (define (take!)
+      (let ((n (and factor (value))))
+        (clear!)
+        (when (and n (> (abs n) limit)) (error 'argument "Prefix argument exceeds 100000"))
+        n))
     (define (consume token)
       (cond
         ((equal? token "C-u")
@@ -55,13 +61,13 @@
     (lambda (op . args)
       (case op
         ((active?) factor)
+        ((dispatch)
+         (let* ((universal? (and factor (not number) (not negative)))
+                (n (take!)))
+           (parameterize ((current-prefix-argument n) (universal-prefix? universal?))
+             ((car args)))))
         ((clear) (clear!))
-        ((take)
-         (and factor
-              (let ((n (value)))
-                (clear!)
-                (when (> (abs n) limit) (error 'argument "Prefix argument exceeds 100000"))
-                n)))
+        ((take) (take!))
         ((key)
          (and (consume (car args))
               (if (> (abs (value)) limit) "Argument too large (C-g to cancel)"

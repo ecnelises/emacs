@@ -1,9 +1,10 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Work in civil days. Local timezone changes must not turn +1 into +0 or +2.
 (library (cf org-planning)
-  (export org-day org-planning-label org-plan-edit org-tags-edit org-repeat-edits org-calendar-days
+  (export org-day org-planning-label org-plan-edits org-tags-edit org-local-tags tag-char? org-repeat-edits org-calendar-days
           org-planning-end org-task-edits org-section-events event-day event-rule event-label event-suffix event-until)
-  (import (chezscheme) (cf org-outline) (cf org-calendar) (cf org-properties))
+  (import (chezscheme) (cf org-outline) (cf org-calendar) (cf org-properties) (cf org-log)
+          (only (cf org-startup) org-startup-options))
 
   ;; Each member points into the unmodified planning line. The range for
   ;; replacing its date excludes optional time, repeater and warning fields.
@@ -103,13 +104,29 @@
     (if (null? fields) head
         (org-row-at rows (row-start (field-row (car (last-pair fields)))))))
 
+  (define (closed-edit rows head done? now)
+    (define fields (read-fields rows head (lambda (s) (error 'org s))))
+    (define old (find (lambda (f) (equal? "CLOSED:" (field-name f))) fields))
+    (define text (string-append "CLOSED: " (log-stamp now)))
+    (cond
+      ((not done?) (and old (org-plan-edit rows head "CLOSED:" "-" now)))
+      (old (let ((p (row-start (field-row old))))
+             (vector (+ p (field-start old)) (+ p (field-end old)) text)))
+      ((pair? fields)
+       (let* ((f (car fields)) (p (+ (row-start (field-row f)) (field-start f))))
+         (vector p p (string-append text " "))))
+      (else
+       (let* ((r (vector-ref rows head)) (p (+ (row-start r) (string-length (row-body r))))
+              (eol (if (equal? "" (row-eol r)) (org-newline rows) (row-eol r))))
+         (vector p p (string-append eol text))))))
+
   (define (last-repeat-edit rows fields now)
     (define last (field-row (car (last-pair fields))))
-    (define stamp (format "[~a ~2,'0d:~2,'0d]" (stamp-day now) (date-hour now) (date-minute now)))
+    (define stamp (log-stamp now))
     (org-drawer-edit rows (org-row-at rows (row-start last))
       (lambda (_) (values "LAST_REPEAT" stamp))))
 
-  (define (org-repeat-edits rows head now)
+  (define (org-repeat-edits rows head now log?)
     (define fields (read-fields rows head (lambda (s) (error 'org s))))
     (define (advance f)
       (let ((rule (and (not (equal? (field-name f) "CLOSED:")) (field-repeat f))))
@@ -118,11 +135,33 @@
                     (at (row-start (field-row f))))
                (vector (+ at (field-date-start f)) (+ at (field-date-end f)) (stamp-day next))))))
     (let ((edits (filter values (map advance fields))))
-      (if (null? edits) '() (append edits (list (last-repeat-edit rows fields now))))))
+      (if (or (null? edits) (not log?)) edits
+          (append edits (list (last-repeat-edit rows fields now))))))
+
+  ;; LOGGING replaces the inherited state, done and repeat policies. It
+  ;; leaves drawer placement and the other file-wide log options intact.
+  (define (local-logging rows head options)
+    (define (lookup i)
+      (guard (e (else #f))
+        (assoc "LOGGING" (org-property-values rows (org-planning-end rows i)))))
+    (let loop ((i head) (limit +inf.0))
+      (if (< i 0) options
+          (let ((depth (row-level (vector-ref rows i))))
+            (cond ((not (< 0 depth limit)) (loop (- i 1) limit))
+                  ((lookup i) =>
+                   (lambda (pair)
+                     (let* ((value (cdr pair))
+                            (local (org-scan (string-append "#+STARTUP: " value "\n#+TODO: " value))))
+                       (task-settings local
+                         (append (filter (lambda (p) (memq (car p) '(done repeat))) (org-startup-options local))
+                                 '((done . #f) (repeat . #f)) options)))))
+                  ((= depth 1) options)
+                  (else (loop (- i 1) depth)))))))
 
   ;; A missing state cycles. A supplied state must be valid in this
   ;; particular file, including when a batch spans several keyword sets.
-  (define (org-task-edits rows head keywords requested now)
+  (define (org-task-edits rows head keywords requested now defaults prompt)
+    (define options (local-logging rows head defaults))
     (define row (vector-ref rows head))
     (define s (row-body row))
     (define i (skip-space s (row-level row)))
@@ -133,18 +172,39 @@
     (define next (cond (requested (if (equal? requested "-") "" requested))
                        ((not current) (caar keywords)) ((pair? after) (caar after)) (else "")))
     (define target (assoc next keywords))
-    (define repeat (and current (not (cdr current)) target (cdr target) (org-repeat-edits rows head now)))
+    (define transition (state-log options old next))
+    (define repeat-log (or transition (log-setting options 'repeat)))
+    (define repeat (and current (not (cdr current)) target (cdr target)
+                        (org-repeat-edits rows head now repeat-log)))
     (unless (or target (equal? next "")) (error 'org (string-append "Unknown task keyword: " next)))
     (cond
       ((equal? old next) (values '() "Unchanged"))
-      ((pair? repeat) (values repeat "Repeated TODO"))
+      ((pair? repeat)
+       (values (if repeat-log
+                   (logged-edits rows (org-planning-end rows head) repeat options repeat-log
+                                 (log-state old next now) prompt)
+                   repeat)
+               "Repeated TODO"))
       (else
        (let ((end (if (string=? next "") (+ (row-start row) (skip-space s (+ i (string-length old))))
                       (+ at (string-length old))))
              (text (cond (current next)
                          ((= i (row-level row)) (string-append " " next))
                          (else (string-append next " ")))))
-         (values (list (vector at end text)) (if (string=? next "") "TODO state cleared" next))))))
+         (let* ((done? (and target (cdr target)))
+                (log (and (not (eq? done? (and current (cdr current))))
+                          (log-setting options 'done)))
+                (edit (and log (closed-edit rows head done? now)))
+                (state (vector at end text))
+                (edits (if edit (list state edit) (list state))))
+           (values (cond (transition
+                          (logged-edits rows (org-planning-end rows head) edits options transition
+                                        (log-state old next now) prompt))
+                         ((and done? (eq? log 'note))
+                          (logged-edits rows (org-planning-end rows head) edits options log
+                                        (string-append "CLOSING NOTE " (log-stamp now)) prompt))
+                         (else edits))
+                   (if (string=? next "") "TODO state cleared" next)))))))
 
   ;; Read only the contiguous metadata following the heading. An ambiguous
   ;; timestamp can still be found in the full agenda, but never counts as due.
@@ -258,6 +318,24 @@
                                             (event-suffix match) ">")))))
     (if (null? events) '() (filter values (map on-day dates))))
 
+  (define (org-plan-edits rows head key input now settings prompt)
+    (define edit (org-plan-edit rows head key input now))
+    (define schedule? (equal? key "SCHEDULED:"))
+    (define policy (log-setting settings (if schedule? 'schedule 'deadline)))
+    (define old (and policy (find (lambda (f) (equal? key (field-name f)))
+                                 (read-fields rows head (lambda (s) (error 'org s))))))
+    (if (not old) (list edit)
+        (let* ((row (field-row old)) (s (row-body row))
+               (a (- (vector-ref edit 0) (row-start row))) (b (- (vector-ref edit 1) (row-start row)))
+               (clear? (equal? input "-"))
+               (event (if schedule?
+                          (if clear? "Not scheduled, was" "Rescheduled from")
+                          (if clear? "Removed deadline, was" "New deadline from")))
+               (prior (substring s (field-date-start old) (- (field-end old) 1))))
+          (if (and (not clear?) (equal? (substring s a b) (vector-ref edit 2))) (list edit)
+              (logged-edits rows (org-planning-end rows head) (list edit) settings policy
+                            (format "~a \"[~a]\" on ~a" event prior (log-stamp now)) prompt)))))
+
   (define (org-plan-edit rows head key input now)
     (define fields (read-fields rows head (lambda (s) (error 'org s))))
     (define old (find (lambda (f) (string=? key (field-name f))) fields))
@@ -297,7 +375,7 @@
 
   (define (tag-char? c)
     (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\@ #\# #\%))))
-  (define (org-tags-edit row input)
+  (define (tag-range row)
     (define s (trim-right (row-body row)))
     (define n (string-length s))
     (define last
@@ -310,6 +388,16 @@
            (let loop ((i (+ last 1)))
              (or (= i n) (and (or (tag-char? (string-ref s i)) (char=? (string-ref s i) #\:))
                               (loop (+ i 1)))))))
+    (values s n last tagged?))
+  (define (org-local-tags row)
+    (let-values (((s n last tagged?) (tag-range row)))
+      (if (not tagged?) '()
+          (let loop ((a (+ last 1)) (out '()))
+            (if (>= a n) (reverse out)
+                (let ((b (find-string s ":" a)))
+                  (loop (+ b 1) (if (= a b) out (cons (substring s a b) out)))))))))
+  (define (org-tags-edit row input)
+    (define-values (s n last tagged?) (tag-range row))
     (define at (row-start row))
     (define (tags)
       (let loop ((a 0) (i 0) (seen '()) (out '()))

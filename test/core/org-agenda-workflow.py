@@ -36,6 +36,10 @@ with TemporaryDirectory() as tmp:
             "* Project :work:\n** NEXT Release\nunique paragraph\n** CANCELLED Skip\n")
     other.write_text(data)
     with editor(path, original) as (send, check):
+        send(b"\x03Wa", b"Agenda  [a]")
+        send(b"t", b"Open tasks   4 matches")
+        send(b"q\x03Wo", b"Open TODOs")
+        send(cancel + b"q", b"Cancelled")
         send(agenda + b"a", b"Week   8 matches")
         send(b"", b"Overdue 3d")
         send(b"", b"09:00  Event")
@@ -178,6 +182,35 @@ with TemporaryDirectory() as tmp:
         assert f"SCHEDULED: <{day(1)}" in local.read_text() and " +1d>" in local.read_text()
         send(b"q" + undo + b"\x18s", b"Saved 2 buffers")
         assert team.read_text() == "* TODO Changed\n" and local.read_text() == recurring
+    team.write_text("#+STARTUP: nologdone\n* TODO Team\n")
+    with editor(local, "#+STARTUP: logdone\n* TODO Local\n") as (send, check):
+        send(agenda + b"t%", b"2 marked")
+        send(b"BtDONE\ryes\r", b"Updated 2 headings in 2 files")
+        send(b"s", b"Saved 2 buffers")
+        assert team.read_text() == "#+STARTUP: nologdone\n* DONE Team\n"
+        assert local.read_text().startswith("#+STARTUP: logdone\n* DONE Local\nCLOSED: [")
+    settings = "#+STARTUP: lognotedone logdrawer\n"
+    team.write_text(settings + "* TODO Team\n")
+    with editor(local, settings + "* TODO Local\n") as (send, check):
+        send(agenda + b"t%", b"2 marked")
+        send(b"BtDONE\ryes\r", b"local.org / Local  Log note")
+        send(b"First\r", b"other.org / Team  Log note")
+        send(cancel, b"cancelled")
+        send(b"q" + agenda + b"t", b"Open tasks   2 matches")
+        send(b"U%", b"2 marked")
+        send(b"BtDONE\ryes\rLocal note\rTeam note\r", b"Updated 2 headings in 2 files")
+        send(b"s", b"Saved 2 buffers")
+        for file, label in [(team, "Team"), (local, "Local")]:
+            text = file.read_text()
+            assert ":LOGBOOK:\n- CLOSING NOTE" in text and f"  {label} note\n:END:" in text and "First" not in text
+        send(b"q" + undo + b"\x18s", b"Saved 2 buffers")
+        assert team.read_text() == settings + "* TODO Team\n"
+        assert local.read_text() == settings + "* TODO Local\n"
+        send(agenda + b"t/Local\r", b"1 matches")
+        send(b"z", b"Log note")
+        send(b"Review\r", b"Note added")
+        send(b"s", b"Saved 1 buffer")
+        assert "- Note taken on" in local.read_text() and "  Review\n:END:" in local.read_text()
     with editor(path, "* TODO Start\nExtra line\n* Later :ARCHIVE:\n** TODO Hidden\n") as (send, check):
         send(agenda + b"TTODO\r", b"Open tasks  TODO   1 matches")
         send(b"E", b"Extra line")
@@ -228,6 +261,11 @@ with TemporaryDirectory() as tmp:
         send(b"q" + b"\x03\x18\t", b"Clock started")
         send(b"\x1b<\x03\x18\n", b"Running clock")
         check(b"\x03\x18\x11", text)
+    with editor(path, "#+STARTUP: lognoteclock-out\n* TODO Work\n") as (send, check):
+        send(b"\x0e\x03\x18\t", b"Clock started")
+        send(b"\x03\x18\x0f", b"Log note")
+        send(b"Review\r" + save, b"Saved")
+        assert "\n- Review\n:END:\n" in path.read_text()
     for entry in ("* TODO Brief", "* TODO Brief\r\n:PROPERTIES:\r\n:ID: short\r\n:END:\r\nnotes\r\n"):
         with editor(path, entry) as (send, check):
             send(b"\x03\x18\t", b"Clock started")

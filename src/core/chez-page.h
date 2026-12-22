@@ -15,26 +15,123 @@
 @property CGFloat detailColumn;
 @property NSFont *actionFont;
 @property NSUInteger shortcuts;
-@property CGFloat actionWidth;
+@property CGFloat actionWidth, keyWidth, fileWidth;
+@property BOOL workbench;
+@property NSRange hover;
+@property NSMutableArray<NSValue *> *fileRows;
 @end
 
 @implementation CFPageView
+// Hover and keyboard selection are independent. Only decorate actual
+// links, so blank space between columns never promises a click target.
+- (void)paintHover
+{
+  if (self.hover.length && !NSEqualRanges (self.hover, self.highlight))
+    [self.layoutManager addTemporaryAttribute:NSBackgroundColorAttributeName
+        value:[self.accent colorWithAlphaComponent:0.15] forCharacterRange:self.hover];
+}
+
+- (void)paintSelection
+{
+  if (!self.highlight.length) return;
+  NSColor *bg = host.view.selectedTextAttributes[NSBackgroundColorAttributeName];
+  [self.layoutManager addTemporaryAttribute:NSBackgroundColorAttributeName
+      value:bg ?: NSColor.selectedTextBackgroundColor forCharacterRange:self.highlight];
+}
+
+- (void)hoverAtPoint:(NSPoint)point
+{
+  NSRange next = {0, 0};
+  if (self.workbench && NSPointInRect (point, self.visibleRect))
+    {
+      point.x -= self.textContainerOrigin.x;
+      point.y -= self.textContainerOrigin.y;
+      NSLayoutManager *layout = self.layoutManager;
+      NSUInteger glyph = [layout glyphIndexForPoint:point inTextContainer:self.textContainer];
+      if ([layout isValidGlyphIndex:glyph]
+          && NSPointInRect (point, [layout boundingRectForGlyphRange:NSMakeRange (glyph, 1)
+                                                  inTextContainer:self.textContainer]))
+        {
+          NSUInteger index = [layout characterIndexForGlyphAtIndex:glyph];
+          NSString *link = [self.textStorage attribute:NSLinkAttributeName atIndex:index effectiveRange:NULL];
+          if (link && link.integerValue < self.links.count)
+            next = self.links[link.integerValue].rangeValue;
+        }
+    }
+  if (NSEqualRanges (next, self.hover)) return;
+  if (self.hover.length && !NSEqualRanges (self.hover, self.highlight))
+    [self.layoutManager removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:self.hover];
+  self.hover = next;
+  [self paintHover];
+  [self setNeedsDisplayInRect:self.visibleRect];
+}
+
+- (void)mouseMoved:(NSEvent *)event
+{
+  [super mouseMoved:event];
+  if (self.workbench) [self hoverAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+
+- (void)mouseEntered:(NSEvent *)event
+{
+  [super mouseEntered:event];
+  if (event.trackingArea.owner == self)
+    [self hoverAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+
+- (void)mouseExited:(NSEvent *)event
+{
+  [super mouseExited:event];
+  if (event.trackingArea.owner == self) [self hoverAtPoint:NSMakePoint (-1, -1)];
+}
+
+- (void)viewportChanged:(NSNotification *)note
+{
+  if (self.window.isKeyWindow)
+    [self hoverAtPoint:[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil]];
+}
+
 - (void)alignDetails
 {
   // One paragraph attribute for all entries. Resizing must not rebuild
   // the directory snapshot or move the selected link.
   if (self.content || !self.firstEntry || self.firstEntry >= self.textStorage.length) return;
-  if (!self.dired && !self.shortcuts) return;
+  if (!self.dired && !self.workbench) return;
   CGFloat column = floor (NSWidth (self.bounds) - 2 * (self.textContainerInset.width
                              + self.textContainer.lineFragmentPadding) - 4);
   if (column < 1 || self.detailColumn == column) return;
   self.detailColumn = column;
   NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
-  if (self.shortcuts)
+  if (self.workbench)
     {
-      NSInteger columns = MAX (1, MIN (4, floor (column / MAX (1, self.actionWidth + 16))));
-      p.defaultTabInterval = floor (column / columns);
-      p.tabStops = @[];
+      // Align parent directories separately from the action grid.
+      p.minimumLineHeight = ceil (self.actionFont.pointSize * 1.55);
+      p.lineBreakMode = NSLineBreakByTruncatingMiddle;
+      CGFloat pathStart = MIN (self.fileWidth + 22, floor (column * .52));
+      p.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft
+                                                     location:pathStart options:@{}]];
+      p.defaultTabInterval = column;
+      // TextKit puts extra minimum line height above the baseline.
+      // Split that leading so the text sits in the middle of its highlight.
+      CGFloat natural = [self.layoutManager defaultLineHeightForFont:self.actionFont];
+      NSDictionary *fileStyle = @{NSParagraphStyleAttributeName:p,
+        NSBaselineOffsetAttributeName:@(MAX (0, round ((p.minimumLineHeight - natural) / 2)))};
+      for (NSValue *row in self.fileRows)
+        [self.textStorage addAttributes:fileStyle range:row.rangeValue];
+      if (!self.shortcuts) return;
+      CGFloat label = self.keyWidth + 12;
+      NSInteger columns = MAX (1, MIN (4, floor (column / (label + self.actionWidth + 20))));
+      CGFloat stride = floor (column / columns);
+      NSMutableArray *stops = [NSMutableArray array];
+      for (NSInteger i = 0; i < columns; ++i)
+        {
+          if (i) [stops addObject:[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft
+                                                               location:i * stride options:@{}]];
+          [stops addObject:[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentLeft
+                                                          location:i * stride + label options:@{}]];
+        }
+      p = [NSMutableParagraphStyle new];
+      p.tabStops = stops;
       p.minimumLineHeight = ceil (self.actionFont.pointSize * 1.66);
       NSRange actions = NSUnionRange (self.links.firstObject.rangeValue, self.links[self.shortcuts - 1].rangeValue);
       [self.textStorage beginEditing];
@@ -45,11 +142,19 @@
           NSUInteger j = self.links[i].rangeValue.location - 1;
           unichar sep = i % columns == 0 ? '\n' : '\t';
           if ([self.string characterAtIndex:j] != sep)
-            [self.textStorage replaceCharactersInRange:NSMakeRange (j, 1)
-                                            withString:sep == '\t' ? @"\t" : @"\n"];
+            {
+              NSRange gap = NSMakeRange (j, 1);
+              [self.textStorage replaceCharactersInRange:gap withString:sep == '\t' ? @"\t" : @"\n"];
+              [self.textStorage removeAttribute:NSLinkAttributeName range:gap];
+            }
         }
-      [self.textStorage addAttribute:NSParagraphStyleAttributeName value:p range:actions];
+      [self.textStorage addAttributes:@{NSParagraphStyleAttributeName:p,
+        NSBaselineOffsetAttributeName:@(MAX (0, round ((p.minimumLineHeight - natural) / 2)))}
+                               range:actions];
       [self.textStorage endEditing];
+      // TextKit invalidates temporary attributes when separators change.
+      [self paintSelection];
+      [self paintHover];
       return;
     }
   p.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:column options:@{}]];
@@ -113,6 +218,7 @@ cf_gui_page_close (void)
   @autoreleasepool
     {
       if (cf_page_focused ()) [host.window makeFirstResponder:host.view];
+      if (page.workbench) [NSNotificationCenter.defaultCenter removeObserver:page name:NSViewBoundsDidChangeNotification object:page.enclosingScrollView.contentView];
       [page.enclosingScrollView removeFromSuperview];
       page = nil;
     }
@@ -131,6 +237,8 @@ cf_gui_page_open (const char *title, const char *subtitle)
       scroll.backgroundColor = host.view.backgroundColor;
       page = [[CFPageView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
       page.identifier = @"ChezPage";
+      page.workbench = !strcmp (title, "Workbench");
+      if (page.workbench) page.fileRows = [NSMutableArray array];
       page.dired = !strncmp (title, "Dired   ", 8);
       page.editable = NO;
       page.selectable = YES;
@@ -153,7 +261,7 @@ cf_gui_page_open (const char *title, const char *subtitle)
       page.accent = host.syntaxColors[1] ?: NSColor.linkColor;
       page.normal = editor_font (NO, 0, NO);
       page.bold = editor_font (NO, 0, YES);
-      page.small = editor_font (NO, -2, NO);
+      page.small = editor_font (page.workbench, -2, NO);
       page.sectionFont = editor_font (YES, 1, YES);
       page.actionFont = editor_font (YES, 0, NO);
       page.titleFont = editor_font (YES, page.dired ? 3 : 6, YES);
@@ -204,10 +312,11 @@ cf_gui_page_row (int kind, int index, const char *label, const char *detail)
       if (kind == 6)
         {
           NSString *key = [NSString stringWithUTF8String:detail];
-          [page append:[key stringByAppendingString:@"  "] font:page.bold color:page.accent];
+          [page append:[key stringByAppendingString:@"\t"] font:page.normal color:page.accent];
           [page append:name font:page.actionFont color:page.ink];
           NSRange range = NSMakeRange (start, page.content.length - start);
-          page.actionWidth = MAX (page.actionWidth, ceil ([page.content attributedSubstringFromRange:range].size.width));
+          page.keyWidth = MAX (page.keyWidth, ceil ([key sizeWithAttributes:@{NSFontAttributeName:page.normal}].width));
+          page.actionWidth = MAX (page.actionWidth, ceil ([name sizeWithAttributes:@{NSFontAttributeName:page.actionFont}].width));
           if (index >= 0 && (NSUInteger)index == page.links.count)
             {
               [page.links addObject:[NSValue valueWithRange:range]];
@@ -223,25 +332,34 @@ cf_gui_page_row (int kind, int index, const char *label, const char *detail)
           [page spaceFrom:start before:kind == 0 ? 13 : 0 after:kind == 0 ? 5 : 2];
           return;
         }
-      if (!page.inlineLinks && !page.dired)
+      if (!page.inlineLinks && !page.dired && !page.workbench)
         [page append:@"- " font:page.normal color:page.muted];
       NSRange range = NSMakeRange (page.content.length, name.length);
       BOOL marked = page.dired && [name hasPrefix:@"* "];
       NSColor *color = marked ? host.syntaxColors[4] :
         page.dired && kind == 2 ? page.ink : page.accent;
-      [page append:name font:kind == 2 && !marked ? page.normal : page.bold color:color];
+      NSFont *font = page.workbench ? page.actionFont : (kind == 2 && !marked ? page.normal : page.bold);
+      [page append:name font:font color:color];
       if (index >= 0 && (NSUInteger)index == page.links.count)
         {
           [page.links addObject:[NSValue valueWithRange:range]];
           [page.content addAttribute:NSLinkAttributeName value:@(index).stringValue range:range];
         }
       if (*detail)
-        [page append:[(page.dired ? @"\t\u00a0\u00a0" : @"  ") stringByAppendingString:[NSString stringWithUTF8String:detail]]
-               font:page.small color:page.muted];
+        {
+          NSString *gap = page.dired ? @"\t\u00a0\u00a0" : page.workbench ? @"\t" : @"  ";
+          [page append:[gap stringByAppendingString:[NSString stringWithUTF8String:detail]]
+                 font:page.small color:page.muted];
+        }
       if (!page.inlineLinks)
         {
           [page append:@"\n" font:page.normal color:page.ink];
-          if (!page.dired) [page spaceFrom:start before:0 after:2];
+          if (page.workbench)
+            {
+              if (*detail) page.fileWidth = MAX (page.fileWidth, ceil ([name sizeWithAttributes:@{NSFontAttributeName:font}].width));
+              [page.fileRows addObject:[NSValue valueWithRange:NSMakeRange (start, page.content.length - start)]];
+            }
+          else if (!page.dired) [page spaceFrom:start before:0 after:2];
         }
     }
 }
@@ -255,6 +373,7 @@ cf_gui_page_select (int selected)
       if (page.highlight.length)
         [layout removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:page.highlight];
       page.highlight = NSMakeRange (0, 0);
+      [page paintHover];
       // -1 clears selection. -2-row scrolls to an ordinary text or
       // heading row, keeping it separate from the clickable link indices.
       if (selected < -1)
@@ -271,9 +390,7 @@ cf_gui_page_select (int selected)
       NSRange range = page.links[selected].rangeValue;
       if (page.dired) range = [page.string lineRangeForRange:range];
       page.highlight = range;
-      NSColor *bg = host.view.selectedTextAttributes[NSBackgroundColorAttributeName];
-      [layout addTemporaryAttribute:NSBackgroundColorAttributeName
-                              value:bg ?: NSColor.selectedTextBackgroundColor forCharacterRange:range];
+      [page paintSelection];
       [page scrollRangeToVisible:range];
     }
 }
@@ -287,6 +404,17 @@ cf_gui_page_show (int selected)
       [page.textStorage setAttributedString:page.content];
       page.content = nil;
       [page alignDetails];
+      if (page.workbench)
+        {
+          [page addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+              options:NSTrackingInVisibleRect | NSTrackingActiveInKeyWindow |
+                      NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved
+              owner:page userInfo:nil]];
+          NSClipView *clip = page.enclosingScrollView.contentView;
+          clip.postsBoundsChangedNotifications = YES;
+          [NSNotificationCenter.defaultCenter addObserver:page selector:@selector(viewportChanged:)
+              name:NSViewBoundsDidChangeNotification object:clip];
+        }
       [host.window makeFirstResponder:page];
       cf_gui_page_select (selected);
     }

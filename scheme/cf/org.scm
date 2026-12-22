@@ -1,8 +1,10 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf org)
   (export org-commands)
-  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-archive) (cf org-edit)
-          (cf org-table) (cf org-sort) (cf org-clock) (cf org-capture) (cf org-links)
+  (import (chezscheme) (cf hooks) (cf interactive) (cf org-outline) (cf org-startup) (cf org-archive) (cf org-edit)
+          (cf org-table) (cf org-export) (cf org-footnote) (cf org-sort) (cf org-clock) (cf org-capture) (cf org-links)
+          (only (cf extensions) define-minor-mode! minor-mode-set-key!) (only (cf org-formula) org-formula-line?)
+          (only (cf org-log) task-settings)
           (only (cf org-planning) org-task-edits) (cf orderless))
 
   (define (require-org ctx)
@@ -90,7 +92,8 @@
 
   (define (todo ctx rows parents p)
     (let-values (((edits message)
-                  (org-task-edits rows (heading parents) (org-task-keywords rows) #f (current-date))))
+                  (org-task-edits rows (heading parents) (org-task-keywords rows) #f (current-date)
+                                  (task-settings rows (org-startup-options rows)) (lambda (s) (ctx 'prompt s)))))
       (let ((point
               (fold-left
                 (lambda (point edit)
@@ -110,6 +113,13 @@
           (let* ((row (vector-ref rows i)) (col (checkbox row))
                  (hit (ctx 'click)))
             (cond ((and hit (not (and col (<= (abs (- hit (row-start row) col)) 1)))) "")
+                  ((and (eq? op 'auto) (not (row-literal? row))
+                        (starts? (string-downcase (trim-left (row-body row))) "#+startup:"))
+                   (ctx 'call "org-mode-restart"))
+                  ((and (eq? op 'auto) (starts? (row-body row) "[fn:"))
+                   (ctx 'call "org-footnote-action"))
+                  ((and (eq? op 'auto) (org-formula-line? row))
+                   (org-table-edit ctx rows i p 'calculate-all))
                   ((and (eq? op 'auto) (org-table-line? (row-body row)))
                    (org-table-edit ctx rows i p 'align))
                   ((and col (not (eq? op 'todo))) (toggle-box ctx rows i parents col p))
@@ -150,13 +160,18 @@
     (unless (and (nonempty? file) (or (not path) (nonempty? path)))
       (error 'org "Expected archive and optional capture file names"))
     (editor-mode! 'org '(".org" ".org_archive") "#" 0)
-    (append (org-edit-commands require-org) (org-table-commands with-outline)
+    (define-minor-mode! 'org-beamer-mode "Edit Beamer environments." #f)
+    (minor-mode-set-key! 'org-beamer-mode "C-c C-b" 'org-beamer-select-environment)
+    (append (org-export-commands require-org) (org-footnote-commands with-outline)
+      (org-edit-commands require-org) (org-table-commands with-outline session-command)
       (org-sort-commands require-org) (org-clock-commands with-outline)
       (org-capture-commands require-org path templates (toggle 'auto))
       (org-link-commands require-org with-outline)
       (list
+        (session-command "org-mode-restart" "Reapply Org mode, hooks and file settings." '#()
+          (lambda (ctx) (require-org ctx) (ctx 'call "org-mode")))
         (session-command "org-toggle-checkbox" "Toggle a list checkbox and refresh its count."
-                         '#("mouse-1") (toggle 'box))
+                         '#("mouse-1" "C-c C-x C-b") (toggle 'box))
         (session-command "org-todo" "Cycle the enclosing heading through TODO, DONE and no state."
                          '#("C-c C-t" "s-T") (toggle 'todo))
         (session-command "org-mark-subtree" "Select the current heading and its children."

@@ -3,7 +3,7 @@
 ;; once, before visiting a destination. Never evaluate a template escape.
 (library (cf org-capture)
   (export org-capture-commands)
-  (import (chezscheme) (cf interactive) (cf org-outline) (cf org-calendar)
+  (import (chezscheme) (cf interactive) (cf org-outline) (cf org-startup) (cf org-calendar)
           (cf orderless) (only (cf runtime) buffer-value editor-buffer-id))
 
   (define standard
@@ -36,9 +36,6 @@
                      ((clock? s) s) ((char-upper-case? kind) (clock now)) (else #f))))
       (check (or (not at) (clock? at)) "Expected a date and optional HH:MM")
       (stamp kind (read-day day now) at)))
-  (define months '#("January" "February" "March" "April" "May" "June"
-                    "July" "August" "September" "October" "November" "December"))
-  (define days '#("Sunday" "Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday"))
   (define (format-date format-string d)
     (define out (open-output-string))
     (define n (string-length format-string))
@@ -50,9 +47,9 @@
         ((#\m) (two (date-month d))) ((#\d) (two (date-day d)))
         ((#\H) (two (date-hour d))) ((#\M) (two (date-minute d)))
         ((#\S) (two (date-second d))) ((#\F) (org-day d)) ((#\R) (clock d))
-        ((#\A) (vector-ref days (date-week-day d)))
+        ((#\A) (vector-ref org-day-names (date-week-day d)))
         ((#\a) (substring (code #\A) 0 3))
-        ((#\B) (vector-ref months (- (date-month d) 1)))
+        ((#\B) (vector-ref org-month-names (- (date-month d) 1)))
         ((#\b) (substring (code #\B) 0 3))
         (else (error 'org-capture "Unsupported date format"))))
     (let loop ((i 0))
@@ -68,6 +65,7 @@
     (define out (open-output-string))
     (define point #f)
     (define fields '())
+    (define all-fields '())
     (define (until s i)
       (or (find-string template s i) (error 'org-capture "Unclosed capture escape")))
     (define (choices spec start)
@@ -105,14 +103,23 @@
                      (day? (memv kind '(#\u #\t #\U #\T)))
                      (s (input (substring template (+ i 3) end) day?))
                      (answer (if day? (read-stamp kind s now) s)))
-                (set! fields (cons answer fields))
+                (unless day? (set! fields (cons answer fields)))
+                (set! all-fields (cons answer all-fields))
                 (display answer out)
                 (loop (if day? (+ next 1) next))))
              ((#\\)
-              (let ((k (and (< (+ i 2) n) (string->number (string (string-ref template (+ i 2)))))))
-                (check (and k (<= 1 k (length fields))) "Unknown capture field reference")
-                (display (list-ref fields (- (length fields) k)) out)
-                (loop (+ i 3))))
+              (let* ((star? (and (< (+ i 2) n) (char=? #\* (string-ref template (+ i 2)))))
+                     (answers (if star? all-fields fields))
+                     (start (+ i (if star? 3 2))))
+                (let digits ((j start) (k 0))
+                  (if (and (< j n) (char<=? #\0 (string-ref template j) #\9))
+                      (let ((v (+ (* k 10) (- (char->integer (string-ref template j)) 48))))
+                        (check (<= 1 v (length answers)) "Unknown capture field reference")
+                        (digits (+ j 1) v))
+                      (begin
+                        (check (> k 0) "Unknown capture field reference")
+                        (display (list-ref answers (- (length answers) k)) out)
+                        (loop j))))))
              ((#\<)
               (let ((end (until ">" (+ i 2))))
                 (display (format-date (substring template (+ i 2) end) now) out)
@@ -167,6 +174,7 @@
             (unless (null? options)
               (check (and (pair? (cdr options))
                           (case (car options)
+                            ((:tree-type) (org-tree-levels (cadr options)))
                             ((:immediate-finish :prepend) (boolean? (cadr options)))
                             ((:empty-lines :empty-lines-before :empty-lines-after)
                              (and (fixnum? (cadr options)) (<= 0 (cadr options) 10)))
@@ -203,7 +211,7 @@
             (check entry "Unknown capture key")
             (if (group? entry) (pick (car entry) (cadr entry)) entry)))))
 
-  (define (destination ctx path target now)
+  (define (destination ctx path target now grouping)
     (let* ((kind (and (pair? target) (car target)))
            (file (if kind (cadr target) target))
            (outline (if kind (cddr target) '()))
@@ -214,13 +222,13 @@
                                (and (not (eq? (ctx 'mode) 'org)) "~/inbox.org")))
                 (else file))
               (if journal?
-                  (append outline (map (lambda (fmt) (format-date fmt now))
-                                    '("%Y" "%Y-%m %B" "%F %A"))) outline)
+                  (append outline (org-datetree now grouping)) outline)
               (eq? kind 'file+headline))))
 
   ;; Follow direct children for an outline path. file+headline permits
   ;; the first exact match anywhere. Build any missing suffix in one edit.
-  (define (locate rows keywords outline anywhere? entry? prepend? eol)
+  (define (locate rows keywords outline anywhere? entry? prepend? eol step)
+    (define (child level) (if (zero? level) 1 (+ level step)))
     (define (before-children i stop)
       (if (or (>= i stop) (positive? (row-level (vector-ref rows i)))) i
           (before-children (+ i 1) stop)))
@@ -248,14 +256,14 @@
          (let ((found (let find ((i start))
                         (and (< i end)
                              (let* ((r (vector-ref rows i)) (d (row-level r)))
-                               (if (and (positive? d) (or anywhere? (= d (+ level 1)))
+                               (if (and (positive? d) (or anywhere? (= d (child level)))
                                         (or (string=? (org-title r) (car path))
                                             (string=? (org-heading-name r keywords) (car path))))
                                    i (find (+ i 1))))))))
            (if found
                (loop (cdr path) (row-level (vector-ref rows found)) (+ found 1) (org-end rows found) missing)
-               (loop (cdr path) (+ level 1) end end
-                     (string-append missing (stars (+ level 1)) " " (car path) eol))))))))
+               (loop (cdr path) (child level) end end
+                     (string-append missing (stars (child level)) " " (car path) eol))))))))
 
   (define (render kind level s cursor eol)
     (define rows (org-scan s))
@@ -319,8 +327,9 @@
       (require-org ctx)
       (let*-values (((before) (ctx 'view 'visible)) ((rows) (org-scan before)) ((eol) (org-newline rows))
                     ((keywords) (org-task-keywords rows))
+                    ((step) (org-level-step rows))
                     ((i level missing) (locate rows keywords outline anywhere? (eq? (caddr entry) 'entry)
-                                               (option entry ':prepend #f) eol))
+                                               (option entry ':prepend #f) eol step))
                     ((state) (and builtin? (starts? s "* TODO ") (not (assoc "TODO" keywords))
                                   (find (lambda (k) (not (cdr k))) keywords)))
                     ((s cursor) (if state
@@ -334,7 +343,7 @@
                              (apply string-append (make-list (option entry name (option entry ':empty-lines 0)) eol))))
                     ((start) (string-append prefix missing (if (and (zero? a) (string=? missing "")) ""
                                                               (gap ':empty-lines-before))))
-                    ((body point) (render (caddr entry) level s cursor eol))
+                    ((body point) (render (caddr entry) (if (zero? level) 0 (+ level step -1)) s cursor eol))
                     ((addition) (string-append start body (gap ':empty-lines-after)))
                     ((editing?) (and (car entry) (not (option entry ':immediate-finish #f))))
                     ((draft) (and editing? (make-capture (substring before 0 a) (substring before a n)
@@ -358,7 +367,8 @@
             ((#\a) (format "[[file:~a][~a]]" file (path-last file)))))
         (when title (check (single? title) "Expected a single nonempty task title"))
         (let*-values (((s cursor) (expand-template (list-ref entry 4) title source now ctx))
-                      ((target outline anywhere?) (destination ctx path (cadddr entry) now)))
+                      ((target outline anywhere?) (destination ctx path (cadddr entry) now
+                                                               (option entry ':tree-type #f))))
           (define (publish here) (insert here entry s cursor outline anywhere? (eq? templates standard)))
           (if target (ctx 'call-in-file target (session-command "org-capture" "Capture" '#() publish))
               (publish ctx)))))

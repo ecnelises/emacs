@@ -2,7 +2,7 @@
 ;; Workbench monthly archive. Build the complete result before any write.
 (library (cf org-archive)
   (export org-archive-plan)
-  (import (chezscheme) (cf org-outline))
+  (import (chezscheme) (cf org-outline) (cf org-startup))
 
   (define months '#("January" "February" "March" "April" "May" "June"
                     "July" "August" "September" "October" "November" "December"))
@@ -86,8 +86,8 @@
                 (string-append path (if (equal? path "") "" "/")
                                (parent-name (vector-ref rows (car names))))))))
 
-  (define (subtree rows first end at drawer? path parents eol)
-    (define delta (- 3 (row-level (vector-ref rows first))))
+  (define (subtree rows first end at drawer? path parents eol entry-level)
+    (define delta (- entry-level (row-level (vector-ref rows first))))
     (define entry (string-append ":PATH: " (parent-path rows parents) eol))
     (with-output-to-string
       (lambda ()
@@ -111,12 +111,12 @@
                 (if match (error 'archive "Ambiguous year or month in archive") (loop (+ i 1) i))
                 (loop (+ i 1) match))))))
 
-  ;; Compare complete level-three entries in the target month. A matching
+  ;; Compare complete entries in the target month. A matching
   ;; fragment inside a source block or another month is a different entry.
-  (define (archived? rows from end old piece eol)
+  (define (archived? rows from end old piece eol entry-level)
     (let loop ((i from))
       (and (< i end)
-           (if (= 3 (row-level (vector-ref rows i)))
+           (if (= entry-level (row-level (vector-ref rows i)))
                (let* ((next (org-end rows i)) (a (org-pos rows i)) (b (org-pos rows next))
                       (unterminated? (and (= b (string-length old))
                                           (not (char=? (string-ref old (- b 1)) #\newline)))))
@@ -135,18 +135,19 @@
                   ((date at drawer? path) (metadata rows first end now)))
       (let* ((year (car date)) (month (string-append year " " (vector-ref months (- (cdr date) 1))))
              (dest (org-scan old)) (n (vector-length dest))
+             (step (org-level-step dest)) (entry-level (+ 1 step step))
              (eol (org-newline (if (find-string old "\n" 0) dest rows)))
              (y (locate dest 0 n 1 year)) (stop (if y (org-end dest y) n))
-             (m (and y (locate dest (+ y 1) stop 2 month)))
+             (m (and y (locate dest (+ y 1) stop (+ 1 step) month)))
              (month-end (if m (org-end dest m) stop))
              (pos (org-pos dest month-end))
-             (piece (subtree rows first end at drawer? path parents eol)))
-        (when (and m (archived? dest (+ m 1) month-end old piece eol))
+             (piece (subtree rows first end at drawer? path parents eol entry-level)))
+        (when (and m (archived? dest (+ m 1) month-end old piece eol entry-level))
           (error 'archive "Identical subtree already archived. Check the destination"))
         (values (org-pos rows first) (org-pos rows end) month
                 (string-append (substring old 0 pos)
                                (if (or (zero? pos) (char=? (string-ref old (- pos 1)) #\newline)) "" eol)
                                (if y "" (string-append "* " year eol))
-                               (if m "" (string-append "** " month eol))
+                               (if m "" (string-append (make-string (+ 1 step) #\*) " " month eol))
                                piece (substring old pos (string-length old)))))))
 )

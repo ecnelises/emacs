@@ -91,6 +91,78 @@ def stamp(day):
 with TemporaryDirectory() as folder:
     base = Path(folder).resolve()
     path = base / "tasks.org"
+    planning = "#+STARTUP: logdone\r\n* TODO 写作\r\nSCHEDULED: <2026-02-02 Mon>"
+    with editor(path, planning) as (send, check):
+        send(b"\x0e" + todo + save, b"Saved")
+        logged = path.read_bytes().decode()
+        assert re.sub(r"CLOSED: \[\d{4}-\d\d-\d\d \w+ \d\d:\d\d\] ", "", logged) == planning.replace("TODO", "DONE")
+        assert "CLOSED: [" in logged
+        check(undo, planning)
+        check(redo + todo, planning.replace("TODO ", ""))
+    with editor(path, "#+STARTUP: logdone nologdone\n* TODO X") as (send, check):
+        check(b"\x0e" + todo, "#+STARTUP: logdone nologdone\n* DONE X")
+    odd = "#+STARTUP: odd\n* Parent\n* Other"
+    with editor(path, odd) as (send, check):
+        check(b"\x0e" + outline + b"cWrite", odd.replace("* Other", "*** TODO Write\n* Other"))
+        check(undo + undo + b"\x0e" + outline + b"r", odd.replace("* Other", "*** Other"))
+        check(outline + b"l", odd)
+    # Closing notes, planning changes, repeat and refile logs are part of
+    # the same undo step as the originating command, even at bare EOF.
+    def mask_log(text):
+        return re.sub(r"\[\d{4}-\d\d-\d\d \w+ \d\d:\d\d\]", "[stamp]", text)
+
+    before = "#+STARTUP: lognotedone logdrawer\r\n* TODO 写作"
+    with editor(path, before) as (send, check):
+        send(b"\x0e" + todo, b"Log note")
+        send(cancel, b"cancelled")
+        check(b"", before)
+        send(todo + "完成\r".encode() + save, b"Saved")
+        assert mask_log(path.read_bytes().decode()) == (before.replace("TODO", "DONE") +
+            "\r\nCLOSED: [stamp]\r\n:LOGBOOK:\r\n- CLOSING NOTE [stamp] \\\\\r\n  完成\r\n:END:")
+        check(undo, before)
+    before = "#+STARTUP: lognotereschedule logredeadline logdrawer nologstatesreversed\n* TODO X\n" \
+             "SCHEDULED: <2026-01-01 Thu> DEADLINE: <2026-01-02 Fri>\nBody"
+    with editor(path, before) as (send, check):
+        send(b"\x0e" + schedule + b"2026-03-04\r", b"Log note")
+        send(b"Moved\r" + deadline + b"-\r" + save, b"Saved")
+        assert mask_log(path.read_text()).endswith(
+            'SCHEDULED: <2026-03-04 Wed>\n:LOGBOOK:\n- Rescheduled from "[2026-01-01 Thu]" on [stamp] \\\\\n'
+            '  Moved\n- Removed deadline, was "[2026-01-02 Fri]" on [stamp]\n:END:\nBody')
+        check(undo + undo, before)
+    before = "#+STARTUP: nologrepeat\n* TODO X\nSCHEDULED: <2026-01-01 Thu +1d>"
+    with editor(path, before) as (send, check):
+        check(b"\x0e" + todo, before.replace("01 Thu", "02 Fri"))
+    before = "#+STARTUP: logrefile\n* Source\nBody\n* Target"
+    with editor(path, before) as (send, check):
+        send(b"\x0e" + refile + b"Target\r" + save, b"Saved")
+        assert mask_log(path.read_text()).endswith("* Target\n** Source\n- Refiled on [stamp]\nBody")
+        check(undo, before)
+    footnote = outline + b"f"
+    move = b"\x0e\x0e\x05\x02\x02"
+    for config, reply, result in [
+        ("fninline", b"", "Body[fn:1:!] X"),
+        ("fnanon", b"", "Body[fn::!] X"),
+        ("fninline fnconfirm", b"\r", "Body[fn:1:!] X"),
+        ("fninline fnprompt", b"cite\r", "Body[fn:cite:!] X"),
+        ("fnlocal", b"", "Body[fn:1] X\r\n\r\n[fn:1]! "),
+    ]:
+        before = f"#+STARTUP: {config}\r\n* H\r\nBody X\r\n** Next\r\ny\r\n"
+        with editor(path, before) as (send, check):
+            check(move + footnote + reply + b"!", before.replace("Body X", result))
+            check(undo + undo, before)
+    before = "#+TITLE: Demo\n* H\nBody X\n** Next\ny\n"
+    expected = before.replace("Body X", "Body[fn:1] X") + "\n* Footnotes\n\n[fn:1] \n"
+    with editor(path, before) as (send, check):
+        check(move + footnote, expected)
+        send(footnote, b"Footnote reference")
+        send(footnote, b"Footnote definition")
+        check(b"\x1bxorg-footnote-delete\r", before + "\n* Footnotes\n\n")
+        check(undo, expected)
+    before = "A[fn:8] B[fn:3] C[fn:8]\n#+begin_example\n[fn:8]\n#+end_example\n* Footnotes\n\n[fn:3] 乙\n[fn:8] 甲\n"
+    with editor(path, before) as (send, check):
+        check(b"\x15" + footnote + b"r\x15" + footnote + b"s",
+              "A[fn:1] B[fn:2] C[fn:1]\n#+begin_example\n[fn:8]\n#+end_example\n* Footnotes\n\n[fn:1] 甲\n[fn:2] 乙\n")
+        check(undo + undo, before)
     # One subtree transaction includes nested headings and opaque metadata.
     # Transfer the separator at the join when the last node ends without LF.
     left = ("* TODO 前端 😀\r\n:PROPERTIES:\r\n:ID: 锚点\r\n:END:\r\n"
@@ -246,10 +318,11 @@ with TemporaryDirectory() as folder:
         check(undo + undo, old)
         send(b"\x13Body\r" + todo + save, b"Saved")
         repeated = path.read_bytes().decode()
-        masked = re.sub(r"(?<=:LAST_REPEAT: )\[" + stamp(now) + r" \d\d:\d\d\]", "[stamp]", repeated)
+        masked = re.sub(r"\[" + stamp(now) + r" \d\d:\d\d\]", "[stamp]", repeated)
         assert masked == (old.replace("2028-01-31 Mon", "2028-02-29 Tue")
                           .replace("2028-02-29 +1y", "2029-02-28 Wed +1y")
-                          .replace("[2018-01-01 Mon]", "[stamp]")), masked
+                          .replace("[2018-01-01 Mon]", "[stamp]")
+                          .replace("Body", '- State "DONE"       from "TODO"       [stamp]\r\nBody')), masked
         check(b"!", repeated.replace("Body", "Body!"))
         check(undo + undo, old)
         check(redo, repeated)
@@ -260,7 +333,7 @@ with TemporaryDirectory() as folder:
         repeated = path.read_text()
         assert ("SCHEDULED: <" + stamp(now + timedelta(days=1)) + " ++1d> DEADLINE: <" +
                 stamp(now + timedelta(days=14)) + " .+2w>\n:PROPERTIES:\n:LAST_REPEAT: [") in repeated
-        assert repeated.endswith("\n:END:")
+        assert '\n:END:\n- State "DONE"       from "TODO"       [' in repeated
         check(undo, old)
 
     ambiguous = "* TODO Bad\nSCHEDULED: <2028-01-01 +1d ++1w>"

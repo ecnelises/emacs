@@ -1,9 +1,10 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Keep a table edit and its new field position in the same transaction.
 (library (cf org-table)
-  (export org-table-commands org-table-edit org-table-field? org-table-cells
+  (export org-align-tables org-table-commands org-table-edit org-table-field? org-table-cells
           (rename (current-field org-table-column)))
-  (import (chezscheme) (cf cells) (cf org-outline) (cf interactive))
+  (import (chezscheme) (cf cells) (cf org-outline) (cf org-formula)
+          (only (cf arguments) current-prefix-argument))
 
   (define (table-row? row)
     (and (not (row-literal? row)) (org-table-line? (row-body row))))
@@ -88,7 +89,7 @@
     (ctx 'apply (vector (vector end end (get-output-string out))) p #f)
     "Table rule inserted")
 
-  (define (org-table-edit ctx rows i p op)
+  (define (table-plan rows i p op)
     (define (at? k)
       (and (<= 0 k) (< k (vector-length rows)) (table-row? (vector-ref rows k))))
     (define row (vector-ref rows i))
@@ -169,6 +170,18 @@
                   (display (make-string (+ 2 width) #\-) out)
                   (write-char (if (= (+ k 1) count) #\| #\+) out))))))
       (when (memq op '(down split)) (move-down!))
+      (when (memq op '(calculate calculate-all))
+        (when (> (* n count) 500000) (error 'org "Table too large to recalculate"))
+        (let ((grid (vector-map
+                      (lambda (fields)
+                        (and fields (vector-append (vector-map field-text fields)
+                                                   (make-vector (- count (vector-length fields)) "")))) data)))
+          (org-calculate! rows (+ hi 1) grid count (and (eq? op 'calculate) here))
+          (do ((j 0 (+ 1 j))) ((= j n))
+            (let ((fields (vector-ref grid j)))
+              (when fields
+                (vector-set! data j (vector-map (lambda (s) (make-field 0 s (columns s))) fields)))))
+          (set! op 'align)))
       (do ((j 0 (+ j 1))) ((> j n))
         (let ((cells (if (= j n) inserted (fields-at j))))
           (when cells
@@ -206,24 +219,51 @@
           (when (and (memq op '(down split)) (equal? (row-eol (row-at j)) ""))
             (display (org-newline rows) out)))
         (when (< j (- n 1)) (display (row-eol (row-at j)) out)))
-      (let* ((result (get-output-string out))
-             (edits (if (equal? result (ctx 'view 'read first last))
-                        '#() (vector (vector first last result)))))
-        (ctx 'apply edits (+ first point) #f)
-        (case op
-          ((row below) "Table row inserted")
-          (else "Table aligned")))))
+      (values first last (get-output-string out) (+ first point) (+ hi 1))))
 
-  (define (org-table-commands with-outline)
+  (define (org-table-edit ctx rows i p op)
+    (define formula? (and (memq op '(calculate calculate-all)) (org-formula-line? (vector-ref rows i))))
+    (when (and formula? (zero? i)) (error 'org "Expected a table above #+TBLFM"))
+    (let-values (((first last result point next)
+                  (if formula? (table-plan rows (- i 1) (org-pos rows (- i 1)) 'calculate-all)
+                      (table-plan rows i p op))))
+      (ctx 'apply (if (equal? result (ctx 'view 'read first last))
+                      '#() (vector (vector first last result)))
+                  (if formula? (+ p (- first last) (string-length result)) point) #f)
+      (case op ((row below) "Table row inserted")
+               ((calculate calculate-all) "Table recalculated") (else "Table aligned"))))
+
+  ;; Startup uses the same field parser, numeric alignment and Unicode
+  ;; widths as TAB. Preserve all text outside table ranges, including EOLs.
+  (define (org-align-tables text rows)
+    (define out (open-output-string))
+    (let loop ((i 0) (pos 0))
+      (cond
+        ((>= i (vector-length rows))
+         (display (substring text pos (string-length text)) out)
+         (get-output-string out))
+        ((not (table-row? (vector-ref rows i))) (loop (+ i 1) pos))
+        (else
+         (let-values (((a b table point next) (table-plan rows i (org-pos rows i) 'align)))
+           (display (substring text pos a) out)
+           (display table out)
+           (when (> (port-position out) (+ b 4194304))
+             (error 'org "Startup alignment exceeds 4M additional characters"))
+           (loop next b))))))
+
+  (define (org-table-commands with-outline session-command)
     (define (command name doc keys op)
       (session-command name doc keys
         (lambda (ctx)
           (with-outline ctx (lambda (rows i p parents)
                               (if (eq? op 'rule) (insert-rule ctx rows i p)
-                                  (org-table-edit ctx rows i p op)))))))
+                                  (org-table-edit ctx rows i p
+                                    (if (and (eq? op 'calculate) (current-prefix-argument))
+                                        'calculate-all op))))))))
     (list
       (command "org-table-align" "Align this Org table." '#() 'align)
-      (command "org-table-next-field" "Align and move to the next table field." '#("C-c C-x f") 'next)
+      (command "org-table-recalculate" "Recalculate a row, or the whole table with a prefix." '#("C-c *") 'calculate)
+      (command "org-table-next-field" "Align and move to the next table field." '#() 'next)
       (command "org-table-next-row" "Align and move down in this column." '#() 'down)
       (command "org-table-previous-field" "Align and move back one field." '#("C-c C-x b") 'previous)
       (command "org-table-insert-row" "Insert an empty row above." '#() 'row)

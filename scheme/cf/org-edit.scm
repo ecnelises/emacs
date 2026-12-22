@@ -3,8 +3,8 @@
 ;; offsets, including for a backwards region or an unterminated last line.
 (library (cf org-edit)
   (export org-edit-commands)
-  (import (chezscheme) (cf org-outline) (cf org-planning) (cf org-properties)
-          (cf interactive) (cf orderless) (only (cf org-table) org-table-edit org-table-field?)
+  (import (chezscheme) (cf org-outline) (cf org-startup) (cf org-log) (cf org-planning) (cf org-properties)
+          (cf interactive) (cf org-tags) (cf orderless) (only (cf org-table) org-table-edit org-table-field?)
           (only (cf arguments) current-prefix-argument)
           (only (cf org-sources) for-each-org-source) (only (cf recovery) content-id)
           (only (cf decorations) buffer-folds reveal-range!))
@@ -35,28 +35,33 @@
                                              (if (= n a) "" " ")))))))
 
   (define (apply-metadata ctx p m edit message before-title?)
-    (define a (vector-ref edit 0))
-    (define b (vector-ref edit 1))
-    (define text (vector-ref edit 2))
+    (define edits (if (vector? edit) (list edit) edit))
     (define (map-point x)
-      (cond ((or (not x) (< x a)) x)
-            ((and (= x a) (not (and before-title? (= a b)))) x)
-            ((>= x b) (+ x (- a b) (string-length text)))
-            (else (min x (+ a (string-length text))))))
-    (if (string=? text (ctx 'view 'read a b)) "Org unchanged"
+      (and x
+           (fold-left (lambda (v e)
+                        (let ((a (vector-ref e 0)) (b (vector-ref e 1)) (n (string-length (vector-ref e 2))))
+                          (cond ((< x a) v)
+                                ((and (= x a) (not (and before-title? (= a b)))) v)
+                                ((>= x b) (+ v (- a b) n))
+                                (else (- v (max 0 (- x a n)))))))
+                      x edits)))
+    (if (for-all (lambda (e) (string=? (vector-ref e 2) (ctx 'view 'read (vector-ref e 0) (vector-ref e 1))))
+                 edits)
+        "Org unchanged"
         (begin
-          (ctx 'apply (vector edit) (map-point p) (map-point m))
+          (ctx 'apply (list->vector edits) (map-point p) (map-point m))
           message)))
 
   (define (metadata ctx rows head p m key)
     (define tags? (equal? key "tags"))
     (define input
-      (trim-right (trim-left
-        (ctx 'prompt (if tags? "Tags (a:b, - clears): "
-                         (string-append key " YYYY-MM-DD, today, +/-N [HH:MM] [+1w], - clears: "))))))
+      (if tags? (org-tag-input ctx rows head)
+          (trim-right (trim-left
+            (ctx 'prompt (string-append key " YYYY-MM-DD, today, +/-N [HH:MM] [+1w], - clears: "))))))
     (define edit
       (if tags? (org-tags-edit (vector-ref rows head) input)
-          (org-plan-edit rows head key input (current-date))))
+          (org-plan-edits rows head key input (current-date) (org-startup-options rows)
+                          (lambda (s) (ctx 'prompt s)))))
     (apply-metadata ctx p m edit (if tags? "Tags updated" (string-append key " updated")) #f))
 
   ;; For adjacent subtrees A B -> B A, keep the document's final newline
@@ -71,13 +76,22 @@
           (values (string-append right (substring left (- n k) n) (substring left 0 (- n k)))
                   (+ m k)))))
 
-  (define (shifted-subtree rows head end delta eol)
+  (define (refile-log ctx rows head target)
+    (let* ((settings (org-startup-options target)) (policy (log-setting settings 'refile)))
+      (and policy
+           (car (logged-edits rows (org-planning-end rows head) '() settings policy
+                  (string-append "Refiled on " (log-stamp (current-date)))
+                  (lambda (s) (ctx 'prompt s)) (org-newline target))))))
+
+  (define (shifted-subtree rows head end delta eol history)
     (let ((out (open-output-string)))
       (do ((i head (+ i 1))) ((= i end) (get-output-string out))
         (let* ((row (vector-ref rows i)) (s (row-body row)))
           (cond ((zero? (row-level row)) (display s out))
                 ((positive? delta) (display (make-string delta #\*) out) (display s out))
                 (else (display (substring s (- delta) (string-length s)) out)))
+          (when (and history (= (vector-ref history 0) (+ (row-start row) (string-length s))))
+            (display (vector-ref history 2) out))
           (unless (equal? (row-eol row) "") (display (or eol (row-eol row)) out))
           (when (> (port-position out) 4194304) (error 'org "Subtree exceeds 4M characters"))))))
 
@@ -99,10 +113,10 @@
                 (offer (format "~a:~a  ~a" file (+ i 1) (row-body row)) i)))))))
     (define (move file slot revision text target parent)
       (let* ((at (if parent (org-pos target (org-end target parent)) (string-length text)))
-             (depth (if parent (+ 1 (row-level (vector-ref target parent))) 1))
+             (depth (if parent (+ (org-level-step target) (row-level (vector-ref target parent))) 1))
              (delta (- depth (row-level (vector-ref rows head))))
              (eol (org-newline target))
-             (s (shifted-subtree rows head end delta eol))
+             (s (shifted-subtree rows head end delta eol (refile-log ctx rows head target)))
              (paste (string-append
                       (if (or (zero? at) (char=? (string-ref text (- at 1)) #\newline)) "" eol)
                       s (if (char=? (string-ref s (- (string-length s) 1)) #\newline) "" eol))))
@@ -132,11 +146,12 @@
                     (let ((label (format "~a  ~a" (+ 1 i) (row-body (vector-ref rows i)))))
                       (loop (+ 1 i) (cons (cons label i) out))))))))
     (define destination (and parent (org-pos rows (org-end rows parent))))
+    (define step (org-level-step rows))
     (define delta
       (case op
-        ((promote promote-after) -1)
-        ((demote) 1)
-        ((refile) (+ 1 (- (row-level (vector-ref rows parent)) depth)))
+        ((promote promote-after) (- (min step (- depth 1))))
+        ((demote) (if (and (= step 2) (even? depth)) 1 step))
+        ((refile) (+ step (- (row-level (vector-ref rows parent)) depth)))
         (else 0)))
     (define (previous)
       (let loop ((i (- head 1)))
@@ -166,11 +181,12 @@
          (when (= depth 1) (error 'org "Already a top-level heading"))
          ;; Move past the remaining siblings. Otherwise promoting the
          ;; heading would silently adopt them as its children.
-         (org-pos rows (org-end rows head (- depth 1))))
+         (org-pos rows (org-end rows head (+ depth delta))))
         (else stop)))
+    (define history (and (eq? op 'refile) (refile-log ctx rows head rows)))
     (define moved
-      (if (zero? delta) (ctx 'view 'read start stop)
-          (shifted-subtree rows head end delta #f)))
+      (if (and (zero? delta) (not history)) (ctx 'view 'read start stop)
+          (shifted-subtree rows head end delta #f history)))
     (define-values (replacement offset)
       (cond ((< from start) (transpose (ctx 'view 'read from start) moved))
             ((< stop to) (transpose moved (ctx 'view 'read stop to)))
@@ -181,7 +197,9 @@
       (cond ((not x) #f)
             ((= x stop) last)
             (else
-             (let loop ((i head) (out (+ first (- x start))))
+             (let loop ((i head) (out (+ first (- x start)
+                                           (if (and history (> x (vector-ref history 0)))
+                                               (string-length (vector-ref history 2)) 0))))
                (cond ((or (zero? delta) (= i end) (>= (org-pos rows i) x)) (min last out))
                      ((zero? (row-level (vector-ref rows i))) (loop (+ i 1) out))
                      ;; If point was in the deleted stars, clamp it to
@@ -199,7 +217,7 @@
     (define before? (and (> at 0) (not (string=? (ctx 'view 'read (- at 1) at) "\n"))))
     (define prefix
       (string-append (if before? eol "")
-                     (make-string (+ (row-level row) (if child? 1 0)) #\*) (todo-prefix rows todo?)))
+                     (make-string (+ (row-level row) (if child? (org-level-step rows) 0)) #\*) (todo-prefix rows todo?)))
     (ctx 'apply (vector (vector at at (string-append prefix (if before? "" eol))))
          (+ at (string-length prefix)) #f)
     (if todo? "New TODO" "New heading"))
@@ -221,7 +239,7 @@
                      (else (min p end))))
     (define to (if (and (= at start) (not before?) (not (eqv? head i))) (min p end) at))
     (define prefix (string-append (if (or before? (= at start)) "" eol)
-                                  (make-string (+ level (if child? 1 0)) #\*)
+                                  (make-string (+ level (if child? (org-level-step rows) 0)) #\*)
                                   (todo-prefix rows todo?)))
     ;; At the ellipsis M-RET keeps the children folded. Explicitly
     ;; splitting a heading, or inserting from its stars, shows its body.
@@ -346,6 +364,13 @@
                     ((not head) (error 'org "No Org heading at point"))
                     ((or (eq? op 'refile-other) (and (eq? op 'refile) (current-prefix-argument)))
                      (refile-elsewhere ctx rows head))
+                    ((eq? op 'beamer)
+                     (apply-metadata ctx p m (org-beamer-edit ctx rows head) "Beamer properties updated" #f))
+                    ((eq? op 'note)
+                     (apply-metadata ctx p m
+                       (logged-edits rows (org-planning-end rows head) '() (org-startup-options rows)
+                         'note (string-append "Note taken on " (log-stamp (current-date)))
+                         (lambda (s) (ctx 'prompt s))) "Note added" #f))
                     ((string? op) (metadata ctx rows head p m op))
                     ((memq op '(priority priority-up priority-down))
                      (apply-metadata ctx p m (priority-edit ctx rows (vector-ref rows head) op) "Priority updated" #t))
@@ -364,7 +389,10 @@
       (command "org-insert-todo-heading-or-item" "Insert a checkbox item or TODO heading." '#() 'meta-todo)
       (command "org-schedule" "Set or clear the schedule." '#("C-c C-s") "SCHEDULED:")
       (command "org-deadline" "Set or clear the deadline." '#("C-c C-d") "DEADLINE:")
-      (command "org-set-tags" "Replace the heading's tags." '#("C-c C-q") "tags")
+      (command "org-add-note" "Add a timestamped note to this entry." '#("C-c C-z") 'note)
+      (command "org-beamer-select-environment" "Set Beamer properties and tags." '#() 'beamer)
+      (command "org-set-tags-command" "Toggle or edit the heading's tags." '#("C-c C-q") "tags")
+      (command "org-set-tags" "Edit the heading's tags." '#() "tags")
       (command "org-priority" "Set or clear the heading's priority." '#("C-c C-x a") 'priority)
       (command "org-priority-up" "Raise priority by one step." '#() 'priority-up)
       (command "org-priority-down" "Lower priority by one step." '#() 'priority-down)

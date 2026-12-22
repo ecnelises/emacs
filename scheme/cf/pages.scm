@@ -59,6 +59,8 @@
                                 ("org-deadline" . "org-agenda-deadline")
                                 ("org-priority" . "org-agenda-priority")
                                 ("org-set-tags" . "org-agenda-set-tags")
+                                ("org-set-tags-command" . "org-agenda-set-tags")
+                                ("org-add-note" . "org-agenda-add-note")
                                 ("org-set-property" . "org-agenda-set-property")
                                 ("org-clock-in" . "org-agenda-clock-in")
                                 ("org-clock-out" . "org-agenda-clock-out")
@@ -228,7 +230,7 @@
       (define action (agenda-visit-action request))
       (define edit (case action
                      ((todo) "org-todo") ((schedule) "org-schedule") ((deadline) "org-deadline")
-                     ((tags) "org-set-tags") ((priority) "org-priority") ((visit) #f)
+                     ((tags) "org-set-tags") ((note) "org-add-note") ((priority) "org-priority") ((visit) #f)
                      ((priority-up) "org-priority-up") ((priority-down) "org-priority-down")
                      ((property) "org-set-property") ((archive) "org-archive-subtree-by-month")
                      ((refile) "org-refile") ((refile-other) "org-refile-to-file")
@@ -258,7 +260,11 @@
         (cond ((agenda-visit? answer) (agenda-action! answer))
               ((agenda-batch? answer)
                (let* ((s (current-special))
-                      (message (apply-agenda-batch! answer (and s (special-render s)) workspace view project)))
+                      (message
+                       (apply-agenda-batch! answer (and s (special-render s)) workspace view project
+                         (lambda (label)
+                           (invoke (session-command "org-log-note" "Log note" '#()
+                                     (lambda (ctx) (ctx 'prompt label))) 1)))))
                  (render! s)
                  message))
               ((string? answer) answer)
@@ -310,7 +316,8 @@
     ;; Give every shortcut its own target. Keyboard navigation, Return
     ;; and clicking a label must all execute the same command.
     (define actions
-      '((#\a "Agenda" "consult-org-agenda") (#\A "Today" "org-agenda-today")
+      '((#\a "Agenda" "org-agenda") (#\o "Open TODOs" "consult-org-agenda")
+        (#\A "Today" "org-agenda-today")
         (#\w "Next seven days" "org-agenda-week") (#\n "Notes" "workbench-open-notes")
         (#\c "Capture" "org-capture") (#\C "Capture for today" "org-capture-today")
         (#\s "Scratch" "workbench-scratch") (#\b "Buffers" "consult-buffer")

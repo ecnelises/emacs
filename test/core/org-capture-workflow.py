@@ -70,9 +70,21 @@ with TemporaryDirectory() as tmp:
       (import (cf extensions))
       (set-default! 'org-capture-templates
         '(("p" "Projects")
+          ("q" "Quarter" entry (file+datetree current) "* %?" :tree-type (quarter month))
+          ("m" "Meeting" entry current "* %^{When}t %^{Name} %\\1 %\\*1" :immediate-finish #t)
           ("pt" "Ticket" entry (file+headline current "Work")
            "* %^{Project|Blue|Green} %?\nProject: %\\1" :prepend #t :empty-lines-after 1)))
     '''
+    with editor(path, "", groups) as (send, check):
+        send(capture + b"m", b"When (today")
+        check(b"2026-03-04\rAlex\r", "* <2026-03-04 Wed> Alex Alex <2026-03-04 Wed>\n")
+    with editor(path, "#+STARTUP: odd\n* Work\n", groups) as (send, check):
+        send(capture + b"pt", b"Blue")
+        check(b"green\rRead" + finish, "#+STARTUP: odd\n* Work\n*** Green Read\nProject: Green\n\n")
+    with editor(path, "", groups) as (send, check):
+        prefix = f"* {now.year}-Q{1 + (now.month - 1) // 3}\n** {now:%Y-%m %B}\n"
+        check(capture + b"qPlan" + finish, prefix + "*** Plan\n")
+        check(capture + b"qReview" + finish, prefix + "*** Plan\n*** Review\n")
     before = "#+TODO: NEXT | DONE\n* NEXT [#A] Work :tag:\n:PROPERTIES:\n:ID: w\n:END:\nIntro\n"
     with editor(path, before + "** Old\n", groups) as (send, check):
         send(capture + b"p", b"Projects [t]Ticket")

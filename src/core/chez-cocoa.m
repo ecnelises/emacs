@@ -3,10 +3,13 @@
 // survives an FFI call. Scheme pulls edits after AppKit dispatch.
 #import "chez-grid.h"
 #import "chez-metal.h"
+#import <ImageIO/ImageIO.h>
 #import <IOKit/hidsystem/IOLLEvent.h>
 
 @interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate>
-@property (copy) NSIndexSet *hiddenCharacters;
+@property (copy) NSIndexSet *hiddenCharacters, *maskedStars, *inlineHidden, *inlineLabels;
+@property (copy) NSDictionary<NSNumber *, NSImage *> *inlinePictures;
+@property BOOL hasOrgLayout;
 @property NSFont *fixedFace, *variableFace;
 @property NSArray<NSFont *> *styleFonts;
 @property BOOL hasStyledText;
@@ -66,28 +69,43 @@ editor_font (BOOL proportional, CGFloat delta, BOOL bold)
   return face;
 }
 
+// Family matching can return Medium or Text even for a zero weight trait.
+// Prefer a named Regular face, including families whose PostScript name
+// omits the suffix (e.g. IBMPlexMono).
 static NSFont *
-configured_font (const char *name, CGFloat size, const char *han, BOOL variable, NSFontWeight weight)
+family_face (NSString *name, CGFloat size, NSFontWeight weight)
 {
-  NSString *family = [NSString stringWithUTF8String:name];
-  NSFont *font = [NSFont fontWithName:family size:size];
-  if (!font) font = [NSFontManager.sharedFontManager fontWithFamily:family traits:0 weight:5 size:size];
-  NSDictionary *traits = @{NSFontWeightTrait:@(weight)};
-  if (font.familyName.length && weight != NSFontWeightRegular)
-    {
-      NSFontDescriptor *descriptor = [NSFontDescriptor fontDescriptorWithFontAttributes:
-        @{NSFontFamilyAttribute:font.familyName, NSFontTraitsAttribute:traits}];
-      NSFont *face = [NSFont fontWithDescriptor:descriptor size:size];
-      if ([face.familyName isEqual:font.familyName]) font = face;
-    }
+  NSFontManager *manager = NSFontManager.sharedFontManager;
+  NSFont *named = [NSFont fontWithName:name size:size];
+  NSString *family = named.familyName ?: name;
+  if (weight == NSFontWeightRegular)
+    for (NSArray *member in [manager availableMembersOfFontFamily:family])
+      if ([member[1] caseInsensitiveCompare:@"Regular"] == NSOrderedSame)
+        {
+          NSFont *regular = [NSFont fontWithName:member[0] size:size];
+          if (regular) return regular;
+        }
+  NSFontDescriptor *descriptor = [NSFontDescriptor fontDescriptorWithFontAttributes:
+    @{NSFontFamilyAttribute:family, NSFontTraitsAttribute:@{NSFontWeightTrait:@(weight)}}];
+  NSFont *matched = [NSFont fontWithDescriptor:descriptor size:size];
+  return [matched.familyName isEqual:family] ? matched : named;
+}
+
+static NSFont *
+configured_font (const char *name, CGFloat size, const char *han, BOOL variable,
+                 NSFontWeight weight, NSFontWeight han_weight)
+{
+  NSFont *font = family_face ([NSString stringWithUTF8String:name], size, weight);
   if (!font) font = variable ? [NSFont systemFontOfSize:size weight:weight] :
     [NSFont monospacedSystemFontOfSize:size weight:weight];
   NSMutableArray *cascade = [NSMutableArray array];
   // Specifying a single Han face as the entire cascade cuts off symbol
   // and emoji fallback. Retain Core Text's language-aware list too.
   if (*han)
-    [cascade addObject:[NSFontDescriptor fontDescriptorWithFontAttributes:
-      @{NSFontFamilyAttribute:[NSString stringWithUTF8String:han], NSFontTraitsAttribute:traits}]];
+    {
+      NSFont *fallback = family_face ([NSString stringWithUTF8String:han], size, han_weight);
+      if (fallback) [cascade addObject:fallback.fontDescriptor];
+    }
   for (NSString *fallback in @[@"Apple Symbols", @"Apple Color Emoji"])
     [cascade addObject:[NSFontDescriptor fontDescriptorWithFontAttributes:@{NSFontFamilyAttribute:fallback}]];
   NSArray *defaults = CFBridgingRelease (CTFontCopyDefaultCascadeListForLanguages (
@@ -208,6 +226,10 @@ logical_line_end (NSString *s, NSUInteger pos)
   NSRect visible = NSIntersectionRect (self.visibleRect, self.bounds);
   BOOL direct = !self.metalFailed && CFMetalTextView.rendererMode == 1 && NSGraphicsContext.currentContext.isDrawingToScreen
     && !NSIsEmptyRect (visible) && self.numberStyle && self.layer && scale > 0;
+  // Match the text viewport so Core Animation never stretches the
+  // rounded drawable to a fractional gutter width or height.
+  if (direct)
+    visible = [self convertRectFromBacking:NSIntegralRect ([self convertRectToBacking:visible])];
   if (self.canvas && (!direct || ![self.canvas matches:self visible:visible scale:scale]))
     {
       [self.canvas detach];
@@ -506,13 +528,13 @@ void cf_gui_scroll_to (int pane, size_t index)
                           shouldUseAction:(NSControlCharacterAction)action
                forControlCharacterAtIndex:(NSUInteger)index
 {
-  return [self.hiddenCharacters containsIndex:index] ? NSControlCharacterActionZeroAdvancement : action;
+  return ([self.hiddenCharacters containsIndex:index] || [self.inlineHidden containsIndex:index]) ? NSControlCharacterActionZeroAdvancement : action;
 }
 
 - (BOOL)layoutManager:(NSLayoutManager *)manager
       shouldBreakLineByWordBeforeCharacterAtIndex:(NSUInteger)index
 {
-  return ![self.hiddenCharacters containsIndex:index];
+  return ![self.hiddenCharacters containsIndex:index] && ![self.inlineHidden containsIndex:index];
 }
 
 - (NSUInteger)layoutManager:(NSLayoutManager *)manager
@@ -521,27 +543,64 @@ void cf_gui_scroll_to (int pane, size_t index)
               forGlyphRange:(NSRange)range
 {
   NSIndexSet *hidden = self.hiddenCharacters;
-  if (!hidden.count || !range.length) return 0;
+  NSIndexSet *stars = self.maskedStars;
+  NSIndexSet *suppressed = self.inlineHidden, *labels = self.inlineLabels;
+  if ((!hidden.count && !stars.count && !suppressed.count && !labels.count) || !range.length) return 0;
   NSUInteger lo = indices[0], hi = indices[range.length - 1];
-  if (lo <= hi && ![hidden intersectsIndexesInRange:NSMakeRange (lo, hi - lo + 1)])
+  if (lo <= hi && ![hidden intersectsIndexesInRange:NSMakeRange (lo, hi - lo + 1)]
+      && ![suppressed intersectsIndexesInRange:NSMakeRange (lo, hi - lo + 1)]
+      && ![labels intersectsIndexesInRange:NSMakeRange (lo, hi - lo + 1)]
+      && ![stars intersectsIndexesInRange:NSMakeRange (lo, hi - lo + 1)])
     return 0;
   NSMutableData *g = [NSMutableData dataWithBytes:glyphs length:sizeof *glyphs * range.length];
   NSMutableData *p = [NSMutableData dataWithBytes:props length:sizeof *props * range.length];
   CGGlyph *out = g.mutableBytes;
   NSGlyphProperty *properties = p.mutableBytes;
+  UniChar blank = ' ';
+  CGGlyph space = 0;
+  if (stars.count || labels.count) CTFontGetGlyphsForCharacters ((__bridge CTFontRef)font, &blank, &space, 1);
   UniChar dots = 0x2026;
   CGGlyph marker = 0;
   CTFontGetGlyphsForCharacters ((__bridge CTFontRef)font, &dots, &marker, 1);
   for (NSUInteger i = 0; i < range.length; ++i)
     {
       NSUInteger pos = indices[i];
-      if (![hidden containsIndex:pos]) continue;
+      if (![hidden containsIndex:pos])
+        {
+          if ([suppressed containsIndex:pos])
+            {
+              out[i] = 0;
+              properties[i] = NSGlyphPropertyNull;
+            }
+          else if (space && ([stars containsIndex:pos] || [labels containsIndex:pos]))
+            out[i] = space;
+          continue;
+        }
       BOOL first = marker && (!pos || ![hidden containsIndex:pos - 1]);
       out[i] = first ? marker : 0;
       properties[i] = first ? 0 : NSGlyphPropertyNull;
     }
   [manager setGlyphs:out properties:properties characterIndexes:indices font:font forGlyphRange:range];
   return range.length;
+}
+
+- (BOOL)layoutManager:(NSLayoutManager *)manager shouldSetLineFragmentRect:(NSRectPointer)rect
+  lineFragmentUsedRect:(NSRectPointer)used baselineOffset:(CGFloat *)offset
+       inTextContainer:(NSTextContainer *)container forGlyphRange:(NSRange)range
+{
+  if (!self.inlinePictures.count || !range.length) return NO;
+  NSRange chars = [manager characterRangeForGlyphRange:range actualGlyphRange:NULL];
+  CGFloat height = 0;
+  for (NSNumber *key in self.inlinePictures)
+    if (NSLocationInRange (key.unsignedIntegerValue, chars)
+        && ![self.hiddenCharacters containsIndex:key.unsignedIntegerValue])
+      height = MAX (height, self.inlinePictures[key].size.height);
+  if (height <= *offset) return NO;
+  CGFloat extra = ceil (height - *offset + 2);
+  rect->size.height += extra;
+  used->size.height += extra;
+  *offset += extra;
+  return YES;
 }
 
 - (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type
@@ -597,10 +656,13 @@ void cf_gui_scroll_to (int pane, size_t index)
 - (void)setTypingAttributes:(NSDictionary<NSAttributedStringKey, id> *)attributes
 {
   if (self.fixedFace && attributes
-      && (attributes[styledFace] || ![self.fixedFace isEqual:attributes[NSFontAttributeName]]))
+      && (attributes[styledFace] || attributes[CFOrgNumberAttribute] || attributes[CFOrgInlineAttribute] || ![self.fixedFace isEqual:attributes[NSFontAttributeName]]))
     {
       NSMutableDictionary *typing = [attributes mutableCopy];
       [typing removeObjectForKey:styledFace];
+      [typing removeObjectForKey:CFOrgNumberAttribute];
+      [typing removeObjectForKey:CFOrgInlineAttribute];
+      [typing removeObjectForKey:NSKernAttributeName];
       typing[NSFontAttributeName] = self.fixedFace;
       attributes = typing;
     }
@@ -1026,10 +1088,23 @@ cf_gui_status (const char *path, const char *status, const char *message, int di
     }
 }
 
+static NSFontWeight
+font_weight (int weight)
+{
+  switch (weight)
+    {
+    case 1: return NSFontWeightMedium;
+    case 2: return NSFontWeightSemibold;
+    case 3: return NSFontWeightBold;
+    default: return NSFontWeightRegular;
+    }
+}
+
 // Display settings never modify the Scheme document or its undo state.
 void
 cf_gui_appearance (int pane, int theme, int numbers, const char *family, int size, const char *han,
-                   const char *variable, int weight, int cursor, const unsigned char *colors)
+                   const char *variable, int weight, int han_weight, int cursor,
+                   const unsigned char *colors)
 {
   @autoreleasepool
     {
@@ -1043,10 +1118,11 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       scroll.appearance = appearance;
       CFCodeView *code = (CFCodeView *)v;
       code.cursorStyle = cursor;
-      NSFontWeight faceWeight = weight == 3 ? NSFontWeightBold : weight == 2 ? NSFontWeightSemibold
-        : weight == 1 ? NSFontWeightMedium : NSFontWeightRegular;
-      code.fixedFace = configured_font (family, size, han, NO, faceWeight);
-      code.variableFace = configured_font (variable, size, han, YES, faceWeight);
+      NSFontWeight faceWeight = font_weight (weight);
+      NSFontWeight hanWeight = font_weight (han_weight);
+      code.fixedFace = configured_font (family, size, han, NO, faceWeight, hanWeight);
+      code.variableFace = !strcmp (variable, family) ? code.fixedFace
+        : configured_font (variable, size, han, YES, faceWeight, hanWeight);
       code.styleFonts = @[code.fixedFace, styled_font (code.fixedFace, NSBoldFontMask, han),
                           styled_font (code.fixedFace, NSItalicFontMask, han),
                           styled_font (code.fixedFace, NSBoldFontMask | NSItalicFontMask, han)];
@@ -1137,6 +1213,188 @@ cf_gui_line_numbers (int pane, int style, int digits, int currentLine, int lineC
       if (scroll.rulersVisible != (kind != 0))
         scroll.rulersVisible = kind != 0;
       ruler.needsDisplay = YES;
+    }
+}
+
+// Numbering and inline displays share the advance attribute. Never
+// remove the other owner's kerning when point moves onto a link.
+static void
+clear_labels (NSTextStorage *store, NSAttributedStringKey key)
+{
+  NSRange all = NSMakeRange (0, store.length);
+  [store enumerateAttribute:key inRange:all options:0 usingBlock:^(id value, NSRange range, BOOL *stop) {
+    if (value) [store removeAttribute:NSKernAttributeName range:range];
+  }];
+  [store removeAttribute:key range:all];
+}
+
+// Only preview bounded raster files within the document directory.
+// Do not follow a link out of it, fetch URLs or launch a helper.
+static NSImage *
+org_picture (NSString *directory, NSString *name)
+{
+  if (!directory.isAbsolutePath || [directory isEqual:@"/"] || !name.length) return nil;
+  NSString *path = name.isAbsolutePath ? name : [directory stringByAppendingPathComponent:name];
+  path = path.stringByResolvingSymlinksInPath;
+  if (![path hasPrefix:[directory stringByAppendingString:@"/"]]) return nil;
+  NSDictionary *info = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+  if (![info.fileType isEqual:NSFileTypeRegular] || info.fileSize > (16 << 20)) return nil;
+  static NSCache *cache;
+  if (!cache)
+    {
+      cache = [NSCache new];
+      cache.totalCostLimit = 32 << 20;
+    }
+  NSArray *key = @[path, info.fileModificationDate, @(info.fileSize)];
+  NSImage *image = [cache objectForKey:key];
+  if (image) return image;
+  CGImageSourceRef source = CGImageSourceCreateWithURL ((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+  if (!source) return nil;
+  NSDictionary *options = @{(__bridge id)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                            (__bridge id)kCGImageSourceThumbnailMaxPixelSize:@640,
+                            (__bridge id)kCGImageSourceCreateThumbnailWithTransform:@YES};
+  CGImageRef bitmap = CGImageSourceCreateThumbnailAtIndex (source, 0, (__bridge CFDictionaryRef)options);
+  CFRelease (source);
+  if (!bitmap) return nil;
+  CGFloat w = CGImageGetWidth (bitmap), h = CGImageGetHeight (bitmap);
+  CGFloat scale = MIN (1, MIN (320 / w, 200 / h));
+  image = [[NSImage alloc] initWithCGImage:bitmap size:NSMakeSize (ceil (w * scale), ceil (h * scale))];
+  CGImageRelease (bitmap);
+  if (image) [cache setObject:image forKey:key cost:(NSUInteger)(4 * w * h)];
+  return image;
+}
+
+void
+cf_gui_org_inline (int pane, const unsigned char *bytes, ptrdiff_t length, int count, const char *source)
+{
+  @autoreleasepool
+    {
+      CFCodeView *v = host.panes[@(pane)].documentView;
+      if (!v || v.hasMarkedText || count < 0 || length < 16LL * count) return;
+      NSTextStorage *store = v.textStorage;
+      NSMutableIndexSet *hidden = [NSMutableIndexSet indexSet], *labels = [NSMutableIndexSet indexSet];
+      NSMutableDictionary *pictures = [NSMutableDictionary dictionary];
+      NSString *directory = nil;
+      NSUInteger tail = 16ULL * count;
+      NSUInteger attempts = 0;
+      [store beginEditing];
+      if (v.inlineLabels.count) clear_labels (store, CFOrgInlineAttribute);
+      for (int i = 0; i < count; ++i)
+        {
+          uint32_t span[4];
+          memcpy (span, bytes + i * sizeof span, sizeof span);
+          NSUInteger a = span[0], b = span[1], size = span[2];
+          if (a >= b || b > store.length || tail + size > (NSUInteger)length) break;
+          if (size)
+            {
+              NSString *text = [[NSString alloc] initWithBytes:bytes + tail length:size encoding:NSUTF8StringEncoding];
+              tail += size;
+              if (!text) continue;
+              NSImage *image = nil;
+              if (span[3])
+                {
+                  if (++attempts > 32 || !source) continue;
+                  if (!directory)
+                    directory = [NSString stringWithUTF8String:source].stringByDeletingLastPathComponent.stringByResolvingSymlinksInPath;
+                  image = org_picture (directory, text);
+                  if (!image) continue;
+                  pictures[@(a)] = image;
+                }
+              CGFloat width = image ? image.size.width : [text sizeWithAttributes:@{NSFontAttributeName:v.fixedFace}].width;
+              CGFloat pad = width - v.defaultParagraphStyle.defaultTabInterval / 8;
+              [labels addIndex:a];
+              [store addAttributes:@{CFOrgInlineAttribute:(id)image ?: text, NSKernAttributeName:@(pad)}
+                             range:NSMakeRange (a, 1)];
+              ++a;
+            }
+          if (a < b) [hidden addIndexesInRange:NSMakeRange (a, b - a)];
+        }
+      v.inlineHidden = hidden;
+      v.inlineLabels = labels;
+      v.inlinePictures = pictures;
+      v.hasImagePreviews = pictures.count > 0;
+      v.hasVirtualLabels = labels.count || v.hasOrgLayout;
+      [store endEditing];
+      NSRange all = NSMakeRange (0, store.length);
+      [v.layoutManager invalidateGlyphsForCharacterRange:all changeInLength:0 actualCharacterRange:NULL];
+      [v.layoutManager invalidateLayoutForCharacterRange:all actualCharacterRange:NULL];
+      v.needsDisplay = YES;
+    }
+}
+
+// Paragraph geometry belongs to the displayed document. Do not insert
+// any prefix characters into the editable string or shift IME offsets.
+void
+cf_gui_org_layout (int pane, const unsigned char *bytes, ptrdiff_t length, int count)
+{
+  @autoreleasepool
+    {
+      CFCodeView *v = host.panes[@(pane)].documentView;
+      if (!v || v.hasMarkedText || count < 0 || length < 24LL * count) return;
+      NSTextStorage *store = v.textStorage;
+      NSString *text = store.string;
+      NSRange all = NSMakeRange (0, store.length);
+      NSMutableIndexSet *stars = [NSMutableIndexSet indexSet];
+      CGFloat unit = v.defaultParagraphStyle.defaultTabInterval / 8;
+      NSUInteger tail = count * 24ULL;
+      NSMutableDictionary *styles = [NSMutableDictionary dictionary];
+      [store beginEditing];
+      if (v.hasOrgLayout)
+        {
+          clear_labels (store, CFOrgNumberAttribute);
+          [store addAttribute:NSParagraphStyleAttributeName value:v.defaultParagraphStyle range:all];
+        }
+      for (int i = 0; i < count; ++i)
+        {
+          uint32_t h[6], next;
+          memcpy (h, bytes + i * sizeof h, sizeof h);
+          NSUInteger at = h[0], depth = h[1], end = text.length;
+          if (i + 1 < count)
+            {
+              memcpy (&next, bytes + (i + 1) * sizeof h, sizeof next);
+              end = next;
+            }
+          if (at + depth > end || end > text.length || h[4] > depth || tail + h[5] > (NSUInteger)length)
+            break;
+          if (h[4]) [stars addIndexesInRange:NSMakeRange (at, h[4])];
+          if (h[3])
+            {
+              NSUInteger body = logical_line_end (text, at);
+              for (int part = 0; part < 2; ++part)
+                {
+                  NSUInteger start = part ? body : at, stop = part ? end : body;
+                  if (stop <= start || stop > end) continue;
+                  NSNumber *key = @(part ? -(int64_t)depth : (int64_t)depth);
+                  NSMutableParagraphStyle *style = styles[key];
+                  if (!style)
+                    {
+                      style = [v.defaultParagraphStyle mutableCopy];
+                      style.firstLineHeadIndent = unit * (part ? h[3] : h[2]);
+                      style.headIndent = unit * h[3];
+                      styles[key] = style;
+                    }
+                  [store addAttribute:NSParagraphStyleAttributeName value:style
+                               range:NSMakeRange (start, stop - start)];
+                }
+            }
+          if (h[5] && at + depth < end)
+            {
+              NSString *number = [[NSString alloc] initWithBytes:bytes + tail length:h[5]
+                                                        encoding:NSASCIIStringEncoding];
+              if (number)
+                [store addAttributes:@{CFOrgNumberAttribute:number, NSKernAttributeName:@(h[5] * unit)}
+                               range:NSMakeRange (at + depth, 1)];
+            }
+          tail += h[5];
+        }
+      v.hasOrgLayout = count > 0;
+      v.hasVirtualLabels = v.hasOrgLayout || v.inlineLabels.count;
+      v.maskedStars = stars;
+      [store endEditing];
+      [v.layoutManager invalidateGlyphsForCharacterRange:all changeInLength:0 actualCharacterRange:NULL];
+      [v.layoutManager invalidateLayoutForCharacterRange:all actualCharacterRange:NULL];
+      invalidate_lines (v, 0);
+      v.needsDisplay = YES;
     }
 }
 
@@ -1317,6 +1575,12 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int full, NSUInteg
             {
               CFCodeView *code = (CFCodeView *)v;
               code.hiddenCharacters = nil;
+              code.maskedStars = nil;
+              code.inlineHidden = code.inlineLabels = nil;
+              code.inlinePictures = nil;
+              code.hasImagePreviews = NO;
+              code.hasOrgLayout = NO;
+              code.hasVirtualLabels = NO;
               code.hasStyledText = NO;
               // A pane may be switching away from a styled heading or
               // selection. Don't inherit its font, color or private tags.

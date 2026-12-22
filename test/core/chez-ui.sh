@@ -7,12 +7,13 @@ export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBAC
 export CF_UI_PROBE="$2"
 unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
-trap 'rm -f "$dir/daily.org" "$dir/.ui.scm" "$long"; rmdir "$dir/folder" "$dir"' EXIT
+trap 'rm -f "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$long"; rmdir "$dir/folder" "$dir"' EXIT
 mkdir "$dir/folder"
+cp "$(dirname "$0")/../../doc/lispintro/cons-3.png" "$dir/folder/preview.png"
 touch "$long"
 cat >"$dir/daily.org" <<'ORG'
 #+TITLE: 一周计划 / Weekly notes
-#+AUTHOR: Editor
+#+AUTHOR: Editor [[file:folder/preview.png]]
 * TODO Review 本周项目 :work:计划:
 正文内容 First body line.
 SCHEDULED: <2026-12-21 Mon>
@@ -33,6 +34,12 @@ SCHEDULED: <2026-12-21 Mon>
 #+begin_src scheme
 (define (square x) (* x x))
 #+end_src
+#+STARTUP: show2levels indent num
+#+STARTUP: descriptivelinks entitiespretty customtime shrink linkpreviews latexpreview
+\alpha + \beta \rightarrow \gamma
+$E=mc^2$
+| <4>     | Data |
+| Example | Test |
 ORG
 awk 'BEGIN { for (i=0; i<2200; i++) print "Line " i " in a long document." }' >>"$dir/daily.org"
 printf '** Remote end :far:\nFar body\n\n\n* Peer heading\nAnother body\n' >>"$dir/daily.org"
