@@ -560,7 +560,7 @@
           ;; another editor has saved the same list since we prompted.
           ((private-data)
            (let* ((key (car args)) (write? (pair? (cdr args))))
-             (unless (member key '("bookmarks" "desktop" "org-clock" "ibuffer"))
+             (unless (member key '("bookmarks" "desktop" "org-clock" "org-ids" "ibuffer"))
                (error 'state "Unknown state file"))
              (cond (root
                     (let ((handle (lock root key)) (file (path-build (path-build root key) "data")))

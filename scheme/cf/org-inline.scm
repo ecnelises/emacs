@@ -3,7 +3,7 @@
 ;; line so point, incremental search, selection and IME all address source.
 (library (cf org-inline)
   (export org-inline-index make-org-inline-reader inline-line inline-visible inline-project)
-  (import (chezscheme) (cf org-calendar) (cf org-outline) (cf org-entities) (cf org-math) (cf cells) (cf runtime))
+  (import (chezscheme) (cf org-calendar) (cf org-bracket) (cf org-outline) (cf org-entities) (cf org-math) (cf cells) (cf runtime))
 
   (define (image-path target)
     (let* ((path (if (starts? target "file:") (substring target 5 (string-length target)) target))
@@ -108,10 +108,12 @@
   (define (org-inline-index rows links? entities? time? shrink? images? math?)
     (define lines (make-eqv-hashtable))
     (define expansion 0)
+    (define multiline (and links? (org-multiline-spans rows)))
     (define (visit i spans)
       (define r (vector-ref rows i))
       (define found '())
       (define start (row-start r))
+      (when multiline (set! spans (append spans (hashtable-ref multiline start '()))))
       (when (and (or links? entities? time? images? math?) (not (starts? (trim-left (row-body r)) "# ")))
         (scan-line (row-body r) links? entities? time? images? math?
                    (lambda (a b s . image) (set! found (cons (vector a b s (pair? image)) found)))))

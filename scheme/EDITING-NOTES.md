@@ -44,14 +44,15 @@ unpacked 9.8.13 directory. Each case creates an isolated home.
 
 ```sh
 export GNU_EMACS ORG_SOURCE
-for suite in org-parity org-time; do
+for suite in org-parity org-time org-links; do
   python3 "test/core/${suite}-workflow.py" --embedded out/daily/emacs out/daily/share/chez-emacs
 done
 ```
 
 Compare visible line starts in five initial states and three subsequent
 TAB states each, exact buffers for ten TODO transitions, four cookie
-updates and eight repeating tasks, and counts for eight agenda days.
+updates, eight repeating tasks and four multi-paragraph footnote operations,
+plus counts for eight agenda days. The footnote fixtures also run with CRLF.
 Org normalizes month overflow. January 31, 2028 plus one month lands
 on March 2, 2028. Keep the literal expected buffers in CTest so local
 testing can run without GNU Emacs or a network connection.

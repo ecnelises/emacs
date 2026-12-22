@@ -99,7 +99,7 @@
   (define org-day-names '#("Sunday" "Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday"))
   (define (org-tree-levels grouping)
     (define order '(year quarter month week day))
-    (cond ((or (not grouping) (null? grouping)) '(year month day))
+    (cond ((or (not grouping) (null? grouping) (eq? grouping 'day)) '(year month day))
           ((eq? grouping 'month) '(year month))
           ((eq? grouping 'week) '(year week day))
           ((and (list? grouping) (for-all (lambda (item) (memq item order)) grouping))

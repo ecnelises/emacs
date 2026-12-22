@@ -156,12 +156,12 @@ with TemporaryDirectory() as folder:
         check(move + footnote, expected)
         send(footnote, b"Footnote reference")
         send(footnote, b"Footnote definition")
-        check(b"\x1bxorg-footnote-delete\r", before + "\n* Footnotes\n\n")
+        check(b"\x1bxorg-footnote-delete\r", before + "\n* Footnotes\n")
         check(undo, expected)
     before = "A[fn:8] B[fn:3] C[fn:8]\n#+begin_example\n[fn:8]\n#+end_example\n* Footnotes\n\n[fn:3] 乙\n[fn:8] 甲\n"
     with editor(path, before) as (send, check):
         check(b"\x15" + footnote + b"r\x15" + footnote + b"s",
-              "A[fn:1] B[fn:2] C[fn:1]\n#+begin_example\n[fn:8]\n#+end_example\n* Footnotes\n\n[fn:1] 甲\n[fn:2] 乙\n")
+              "A[fn:1] B[fn:2] C[fn:1]\n#+begin_example\n[fn:8]\n#+end_example\n\n* Footnotes\n\n[fn:1] 甲\n\n[fn:2] 乙\n")
         check(undo + undo, before)
     # One subtree transaction includes nested headings and opaque metadata.
     # Transfer the separator at the join when the last node ends without LF.

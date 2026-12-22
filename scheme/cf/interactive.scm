@@ -67,6 +67,7 @@
             ((saved-mark remember-mark pop-mark) (apply view op args))
             ((yank) (submit!) (ring 'yank) "Yanked")
             ((kill-line kill) (submit!) (apply ring 'kill name args) "Cut")
+            ((copy-text) (ring 'copy (car args)) "Copied")
             ((copy)
              (let ((text (view 'read (car args) (cadr args))))
                (submit!)

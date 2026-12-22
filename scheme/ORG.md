@@ -202,14 +202,16 @@ to insert at point instead.
 ## Links
 
 Use `C-c C-l` (`org-insert-link`) to enter a target and an optional
-description. Leave the description empty to use the single-line selection
+description. Leave the description empty to use the selection
 or omit the label. Insertion and replacement undo as one change. Use
 `C-c C-o` (`org-open-at-point`) inside or just after a link to follow it.
 
 | Example | Destination |
 | --- | --- |
 | `[[*Inbox][Tasks]]` | A heading called Inbox, ignoring TODO state and trailing tags. |
-| `[[#home]]` or `[[id:1234]]` | A heading with that CUSTOM_ID or ID in the current document. |
+| `[[#home]]` or `[[id:1234]]` | A local CUSTOM_ID or an ID in a live, indexed, agenda or extra file. |
+| `[[marker]]` | An explicit `<<marker>>`, a named object or a matching heading. |
+| `[[file:notes.org::/meeting/]]` | First matching text in a local file. |
 | `[[file:../notes.org::*Project]]` | A heading in a file relative to the current document. |
 | `[[file:~/notes.org::12]]` | Line 12, counting from 1. Omit `::12` to open the file normally. |
 | `[[https://example.org/][Example]]` | An HTTP or HTTPS page, after explicit confirmation. |
@@ -217,8 +219,21 @@ or omit the label. Insertion and replacement undo as one change. Use
 Files must already exist. A heading or line lookup uses the live buffer
 when open and checks the file revision when visiting from disk. Duplicate
 heading names open a picker. Only internal jumps are available from SSH
-buffers. Links in literal blocks are inactive. Nested brackets, multiline
-links, executable link types and cross-file ID databases are unsupported.
+buffers. Links in literal blocks are inactive. A bracketed target and
+description may span lines. Escape literal brackets with a backslash.
+`org-next-link` and `org-previous-link` navigate bracketed links.
+Use `org-store-link` on a heading or file position. Insert the result
+with `org-insert-last-stored-link`, `org-insert-all-links` or Return at
+the target prompt. Executable links are disabled.
+
+`org-id-get-create` inserts a UUID when needed. `org-id-copy` copies
+the ID. `org-id-goto` accepts an ID or lists available headings.
+`org-id-update-id-locations` rebuilds a private JSON index of ID and
+path pairs. An ID is rechecked against the actual text on every jump.
+Duplicate IDs open a picker. Unsaved buffers take priority over files.
+For additional files set `org-id-extra-files` to a list of paths. Set
+`org-id-link-to-org-use-id` to `#t` to create IDs while storing links
+or to `#f` for file links. The default uses existing IDs.
 
 The default URL opener is `/usr/bin/open` on macOS and `/usr/bin/xdg-open`
 elsewhere. To override it, set `CHEZ_EDITOR_ORG_BROWSER` to an absolute
@@ -260,8 +275,13 @@ returns to its reference.
 | `fnplain`, `fnprompt`, `fnanon` | Ask for a label, or use an anonymous inline note with `fnanon`. |
 | `fnadjust`, `nofnadjust` | Enable or disable numeric renumbering and local sorting on insertion and deletion. |
 
-The scanner handles single-line definitions. Sorting reorders adjacent
-definitions. Avoid automated deletion or sorting for multi-paragraph notes.
+Definitions may contain several paragraphs. A new heading, the next
+definition or two blank lines terminate a definition. Sorting collects
+definitions in reference order under `org-footnote-section`, which
+defaults to `"Footnotes"`. Use `#f` or `fnlocal` to keep notes in the
+referring section. `M-x org-footnote-normalize` or `C-u C-c C-x f N`
+also numbers named and anonymous notes and moves inline definitions
+into separate paragraphs. Each change has one undo step.
 
 ## Tables
 
@@ -566,8 +586,8 @@ same day produce a single row for that heading.
 A heading with no planning line can supply a calendar appointment through
 an active timestamp on the heading or at the start of a body line. The
 calendar uses the first such timestamp before any child headings. It
-ignores inactive dates, DONE entries, examples and drawers. Only planning
-lines trigger repetition on task completion.
+ignores inactive dates, DONE entries, examples and drawers. Completing
+a repeated entry also advances active stamps in its text.
 
 Filter by terms in any order, including the ISO day in the week view.
 Return jumps to the original heading, even for a future occurrence.
@@ -646,11 +666,11 @@ with that release loaded under `-Q`. They check each line start with
 | Area | Remaining differences |
 | --- | --- |
 | Outline display | Independent drawer and block folds are tested across heading cycles. Custom visibility hooks and arbitrary numbering functions remain outside the fixtures. |
-| Previews | Inline displays reveal the active line. Multiline links, arbitrary preview handlers, and typeset TeX are missing. |
+| Previews | Inline displays reveal the active line. Custom preview handlers and typeset TeX are missing. |
 | Tables | Numeric formulas cover a subset of Calc. Remote references, full format modes, Lisp formulas and the external constants catalog are unavailable. |
 | Tasks | Bulk prompts and clock-out use the minibuffer. Habit history is textual and does not include every color or scoring rule. Arbitrary agenda skip functions are unavailable. |
-| Capture | Function-valued targets and custom tree generators are unsupported. Missing paths append in capture order. |
-| Other modules | Multiline footnotes, tag groups, Beamer export, publishing, full export backends and extended Babel sessions remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
+| Capture | Scheme procedures supply dynamic targets and date hierarchies. Captures stay editable in their destination and require a separate save. |
+| Other modules | Beamer export, publishing, full export backends and extended Babel sessions remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
 
 File options and templates are data. Rev Emacs extensions use Chez
 Scheme. The editor does not load Elisp init files or evaluate capture forms.

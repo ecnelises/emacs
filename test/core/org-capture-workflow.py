@@ -91,3 +91,51 @@ with TemporaryDirectory() as tmp:
         send(b"t", b"Blue")
         check(b"green\rRead" + finish, before + "** Green Read\nProject: Green\n\n** Old\n")
     print("Org capture, custom prompts, selection, dates, target paths and abort passed")
+
+    extension = r"""
+      (import (cf extensions))
+      (define (custom-path date)
+        (list (list (format "Day ~2,'0d" (date-day date))
+                    (lambda (x y)
+                      (and (= (string-length x) 6) (cond ((string=? x y) 0)
+                                                        ((string<? x y) -1) (else 1)))))))
+      (set-default! 'org-capture-templates
+        (list
+          (list "a" "Specific date" 'entry '(file+olp+datetree current "Log") "* %U %?"
+                ':time-prompt #t ':tree-type 'day)
+          (list "c" "Custom date" 'entry (lambda () '(file+datetree current)) (lambda () "* %?")
+                ':time-prompt #t ':tree-type custom-path)
+          (list "h" "By position" 'entry (list 'file+function 'current (lambda (s) 0)) "* %?")
+          (list "o" "By function" 'entry (list 'function (lambda () '(file+olp current "Other"))) "* %?")
+          '("r" "By pattern" entry (file+regexp current "Inb.x") "* %?")
+          '("x" "Not found" plain (file+regexp current "Missing") "%?")
+          '("t" "Table" table-line (file+headline current "Table") "%?" :table-line-pos "II-1")
+          '("b" "No table" table-line (file+headline current "Empty") "%?")))
+    """
+    before = "* Log\n** 2025\n** 2027\n* Later\n"
+    with editor(path, before, extension) as (send, check):
+        send(capture+b"a", b"Capture date")
+        expected = before.replace("** 2027",
+            "** 2026\n*** 2026-03 March\n**** 2026-03-04 Wednesday\n***** [2026-03-04 Wed 09:30] Read\n** 2027")
+        check(b"2026-03-04 09:30\rRead"+finish, expected)
+        earlier = expected.replace("**** 2026-03-04",
+            "**** 2026-03-02 Monday\n***** [2026-03-02 Mon 09:00] Write\n**** 2026-03-04")
+        check(capture+b"a2026-03-02 09:00\rWrite"+finish, earlier)
+    before = "* Day 02\n* Day 06\n"
+    with editor(path, before, extension) as (send, check):
+        check(capture+b"c2026-04-03\rMeet"+finish,
+              "* Day 02\n* Day 03\n** Meet\n* Day 06\n")
+    before = "* First\n* Inbox\n* Other\n"
+    with editor(path, before, extension) as (send, check):
+        send(capture+b"x", b"target regexp not found")
+        here = before.replace("* Inbox", "** First child\n* Inbox")
+        check(capture+b"hFirst child"+finish, here)
+        more = here.replace("* Other", "** Second child\n* Other")
+        check(capture+b"rSecond child"+finish, more)
+        check(capture+b"oThird"+finish, more+"** Third\n")
+    before = "* Table\n| Name |\n|------|\n| One |\n|------|\n| End |\n* Empty\n"
+    with editor(path, before, extension) as (send, check):
+        here = before.replace("| One |", "| One |\n| Two |")
+        check(capture+b"tTwo"+finish, here)
+        check(capture+b"bThree"+finish, here+"|   |\n|---|\n| Three |\n")
+    print("Chronological date trees, Scheme targets and templates, regexps and table positions passed")

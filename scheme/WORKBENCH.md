@@ -217,7 +217,29 @@ Other targets include `default`, `current`, `(file "…")` and
 Date trees accept `:tree-type` followed by a list drawn from
 `(year quarter month week day)`. For example, `:tree-type (year week day)`
 uses ISO weeks. The symbols `month` and `week` abbreviate `(year month)`
-and `(year week day)`. The default is `(year month day)`.
+and `(year week day)`. The default is `(year month day)`. With
+`:time-prompt #t`, enter the capture date and optional time first.
+New dates are inserted in chronological order. A `:tree-type` procedure
+receives a Chez date and returns a list of titles or `(title compare)`
+pairs. For two titles compare returns a negative, zero or positive number
+for earlier, equal or later, or `#f` to skip an unrelated sibling.
+
+A target or template can be a zero-argument Scheme procedure. Return
+a target specification or a template string respectively. The procedure in
+`(file+function file procedure)` takes the immutable destination text
+and returns a zero-based character position. A position on a heading
+selects its subtree. `(file+regexp file pattern)` finds a line by regexp.
+Use `:table-line-pos "II-1"` to insert before the second separator.
+
+```scheme
+(set-default! 'org-capture-templates
+  (list (list "w" "Work log" 'entry
+              (lambda () '(file+olp+datetree "~/work.org" "Work"))
+              (lambda () "* %U %?") ':time-prompt #t ':tree-type 'week)))
+```
+
+Only trusted profile code can provide procedures. Capture fields from
+files and selected text are plain data.
 
 Supported options include `:prepend #t`, `:empty-lines 1`,
 `:empty-lines-before 1`, `:empty-lines-after 1` and `:immediate-finish #t`.
