@@ -546,6 +546,7 @@ same choices are available after `C-c a`.
 | `/` | Regular expression in a heading or body, with a preview of the first matching line |
 | `c` | Capture a note or task, including an active selection |
 | `o` | Quick TODO picker |
+| `C-c` after `C-c a` | Choose a custom agenda defined in the Scheme profile |
 | `<` / `< <` | Use this file / the active region or subtree for one view |
 
 For example, use `C-c a < t` for this buffer's tasks, or `C-c a < < a`
@@ -584,9 +585,16 @@ In `*Org Agenda*` use `n` and `p` to move, RET to visit, `g` to refresh,
 
 | Agenda keys | Action |
 | --- | --- |
-| `d` / `w` / `m` / `y` | Day, week, month or year. `v` offers view options. |
-| `b` / `f` or `<` / `>` | Previous or next period. `.` returns to today and `j` jumps to a date. |
-| `T` / `D` / `u` | Open, completed or undated tasks |
+| `d` / `w` / `v W` / `v m` / `y` | Day, week, fortnight, month or year |
+| `SPC` / `DEL` / `F` | Preview the selected entry and page forward, page back or follow the selection |
+| `RET` / `TAB` / `C-c C-o` | Visit the source heading, visit its exact timestamp or open a link in the entry |
+| `b` / `f` | Previous or next period. `.` returns to today and `j` jumps to a date. |
+| `v t` / `D` / `v u` | Open, completed or undated tasks |
+| `T` / `!` / `#` | Show tags, toggle deadlines or show blockers |
+| `<` / `^` / `\` / `=` | Filter by category, top heading, tag expression or regexp |
+| `[` / `]` / `{` / `}` | Require or exclude words or regular expressions in the full entry |
+| `~` / `\|` | Limit results or clear all filters |
+| `S-left` / `S-right` / `>` | Move this occurrence one day back, forward or to a date. Use `org-agenda-date-later-hours` or `org-agenda-date-earlier-minutes` for finer changes. |
 | `K` | Toggle habits. A prefix toggles all habits today. |
 | `M` / `S` | Match tags or search the entry text |
 | `E` / `G` / `A` | Toggle entry previews, a time grid or archived subtrees |
@@ -594,10 +602,11 @@ In `*Org Agenda*` use `n` and `p` to move, RET to visit, `g` to refresh,
 | `z` or `C-c C-z` | Add a note to the source entry |
 | `C-c C-s` / `C-c C-d` | Schedule or set a deadline |
 | `,` / `+` / `-` | Set, raise or lower priority |
-| `a` | Archive the selected subtree after confirmation |
+| `a` / `$` / `e` / `k` | Confirm the archive method, archive directly, set effort or capture |
 | `C-c C-w` / `W` | Refile within the source / refile in another agenda file |
-| `*` / `%` / `U` | Toggle a heading's mark, mark all results or clear marks |
-| `B` | Set a task keyword, schedule, deadline or tags for marked headings |
+| `m` / `u` / `*` / `%` / `U` | Mark and advance, unmark, mark all, mark matching a regexp or clear marks |
+| `B` | Set a task keyword, schedule, deadline, tags, effort or property for marked headings |
+| `C-x u` / `C-x C-w` | Undo the latest agenda edit or export the visible results |
 | `I` / `O` / `X` | Clock in, clock out or remove the running clock |
 | `l` / `R` | Show CLOSED and CLOCK records or a daily time report |
 | `s` or `C-x C-s` | Save modified Org buffers only |
@@ -611,8 +620,15 @@ heading. Cancelling a later note cancels the entire batch. A heading appearing o
 counts once. Marks apply to the current results and expire when the
 heading's source changes. Use `-` to clear a field. The editor checks
 all revisions, keywords and edits before applying them. Nothing is
-saved automatically. Leave the agenda and use `C-x u` to undo the
-whole batch across files.
+saved automatically. Use `C-x u` in the agenda to undo the whole batch
+across files. A subsequent edit in a source buffer disables remote undo.
+The inline preview reads the current agenda snapshot. Refresh with `g`
+to reread changed files.
+
+Filters combine. Repeat one to remove it, run `org-agenda-remove-filter`
+to remove the last, or use `org-agenda-filter-by-effort` with a duration
+comparison like `<=1:30`. The regexp filter matches display labels while
+`{` and `}` search the underlying Org section including its body.
 
 Agenda commands include live Org buffers and any existing `~/inbox.org`
 and direct `.org` children of `~/org/`. The optional paths supplied to
@@ -630,6 +646,39 @@ choose among open Org buffers.
 (set-default! 'org-agenda-span 7)
 (set-default! 'org-deadline-warning-days 14)
 ```
+
+For a custom agenda, set `org-agenda-custom-commands` before
+`(profile-serve ...)` so unused keys such as `C-c a h` get a direct
+binding. Use `M-x org-agenda h` or `C-c a C-c` to pick it by name after
+a live settings change. The following Scheme example creates a calendar
+and a task list from the same snapshot. Each block has its own settings.
+
+```scheme
+(set-default! 'org-agenda-custom-commands
+  '(("h" "Focus"
+     ((agenda "" ((org-agenda-span day)))
+      (tags-todo "+work" ((org-agenda-overriding-header "Short tasks")
+                         (org-agenda-sorting-strategy (effort-up priority-down))
+                         (org-agenda-max-effort 90))))
+     () ("~/focus.html" "~/focus.txt"))
+    ("p" "Projects" todo "NEXT" ((org-agenda-max-entries 10)))))
+```
+
+The third field holds blocks or one view and its query. Supported views
+are `agenda`, `overview`, `alltodo`, `todo`, `tags`, `tags-todo`,
+`search`, `regexp`, `undated`, `done` and `stuck`. Settings are data.
+A block's settings take precedence over shared settings after the block list.
+The sorting keys include time, deadline, scheduled date, category, priority,
+effort, TODO state, tag and alphabetical order with `-up` or `-down`.
+Limits apply per task block or calendar day. Set `org-agenda-start-day`
+to a date or a relative day, and `org-agenda-start-on-weekday` to 1
+for Monday. By default a week starts today in this fork.
+
+Use `org-agenda-append-agenda` to build a combined view interactively.
+`org-store-agenda-views` writes configured outputs after checking the
+destinations. `C-x C-w` exports the current results as text, escaped HTML
+or an Org file containing the selected subtrees. An included parent
+already carries its children, so they are emitted once.
 
 The calendar includes completed entries on the original date.
 `org-agenda-skip-scheduled-if-done`, `org-agenda-skip-deadline-if-done`

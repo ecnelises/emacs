@@ -195,7 +195,7 @@ with TemporaryDirectory() as tmp:
             check(undo, raw)
     raw = "* Project [0/2]\n** TODO One\n** TODO Two\n"
     with editor(path,raw) as (send,check):
-        send(agenda+b"t%BtDONE\ryes\r", b"Updated 2 headings")
+        send(agenda+b"t*BtDONE\ryes\r", b"Updated 2 headings")
         check(b"q", raw.replace("0/2","2/2").replace("** TODO","** DONE"))
         check(undo,raw)
     raw = "* Project [0%]\n:PROPERTIES:\n:COOKIE_DATA: todo recursive\n:END:\n** Group\n*** TODO One\n"

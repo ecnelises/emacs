@@ -215,7 +215,9 @@ In a prompt `C-g` cancels just that prompt.
 | `C-x v I` / `C-x v O` / `C-x v +` / `C-x v P` | Incoming / outgoing / fast-forward from upstream / push |
 | `C-g` | Cancel the newest background request when back in the editor |
 | `C-c a a` / `C-c a t` / `C-c a m` / `C-c a s` | [Agenda](ORG.md#agenda), open tasks, tags or search |
-| `C-c a n` / `C-c a #` | Calendar with open tasks / stuck projects |
+| `C-c a n` / `C-c a #` / `C-c a C-c` | Calendar with open tasks / stuck projects / custom agendas |
+| `SPC` / `F` / `m` / `B` / `C-x u` in Agenda | Preview / follow / mark / bulk edit / undo an agenda edit |
+| `C-x C-w` in Agenda | Export the current results |
 | `C-c C-a` in Org | Manage attachments, follow `attachment:` links with `C-c C-o` |
 | `C-c a o` / `C-c A` / `C-c a w` | Quick pickers for tasks, today or next seven days |
 | `C-c [` / `C-c ]` | Include this Org file in the agenda / remove it |

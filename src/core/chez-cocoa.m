@@ -2141,18 +2141,21 @@ cf_gui_next (unsigned char *result)
                   {
                   case 36: case 76: token = @"return"; break;
                   case 48: token = shift ? @"backtab" : @"tab"; break;
+                  case 51: token = @"backspace"; break;
                   case 116: token = @"page-up"; break;
                   case 121: token = @"page-down"; break;
                   case 115: token = @"home"; break;
                   case 119: token = @"end"; break;
-                  case 123: token = @"left"; break;
-                  case 124: token = @"right"; break;
-                  case 125: token = @"down"; break;
-                  case 126: token = @"up"; break;
+                  case 123: token = shift ? (ctrl ? @"C-S-left" : @"shift-left") : @"left"; break;
+                  case 124: token = shift ? (ctrl ? @"C-S-right" : @"shift-right") : @"right"; break;
+                  case 125: token = option ? @"M-down" : shift ? @"shift-down" : @"down"; break;
+                  case 126: token = option ? @"M-up" : shift ? @"shift-up" : @"up"; break;
                   default:
                     if (ctrl)
                       token = [key isEqualToString:@"n"] ? @"down"
-                        : [key isEqualToString:@"p"] ? @"up" : @"unknown";
+                        : [key isEqualToString:@"p"] ? @"up"
+                        : [key isEqualToString:@"k"] ? @"kill-line"
+                        : (event.keyCode == 27 || event.keyCode == 44) ? @"undo" : @"unknown";
                     else
                       token = shift ? event.charactersIgnoringModifiers.uppercaseString
                                     : event.charactersIgnoringModifiers;

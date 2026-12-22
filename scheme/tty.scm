@@ -934,6 +934,7 @@
       (else
        (handle (pages 'key
                  (case key ((7 cancel) 'cancel) ((10 13) 'return) ((9) 'tab)
+                           ((127) 'backspace) ((31) 'undo) ((11) 'kill-line)
                            ((14) 'down) ((16) 'up) ((1) 'home) ((5) 'end)
                            (else (if (integer? key) 'unknown key))))))))
   (define (step key)

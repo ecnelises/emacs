@@ -626,7 +626,7 @@
             ((and (pages 'page) (member key '("C-x k" "C-x C-b")))
              (cond ((equal? key "C-x k") (pages 'kill))
                    (else (pages 'key 'buffers))))
-            ((and (pages 'page) (member key '("C-x u" "C-M-_")))
+            ((and (pages 'page) (equal? key "C-M-_"))
              (error 'page "Read-only. Press q to return to the document"))
             (else
              (let ((result (resolve-key handlers previous token pick)))
@@ -642,7 +642,7 @@
     (unless (or (memv action '(12 37 45)) (>= action 100)) (ring 'reset))
     (when (and console-size (not (memv action '(12 39 40 48 49)))) (hide-terminal))
     (when (and (pages 'page) (< action 100)
-               (not (memv action '(2 12 13 14 15 16 3 34 37 38 45 47 54 55 62 63))))
+               (not (memv action '(2 4 12 13 14 15 16 3 34 37 38 45 47 54 55 62 63))))
       (error 'page "Read-only. Press q to return to the document"))
     (case action
       ((62 63)
@@ -837,7 +837,8 @@
                             handlers)))
          (if (and handler (eq? (mode-name (workspace 'mode slot)) 'org) (zero? (view 'scope)))
              (invoke handler 1 (view 'from-utf16 (field 0))) "")))
-      ((4) (record-command! "undo") (undo) "Undo")
+      ((4) (record-command! "undo")
+           (if (pages 'page) (pages 'key 'undo) (begin (undo) "Undo")))
       ((5) (record-command! "redo") (redo) "Redo")
       ((-1) (error 'gui "Invalid UTF-16 input"))
       ((37)

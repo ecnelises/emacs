@@ -3,7 +3,7 @@
 ;; completion share the same validation and preservation rules.
 (library (cf org-properties)
   (export org-drawer-edit org-property-edit org-property-values org-property-layer org-merge-properties
-          org-file-properties org-entry-index org-inherit? org-entry-value)
+          org-file-properties org-entry-index org-inherit? org-entry-value org-property-name? org-property-value?)
   (import (chezscheme) (cf org-outline) (cf orderless) (only (cf runtime) buffer-value))
 
   (define (trim s) (trim-right (trim-left s)))
@@ -18,6 +18,11 @@
                       (not (or (char-whitespace? c) (char=? c #\:)
                                (memq (char-general-category c) '(Cc Cf Zl Zp)))))
                     (string->list name)))))
+
+  (define (org-property-name? key) (and (valid-name? key) (not (additive? key))))
+  (define (org-property-value? value)
+    (and (not (equal? value ""))
+         (not (exists (lambda (c) (memq (char-general-category c) '(Cc Zl Zp))) (string->list value)))))
 
   ;; An entry knows exactly which part to replace, excluding existing
   ;; indentation, spelling of the key, separators and trailing whitespace.
@@ -172,16 +177,14 @@
       (lambda (names)
         (when (and delete? (null? names)) (error 'org "No local properties to delete"))
         (let ((name (ctx 'pick (if delete? "Delete property" "Property") (completion names delete?))))
-          (unless (and (valid-name? name) (not (additive? name)))
+          (unless (org-property-name? name)
             (error 'org "Invalid property name"))
           (if delete?
               (begin
                 (unless (ctx 'confirm (format "Delete ~a?" name)) (error 'org "Cancelled"))
                 (values name #f))
               (let ((value (trim (ctx 'prompt (string-append "Value of " name ": ")))))
-                (when (or (equal? value "")
-                          (exists (lambda (c) (memq (char-general-category c) '(Cc Zl Zp)))
-                                  (string->list value)))
+                (unless (org-property-value? value)
                   (error 'org "Enter a nonempty single-line property value"))
                 (values name value)))))))
 )

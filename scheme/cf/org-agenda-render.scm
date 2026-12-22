@@ -1,0 +1,96 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Agenda blocks use a single contiguous link index even with multiple
+;; calendars, unlinked time grids, daily totals and source previews.
+(library (cf org-agenda-render)
+  (export agenda-block-rows agenda-preview-rows)
+  (import (chezscheme) (cf special) (cf org-agenda-data) (cf org-outline)
+          (cf org-calendar) (cf org-sources) (cf org-clock-data))
+
+  (define (agenda-block-rows view-name scope dates query narrow features restriction filter-status
+                             help? matches marks visible-marks offset)
+    (define report? (and (pair? dates) (memq 'report features)))
+    (define header (format "~a~a   ~a matches~a~a~a~a" view-name
+                     (if (string=? query "") "" (string-append "  " query))
+                     (length matches) (if (string=? narrow "") "" (string-append "   / " narrow))
+                     filter-status
+                     (if restriction (string-append "   Restricted to " (restriction-label restriction)) "")
+                     (if report?
+                         (string-append "   Clocked "
+                           (clock-label (fold-left (lambda (n item) (+ n (or (hit-minutes item) 0))) 0 matches)))
+                         "")))
+    (define items (list->vector matches))
+    (define i 0)
+    (define out '())
+    (define (push row) (set! out (cons row out)))
+    (define (group day)
+      (define total 0)
+      (define grid (if (and (memq 'grid features) (pair? dates) (not (equal? day "tasks")))
+                       '("08:00" "10:00" "12:00" "14:00" "16:00" "18:00" "20:00") '()))
+      (define (ticks before)
+        (when (and (pair? grid) (string<? (car grid) before))
+          (push (page-text (string-append (car grid) "  ────────────")))
+          (set! grid (cdr grid)) (ticks before)))
+      (let loop ()
+        (when (and (< i (vector-length items)) (equal? (hit-day (vector-ref items i)) day))
+          (let ((hit (vector-ref items i)))
+            (ticks (hit-rank hit))
+            (set! total (+ total (or (hit-minutes hit) 0)))
+            (let* ((key (hit-source hit)) (mark? (hashtable-contains? marks key)))
+              (when mark? (hashtable-set! visible-marks key #t))
+              (push (page-link (if mark? (string-append "* " (hit-title hit)) (hit-title hit))
+                               "org-agenda-switch-to" (hit-detail hit) (+ offset i))))
+            (when (info-blocker (hit-info hit))
+              (push (page-text (string-append "    " (info-blocker (hit-info hit))))))
+            (for-each (lambda (s) (push (page-text (string-append "    " s)))) (hit-body hit))
+            (set! i (+ i 1))
+            (loop))))
+      (ticks "24:00")
+      (when (and report? (positive? total))
+        (push (page-text (string-append "Total  " (clock-label total))))))
+    (push (page-heading header))
+    (when help?
+      (for-each (lambda (s) (push (page-text s)))
+        '("n/p move    RET visit    g refresh    / filter    q return"
+          "SPC preview and scroll    DEL scroll back    F follow    C-x u undo"
+          "d day    w week    v m month    y year    b/f period    . today    j jump to date"
+          "v t open    v u unscheduled    D completed    M tags    S search    T show tags"
+          "< category   ^ top heading   = regexp   | clear filters   ~ limit   ! deadlines"
+          "t TODO    C-c C-s schedule    C-c C-d deadline    , priority    : tags    s save"
+          "I start    O stop    X cancel clock    l log    R report    E text    G grid"
+          "m mark    u unmark    * mark all    % mark regexp    U clear marks    B bulk edit"
+          "C-c C-w refile    W refile to another file"
+          "a archive    A show archived    P property    +/- priority    ? hide help")))
+    (if (pair? dates)
+        (for-each (lambda (d)
+                    (let ((day (org-day d)))
+                      (push (page-heading (if (equal? day (org-day (current-date)))
+                                              (string-append (stamp-day d) "   Today") (stamp-day d))))
+                      (group day)))
+                  dates)
+        (group ""))
+    (when (eq? scope 'overview)
+      (push (page-heading "Open tasks"))
+      (group "tasks"))
+    (when (null? matches) (push (page-text "No matching entries. v t open tasks    S search    g refresh")))
+    (reverse out))
+
+  (define (agenda-preview-rows base index hit page)
+    (define rows (org-scan (info-entry (hit-info hit))))
+    (define count (vector-length rows))
+    (define size 6)
+    (define pages (max 1 (div (+ count (- size 1)) size)))
+    (define n (if (>= page pages) 0 (max 0 page)))
+    (define start (* n size))
+    (define stop (min count (+ size start)))
+    (define excerpt
+      (cons (page-text (format "    Entry ~a/~a  ·  ~a" (+ n 1) pages (hit-detail hit)))
+            (let loop ((i start))
+              (if (>= i stop) '()
+                  (cons (page-text (string-append "    │ " (row-body (vector-ref rows i))))
+                        (loop (+ i 1)))))))
+    (let loop ((xs base) (out '()))
+      (cond ((null? xs) (error 'org-agenda "Select an entry first"))
+            ((eqv? index (page-row-value (car xs)))
+             (values (append (reverse (cons (car xs) out)) excerpt (cdr xs)) n))
+            (else (loop (cdr xs) (cons (car xs) out))))))
+)

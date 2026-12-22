@@ -118,7 +118,7 @@ with TemporaryDirectory() as tmp:
     with editor(path, raw, extra) as (send, check):
         send(agenda + b"a", b"Week   7 matches")
         send(b"d", b"Day   4 matches")
-        send(b"T", b"Open tasks   1 matches")
+        send(b"vt", b"Open tasks   1 matches")
         check(b"q", raw)
     raw = (f"* TODO Walk\nSCHEDULED: <{day(0)} .+1d/3d>\n:PROPERTIES:\n:STYLE: habit\n:END:\n"
            f":LOGBOOK:\n- State \"DONE\" from \"TODO\" [{day(-1)} 10:00]\n:END:\n"

@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf recovery)
-  (export open-workspace content-id milliseconds)
+  (export open-workspace content-id milliseconds expand-path)
   (import (chezscheme) (cf runtime) (cf files) (cf hooks) (cf recentf)
           (only (cf display-state) initialize-org-display!)
           (only (cf tools) milliseconds save-formatter format-edit format-point))

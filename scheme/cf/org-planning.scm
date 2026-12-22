@@ -2,7 +2,7 @@
 ;; Work in civil days. Local timezone changes must not turn +1 into +0 or +2.
 (library (cf org-planning)
   (export org-day org-planning-label org-plan-edits org-tags-edit org-local-tags tag-char? org-repeat-edits org-calendar-days
-          org-planning-end org-task-edits org-section-events event-day event-rule event-label event-suffix event-until)
+          org-planning-end org-task-edits org-section-events event-day event-rule event-label event-suffix event-until event-offset event-last org-task-blocker)
   (import (chezscheme) (cf org-outline) (cf org-calendar) (cf org-stamp) (cf org-properties) (cf org-log) (only (cf runtime) buffer-value)
           (only (cf org-startup) org-startup-options))
 
@@ -162,18 +162,20 @@
 
   ;; Return the first blocker. Ignore keywords and checkboxes in literal
   ;; rows, and stop checking ancestors as soon as a parent isn't active.
-  (define (check-dependencies rows head keywords)
+  (define (org-task-blocker rows head keywords)
     (define (row i) (vector-ref rows i))
     (define (pending? i)
       (and (positive? (row-level (row i)))
            (let* ((task (org-task-state (org-title (row i)) keywords))
                   (pair (and task (assoc task keywords))))
              (and pair (not (cdr pair))))))
+    (define stop #f)
     (define (check-range start end)
       (do ((i start (+ i 1))) ((>= i end))
         (when (pending? i)
-          (error 'org (string-append "Blocked by " (org-title (row i)))))))
-    (begin
+          (stop (string-append "Blocked by " (org-title (row i)))))))
+    (call/cc (lambda (return)
+      (set! stop return)
       (when (buffer-value 'org-enforce-todo-dependencies)
         (check-range (+ head 1) (org-end rows head))
         (let loop ((xs (org-parents rows head)))
@@ -187,8 +189,11 @@
           (when (and (< i (vector-length rows)) (zero? (row-level (row i))))
             (let ((col (org-checkbox (row i))))
               (when (and col (not (org-checked? (row i) col)))
-                (error 'org "Blocked by an unchecked checkbox")))
-            (loop (+ i 1)))))))
+                (stop "Blocked by an unchecked checkbox")))
+            (loop (+ i 1)))))
+      #f)))
+  (define (check-dependencies rows head keywords)
+    (let ((reason (org-task-blocker rows head keywords))) (when reason (error 'org reason))))
 
   ;; A missing state cycles. A supplied state must be valid in this
   ;; particular file, including when a batch spans several keyword sets.
@@ -289,14 +294,15 @@
                 ((2) (if (string=? scheduled today) "scheduled today" "pending"))
                 ((3) "upcoming") ((4) "undated") (else "invalid date")) "]")))
 
-  (define-record-type event (fields day rule label suffix until))
+  (define-record-type event (fields day rule label suffix until offset last))
 
   (define (series f)
     (let ((row (row-body (field-row f))))
       (make-event (field-day f) (guard (e (else #f)) (field-repeat f)) (field-name f)
-                  (substring row (field-date-end f) (- (field-end f) 1)) #f)))
+                  (substring row (field-date-end f) (- (field-end f) 1)) #f
+                  (+ (row-start (field-row f)) (- (field-date-start f) 1)) #f)))
 
-  (define (read-stamp s a end until)
+  (define (read-stamp s a end until . bounds)
     (and (<= (+ a 11) end)
          (or (= (+ a 11) end) (> (skip-space s (+ a 11)) (+ a 11)))
          (let* ((day (substring s (+ a 1) (+ a 11)))
@@ -305,13 +311,14 @@
                 (let ((tail (if (and (pair? parts) (for-all char-alphabetic? (string->list (car parts))))
                                 (cdr parts) parts)))
                   (make-event day (guard (e (else #f)) (exists repeat-rule parts)) "Event"
-                    (apply string-append (map (lambda (s) (string-append " " s)) tail)) until))))))
+                    (apply string-append (map (lambda (s) (string-append " " s)) tail)) until
+                    (and (pair? bounds) (car bounds)) (and (pair? bounds) (cadr bounds))))))))
 
   ;; The full agenda includes every active stamp, even in sections
   ;; with planning fields. Ignore drawers, comments and example blocks.
   (define (org-section-events rows head)
     (define fields (call/cc (lambda (return) (read-fields rows head (lambda (_) (return '()))))))
-    (define (scan s out)
+    (define (scan s base out)
       (let loop ((i 0) (out out))
         (let* ((a (find-string s "<" i)) (b (and a (find-string s ">" (+ a 1)))))
           (if (not b) out
@@ -320,14 +327,15 @@
                                (string=? (substring s next (+ second 1)) "--<")
                                (find-string s ">" (+ second 11))))
                      (stop (and end (read-stamp s second end #f)))
-                     (event (read-stamp s a b (and stop (event-day stop)))))
+                     (event (read-stamp s a b (and stop (event-day stop)) (+ base a) (and stop (+ base second)))))
                 (loop (if (and event stop) (+ end 1) next) (if event (cons event out) out)))))))
     (let loop ((i head) (out (reverse (map series fields))))
       (if (or (= i (vector-length rows)) (and (> i head) (> (row-level (vector-ref rows i)) 0)))
           (reverse out)
           (let* ((row (vector-ref rows i)) (s (trim-left (row-body row))))
             (loop (+ i 1)
-              (if (or (row-literal? row) (starts? s "#") (key-at s 0)) out (scan s out)))))))
+              (if (or (row-literal? row) (starts? s "#") (key-at s 0)) out
+                  (scan s (+ (row-start row) (skip-space (row-body row) 0)) out)))))))
 
   ;; A bare timestamp on a heading or at the start of a body line is an
   ;; appointment. Ignore inactive dates, drawers and examples. Retain only

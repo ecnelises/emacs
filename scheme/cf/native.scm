@@ -301,6 +301,13 @@
                     (release d))
                   (widen! (writable frame i) (cdr frame) i)))))
         (sync-layout! frame layout))
+      ;; Give read-only pages an opaque token for just the undo group
+      ;; they created. Never retain a native text frame in page state.
+      (define undo-ids (make-weak-eq-hashtable))
+      (define (undo-id)
+        (and (pair? past)
+             (or (hashtable-ref undo-ids (car past) #f)
+                 (let ((token (gensym))) (hashtable-set! undo-ids (car past) token) token))))
       (define (ready)
         (unless (and live current (not busy)) (error 'native "closed or busy editor")))
       (define (text i . limit)
@@ -397,6 +404,10 @@
                      (vector-ref (car current) focus))))
           (case op
             ((undo-boundary) (set! typing #f))
+            ((undo-id) (undo-id))
+            ((undo-if)
+             (unless (and (car args) (eq? (car args) (undo-id))) (error 'undo "Undo group changed"))
+             (undo))
             ((remember-mark saved-mark pop-mark)
              (let* ((id (and id-at (id-at focus))) (marks (marks-for id d)))
                (case op

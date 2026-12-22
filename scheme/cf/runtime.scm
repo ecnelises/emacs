@@ -5,7 +5,7 @@
   (export with-runtime fresh-runtime with-buffer activate-buffer! forget-buffer! buffer-edit-mode explicit-buffer-modes
           runtime-ref runtime-set! current-major-mode editor-buffer-id
           set-default! mode-default! set-local! kill-local-variable! local-variable?
-          buffer-value variable-source variable-names mode-hook!
+          buffer-value with-variable-bindings variable-source variable-names mode-hook!
           minor-modes active-minor-modes mode-enabled? set-mode!
           global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
           binding-layers key-source user-key? user-roots command-roots validate-bindings! effective-commands)
@@ -145,11 +145,24 @@
                                     (and (list? entry) (<= 2 (length entry) 3) (string? (car entry))
                                          (for-all (lambda (n) (and (real? n) (finite? n))) (cdr entry))))
                                   value)))
+                   ((org-agenda-span)
+                    (or (memq value '(day week fortnight month year))
+                        (and (fixnum? value) (<= 1 value 366))))
+                   ((org-agenda-start-on-weekday) (or (not value) (and (fixnum? value) (<= 0 value 6))))
+                   ((org-agenda-start-day) (or (not value) (string? value)))
+                   ((org-agenda-max-entries org-agenda-max-todos org-agenda-max-tags
+                     org-agenda-max-effort)
+                    (let ((limit? (lambda (n) (or (not n) (and (fixnum? n) (<= -100000 n 100000))))))
+                      (or (limit? value)
+                        (and (list? value) (for-all (lambda (item)
+                          (and (pair? item) (memq (car item) '(agenda tags search todo)) (limit? (cdr item)))) value)))))
+                   ((org-agenda-sort-noeffort-is-high) (boolean? value))
                    ((org-agenda-todo-ignore-with-date org-agenda-tags-todo-honor-ignore-options
                      org-agenda-skip-scheduled-if-done org-agenda-skip-deadline-if-done
                      org-agenda-skip-timestamp-if-done org-agenda-skip-timestamp-if-deadline-is-shown
                      org-agenda-skip-scheduled-repeats-after-deadline org-agenda-skip-additional-timestamps-same-entry
                      org-agenda-skip-comment-trees org-agenda-include-deadlines org-habit-show-habits
+                     org-agenda-move-date-from-past-immediately-to-today
                      org-habit-show-habits-only-for-today org-habit-show-all-today) (boolean? value))
                    ((org-agenda-todo-ignore-scheduled org-agenda-todo-ignore-deadlines org-agenda-todo-ignore-timestamp)
                     (or (memq value '(#f #t past future near far all)) (fixnum? value)))
@@ -220,8 +233,15 @@
   (define (kill-local-variable! name)
     (table! 'locals (here) (remp (lambda (row) (eq? name (car row))) (table 'locals (here)))))
   (define (local-variable? name) (and (assq name (table 'locals (here))) #t))
+  ;; Dynamic view options must not leak to neighboring blocks, profile
+  ;; defaults, or buffer-local state, even when a renderer raises.
+  (define dynamic-values (make-parameter '()))
+  (define (with-variable-bindings bindings thunk)
+    (for-each (lambda (entry) (validate (car entry) (cdr entry))) bindings)
+    (parameterize ((dynamic-values (append bindings (dynamic-values)))) (thunk)))
   (define (settings)
-    (list (cons 'buffer (table 'locals (editor-buffer-id)))
+    (list (cons 'dynamic (dynamic-values))
+          (cons 'buffer (table 'locals (editor-buffer-id)))
           (cons 'file (table 'org-file-settings (editor-buffer-id)))
           (cons 'major (table 'mode-values (current-major-mode)))
           (cons 'default (runtime-ref 'defaults))
@@ -283,6 +303,7 @@
                 '(org-agenda-skip-scheduled-delay-if-deadline . #f)
                 '(org-agenda-skip-additional-timestamps-same-entry . #f)
                 '(org-agenda-skip-comment-trees . #t)
+                '(org-agenda-move-date-from-past-immediately-to-today . #t)
                 '(org-agenda-include-deadlines . #t)
                 '(org-agenda-show-future-repeats . #t)
                 '(org-habit-show-habits . #t)

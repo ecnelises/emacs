@@ -48,12 +48,14 @@ awk 'BEGIN { for (i=0; i<2200; i++) print "Line " i " in a long document." }' >>
 printf '** Remote end :far:\nFar body\n\n\n* Peer heading\nAnother body\n' >>"$dir/daily.org"
 cat "$3/init.scm" >"$dir/.ui.scm"
 cat >>"$dir/.ui.scm" <<'SCM'
+(import (cf extensions))
+(set-default! 'org-agenda-files '())
 (load-shared-object (getenv "CF_UI_PROBE"))
 ((foreign-procedure "cf_ui_test" () void))
 SCM
 if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
   printf '* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n' > "$dir/lists.org"
-  CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+  HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
   if [ -n "${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then exit 0; fi
   "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"
   echo "Default GPU text, Org first draw and folding, M-x, named buffers, file minibuffer and Dired passed"

@@ -2,11 +2,19 @@
 ;; Select sections and pre-existing Babel results once for all backends.
 ;; Export never calls an interpreter or expands #+INCLUDE / #+SETUPFILE.
 (library (cf org-export-data)
-  (export prepare-export export-rows export-key export-opt export-enabled?
+  (export escape-html prepare-export export-rows export-key export-opt export-enabled?
           export-name export-property export-skip? export-target)
   (import (chezscheme) (cf org-outline) (cf org-properties) (cf org-planning)
           (cf org-block) (cf org-results))
 
+  (define (escape-html s)
+    (let ((out (open-output-string)))
+      (string-for-each
+        (lambda (c)
+          (case c ((#\<) (display "&lt;" out)) ((#\>) (display "&gt;" out))
+            ((#\&) (display "&amp;" out)) ((#\") (display "&quot;" out))
+            (else (write-char c out)))) s)
+      (get-output-string out)))
   (define-record-type (document make-document export-document?)
     (fields (immutable rows export-rows) keys options keywords))
   (define (value entries name fallback)

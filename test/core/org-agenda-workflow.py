@@ -49,12 +49,12 @@ with TemporaryDirectory() as tmp:
         send(b"vd", b"Day   7 matches")
         send(b"f", b"Day   1 matches")
         send(b"b", b"Day   7 matches")
-        send(b"m", b"Month")
+        send(b"vm", b"Month")
         send(b"w", b"Week   9 matches")
         send(b"j", b"Agenda date")
         send(b"+3\r", day(3).encode())
         send(b".", b"Week   9 matches")
-        send(b"T", b"Open tasks   4 matches")
+        send(b"vt", b"Open tasks   4 matches")
         send(b"/standup\r", b"1 matches   / standup")
         send(b"t", b"Repeated TODO")
         send(b"q" + save, b"Saved")
@@ -164,17 +164,17 @@ with TemporaryDirectory() as tmp:
     recurring = f"* TODO Walk\nSCHEDULED: {stamp(0, ' +1d')}\n"
     with editor(local, recurring) as (send, check):
         send(agenda + b"a", b"Week   7 matches")
-        send(b"%", b"1 marked")
-        send(b"*", b"0 marked")
-        send(b"T%", b"2 marked")
+        send(b"*", b"1 marked")
+        send(b"u", b"0 marked")
+        send(b"vt*", b"2 marked")
         send(b"Bs+1\r", b"Type yes")
         send(b"no\r", b"Cancelled")
         team.write_text("* TODO Changed\n")
         send(b"Bs+1\ryes\r", b"Result changed on disk")
         send(b"g", b"TODO Changed")
-        send(b"U%", b"2 marked")
+        send(b"U*", b"2 marked")
         send(b"BtNEXT\ryes\r", b"Unknown task keyword")
-        send(b"g%", b"2 marked")
+        send(b"g*", b"2 marked")
         send(b"Bs+1\ryes\r", b"Updated 2 headings in 2 files")
         assert team.read_text() == "* TODO Changed\n" and local.read_text() == recurring
         send(b"s", b"Saved 2 buffers")
@@ -184,7 +184,7 @@ with TemporaryDirectory() as tmp:
         assert team.read_text() == "* TODO Changed\n" and local.read_text() == recurring
     team.write_text("#+STARTUP: nologdone\n* TODO Team\n")
     with editor(local, "#+STARTUP: logdone\n* TODO Local\n") as (send, check):
-        send(agenda + b"t%", b"2 marked")
+        send(agenda + b"t*", b"2 marked")
         send(b"BtDONE\ryes\r", b"Updated 2 headings in 2 files")
         send(b"s", b"Saved 2 buffers")
         assert team.read_text() == "#+STARTUP: nologdone\n* DONE Team\n"
@@ -192,12 +192,12 @@ with TemporaryDirectory() as tmp:
     settings = "#+STARTUP: lognotedone logdrawer\n"
     team.write_text(settings + "* TODO Team\n")
     with editor(local, settings + "* TODO Local\n") as (send, check):
-        send(agenda + b"t%", b"2 marked")
+        send(agenda + b"t*", b"2 marked")
         send(b"BtDONE\ryes\r", b"local.org / Local  Log note")
         send(b"First\r", b"other.org / Team  Log note")
         send(cancel, b"cancelled")
         send(b"q" + agenda + b"t", b"Open tasks   2 matches")
-        send(b"U%", b"2 marked")
+        send(b"U*", b"2 marked")
         send(b"BtDONE\ryes\rLocal note\rTeam note\r", b"Updated 2 headings in 2 files")
         send(b"s", b"Saved 2 buffers")
         for file, label in [(team, "Team"), (local, "Local")]:

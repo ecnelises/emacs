@@ -341,9 +341,36 @@ checkOrgEditingUI (void)
         if (![v.string containsString:@"** TODO 第二项\n*** Child"]) return;
         REQUIRE ([v.string containsString:@"** DONE First"]);
         capture (v, @"org-list-headings.png");
-        for (int i = 0; i < 2; ++i) key (w, @"z", 6, NSEventModifierFlagCommand);
+        key (w, @"c", 8, ctrl);
+        key (w, @"a", 0, 0);
+        key (w, @"t", 17, 0);
         break;
       case 9:
+        if (![v.identifier isEqual:@"ChezPage"] || ![v.string containsString:@"Open tasks"]) return;
+        REQUIRE ([v.string containsString:@"1 matches"] && [v.string containsString:@"TODO 第二项"]);
+        key (w, @" ", 49, 0);
+        break;
+      case 10:
+        if (![v.string containsString:@"Entry 1/1"]) return;
+        capture (v, @"org-agenda-preview.png");
+        key (w, @"+", 24, shift);
+        break;
+      case 11:
+        if (![v.string containsString:@"[#A] 第二项"]) return;
+        key (w, @"x", 7, ctrl);
+        key (w, @"u", 32, 0);
+        break;
+      case 12:
+        if (![v.string containsString:@"TODO 第二项"]) return;
+        REQUIRE (![v.string containsString:@"[#A]"]);
+        key (w, @"q", 12, 0);
+        break;
+      case 13:
+        if ([v.identifier isEqual:@"ChezPage"]) return;
+        REQUIRE ([v.string containsString:@"** TODO 第二项"]);
+        for (int i = 0; i < 2; ++i) key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 14:
         if (![v.string isEqual:original]) return;
         // Moving up and down produced identical bytes in two revisions.
         // Undo both moves to return to the initial saved revision.
@@ -353,7 +380,7 @@ checkOrgEditingUI (void)
       default:
         if (w.documentEdited) return;
         REQUIRE ([v.string isEqual:original]);
-        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings and undo passed");
+        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority and undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

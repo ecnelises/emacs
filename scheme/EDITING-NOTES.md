@@ -28,8 +28,8 @@ name check cannot detect. Only the GNU reference process runs Elisp.
 
 The third command compares names against Rev's bundled profile after a
 daily build. On December 22, the GNU process loaded 725 interactive
-`org-*` commands from the pinned tree. Rev registered 285 of the same
-names and lacked 440. Among them, 43 of 137 commands from org-agenda.el
+`org-*` commands from the pinned tree. Rev registered 429 of the same
+names and lacked 296. Among them, 116 of 137 commands from org-agenda.el
 and 62 of 74 from org-table.el had exact name matches. The
 [inventory script](../test/core/org-reference.py) lists the modules it
 requires. It includes their dependencies, filters out unloaded autoloads
@@ -44,10 +44,17 @@ unpacked 9.8.13 directory. Each case creates an isolated home.
 
 ```sh
 export GNU_EMACS ORG_SOURCE
-for suite in org-parity org-time org-links org-table org-babel org-export; do
+for suite in org-parity org-time org-links org-table org-babel org-export \
+             org-archive org-list org-clock org-attach org-agenda-edit; do
   python3 "test/core/${suite}-workflow.py" --embedded out/daily/emacs out/daily/share/chez-emacs
 done
 ```
+
+The agenda fixture compares the edited source after changing the hours and
+minutes of individual occurrences. It also checks the ordered results of a
+two-block agenda with a duration budget, reversed priority order and an
+entry limit. The AppKit test exercises preview, priority and undo against
+a temporary home.
 
 Compare visible line starts in five initial states and three subsequent
 TAB states each, exact buffers for ten TODO transitions, four cookie

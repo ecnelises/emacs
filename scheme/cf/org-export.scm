@@ -10,14 +10,7 @@
           (only (cf files) ssh-path?))
 
   (define (tail s i) (substring s i (string-length s)))
-  (define (escape s)
-    (let ((out (open-output-string)))
-      (string-for-each
-        (lambda (c)
-          (case c ((#\<) (display "&lt;" out)) ((#\>) (display "&gt;" out))
-            ((#\&) (display "&amp;" out)) ((#\") (display "&quot;" out))
-            (else (write-char c out)))) s)
-      (get-output-string out)))
+  (define escape escape-html)
   (define (inline s backend)
     (define n (string-length s))
     (define out (open-output-string))
