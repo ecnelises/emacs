@@ -1,0 +1,76 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Rows carry opaque connection tokens. A stopped server's channel can
+;; be reused immediately without making an old row point at its successor.
+(library (cf lsp-connections)
+  (export connection-commands)
+  (import (chezscheme) (cf interactive))
+  (define-record-type panel (fields kind origin tokens))
+  (define keys
+    '(("q" . language-server-close-report) ("g" . language-server-refresh-report)
+      ("n" . next-line) ("p" . previous-line) ("RET" . eglot-describe-listed-connection)
+      ("e" . eglot-events-buffer-of-listed-connection) ("k" . eglot-shutdown-listed-connection)
+      ("r" . eglot-reconnect-listed-connection)))
+  (define (state ctx)
+    (let ((p (ctx 'auxiliary)))
+      (unless (panel? p) (error 'lsp "Open a language server report first")) p))
+  (define (token ctx)
+    (let* ((p (state ctx)) (ids (panel-tokens p))
+           (row (if (eq? (panel-kind p) 'list)
+                    (let-values (((point mark) (ctx 'selection))) (vector-ref (ctx 'view 'line-at point) 0))
+                    0)))
+      (unless (< row (vector-length ids)) (error 'lsp "Choose a running connection"))
+      (vector-ref ids row)))
+  (define (open ctx kind refresh? selected)
+    (define rows (if (eq? kind 'list) (ctx 'language-admin 'connections)
+                     (list (if selected (ctx 'language-admin 'info selected)
+                               (ctx 'language-admin 'current-info)))))
+    (define parent (if refresh? (panel-origin (state ctx)) (ctx 'buffer-id (ctx 'slot))))
+    (define label (case kind ((list) "*Language Servers*") ((events) "*Language Events*")
+                          (else "*Language Connection*")))
+    (define body
+      (case kind
+        ((list)
+         (if (null? rows) "No language servers running"
+             (with-output-to-string
+               (lambda ()
+                 (do ((xs rows (cdr xs))) ((null? xs))
+                   (display (vector-ref (car xs) 1))
+                   (when (pair? (cdr xs)) (newline)))))))
+        ((events) (vector-ref (car rows) 3))
+        (else (vector-ref (car rows) 2))))
+    (ctx (if refresh? 'refresh-auxiliary 'make-auxiliary) label body
+         (make-panel kind parent (list->vector (map (lambda (v) (vector-ref v 0)) rows))) keys #t 0)
+    (case kind
+      ((list) (format "Language servers   ~a   RET describe  e events  r restart  k stop  g refresh  q quit" (length rows)))
+      ((events) "Language events   g refresh  q back")
+      (else "Language connection   e events  g refresh  q back")))
+  (define (refresh ctx)
+    (define kind (panel-kind (state ctx)))
+    (open ctx kind #t (and (not (eq? kind 'list)) (token ctx))))
+  (define (manage ctx restart?)
+    (define id (token ctx))
+    (unless (ctx 'confirm (if restart? "Restart this language server?" "Stop this language server?"))
+      (error 'lsp "Cancelled"))
+    (let ((message (ctx 'language-admin (if restart? 'restart-listed 'stop-listed) id)))
+      (open ctx 'list #t #f)
+      message))
+  (define (connection-commands)
+    (define (cmd name help proc . keys) (session-command name help (list->vector keys) proc))
+    (list (cmd "eglot-list-connections" "Inspect language servers." (lambda (ctx) (open ctx 'list #f #f)) "C-c l L")
+          (cmd "eglot-describe-connection" "Show synchronized documents and capabilities."
+               (lambda (ctx) (open ctx 'detail #f #f)))
+          (cmd "eglot-events-buffer" "Inspect recent language protocol methods." (lambda (ctx) (open ctx 'events #f #f)))
+          (cmd "eglot-describe-listed-connection" "Describe a listed server." (lambda (ctx) (open ctx 'detail #f (token ctx))))
+          (cmd "eglot-events-buffer-of-listed-connection" "Show events for a listed server."
+               (lambda (ctx) (open ctx 'events #f (token ctx))))
+          (cmd "eglot-shutdown-listed-connection" "Stop a listed server." (lambda (ctx) (manage ctx #f)))
+          (cmd "eglot-reconnect-listed-connection" "Restart a listed server." (lambda (ctx) (manage ctx #t)))
+          (cmd "eglot-shutdown-all" "Disconnect every language server."
+               (lambda (ctx)
+                 (unless (ctx 'confirm "Disconnect all language servers?") (error 'lsp "Cancelled"))
+                 (ctx 'language-admin 'stop)
+                 "All language servers stopped"))
+          (cmd "language-server-refresh-report" "Refresh the active language report." refresh)
+          (cmd "language-server-close-report" "Close the language report."
+               (lambda (ctx) (ctx 'finish-auxiliary '() (panel-origin (state ctx)) #f) "Language report closed"))))
+)

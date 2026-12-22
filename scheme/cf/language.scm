@@ -68,6 +68,16 @@
     (define stream #f)
     (define docs '())
     (define capabilities '())
+    ;; Retain method names and numeric request IDs only. Never keep
+    ;; arguments, document contents, or reply bodies in the event list.
+    (define events '())
+    (define (record! direction id method)
+      (let ((s (if (and (string? method) (<= (string-length method) 128)
+                        (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c)
+                                                  (memv c '(#\$ #\/ #\- #\. #\_)))) (string->list method)))
+                   method "unknown")))
+        (set! events (cons (format "~a  ~a  ~a" direction (if (fixnum? id) id "-") s) events))
+        (when (> (length events) 160) (set-cdr! (list-tail events 159) '()))))
     (define serial 0)
     (define pending #f)
     (define deadline 0)
@@ -80,11 +90,13 @@
       (tool-stop! channel)
       (set! stream #f) (set! docs '()) (set! pending #f) (set! snapshot #f))
     (define (notify method params)
+      (record! "->" #f method)
       (stream 'send (json-object "method" method "params" params)))
     (define (find-path path)
       (find (lambda (d) (equal? (document-path d) path)) docs))
     (define (receive! msg)
       (let ((method (field msg "method")) (id (field msg "id")) (params (field msg "params")))
+        (record! "<-" id (or method (if (field msg "error") "error" "reply")))
         (cond
           ((and id method)
            (stream 'send (json-object "id" id "error"
@@ -102,7 +114,9 @@
       (let ((id (and method (next!))))
         (set! pending (make-request id op doc deliver #f))
         (set! deadline (+ (milliseconds) (if (and remote (eq? op 'initialize)) 15000 4500)))
-        (when id (stream 'send (json-object "id" id "method" method "params" params)))))
+        (when id
+          (record! "->" id method)
+          (stream 'send (json-object "id" id "method" method "params" params)))))
     (define (cancel!)
       (when pending
         (when (request-id pending)
@@ -275,6 +289,20 @@
     (lambda (op . args)
       (case op
         ((connect) (connect!))
+        ((info)
+         (let* ((title (format "~a   ~a   ~a document(s)   ~a" (path-last (car argv))
+                               (if pending (request-op pending) 'ready) (length docs) (car key)))
+                (detail
+                  (with-output-to-string
+                    (lambda ()
+                      (display title) (newline) (newline)
+                      (display "Synchronized documents\n")
+                      (for-each (lambda (d) (printf "  ~a   v~a   ~s\n" (document-mode d) (document-version d)
+                                                    (document-path d))) docs)
+                      (display "\nServer capabilities\n")
+                      (for-each (lambda (v) (when (cdr v) (printf "  ~s\n" (car v)))) capabilities)))))
+           (vector (car args) title detail
+             (with-output-to-string (lambda () (for-each (lambda (s) (display s) (newline)) (reverse events)))))))
         ((decorations inlays semantics)
          (let ((doc (find (lambda (d) (and (eq? (document-id d) (car args))
                                            (= (document-stamp d) (cadr args)))) docs)))
@@ -300,7 +328,7 @@
                     (and repaint? (begin (set! repaint? #f) 'redisplay))))
         (else (apply request! op args)))))
 
-  (define-record-type session (fields key channel peer))
+  (define-record-type session (fields key channel peer token))
   (define (make-language-service workspace view text remote-directory)
     (define sessions '())
     (define-values (invalidate! sources) (make-sources workspace view remote-directory))
@@ -322,7 +350,7 @@
                              (not (exists (lambda (s) (= (session-channel s) id)) sessions)))
                            '(1 2 3 4 5 6 7 8))))
         (unless channel (error 'lsp "Eight servers running. Stop one with C-c l k"))
-        (let ((s (make-session key channel (make-peer channel key sources workspace view text))))
+        (let ((s (make-session key channel (make-peer channel key sources workspace view text) (gensym))))
           (set! sessions (cons s sessions))
           (call! s 'connect))))
     (define (request! op dir path mode p argument deliver)
@@ -359,8 +387,21 @@
                     (lambda () (parameterize ((delivering (session-peer s))) (result))))
                    (result result)
                    (else (loop (cdr remaining)))))))))
+    (define (info s) ((session-peer s) 'info (session-token s)))
     (lambda (op . args)
       (case op
+        ((connections) (map info sessions))
+        ((current-info)
+         (let ((s (lookup (cons (car args) (server-program (cadr args) (native-ssh-path? (car args)))))))
+           (unless s (error 'lsp "Connect to this project first"))
+           (info s)))
+        ((info stop-listed restart-listed)
+         (let ((s (find (lambda (s) (eq? (session-token s) (car args))) sessions)))
+           (unless s (error 'lsp "Connection no longer present. Refresh the list"))
+           (case op
+             ((info) (info s))
+             ((stop-listed) (remove! s) "Language server stopped")
+             (else (remove! s) (start! (session-key s))))))
         ((stop)
          (if (null? args) (begin (for-each remove! sessions) (invalidate! #t))
              (let ((s (lookup (cons (car args) (server-program (cadr args) (native-ssh-path? (car args)))))))

@@ -140,6 +140,23 @@ def stub():
         elif method == "workspace/symbol":
             assert args == dict(query="Other")
             result = [dict(name="Other", kind=5, location=dict(uri=other, range=area(1, 0, 3)))]
+        elif method in ("textDocument/prepareCallHierarchy", "textDocument/prepareTypeHierarchy"):
+            result = [dict(uri=uri, name="Root", kind=12, range=area(0, 0, 3),
+                           selectionRange=area(0, 2, 3), data={"secret": 123})]
+        elif method.startswith(("callHierarchy/", "typeHierarchy/")):
+            current = args["item"]
+            assert current["data"] == {"secret": 123}
+            def node(name, row):
+                return dict(current, name=name, range=area(row, 0, 3), selectionRange=area(row, 0, 3))
+            if method == "callHierarchy/incomingCalls":
+                caller = "Caller" if current["name"] == "Root" else "Root"
+                result = [{"from": node(caller, 1), "fromRanges": [area(1, 1, 3)]}]
+            elif method == "callHierarchy/outgoingCalls":
+                result = [dict(to=node("Callee", 1), fromRanges=[area(0, 2, 3)])]
+            elif method == "typeHierarchy/supertypes":
+                result = [node("Base", 0)]
+            else:
+                result = [node("Child", 1)]
         elif method == "textDocument/signatureHelp":
             result = dict(signatures=[dict(label="foo(int, int)")], activeParameter=1)
         elif method == "workspace/executeCommand":
@@ -247,6 +264,22 @@ with TemporaryDirectory(prefix="rev-actions-") as tmp:
 
     with editor(current, source, profile) as (send, check):
         send(lsp + b"s", b"ready  1 documents")
+        send(lsp + b"c", b"Callers of Root (1)")
+        send(b"expand caller\r", b"Callers of Caller (1)")
+        send(b"back root\r", b"Callers of Root (1)")
+        send(b"call site\r", b"Visited Caller")
+        check(b"a", source.replace("foo", "faoo"))
+        check(undo, source)
+        send(lsp + b"C", b"Callees of Root (1)")
+        send(b"visit callee\r", b"Visited Callee")
+        send(lsp + b"y", b"Supertypes of Root (1)")
+        send(b"show subtypes\r", b"Subtypes of Root (1)")
+        send(b"visit child\r", b"Visited Child")
+        check(b"b", source.replace("foo", "bfoo"))
+    print("Callers, callees, call site visits, cyclic expansion, back and type hierarchy passed")
+
+    with editor(current, source, profile) as (send, check):
+        send(lsp + b"s", b"ready  1 documents")
         send(lsp + b"T", b"Semantic tokens on   2 styled ranges")
         hints = send(lsp + b"H", b"Inlay hints on")
         assert b": Hint! " in hints and "注 ".encode() in hints, hints[-750:]
@@ -265,6 +298,28 @@ with TemporaryDirectory(prefix="rev-actions-") as tmp:
         send(b"\x1b<z" + save, b"Saved")
         assert current.read_bytes() == ("z" + source).encode()
     print("Inlay projection, automatic refresh, semantic tokens and rejection of invalid UTF-16 passed")
+
+    with editor(current, source, profile) as (send, check):
+        send(lsp + b"s", b"ready  1 documents")
+        send(lsp + b"(", b"foo(int, int)")
+        send(lsp + b"L", b"Language servers   1")
+        info = send(b"\r", b"Language connection")
+        assert b"main.c" in info and b"codeActionProvider" in info
+        events = send(b"e", b"Language events")
+        assert b"textDocument/signatureHelp" in events
+        assert b"foo(int, int)" not in events and b"Fix here" not in events
+        send(b"q", b"Language report closed")
+        send(b"q", b"*Language Servers*")
+        send(b"ryes\r", b"ready  1 documents")
+        send(b"g", b"Language servers   1")
+        send(b"kno\r", b"Cancelled")
+        send(b"kyes\r", b"Language server stopped")
+        send(b"g", b"Language servers   0")
+        send(b"q", b"Language report closed")
+        send(lsp + b"(", b"Use C-c l s")
+        send(lsp + b"s", b"ready  1 documents")
+        send(b"\x1bxeglot-shutdown-all\ryes\r", b"All language servers stopped")
+    print("Language session list, document versions, event metadata, restart and stop passed")
 
     clangd = shutil.which("clangd")
     if clangd:

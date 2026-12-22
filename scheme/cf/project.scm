@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf project)
   (export make-project)
-  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf lsp-edit) (cf lsp-position) (cf lsp-protocol) (only (cf runtime) buffer-value) (cf json) (cf recovery) (cf files) (cf daily)
+  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf lsp-edit) (cf lsp-hierarchy) (cf lsp-position) (cf lsp-protocol) (only (cf runtime) buffer-value) (cf json) (cf recovery) (cf files) (cf daily)
           (cf navigator) (cf tasks) (cf ssh) (cf remote) (only (cf tools) tool-text) (cf git) (cf orderless)
           (cf regexp) (cf project-replace) (cf server))
 
@@ -351,6 +351,10 @@
                               (else #f))))
               (define (review title edit)
                 (resume (lambda (ctx) (review-action! ctx title edit path root workspace view text server))))
+              (define (expand! request visit)
+                (server 'expandHierarchy root path (current-mode) p request
+                  (lambda (result)
+                    (if (equal? here (position)) (visit result) "Stale language result discarded"))))
               (define (action! a)
                 (if (list? (field a "edit")) (review (action-title a) (field a "edit"))
                     (server 'resolveAction root path (current-mode) p a
@@ -370,6 +374,8 @@
                     ((eq? op 'rename)
                      (review-rename! result old arg path p root workspace view text server choose))
                     ((code-action? op) (action! (select-action op result pick)))
+                    ((hierarchy-request op) (browse-hierarchy op result expand! pick uri-path
+                                              (if native? ssh-location server-jump)))
                     (format?
                      (unless (and (vector? result) (positive? (vector-length result)))
                        (error 'lsp "No formatting changes"))
@@ -534,6 +540,11 @@
       (case op
         ((sidebar sidebar-lines sidebar-select sidebar-refresh sidebar-find) (apply sidebar op args))
         ((language) (apply language args))
+        ((language-admin)
+         (case (car args)
+           ((current-info) (server 'current-info (if (native-here) (remote-root) (root-of)) (current-mode)))
+           ((connections stop stop-listed restart-listed info) (apply server args))
+           (else (error 'lsp "Unknown connection action"))))
         ((diagnostic-spans inlays semantics)
          (and (zero? (view 'scope))
               (server (if (eq? op 'diagnostic-spans) 'decorations op)

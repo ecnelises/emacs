@@ -457,6 +457,8 @@ the current buffer with `C-c l i`.
 | Visit a reference / inspect a signature | C-c l u / C-c l ( | Server References / Signature Help |
 | Search document / workspace symbols | C-c l S / C-c l w | Document Symbols / Workspace Symbols |
 | Toggle inlay hints / semantic coloring | C-c l H / C-c l T | Toggle Inlay Hints / Toggle Semantic Tokens |
+| Inspect incoming / outgoing calls | C-c l c / C-c l C | Incoming Calls / Outgoing Calls |
+| Inspect supertypes / subtypes | C-c l y / C-c l Y | Supertypes / Subtypes |
 | Check project structure without a server | C-c l d | Project → Check Sources |
 
 ### Completion while typing
@@ -556,6 +558,21 @@ Requests time out after about 4.5 seconds. A transport failure is
 isolated to the affected connection. `C-c l r` restarts that server.
 A successful profile reload disconnects all servers and cancels pending
 external commands. A rejected profile keeps the active session.
+
+### Connection list and hierarchies
+
+`C-c l L` lists active servers and their project roots. Press Return
+for synchronized document versions and capabilities, `e` for the last
+160 protocol events, `r` to reconnect, `k` to shut down a server,
+`g` to refresh and `q` to return. Events contain message directions,
+numeric request IDs and method names. The event list omits arguments
+and reply bodies. `M-x eglot-shutdown-all` disconnects every project.
+
+For a server with call or type hierarchy support, use `C-c l c` or
+`C-c l y` at a symbol. Filter by name, file or action. Choose **Visit**
+to jump, **Call site** for the precise reference, **Expand** to request
+one level below a result and **Back** for the previous level. Choose
+**Show** to reverse direction. Use `M-,` to return after a jump.
 
 ### Inlay hints and semantic colors
 

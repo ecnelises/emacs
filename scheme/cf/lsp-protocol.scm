@@ -4,7 +4,7 @@
 (library (cf lsp-protocol)
   (export uri uri-path client-capabilities language-request visit-language-result
           code-action? select-action check-action action-title)
-  (import (chezscheme) (cf json) (cf lsp-position) (cf lsp-render) (only (cf navigator) prefix?)
+  (import (chezscheme) (cf json) (cf lsp-position) (cf lsp-render) (cf lsp-hierarchy) (only (cf navigator) prefix?)
           (only (cf tools) tool-text) (cf orderless))
 
   (define (uri path)
@@ -43,6 +43,8 @@
         "publishDiagnostics" (json-object "versionSupport" #t "dataSupport" #t)
         "definition" locations "declaration" locations "implementation" locations "typeDefinition" locations
         "documentSymbol" (json-object "hierarchicalDocumentSymbolSupport" #t)
+        "callHierarchy" (json-object "dynamicRegistration" #f)
+        "typeHierarchy" (json-object "dynamicRegistration" #f)
         "inlayHint" (json-object "dynamicRegistration" #f)
         "semanticTokens" (semantic-capabilities)
         "codeAction"
@@ -77,6 +79,9 @@
            (json-object "textDocument" doc "range" range "context"
                         (if kind (cons (cons "only" (vector kind)) context) context)))))
       ((eq? op 'resolveAction) (values "codeAction/resolve" arg))
+      ((eq? op 'expandHierarchy) (hierarchy-expand arg))
+      ((hierarchy-request op)
+       => (lambda (name) (values name (json-object "textDocument" doc "position" (lsp-position view point)))))
       ((eq? op 'documentSymbol) (values (method) (json-object "textDocument" doc)))
       ((eq? op 'workspaceSymbol) (values "workspace/symbol" (json-object "query" arg)))
       ((memq op '(formatting rangeFormatting))

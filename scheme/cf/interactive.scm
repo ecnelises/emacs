@@ -278,6 +278,7 @@
              (submit!)
              (dispatch ((car args) (filter (lambda (h) (not (eq? h entry))) (handlers)) #f pick) 1))
             ((complete) (submit!) (run "insert-text" (project 'complete)) "Completed")
+            ((language-admin) (apply project 'language-admin args))
             ((language)
              (submit!)
              (project 'language (car args)
