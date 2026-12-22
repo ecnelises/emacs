@@ -4,11 +4,12 @@
 (library (cf org-block)
   (export org-blocks block-first block-last block-name block-language block-indent
           block-at block-by-name block-headers block-param block-vars block-text
-          block-expand block-body-range block-escaped block-words block-mode
+          block-expand block-body-range block-escaped block-words block-mode block-language-mode
+          code-line common-code-indent code-preserved? code-margin
           block-result-index block-language-extension block-join)
   (import (chezscheme) (cf org-outline) (cf org-properties) (cf org-grid)
           (only (cf org-table) org-table-cells) (only (cf org-calc) calc-number)
-          (only (cf json) json-read))
+          (only (cf json) json-read) (only (cf runtime) buffer-value))
 
   (define (trim s) (trim-right (trim-left s)))
   (define (block-join strings sep)
@@ -30,8 +31,9 @@
       ("javascript" javascript "js") ("js" javascript "js") ("typescript" typescript "ts")
       ("json" json "json") ("go" go "go") ("html" html "html") ("latex" latex "tex")
       ("css" css "css") ("sql" sql "sql") ("org" org "org") ("text" text "txt")))
-  (define (block-mode b)
-    (cond ((assoc (block-language b) languages) => cadr) (else 'fundamental)))
+  (define (block-language-mode name)
+    (cond ((assoc (string-downcase name) languages) => cadr) (else 'fundamental)))
+  (define (block-mode b) (block-language-mode (block-language b)))
   (define (block-language-extension b)
     (cond ((assoc (block-language b) languages) => caddr) (else (block-language b))))
   (define (block-result-index row)
@@ -134,14 +136,33 @@
           (display eol out)
           (loop (+ 1 lf)))))
     (get-output-string out))
+  ;; Babel execution, tangling and the source editor must strip exactly
+  ;; the same common margin, including a deliberate -i override.
+  (define (code-preserved? header)
+    (or (buffer-value 'org-src-preserve-indentation)
+        (let loop ((terms (block-words header)))
+          (and (pair? terms) (not (starts? (car terms) ":"))
+               (or (equal? (car terms) "-i") (loop (cdr terms)))))))
+  (define (common-code-indent rows first last)
+    (let loop ((i first) (width #f))
+      (if (or (= i last) (eqv? width 0)) (or width 0)
+          (let* ((s (row-body (vector-ref rows i))) (n (skip-space s 0)))
+            (loop (+ 1 i) (cond ((= n (string-length s)) width)
+                                (width (min n width)) (else n)))))))
+  (define (code-margin header)
+    (if (code-preserved? header) ""
+        (string-append (substring header 0 (skip-space header 0))
+                       (make-string (buffer-value 'org-edit-src-content-indentation) #\space))))
   (define (block-text rows block)
     (define out (open-output-string))
-    (define indent (block-indent block))
+    (define indent
+      (if (code-preserved? (row-body (vector-ref rows (block-first block)))) 0
+          (common-code-indent rows (+ 1 (block-first block)) (block-last block))))
     (let-values (((a b) (block-body-range rows block)))
       (when (> (- b a) 262144) (error 'babel "Source block too large")))
     (do ((i (+ 1 (block-first block)) (+ i 1))) ((= i (block-last block)))
       (let* ((s (row-body (vector-ref rows i)))
-             (line (if (starts? s indent) (substring s (string-length indent) (string-length s)) s)))
+             (line (substring s (min indent (string-length s)) (string-length s))))
         (display (code-line line #f) out) (newline out)))
     (get-output-string out))
 

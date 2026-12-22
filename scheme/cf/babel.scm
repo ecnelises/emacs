@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf babel)
   (export babel-commands)
-  (import (chezscheme) (cf org-outline) (cf org-block) (cf org-src) (cf org-execute) (cf org-results)
+  (import (chezscheme) (cf org-outline) (cf org-block) (cf org-src) (cf org-babel-edit) (cf org-execute) (cf org-results)
           (cf org-tangle) (only (cf decorations) display-container-ranges!) (cf interactive) (cf orderless) (cf files) (only (cf tools) format-point)
           (only (cf arguments) current-prefix-argument) (only (cf recovery) content-id))
 
@@ -176,7 +176,7 @@
   (define (babel-commands)
     (define (cmd name doc keys op)
       (session-command (string-append "org-babel-" name) doc keys (lambda (ctx) (perform ctx op))))
-    (append (org-source-commands) (org-tangle-commands)
+    (append (babel-edit-commands) (org-source-commands) (org-tangle-commands)
       (list
         (cmd "execute-src-block" "Run this trusted source block and replace results." '#("C-c C-v e" "C-c C-v C-e") 'execute)
         (cmd "execute-buffer" "Confirm and run the document's source blocks." '#("C-c C-v b" "C-c C-v C-b") 'buffer)

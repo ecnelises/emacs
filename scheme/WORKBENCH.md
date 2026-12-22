@@ -318,6 +318,22 @@ applies to the original **buffer**, `C-c '` applies and exits, and
 `C-c C-k` discards changes made since the last application. Save the Org
 document separately. A changed or closed source cannot be overwritten.
 
+`C-c '` also handles inline source, example, comment and export blocks,
+fixed-width text, named footnote references, LaTeX fragments and
+environments. The sub-editor protects the outer delimiters and footnote
+labels by leaving them in the parent. `org-edit-src-continue` returns to
+a pending edit at point. An inline source edit collapses newlines on exit.
+
+Source and example blocks use `org-edit-src-content-indentation` (default
+2) in addition to the block's own indent when writing changes back.
+Use the `-i` switch on a block or set
+`(set-default! 'org-src-preserve-indentation #t)` to keep literal
+indentation. Execution, editing and tangling share the same margin
+handling. Escape and unescape code lines with `org-escape-code-in-region`
+and `org-unescape-code-in-region`. `org-babel-examplify-region` quotes
+short output with colons and wraps ten or more lines in an example
+block. Change the threshold with `org-babel-min-lines-for-block-output`.
+
 Use `scheme`, `chez`, `chezscheme`, `python`, `python3`, `sh`, `shell`,
 `bash` or `ruby`. Python and Ruby now default to Org's value behavior.
 For print-based examples specify `:results output`. In a non-session
@@ -356,6 +372,7 @@ existing relative directory under the local document directory.
 | Key | Action |
 | --- | --- |
 | `n`, `p`, `u` | Next block, previous block, current block header |
+| `d` | Split a block at point or around a region. Outside a block, wrap the region or insert a new block. A prefix adds a heading. |
 | `g`, `r` | Select a named block or a named result |
 | `I`, `j`, `v` | Inspect headers, add an argument, preview expanded code |
 | `e`, `s`, `b` | Execute the current block, subtree or buffer |

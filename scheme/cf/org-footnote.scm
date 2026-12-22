@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf org-footnote)
-  (export org-footnote-commands)
+  (export org-footnote-commands footnote-area)
   (import (chezscheme) (cf org-outline) (cf org-startup) (cf interactive)
           (only (cf org-table) org-table-edit) (only (cf org-planning) org-planning-end)
           (only (cf arguments) current-prefix-argument) (only (cf runtime) buffer-value))
@@ -65,6 +65,24 @@
                   ((and (not (row-literal? r)) (equal? "" (trim-left s)))
                    (if (= i (+ last 1)) (loop (+ i 1) last) last))
                   (else (loop (+ i 1) i)))))))
+  ;; Resolve through the same parser used for normalization. The editable
+  ;; span excludes both the label and a closing inline bracket.
+  (define (footnote-area rows p)
+    (define items (references rows))
+    (define current (find (lambda (n) (and (<= (note-start n) p) (< p (note-end n)))) items))
+    (and current
+         (let* ((label (note-label current))
+                (defs (filter (lambda (n) (and (equal? label (note-label n))
+                                              (not (eq? (note-kind n) 'reference)))) items)))
+           (when (equal? label "") (error 'org "Cannot remotely edit an anonymous footnote"))
+           (unless (= 1 (length defs)) (error 'org "Expected one footnote definition" label))
+           (let* ((item (car defs)) (r (vector-ref rows (note-row item)))
+                  (inline? (not (definition? item)))
+                  (a (if inline? (+ (note-start item) 5 (string-length label))
+                         (+ (row-start r) (skip-space (row-body r) (- (note-end item) (row-start r))))))
+                  (b (if inline? (- (note-end item) 1) (line-end (vector-ref rows (definition-last rows item))))))
+             (list a b (cond ((not inline?) 'definition)
+                             ((org-table-line? (row-body r)) 'table-footnote) (else 'inline-footnote)))))))
   (define (section-name rows)
     (and (not (assq 'fn-local (org-startup-options rows))) (buffer-value 'org-footnote-section)))
   (define (line-end row) (+ (row-start row) (string-length (row-body row))))

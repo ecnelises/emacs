@@ -149,6 +149,8 @@
                          (set-local! 'electric-pair-mode #f)
                          (set-local! 'auto-fill-mode #f)
                          (set-local! 'abbrev-mode #f))
+                       (when (pair? major)
+                         (for-each (lambda (minor) (set-mode! minor #t)) (cdr major)))
                        (for-each (lambda (entry) (local-set-key! (car entry) (cdr entry))) keys)))
                    (if (eq? op 'make-auxiliary-other)
                        (begin (project 'window 'other-buffer j) (view 'seek start #f))
