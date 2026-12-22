@@ -480,8 +480,10 @@
           ("S-up" "org-shiftup") ("S-down" "org-shiftdown")
           ("S-left" "org-shiftleft") ("S-right" "org-shiftright")
           ("C-S-left" "org-shiftcontrolleft") ("C-S-right" "org-shiftcontrolright")
-          ("M-up" "org-move-subtree-up") ("M-down" "org-move-subtree-down")
-          ("M-S-left" "org-promote-subtree") ("M-S-right" "org-demote-subtree")))
+          ("M-left" "org-metaleft") ("M-right" "org-metaright")
+          ("M-up" "org-metaup") ("M-down" "org-metadown")
+          ("M-S-left" "org-shiftmetaleft") ("M-S-right" "org-shiftmetaright")
+          ("M-S-up" "org-shiftmetaup") ("M-S-down" "org-shiftmetadown")))
       (babel-commands))
     (define handlers
       (append (editor-actions entries) (editing-commands) (file-commands) (rectangle-commands)

@@ -195,6 +195,9 @@ In a prompt `C-g` cancels just that prompt.
 | C-c C-f / C-c C-b / C-c C-u | Next sibling / previous sibling / parent heading |
 | `C-c C-c` / `C-c -` | Toggle a checkbox or align a table / insert a table separator |
 | `C-c *` / `C-u C-c *` | Recalculate this table row / the whole table |
+| `M-arrows` / `M-S-arrows` in a table | Move rows and columns / delete left or up, insert right or down |
+| `C-c =` / `C-c '` in a table | Set a formula / edit all active formulas |
+| `C-c ?` / `C-c }` / `C-c +` | Inspect a field / show coordinates / copy the column sum |
 | `C-c C-x f` / `C-u C-c C-x f` | Insert or visit a footnote / open footnote actions |
 | `C-c C-z` / `C-c C-x C-b` | Add a dated note / toggle a checkbox |
 | `C-c C-x C-v` / `C-c C-x C-l` | Toggle Cocoa image previews / simple math previews |

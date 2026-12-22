@@ -300,6 +300,13 @@ When a command changes the table, `C-x u` undoes it as a single edit.
 | `M-x org-table-insert-row` | `org-table-insert-row` | Insert a row above point. |
 | `C-c C-x i` | `org-table-insert-row-below` | Insert a row below point. |
 | `C-c -` | `org-table-insert-hline` | Insert a separator below point. |
+| `M-left/right`, `M-up/down` | Column and row moves | Move the current column or row. |
+| `M-S-left/right`, `M-S-up/down` | Column and row edits | Delete or insert a column, delete or insert a row. |
+| `C-c ?`, `C-c }` | Field information, coordinate overlays | Inspect a field or show coordinates on non-editing rows. |
+| `C-c =`, `C-u C-c =` | `org-table-eval-formula` | Install a column or field formula. A double prefix puts the formula into its cell. |
+| `C-c '` | `org-table-edit-formulas` | Edit the active formulas, one per line. |
+| `C-c #` | `org-table-rotate-recalc-marks` | Cycle a row mark or assign one to the whole region. |
+| `C-c +` | `org-table-sum` | Copy the sum above point between rules, or over the selected rows. |
 
 Numeric columns align to the right. Alignment uses terminal display widths for CJK text, combining marks and
 emoji. Proportional fonts in Cocoa can have different pixel widths. Use
@@ -319,10 +326,52 @@ is display-only.
 #+TBLFM: $3=$1*$2;%.2f
 ```
 
-The example produces `29.97` and `20.00`. A single formula line supports
-`::` assignments, column and field targets, arithmetic and fixed decimal
-formatting. A total at the bottom can use `@>$2=vsum(@2$2..@-1$2)`.
-Other range functions include `vmean`, `vmin`, `vmax` and `vprod`.
+The example produces `29.97` and `20.00`. Type `=$1*$2;%.2f` in a cell
+and press `C-c C-c` to set a column formula. Use `==` for just one cell.
+In the formula editor, `C-c C-c` installs, `C-u C-c C-c` also calculates and
+`C-c C-q` aborts. `C-c C-r` converts A1 and @1$1 coordinates. Shifted arrows
+move a numeric reference and `C-c ?` inspects its value. Finish checks
+the original document revision. The table and formulas undo together.
+
+Separate assignments with `::`. Targets can name a column, row, cell or
+rectangular range. A field formula takes precedence over its column.
+Use `C-c C-c` on a particular `#+TBLFM` line to choose among alternatives.
+A total at the bottom can use `@>$2=vsum(@2$2..@-1$2)`. In a table with
+two separators use `vsum(@I..@II)` for the rows between them. Relative
+references, repeated `<` and `>` anchors, `@#`, `$#` and `$0` work too.
+Absolute numeric references on the active line follow moved columns
+and rows. Deletion marks dangling references as `INVALID`.
+Transposition removes hlines and keeps the formulas as written.
+
+A `!` row names columns, `$` defines parameters, and `^` and `_` name
+fields above and below. `#` rows recalculate on TAB, RET and `C-c C-c`.
+Both `#` and `*` participate in whole-table calculations.
+`$PROP_RATE` reads an inherited property. For another table in the same
+document use `remote(prices,@@#$2)` or `vsum(remote(prices,@2$2..@>$2))`.
+Names and entry IDs are resolved against the buffer. Use
+`org-table-iterate`, `org-table-recalculate-buffer-tables` or
+`org-table-iterate-buffer-tables` for dependent assignments. Iteration
+is bounded. A non-converging calculation leaves the document intact.
+
+Reductions include `vmean`, `vmin`, `vmax`, `vprod`, `vmedian`, `vlen`,
+`vvar` and `vsdev`. Use `if` for conditional values, `D` or `R` for angle
+units, `N` to treat nonnumbers as zero and `E` to keep empty elements
+in ranges. `T`, `U` and `t` turn duration cells into seconds and return
+HH:MM:SS, HH:MM or decimal hours. `F` displays exact fractions. Numeric
+format options include `n`, `s`, `e`, `f`, `p` and fixed printf formats such
+as `%.2f`. Decimal precision is limited to 15 digits. A restricted data
+parser supports quoted functions such as `'(concat $1 " " $2)` and
+`org-lookup-first`, `org-lookup-last` or `org-lookup-all` with quoted
+ranges. Files cannot supply callable functions.
+
+`C-c |` creates a table or converts selected delimited text.
+`org-table-import` reads a local file and `org-table-export` writes CSV
+or TSV. Each record must fit on one line. `org-table-copy-region`,
+`org-table-cut-region` and `org-table-paste-rectangle` use cell corners.
+`org-table-copy-down` increments numeric series. Prefix zero keeps
+the value unchanged. `org-table-shrink`, `org-table-expand` and
+`org-table-toggle-column-width` change width cookies' display only.
+
 Use `#+CONSTANTS: rate=1.5` to define `$rate`. File values override the
 Scheme setting `(set-default! 'org-table-formula-constants '(("scale" 1 100)))`.
 Each entry takes a name, an SI value and an optional CGS value. Rev
@@ -667,7 +716,7 @@ with that release loaded under `-Q`. They check each line start with
 | --- | --- |
 | Outline display | Independent drawer and block folds are tested across heading cycles. Custom visibility hooks and arbitrary numbering functions remain outside the fixtures. |
 | Previews | Inline displays reveal the active line. Custom preview handlers and typeset TeX are missing. |
-| Tables | Numeric formulas cover a subset of Calc. Remote references, full format modes, Lisp formulas and the external constants catalog are unavailable. |
+| Tables | Named remote references stay in the current document. Full symbolic Calc, units, arbitrary Lisp, the external constants catalog, table.el and some formula debugging and display commands remain outside the implementation. |
 | Tasks | Bulk prompts and clock-out use the minibuffer. Habit history is textual and does not include every color or scoring rule. Arbitrary agenda skip functions are unavailable. |
 | Capture | Scheme procedures supply dynamic targets and date hierarchies. Captures stay editable in their destination and require a separate save. |
 | Other modules | Beamer export, publishing, full export backends and extended Babel sessions remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |

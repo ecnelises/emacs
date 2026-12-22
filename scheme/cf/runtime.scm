@@ -37,6 +37,9 @@
   (define (here)
     (or (editor-buffer-id) (error 'buffer "No current buffer")))
   (define (forget-buffer! id)
+    (runtime-set! 'tracked-points
+      (remp (lambda (r) (and (eq? id (cadr r)) (pair? (car r)) (eq? (caar r) 'org-table-view)))
+            (runtime-ref 'tracked-points)))
     (for-each (lambda (field)
                 (when (assq id (runtime-ref field))
                   (runtime-set! field (remq (assq id (runtime-ref field)) (runtime-ref field)))))

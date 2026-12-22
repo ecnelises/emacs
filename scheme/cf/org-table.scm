@@ -2,7 +2,7 @@
 ;; Keep a table edit and its new field position in the same transaction.
 (library (cf org-table)
   (export org-align-tables org-table-commands org-table-edit org-table-field? org-table-cells
-          (rename (current-field org-table-column)))
+          (rename (current-field org-table-column) (table-plan org-table-plan)))
   (import (chezscheme) (cf cells) (cf org-outline) (cf org-formula)
           (only (cf arguments) current-prefix-argument))
 
@@ -89,7 +89,7 @@
     (ctx 'apply (vector (vector end end (get-output-string out))) p #f)
     "Table rule inserted")
 
-  (define (table-plan rows i p op)
+  (define (table-plan rows i p op . override)
     (define (at? k)
       (and (<= 0 k) (< k (vector-length rows)) (table-row? (vector-ref rows k))))
     (define row (vector-ref rows i))
@@ -170,18 +170,24 @@
                   (display (make-string (+ 2 width) #\-) out)
                   (write-char (if (= (+ k 1) count) #\| #\+) out))))))
       (when (memq op '(down split)) (move-down!))
-      (when (memq op '(calculate calculate-all))
+      (when (or (memq op '(calculate calculate-all iterate))
+                (and (memq op '(next previous down auto)) current
+                     (string=? "#" (field-text (vector-ref current 0)))
+                     (< (+ hi 1) (vector-length rows))
+                     (org-formula-line? (vector-ref rows (+ hi 1)))))
         (when (> (* n count) 500000) (error 'org "Table too large to recalculate"))
         (let ((grid (vector-map
                       (lambda (fields)
                         (and fields (vector-append (vector-map field-text fields)
                                                    (make-vector (- count (vector-length fields)) "")))) data)))
-          (org-calculate! rows (+ hi 1) grid count (and (eq? op 'calculate) here))
+          (apply org-calculate! rows (+ hi 1) grid (and (not (memq op '(calculate-all iterate))) here)
+                 org-table-cells (eq? op 'iterate) override)
           (do ((j 0 (+ 1 j))) ((= j n))
             (let ((fields (vector-ref grid j)))
               (when fields
                 (vector-set! data j (vector-map (lambda (s) (make-field 0 s (columns s))) fields)))))
-          (set! op 'align)))
+          (when (memq op '(calculate calculate-all iterate)) (set! op 'align))))
+      (when (eq? op 'auto) (set! op 'align))
       (do ((j 0 (+ j 1))) ((> j n))
         (let ((cells (if (= j n) inserted (fields-at j))))
           (when cells
@@ -203,13 +209,7 @@
                (else (move 1))))
         ((previous)
          (if (and current (> col 0)) (set! column (- col 1)) (move -1)))
-        ((row below)
-         (set! insert-after (if (eq? op 'row) (- here 1) here))
-         (set! target 'inserted) (set! column 0))
         ((align) (set! within offset)))
-      (when (eqv? insert-after -1)
-        (write-row 'inserted '#())
-        (display (if (string=? (row-eol row) "") (org-newline rows) (row-eol row)) out))
       (do ((j 0 (+ j 1))) ((= j n))
         (write-row j (fields-at j))
         (when (eqv? j insert-after)
@@ -222,16 +222,21 @@
       (values first last (get-output-string out) (+ first point) (+ hi 1))))
 
   (define (org-table-edit ctx rows i p op)
-    (define formula? (and (memq op '(calculate calculate-all)) (org-formula-line? (vector-ref rows i))))
-    (when (and formula? (zero? i)) (error 'org "Expected a table above #+TBLFM"))
+    (define formula? (and (memq op '(calculate calculate-all iterate)) (org-formula-line? (vector-ref rows i))))
+    (define above
+      (and formula?
+           (let loop ((j (- i 1)))
+             (cond ((negative? j) (error 'org "Expected a table above #+TBLFM"))
+                   ((org-formula-line? (vector-ref rows j)) (loop (- j 1)))
+                   (else j)))))
     (let-values (((first last result point next)
-                  (if formula? (table-plan rows (- i 1) (org-pos rows (- i 1)) 'calculate-all)
+                  (if formula? (table-plan rows above (org-pos rows above)
+                                           (if (eq? op 'iterate) 'iterate 'calculate-all) formula?)
                       (table-plan rows i p op))))
       (ctx 'apply (if (equal? result (ctx 'view 'read first last))
                       '#() (vector (vector first last result)))
                   (if formula? (+ p (- first last) (string-length result)) point) #f)
-      (case op ((row below) "Table row inserted")
-               ((calculate calculate-all) "Table recalculated") (else "Table aligned"))))
+      (case op ((calculate calculate-all iterate) "Table recalculated") (else "Table aligned"))))
 
   ;; Startup uses the same field parser, numeric alignment and Unicode
   ;; widths as TAB. Preserve all text outside table ranges, including EOLs.
@@ -263,10 +268,9 @@
     (list
       (command "org-table-align" "Align this Org table." '#() 'align)
       (command "org-table-recalculate" "Recalculate a row, or the whole table with a prefix." '#("C-c *") 'calculate)
+      (command "org-table-iterate" "Recalculate a table until stable." '#() 'iterate)
       (command "org-table-next-field" "Align and move to the next table field." '#() 'next)
       (command "org-table-next-row" "Align and move down in this column." '#() 'down)
       (command "org-table-previous-field" "Align and move back one field." '#("C-c C-x b") 'previous)
-      (command "org-table-insert-row" "Insert an empty row above." '#() 'row)
-      (command "org-table-insert-row-below" "Insert an empty row below." '#("C-c C-x i") 'below)
       (command "org-table-insert-hline" "Insert a horizontal rule below." '#("C-c -") 'rule)))
 )
