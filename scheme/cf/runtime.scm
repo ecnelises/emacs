@@ -145,6 +145,11 @@
                                     (and (list? entry) (<= 2 (length entry) 3) (string? (car entry))
                                          (for-all (lambda (n) (and (real? n) (finite? n))) (cdr entry))))
                                   value)))
+                   ((org-structure-template-alist)
+                    (and (list? value) (for-all (lambda (item)
+                      (and (pair? item) (string? (car item)) (= 1 (string-length (car item)))
+                           (string? (cdr item)) (<= 1 (string-length (cdr item)) 512)
+                           (not (exists control? (string->list (cdr item)))))) value)))
                    ((org-columns-default-format org-columns-default-format-for-agenda)
                     (or (and (eq? name 'org-columns-default-format-for-agenda) (not value))
                         (and (string? value) (<= 1 (string-length value) 8192))))
@@ -215,6 +220,8 @@
                      org-hide-leading-stars org-odd-levels-only org-link-descriptive org-pretty-entities
                      org-display-custom-times org-startup-shrink-all-tables org-cycle-open-archived-trees
                      org-sparse-tree-open-archived-trees org-highlight-sparse-tree-matches
+                     org-clone-delete-id org-yank-folded-subtrees org-yank-adjusted-subtrees
+                     org-cycle-level-after-item/entry-creation
                      org-num-skip-commented org-num-skip-footnotes org-num-skip-unnumbered
                      org-startup-with-link-previews org-startup-with-latex-preview
                      org-hide-drawer-startup org-hide-block-startup) (boolean? value))
@@ -343,6 +350,13 @@
                 '(org-footnote-section . "Footnotes")
                 '(org-cycle-open-archived-trees . #f)
                 '(org-sparse-tree-open-archived-trees . #f)
+                '(org-structure-template-alist . (("a" . "export ascii") ("c" . "center") ("C" . "comment")
+                    ("e" . "example") ("E" . "export") ("h" . "export html") ("l" . "export latex")
+                    ("q" . "quote") ("s" . "src") ("v" . "verse")))
+                '(org-clone-delete-id . #f)
+                '(org-cycle-level-after-item/entry-creation . #t)
+                '(org-yank-folded-subtrees . #t)
+                '(org-yank-adjusted-subtrees . #f)
                 '(org-highlight-sparse-tree-matches . #t)
                 '(org-occur-case-fold-search . #t)
                 '(org-sparse-tree-default-date-type . #f)

@@ -274,8 +274,12 @@ for folding, repeaters, table editing, links and moving a subtree.
 | `C-c a w` (`C-c C-a` outside Org) | Show the next seven days and jump to the source heading |
 | `C-c C-s` / `C-c C-d` | Set the schedule / deadline |
 | `C-c C-q` | Replace heading tags |
-| `C-c C-x n` / `C-c C-x c` | Insert a sibling TODO / a child TODO |
-| `C-c C-x u` / `C-c C-x d` | Move a subtree up / down among siblings |
+| `C-c C-x c` / `C-c C-x d` | Clone with time shift / insert a drawer |
+| `C-c C-x M-w` / `C-c C-x C-w` / `C-c C-x C-y` | Copy, cut or paste a subtree or table rectangle |
+| `C-c C-,` / `C-c C-x ,` | Insert or wrap a block from a template |
+| `C-c /` / `C-c C-r` | Sparse tree / reveal context |
+| `C-c C-x n` / `C-c C-x C` | Insert a sibling TODO / a child TODO |
+| `C-c C-x u` / `C-c C-x j` | Move a subtree up / down among siblings |
 | `C-c C-x l` / `C-c C-x r` | Promote / demote a subtree |
 
 Dates accept `YYYY-MM-DD`, `today`, `+N` or `-N` days. A single `-`

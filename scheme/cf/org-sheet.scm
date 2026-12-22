@@ -589,6 +589,8 @@
             (lambda (rows i p parents)
               (cond ((table? (vector-ref rows i)) (change ctx (sheet-here rows i p) op))
                     ((org-item-marker (vector-ref rows i)) (org-list-meta ctx rows i p op))
+                    ((and (positive? (row-level (vector-ref rows i))) (memq op '(left right)))
+                     (ctx 'call (if (eq? op 'left) "org-do-promote" "org-do-demote")))
                     (else (ctx 'call fallback))))))))
     (list
       (meta "org-metaleft" 'left "backward-word")

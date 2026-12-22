@@ -249,8 +249,12 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c $` / `C-c C-x C-s` / `C-c C-x C-a` | Archive at the Org location / same / use the configured method |
 | `C-c C-x a` / `C-c C-x A` / `C-c C-x $` | Toggle archive tag / move to Archive sibling / archive by month |
 | `C-c C-M-w` | Refile in reverse note order |
-| `C-c C-x n` / `C-c C-x c` | Insert a sibling / child TODO |
-| `C-c C-x u` / `C-c C-x d` | Move the subtree up / down |
+| `C-c C-x c` / `C-c C-x d` | Clone with time shift / insert a drawer |
+| `C-c C-x M-w` / `C-c C-x C-w` / `C-c C-x C-y` | Copy, cut or paste a subtree or table rectangle |
+| `C-c C-,` / `C-c C-x ,` | Insert or wrap a block from a template |
+| `C-c /` / `C-c C-r` | Sparse tree / reveal context |
+| `C-c C-x n` / `C-c C-x C` | Insert a sibling / child TODO |
+| `C-c C-x u` / `C-c C-x j` | Move the subtree up / down |
 | `M-up` / `M-down` on a list | Move the item, including its children |
 | `M-left` / `M-right` on a list | Outdent / indent an item, add Shift for its children |
 | `C-c -` / `C-c *` / `C-c C-*` | Cycle bullets or toggle items / toggle headings / make a list into a subtree |

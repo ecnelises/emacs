@@ -103,7 +103,7 @@ with TemporaryDirectory() as folder:
         check(b"\x0e" + todo, "#+STARTUP: logdone nologdone\n* DONE X")
     odd = "#+STARTUP: odd\n* Parent\n* Other"
     with editor(path, odd) as (send, check):
-        check(b"\x0e" + outline + b"cWrite", odd.replace("* Other", "*** TODO Write\n* Other"))
+        check(b"\x0e" + outline + b"CWrite", odd.replace("* Other", "*** TODO Write\n* Other"))
         check(undo + undo + b"\x0e" + outline + b"r", odd.replace("* Other", "*** Other"))
         check(outline + b"l", odd)
     # Closing notes, planning changes, repeat and refile logs are part of
@@ -173,7 +173,7 @@ with TemporaryDirectory() as folder:
     with editor(path, original) as (send, check):
         send(outline + b"u", b"No previous sibling")
         send(outline + b"l", b"Already a top-level heading")
-        check(mark + outline + b"d", changed)
+        check(mark + outline + b"j", changed)
         check(undo, original)
         check(redo, changed)
         check(b"X", right + "\r\nX")  # The moved region remains selected.
@@ -187,9 +187,9 @@ with TemporaryDirectory() as folder:
         check(undo, promoted)
         check(outline + b"r", "* Project\n** B\nbody\n** A\n*** Work\n* Last\n")
         check(outline + b"u", original)
-        check(outline + b"c" + "新增".encode(), original.replace("** B", "*** TODO 新增\n** B"))
+        check(outline + b"C" + "新增".encode(), original.replace("** B", "*** TODO 新增\n** B"))
         check(outline + b"nNext", original.replace("** B", "*** TODO 新增\n*** TODO Next\n** B"))
-        send(mark + b"\x18nn" + outline + b"d", b"Widen the Org buffer first")
+        send(mark + b"\x18nn" + outline + b"j", b"Widen the Org buffer first")
         send(b"\x18nw", b"Widened")
         send(b"\x18h" + outline + b"u", b"Select only one Org subtree")
 
@@ -382,7 +382,7 @@ with TemporaryDirectory() as folder:
     # An open example block may hide real headings. No partial rewrite.
     broken = "* Root\n#+begin_src text\n* TODO Fake\n"
     with editor(path, broken) as (send, check):
-        send(outline + b"d", b"Unclosed Org block")
+        send(outline + b"j", b"Unclosed Org block")
         check(b"", broken)
 
     # The day view includes pending schedules and overdue deadlines.

@@ -71,6 +71,7 @@
                  (view 'seek a b)
                  (view 'narrow)
                  (view 'seek (min (- b a) (max 0 (- p a))) #f))))
+            ((current-kill) (ring 'current))
             ((yank-start) (ring 'yank-start))
             ((saved-mark remember-mark pop-mark) (apply view op args))
             ((yank) (submit!) (ring 'yank) "Yanked")

@@ -243,9 +243,40 @@ states to their parents. Use `:COOKIE_DATA: todo recursive` or
 
 `org-promote-subtree` promotes in place. `C-c C-x l` keeps the previous
 placement after the parent's other children under the name
-`org-promote-subtree-after-siblings`. `C-c C-x c` runs
-`org-append-todo-subheading`. Use `M-x org-insert-todo-subheading`
-to insert at point instead.
+`org-promote-subtree-after-siblings`. Use `M-left` and `M-right` on a
+heading to change only that heading. Add Shift to move the entire
+subtree. `TAB` at the end of an empty heading cycles its level.
+`org-convert-to-odd-levels` and `org-convert-to-oddeven-levels` ask for
+confirmation and preserve example and source blocks.
+
+`C-c C-x M-w`, `C-c C-x C-w` and `C-c C-x C-y` copy, cut and paste
+subtrees, or rectangles in a table. A numeric prefix selects a count
+of sibling trees for copy or cut and sets an explicit paste level.
+Paste at the start of a heading to insert before it. A single `C-u`
+pastes after its subtree and a double prefix inserts the first child.
+`C-y` uses the ordinary kill ring. Set `org-yank-adjusted-subtrees` to
+`#t` to change levels automatically there as well. Use `C-u C-y` for a
+plain yank.
+
+`C-c C-x c` clones the subtree. Enter a count and a shift such as
+`+1w`, `+2h` or `-3d`. A repeating entry generates dated instances and
+keeps a repeater on the final sibling. With `C-u` the copies keep the
+original dates. Clock lines and existing IDs stay with the first
+instance. New siblings get fresh IDs even on nested headings unless
+`org-clone-delete-id` is true. Literal source blocks are left untouched.
+
+`C-c C-x d` wraps a selection in a named drawer or creates an empty one.
+Use `C-u C-c C-x d` for the property drawer. `C-c C-,` (also `C-c C-x ,`
+in a basic terminal) inserts a structure template. Use `s` for source,
+`e` for an example, `q` for a quote, or TAB for a custom type.
+`org-structure-template-alist` takes key and type pairs, for example
+`'(("p" . "src python") ("e" . "example"))`. `C-c C-x C-f` changes
+emphasis, `C-c :` toggles fixed width, and `M-;` on a heading toggles
+COMMENT. `C-c ;` remains the terminal display prefix.
+
+The previous Rev shortcuts for `org-append-todo-subheading` and
+`org-move-subtree-down` are now `C-c C-x C` and `C-c C-x j`.
+Use `M-x org-insert-todo-subheading` to insert a child at point.
 
 ## Links
 
@@ -473,7 +504,7 @@ Use `C-c C-x !` (`org-priority`) with `A`, `B`, `C` or `-` to set or
 clear the priority. A heading such as `* TODO [#A] Read :work:` still
 matches the link `[[*Read]]`. These commands are included in the Scheme
 `(org-commands)` registry. Existing profiles already using it need no
-new bindings. `C-c C-x d` continues to move a subtree down.
+new bindings.
 
 Use `C-c C-c` in a property drawer for set, delete, global delete or
 compute. On a property line, `S-left` and `S-right` cycle the allowed
