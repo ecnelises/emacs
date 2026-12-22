@@ -2,7 +2,7 @@
 ;; Inline code, verbatim examples, links and result macros are opaque to
 ;; appointment scanning and to each other. Nothing here evaluates code.
 (library (cf org-inline-syntax)
-  (export inline-spans inline-start inline-end inline-language inline-args inline-from inline-to
+  (export inline-spans inline-code-spans inline-start inline-end inline-language inline-args inline-from inline-to
           inline-code-at inline-result-end balanced-end)
   (import (chezscheme) (cf org-outline) (cf org-bracket))
   (define-record-type inline (fields start end language args from to))
@@ -57,10 +57,12 @@
              (let ((b (bracket-end (car links)))) (loop b (cdr links) (cons (literal i b) result))))
             ((span i) => (lambda (x) (loop (- (inline-end x) base) links (cons x result))))
             (else (loop (+ 1 i) links result)))))
+  (define (inline-code-spans row)
+    (define s (trim-left (row-body row)))
+    (if (or (row-literal? row) (starts? s "#") (starts? s ": ") (not (find-string s "src_" 0))) '()
+        (filter inline-language (inline-spans row))))
   (define (inline-code-at row p)
-    (and (not (row-literal? row)) (find-string (row-body row) "src_" 0)
-         (find (lambda (x) (and (inline-language x) (<= (inline-start x) p) (< p (inline-end x))))
-               (inline-spans row))))
+    (find (lambda (x) (and (<= (inline-start x) p) (< p (inline-end x)))) (inline-code-spans row)))
   (define (inline-result-end row item)
     (define base (row-start row))
     (define s (row-body row))

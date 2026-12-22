@@ -390,6 +390,14 @@ For non-session code, `:cache yes` checks a Rev-specific digest of the
 request, working directory and headers. A prefix forces a fresh run.
 Changes to external input files do not invalidate that cache.
 
+Inline source such as `src_python[:var x=7]{return 6*x}` uses the
+same confirmation and interpreter as a full block. `C-c C-c` evaluates
+the code under point and replaces its adjacent `{{{results(=42=)}}}`.
+`C-c C-v k` removes that result. Inline results must fit on a single
+line. Use a full block for tables and structured output. Batch execution
+includes inline code in document order and ignores literal examples,
+links, result macros and disabled blocks.
+
 `:session NAME` keeps an interpreter for the same document, language,
 directory and session name. Variables survive between blocks.
 `org-babel-initiate-session` starts it, `org-babel-stop-session` ends it.

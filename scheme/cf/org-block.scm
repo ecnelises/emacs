@@ -2,12 +2,12 @@
 ;; Org block indexing, header precedence and noweb expansion are data-only.
 ;; Nothing in this module reads files, starts programs or calls a reader.
 (library (cf org-block)
-  (export org-blocks block-first block-last block-name block-language block-indent
+  (export org-blocks block-inline block-first block-last block-name block-language block-indent
           block-at block-by-name block-headers block-param block-vars block-text
           block-expand block-body-range block-escaped block-words block-mode block-language-mode
           code-line common-code-indent code-preserved? code-margin
           block-result-index block-language-extension block-join)
-  (import (chezscheme) (cf org-outline) (cf org-properties) (cf org-grid)
+  (import (chezscheme) (cf org-outline) (cf org-inline-syntax) (cf org-properties) (cf org-grid)
           (only (cf org-table) org-table-cells) (only (cf org-calc) calc-number)
           (only (cf json) json-read) (only (cf runtime) buffer-value))
 
@@ -22,7 +22,7 @@
     (filter (lambda (item) (not (string=? item "")))
             (org-formula-split (list->string (map (lambda (c) (if (char=? c #\tab) #\space c))
                                                    (string->list s))) " ")))
-  (define-record-type block (fields first last name language indent arguments))
+  (define-record-type block (fields first last name language indent arguments inline))
   (define languages
     '(("python" python "py") ("python3" python "py") ("ruby" ruby "rb")
       ("scheme" scheme "scm") ("chez" scheme "scm") ("chezscheme" scheme "scm")
@@ -41,7 +41,7 @@
         (and (org-directive row "#+RESULTS[")
              (let* ((s (row-body row)) (end (find-string s "]:" 0)))
                (and end (trim (substring s (+ end 2) (string-length s))))))))
-  (define (org-blocks rows)
+  (define (org-blocks rows . include-inline?)
     (define n (vector-length rows))
     (define (at i) (vector-ref rows i))
     (define (parse first last)
@@ -57,8 +57,9 @@
               ((and row (or (org-directive row "#+CAPTION:") (org-directive row "#+ATTR_")))
                (loop (- i 1) name headers))
               ((and row (block-result-index row)) #f)
-              (else (make-block first last name lang (substring s 0 a) headers)))))))
-    (let loop ((i 0) (out '()))
+              (else (make-block first last name lang (substring s 0 a) headers #f)))))))
+    (define inline? (and (pair? include-inline?) (car include-inline?)))
+    (let loop ((i 0) (out '()) (results? #f))
       (cond ((>= i n) (reverse out))
             ((row-source? (at i))
              (let* ((last (let find ((j (+ i 1)))
@@ -66,10 +67,25 @@
                                   ((string-ci=? (trim (row-body (at j))) "#+end_src") j)
                                   (else (find (+ j 1))))))
                     (b (parse i last)))
-               (loop (+ last 1) (if b (cons b out) out))))
-            (else (loop (+ i 1) out)))))
-  (define (block-at blocks i)
-    (or (find (lambda (b) (<= (block-first b) i (block-last b))) blocks)
+               (loop (+ last 1) (if b (cons b out) out) #f)))
+            ((and inline? (block-result-index (at i))) (loop (+ 1 i) out #t))
+            ((and inline? results?
+                  (let ((s (trim-left (row-body (at i)))))
+                    (or (row-literal? (at i)) (org-table-line? s) (org-list-marker s) (starts? s ": "))))
+             (loop (+ 1 i) out #t))
+            (inline?
+             (loop (+ 1 i)
+               (fold-left (lambda (rest item)
+                            (cons (make-block i i #f (string-downcase (inline-language item)) ""
+                                              (block-words (inline-args item)) item) rest))
+                          out (inline-code-spans (at i))) #f))
+            (else (loop (+ i 1) out #f)))))
+  (define (block-at blocks i . position)
+    (or (find (lambda (b)
+                (let ((x (block-inline b)))
+                  (and (<= (block-first b) i (block-last b))
+                       (or (not x) (and (pair? position) (<= (inline-start x) (car position))
+                                        (< (car position) (inline-end x))))))) blocks)
         (error 'babel "Place point in a source block")))
   (define (block-by-name blocks name)
     (let ((hits (filter (lambda (b) (equal? name (block-name b))) blocks)))
@@ -154,6 +170,11 @@
         (string-append (substring header 0 (skip-space header 0))
                        (make-string (buffer-value 'org-edit-src-content-indentation) #\space))))
   (define (block-text rows block)
+    (let ((x (block-inline block)))
+      (if x (let* ((row (vector-ref rows (block-first block))) (base (row-start row)))
+              (string-append (substring (row-body row) (- (inline-from x) base) (- (inline-to x) base)) "\n"))
+          (block-body-text rows block))))
+  (define (block-body-text rows block)
     (define out (open-output-string))
     (define indent
       (if (code-preserved? (row-body (vector-ref rows (block-first block)))) 0
