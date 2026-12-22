@@ -13,7 +13,7 @@
           show-page! page-heading page-text page-action page-link workbench-action!
           extension-commands)
   (import (chezscheme) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
-          (only (cf command-reader) command-history) (only (cf arguments) current-prefix-argument)
+          (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks))
 
   ;; Coalesce any number of insertions at the original selection. No text
@@ -248,22 +248,6 @@
               (page-text (format "Defined by    ~a" (if origin (cdr origin) "profile / editor"))))
         (if (null? (keys row)) (list (page-text "M-x only"))
             (map (lambda (k) (page-text (format "~a    [~a]" k (key-source k)))) (keys row))))))
-  (define (choose-name ctx title names . inspect?)
-    (define rows (map (lambda (s) (cons s s)) names))
-    (define search (orderless-filter rows))
-    (define (candidates q)
-      (cond ((assoc q rows) => (lambda (match) ((orderless-filter (cons match (remq match rows))) q)))
-            (else (search q))))
-    ;; Resolve a physical chord without invoking its target. Text input
-    ;; remains a useful alternative for keys the host cannot transmit.
-    (define (complete? key)
-      (let ((n (string-length key)))
-        (cond ((member key names) #t)
-              ((exists (lambda (name)
-                         (and (> (string-length name) n) (char=? (string-ref name n) #\space)
-                              (string=? key (substring name 0 n)))) names) #f)
-              (else (error 'describe-key (string-append "Unbound key " key))))))
-    (if (pair? inspect?) (ctx 'pick title candidates complete?) (ctx 'pick title candidates)))
   (define (describe-command ctx key?)
     (let* ((rows (ctx 'commands))
            (query (if key? (choose-name ctx "Describe key" (apply append (map keys rows)) #t)

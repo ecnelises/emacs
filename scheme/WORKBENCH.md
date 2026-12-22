@@ -379,12 +379,24 @@ existing relative directory under the local document directory.
 | `d` | Split a block at point or around a region. Outside a block, wrap the region or insert a new block. A prefix adds a heading. |
 | `g`, `r` | Select a named block or a named result |
 | `I`, `j`, `v` | Inspect headers, add an argument, preview expanded code |
+| `h`, `c` | Find a Babel binding or check block parameters |
+| `x` | Execute the following key in the block's language mode, then return |
+| `a` | Display Org's SHA-1 digest for generic block text and normalized header arguments |
 | `i`, `TAB` | Import the named source blocks in a local Org file |
 | `e`, `s`, `b` | Execute the current block, subtree or buffer |
 | `l` | Load code into a named session without inserting results |
 | `C-z`, `z` | Switch to the session console, edit the code and show its console alongside |
 | `k` | Remove this block's recognized results |
 | `t`, `f` | Tangle this document or another local file |
+
+In the source editor, `C-c @` followed by a Babel key applies the
+current source to its parent and runs that command at the block.
+Use `C-c '` to continue after inserting results. A manual change to
+the parent still requires a fresh source editor.
+
+The digest command handles literal variables and generic expansion.
+Language-specific Elisp expanders can produce different digests. The
+command never evaluates a block or changes the separate Rev cache.
 
 All executable blocks in a batch require confirmation before the first
 starts. Results install in one undo group once every block succeeds.

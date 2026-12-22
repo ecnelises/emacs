@@ -27,7 +27,12 @@
     (or (find (lambda (h) (member key (vector->list (vector-ref (car h) 2)))) handlers)
         (error 'binding (string-append "Unbound key " key))))
 
-  (define (make-invoker run workspace view selection focused prompt confirm choose pick project handlers pages geometry quoted-key)
+  (define (make-invoker run workspace view selection focused prompt confirm choose pick project base pages geometry quoted-key)
+    ;; Nested commands can enter another mode before the host's next
+    ;; event. Resolve the live key map here as well as in the UI loops.
+    (define (handlers)
+      (let ((j (focused)))
+        (effective-commands (base) (workspace 'id j) (mode-name (workspace 'mode j)))))
     (define search (make-anzu-search run workspace view selection focused))
     (define ring (make-kill-ring workspace view selection focused run pick))
     (define (dispatch entry count . click)
@@ -315,6 +320,12 @@
                (unless h (error 'session "Command unavailable"))
                (submit!)
                (dispatch h (or (current-prefix-argument) 1))))
+            ;; A command may continue after a buffer switch or a checked
+            ;; publication. Dispatch a fresh, single-use context in the
+            ;; new mode, never reuse the original coordinates for edits.
+            ((follow)
+             (unless applied? (error 'session "No submitted operation to continue"))
+             (dispatch (session-command name "" '#() (car args)) count))
             ((bindings)
              (submit!)
              (dispatch ((car args) (filter (lambda (h) (not (eq? h entry))) (handlers)) #f pick) 1))
@@ -371,7 +382,8 @@
                (unless (and (pair? h) (session-action? (cdr h)))
                  (error 'session "Command unavailable"))
                (submit!)
-               (project 'visit (if (eq? op 'call-in-buffer) (car args) (workspace 'open (car args))) #f)
+               (project 'visit (if (eq? op 'call-in-buffer) (car args) (workspace 'open (car args)))
+                        (and (pair? (cddr args)) (caddr args)))
                (dispatch h 1)))
             ((server) (submit!) (project 'editor-server (car args) confirm))
             ((window) (submit!) (apply project 'window args))

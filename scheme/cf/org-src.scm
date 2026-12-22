@@ -2,8 +2,8 @@
 ;; The parent document is authoritative. An intermediate save updates the
 ;; checked revision, but never writes the parent file behind the user's back.
 (library (cf org-src)
-  (export org-source-commands source-parent)
-  (import (chezscheme) (cf org-src-area) (cf org-src-text) (cf org-outline)
+  (export org-source-commands source-parent source-results-changed!)
+  (import (chezscheme) (cf org-src-area) (cf org-src-text) (cf org-src-keys) (cf org-outline)
           (cf org-formula) (cf interactive) (only (cf org-inline-syntax) inline-code-at)
           (only (cf org-footnote) footnote-area) (only (cf extensions) define-minor-mode! minor-mode-set-key!))
   (define-record-type source-edit
@@ -16,6 +16,18 @@
                           (= (source-edit-revision request) (ctx 'stamp slot)))
                (error 'org "Source document changed, closed or narrowed"))
              (cons slot (area-left (source-edit-area request)))))))
+  ;; Result publication alone may advance a live sub-editor's revision.
+  ;; Only do this for a matching snapshot, with all edits after its end.
+  (define (source-results-changed! ctx before start)
+    (define id (ctx 'buffer-id (ctx 'slot)))
+    (for-each
+      (lambda (i)
+        (let ((r (ctx 'auxiliary i)))
+          (when (and (source-edit? r) (eq? (source-edit-id r) id) (= (source-edit-revision r) before))
+            (let ((area (source-edit-area r)))
+              (when (<= (+ (area-right area) (- (source-edit-end r) (area-end area))) start)
+                (source-edit-revision-set! r (ctx 'stamp)))))))
+      (ctx 'buffer-order)))
   (define (editing ctx id p)
     (find (lambda (j)
             (let ((req (ctx 'auxiliary j)))
@@ -70,23 +82,35 @@
                                   origin))
                             (and (or (not same?) (= (- z a) (string-length text))) (+ a (cdr encoded))))))
               (when (> (string-length text) 262144) (error 'org "Source area too large"))
-              (if (eq? op 'save)
+              (if (memq op '(save parent))
                   (begin
                     (ctx 'save-auxiliary plan)
                     (unless same?
                       (source-edit-original-set! request raw)
                       (source-edit-end-set! request (+ a (string-length text)))
                       (source-edit-revision-set! request (ctx 'stamp j)))
-                    "Applied to Org buffer")
-                  (begin (ctx 'finish-auxiliary plan id pos) "Org source edit finished")))))))
+                    (if (eq? op 'parent) (values j (area-left area)) "Applied to Org buffer"))
+                  (let ((point (if (and (eq? op 'key) (< (source-edit-origin request) a))
+                                   (source-edit-origin request) pos)))
+                    (ctx 'finish-auxiliary plan id point)
+                    "Org source edit finished")))))))
   (define (org-source-commands)
     (define (edit name doc kind)
       (session-command name doc '#() (lambda (ctx) (open-source ctx kind))))
+    (define (enter ctx)
+      (let*-values (((p m) (ctx 'selection)) ((id) (ctx 'buffer-id (ctx 'slot)))
+                    ((active) (editing ctx id p)))
+        (open-source ctx 'src)
+        (and active #t)))
     (define-minor-mode! 'org-src-mode "Enable completion, save and abort keys for an Org sub-editor." #f)
     (for-each
       (lambda (binding) (minor-mode-set-key! 'org-src-mode (car binding) (cdr binding)))
       '(("C-c '" . org-edit-src-exit) ("C-c C-c" . org-edit-src-exit)
-        ("C-x C-s" . org-edit-src-save) ("C-c C-k" . org-edit-src-abort)))
+        ("C-x C-s" . org-edit-src-save) ("C-c C-k" . org-edit-src-abort)
+        ("C-c @" . org-src-do-key-sequence-at-code-block)))
+    (append (source-key-commands enter finish
+              (lambda (request)
+                (and (source-edit? request) (memq (area-kind (source-edit-area request)) '(src inline example)))))
     (list
       (session-command "org-edit-special" "Edit the element at point in a dedicated buffer." '#("C-c '")
                        (lambda (ctx) (open-source ctx 'special)))
@@ -104,5 +128,5 @@
       (session-command "org-edit-src-abort" "Discard pending source edits." '#()
                        (lambda (ctx) (finish ctx 'abort)))
       (session-command "org-edit-src-exit" "Apply source edits and return to Org." '#()
-                       (lambda (ctx) (finish ctx 'exit)))))
+                       (lambda (ctx) (finish ctx 'exit))))))
 )

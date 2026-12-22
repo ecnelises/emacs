@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from editor_pty import editor, undo
-from org_upstream import mx, reference_edits
+from org_upstream import mx, reference_edits, upstream
 
 edit = b"\x03'"
 abort = b"\x03\x0b"
@@ -109,3 +109,77 @@ with TemporaryDirectory() as tmp:
             check(at(raw) + keys + b"?", expected.replace("|", "?"))
             check(undo + undo, raw.replace("|", ""))
     print(f"Split, wrap, quote and inline result edits matched for {len(structural)} documents")
+
+    babel = b"\x03\x16"
+    relay = babel+b"x"
+    remote = b"\x03@"
+    with editor(path, "#+begin_src python\n  print(41)\n#+end_src\n") as (send, check):
+        send(relay, b"Key in source mode")
+        check(b"\x04", "#+begin_src python\n  rint(41)\n#+end_src\n")
+        check(undo, "#+begin_src python\n  print(41)\n#+end_src\n")
+        send(b"\x1b<"+relay+b"\x07", b"Cancelled")
+        send(b"\x1b<\x0e"+relay+b"\x05", b"Org source edit finished")
+        check(b"!", "#+begin_src python\n  print(41)!\n#+end_src\n")
+    source = "#+begin_src python :results output\n  print(1)\n#+end_src\n"
+    with editor(path, source) as (send, check):
+        send(edit + b"\x05\x022"+remote+b"e", b"Execute python")
+        send(b"yes\r", b"Updated Org results")
+        result = source.replace("(1)", "(12)")+"\n#+RESULTS:\n: 12\n"
+        check(b"", result)
+        send(edit, b"Continued Org source edit")
+        check(b"3"+edit, result.replace("(12)", "(123)"))
+        send(b"\x1b<"+babel+b"h", b"Babel bindings")
+        send(b"remove-result\r", b"Removed Org results")
+        check(undo, result.replace("(12)", "(123)"))
+    with editor(path, source) as (send, check):
+        send(edit+b"unused"+remote+b"\x07", b"Cancelled")
+        check(abort, source)
+    print("Source-mode keys, cancellation, remote execution and continuing after result edits passed")
+
+    source = "#+begin_src c -i\nint main() {\nreturn 0;\n}\n#+end_src\n"
+    with editor(path, source) as (send, check):
+        check(b"\x0e\x0e"+relay+b"\t", source.replace("return 0;", "  return 0;"))
+        check(undo, source)
+    # The active Python mode can override the same physical chord as
+    # the parent. The single-key operation must not inherit Org bindings.
+    profile = """(import (cf extensions)) (mode-set-key! 'python "C-c j" 'delete-char)"""
+    with editor(path, "#+begin_src python\n  ABC\n#+end_src\n", profile) as (send, check):
+        check(relay+b"\x03j!", "!#+begin_src python\n  BC\n#+end_src\n")
+
+    sample = r'''#+begin_src python
+print("abc")
+#+end_src
+#+begin_src python :results output replace
+print("中文")
+#+end_src
+#+begin_src sh :cache yes
+echo 1
+#+end_src
+#+begin_src ruby :session test :results value table :exports both
+a
+#+end_src
+#+name: xy
+#+begin_src C :tangle hello.c :comments link
+  int x;
+#+end_src
+#+begin_src scheme :results silent output
+(+ 1 2)
+#+end_src
+#+begin_src js :var x=3
+y=x
+#+end_src
+'''
+    expected = [
+        "725b061d6869619bd6ca14d02e93f9a11dc98879", "c6b65b04dc1739058fa553993d2e93ae50fe2253",
+        "7d45797f8264441e55d83fb5f23667fe31a31d17", "987227f907906770695a664446544afe35e781b8",
+        "b633afd59874f4798809a8a0231e2a805c3cd130", "a44b90d9ff7855bc9a5509561144b76fdde872ff",
+        "a61eb844de0bb666ed06387d4e933529dae6d809",
+    ]
+    if "ORG_SOURCE" in os.environ:
+        hashes = upstream(root, sample, r'(org-babel-map-src-blocks nil (princ (org-babel-sha1-hash)) (princ "\n"))')
+        assert hashes.splitlines() == expected, hashes
+    with editor(path, sample) as (send, check):
+        for i, digest in enumerate(expected):
+            send((babel+b"n" if i else b"")+babel+b"a", digest.encode())
+        check(b"", sample)
+    print("Generic block digests including CJK, header normalization, variables and source-mode TAB passed")

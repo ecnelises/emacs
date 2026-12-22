@@ -799,7 +799,7 @@
   (define-values (invoke search ring)
     (make-invoker run workspace view selection (lambda () slot) prompt
                   (lambda (title) (zero? (confirm title))) choose pick project
-                  (lambda () handlers) pages pane-geometry quoted-key))
+                  (lambda () base-handlers) pages pane-geometry quoted-key))
   (define life (make-lifecycle root workspace view (lambda () slot) project pages ring edit
                                (lambda (next) (set! base-handlers next) (sync-commands!))))
   (define (perform action)

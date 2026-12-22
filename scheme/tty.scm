@@ -829,7 +829,7 @@
   (define-values (dispatch search ring)
     (make-invoker run workspace view selection (lambda () slot) ask
       (lambda (title) (equal? "yes" (read-prompt (string-append title " Type yes: ")))) choose pick project
-      (lambda () handlers) pages
+      (lambda () base-handlers) pages
       (lambda (op . args) (case op ((viewport) (apply pane-viewport args)) (else #f))) quoted-key))
   (define life (make-lifecycle root workspace view (lambda () slot) project pages ring erase
                                (lambda (next) (set! base-handlers next) (sync-commands!))))

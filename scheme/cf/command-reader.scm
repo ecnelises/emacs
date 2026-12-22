@@ -2,9 +2,25 @@
 ;; Only registered interactive commands can be selected. Keep names in
 ;; memory, never the user's arguments, or procedures from a stale profile.
 (library (cf command-reader)
-  (export read-command command-history)
+  (export read-command command-history choose-name)
   (import (chezscheme) (cf orderless) (cf runtime))
 
+  (define (choose-name ctx title names . inspect?)
+    (define rows (map (lambda (s) (cons s s)) names))
+    (define search (orderless-filter rows))
+    (define (candidates q)
+      (cond ((assoc q rows) => (lambda (match) ((orderless-filter (cons match (remq match rows))) q)))
+            (else (search q))))
+    ;; Resolve a physical chord without invoking its target. Text input
+    ;; remains a useful alternative for keys the host cannot transmit.
+    (define (complete? key)
+      (let ((n (string-length key)))
+        (cond ((member key names) #t)
+              ((exists (lambda (name)
+                         (and (> (string-length name) n) (char=? (string-ref name n) #\space)
+                              (string=? key (substring name 0 n)))) names) #f)
+              (else (error 'describe-key (string-append "Unbound key " key))))))
+    (if (pair? inspect?) (ctx 'pick title candidates complete?) (ctx 'pick title candidates)))
   (define history '())
   (define (command-history) (map string-copy history))
   (define (name h) (vector-ref (car h) 0))

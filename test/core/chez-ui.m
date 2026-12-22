@@ -452,10 +452,33 @@ checkOrgEditingUI (void)
         if (![v.string hasSuffix:@"| alpha | beta |\n"]) return;
         key (w, @"z", 6, NSEventModifierFlagCommand);
         break;
+      case 30:
+        if (w.documentEdited) return;
+        REQUIRE ([v.string isEqual:original]);
+        v.selectedRange = NSMakeRange (original.length, 0);
+        [v insertText:@"#+begin_src c -i\nint main() {\nreturn 0;\n}\n#+end_src\n" replacementRange:v.selectedRange];
+        break;
+      case 31:
+        if (![v.string containsString:@"\nreturn 0;\n"]) return;
+        v.selectedRange = NSMakeRange ([v.string rangeOfString:@"return 0;"].location, 0);
+        key (w, @"c", 8, ctrl);
+        key (w, @"v", 9, ctrl);
+        key (w, @"x", 7, 0);
+        key (w, @"\t", 48, 0);
+        break;
+      case 32:
+        if (![v.string containsString:@"\n  return 0;\n"]) return;
+        capture (v, @"org-babel-key.png");
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 33:
+        if (![v.string containsString:@"\nreturn 0;\n"]) return;
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
       default:
         if (w.documentEdited) return;
         REQUIRE ([v.string isEqual:original]);
-        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input and undo passed");
+        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input, Babel key and undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }
