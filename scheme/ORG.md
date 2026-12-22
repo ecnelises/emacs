@@ -1095,7 +1095,18 @@ Press `C-c C-e` and choose an output. Uppercase final keys show a
 read-only preview for text formats. Press `q` to return to the source.
 Before choosing a backend, use `C-b` for body only, `C-v` for visible
 text or `C-s` for the current subtree. An active region also limits the
-input. A subtree can provide its own `EXPORT_TITLE` property.
+input. Press `#` to insert a template at the start of this line or
+`C-s #` to add missing subtree properties. The subtree exporter reads
+`EXPORT_TITLE`, `EXPORT_OPTIONS`, `EXPORT_AUTHOR`, `EXPORT_DATE`,
+`EXPORT_SELECT_TAGS`, `EXPORT_EXCLUDE_TAGS` and supported backend
+metadata. It never selects files from these properties.
+
+Use `&` or `M-x org-export-stack` to revisit recent files and text
+previews. Use `n` and `p` to move, `RET` or `v` to view, `g` to check
+for file changes, `d` to forget a row, `C` to clear history and `q` to
+return. Removing rows leaves the files on disk. The stack is session
+local and retains up to 24 results and 4M preview characters. Changed
+files must be opened explicitly outside the stack.
 
 | File | Preview | Command |
 | --- | --- | --- |
@@ -1106,12 +1117,13 @@ input. A subtree can provide its own `EXPORT_TITLE` property.
 | `l b` | `l B` | `org-beamer-export-to-latex` |
 | `l p` | | `org-latex-export-to-pdf` |
 | `l P` | | `org-beamer-export-to-pdf` |
+| `o o` | `o O` opens the file | `org-odt-export-to-odt` |
 | `c f` | | `org-icalendar-export-to-ics` |
 | `c a` | | `org-icalendar-export-agenda-files` |
 | `c c` | | `org-icalendar-combine-agenda-files` |
 
 The file commands export the live document, including unsaved changes,
-to a sibling `.html`, `.md`, `.txt`, `.tex`, `.ics` or `.pdf` file. Existing files require
+to a sibling `.html`, `.md`, `.txt`, `.tex`, `.odt`, `.ics` or `.pdf` file. Existing files require
 confirmation. The source stays open. A remote source prompts for a
 local destination. The exporter handles title, author, headings, lists,
 tables, quoted text, source blocks, basic emphasis and simple links.
@@ -1124,6 +1136,17 @@ heading limits output to the selected subtrees and their ancestors.
 HTML or LaTeX table of contents. Babel `:exports code`, `results`,
 `both` and `none` select existing contents. Export never executes
 blocks, expands includes or emits raw HTML or raw TeX directives.
+OpenDocument export uses Python 3 and a local Pandoc with sandbox
+support in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`.
+`org-create-math-formula` previews MathML for a selection or a prompted
+formula. `org-odt-export-as-odf` saves one formula and
+`org-odt-export-as-odf-and-open` also opens it. `org-odt-convert`
+converts an on-disk ODT or DOCX document to the other format, HTML,
+Markdown or plain text. Use a prefix to open the result. The conversion
+retains labels in place of embedded media and local links. It drops raw
+markup and custom styles. Inputs and outputs are limited to 16 MiB.
+A source edit, changed input or changed output cancels publication.
+
 The `org-*-convert-region-to-*` commands replace a selection with
 a fragment in one undoable edit, including in other major modes.
 

@@ -2,8 +2,20 @@
 ;; Reserve every destination and collect overwrite decisions before the
 ;; first write. Writes retain the workspace's disk revision checks.
 (library (cf org-output)
-  (export publish-text!)
-  (import (chezscheme) (only (cf files) absolute-path) (only (cf recovery) expand-path))
+  (export publish-text! export-binary!)
+  (import (chezscheme) (cf org-export-stack) (only (cf files) absolute-path load-bytes save-bytes ssh-path?) (only (cf recovery) expand-path))
+  ;; Async converters never keep locks across idle turns. Confirm one
+  ;; version, then compare and replace exactly those bytes at completion.
+  (define (export-binary! ctx path start open?)
+    (define dest (absolute-path (expand-path path)))
+    (when (or (equal? path "") (ssh-path? path)) (error 'org "Choose a local export file"))
+    (let ((old (ctx 'with-closed-path dest (lambda () (load-bytes dest 16777216)))))
+      (when (and old (not (ctx 'confirm (string-append "Replace " dest "?")))) (error 'org "Cancelled"))
+      (start
+        (lambda (fresh bytes)
+          (fresh 'with-closed-path dest (lambda () (save-bytes dest old bytes)))
+          (remember-export! fresh dest)
+          (if open? (open-export! fresh dest) (string-append "Exported " dest))))))
   (define (publish-text! ctx outputs)
     (define paths (make-hashtable string-hash string=?))
     (define (save rest actions)

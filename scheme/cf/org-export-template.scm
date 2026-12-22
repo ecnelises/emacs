@@ -1,0 +1,63 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Offer options implemented by these backends. Never turn arbitrary
+;; EXPORT_* properties into active directives or external filenames.
+(library (cf org-export-template)
+  (export insert-template! subtree-options)
+  (import (chezscheme) (cf org-outline) (cf org-tree) (cf orderless) (only (cf org-calendar) org-format-time)
+          (only (cf org-properties) org-property-values) (only (cf org-planning) org-planning-end))
+  (define (filter-map fn xs) (filter values (map fn xs)))
+  (define (subtree-options rows head)
+    (define entries (org-property-values rows (org-planning-end rows head)))
+    (define title (org-heading-name (vector-ref rows head) (org-task-keywords rows)))
+    (filter-map
+      (lambda (name)
+        (let ((value (cond ((assoc (string-append "EXPORT_" name) entries) => cdr)
+                           ((string=? name "TITLE") title)
+                           (else #f))))
+          (and value (format "#+~a: ~a" name value))))
+      '("TITLE" "OPTIONS" "AUTHOR" "DATE" "SUBTITLE" "DESCRIPTION" "KEYWORDS" "BEAMER_THEME"
+        "SELECT_TAGS" "EXCLUDE_TAGS" "ICAL-TTL")))
+  (define (defaults backend title)
+    (case backend
+      ((html) '(("DESCRIPTION" . "") ("KEYWORDS" . "") ("OPTIONS" . "toc:3")))
+      ((latex) '(("SUBTITLE" . "") ("OPTIONS" . "num:t toc:t date:t")))
+      ((beamer) '(("BEAMER_THEME" . "default") ("OPTIONS" . "H:1 toc:nil")))
+      ((icalendar) '(("ICAL-TTL" . "PT1H") ("DESCRIPTION" . "")))
+      (else
+       (list (cons "OPTIONS" "author:t num:t tags:t title:t toc:t todo:t")
+             (cons "TITLE" title) (cons "AUTHOR" "")
+             (cons "DATE" (org-format-time "<%Y-%m-%d %a>" (current-date)))
+             (cons "SELECT_TAGS" "export") (cons "EXCLUDE_TAGS" "noexport")))))
+  (define (insert-template! ctx subtree?)
+    (define s (ctx 'view 'visible))
+    (define rows (org-scan s))
+    (define eol (org-newline rows))
+    (let*-values (((p m) (ctx 'selection))
+                  ((row) (org-row-at rows p))
+                  ((parents) (org-parents rows row))
+                  ((head) (and subtree? (if (pair? parents) (car parents) (error 'org "No subtree here"))))
+                  ((backend) (ctx 'pick "Export template"
+                                (orderless-filter (map (lambda (x) (cons (symbol->string x) x))
+                                                       '(default html latex beamer icalendar)))))
+                  ((title) (cond (head (org-heading-name (vector-ref rows head) (org-task-keywords rows)))
+                                 ((ctx 'untitled? (ctx 'slot)) "")
+                                 (else (path-root (path-last (ctx 'path))))))
+                  ((pairs) (defaults backend title)))
+      (when (exists (lambda (c) (memv c '(#\nul #\newline #\return))) (string->list title))
+        (error 'org "Invalid export title"))
+      (if head
+          (let* ((a (org-pos rows head)) (b (org-pos rows (org-end rows head)))
+                 (old (org-property-values rows (org-planning-end rows head)))
+                 (props (filter-map (lambda (item)
+                                      (let ((key (string-append "EXPORT_" (car item))))
+                                        (and (not (assoc key old)) (cons key (cdr item))))) pairs))
+                 (text (org-entry-properties (substring s a b) props)))
+            (when (null? props) (error 'org "Export properties already set"))
+            (ctx 'apply (vector (vector a b text)) a #f))
+          (let* ((a (org-pos rows row))
+                 (text (apply string-append
+                         (map (lambda (item) (string-append "#+" (string-downcase (car item)) ": "
+                                                           (cdr item) eol)) pairs))))
+            (ctx 'apply (vector (vector a a text)) (+ a (string-length text)) #f)))
+      "Inserted export template"))
+)

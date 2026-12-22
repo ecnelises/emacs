@@ -5,7 +5,7 @@
   (export typeset-pdf! typeset-math! clear-math-images!)
   (import (chezscheme) (cf org-math) (cf org-outline)
           (only (cf runtime) editor-buffer-id runtime-ref runtime-set! buffer-value)
-          (only (cf files) absolute-path load-bytes save-bytes))
+          (cf org-output) (only (cf files) absolute-path))
 
   (define limit 16777216)
   (define (slice data a b)
@@ -27,13 +27,7 @@
                 (else (error 'org "Missing TeX output")))))))
 
   (define (typeset-pdf! ctx path tex)
-    (define dest (absolute-path path))
-    (define old (ctx 'with-closed-path dest (lambda () (load-bytes dest limit))))
-    (when (and old (not (ctx 'confirm (string-append "Replace " dest "?")))) (error 'org "Cancelled"))
-    (typeset ctx #t tex
-      (lambda (fresh bytes)
-        (fresh 'with-closed-path dest (lambda () (save-bytes dest old bytes)))
-        (string-append "Exported " dest))))
+    (export-binary! ctx path (lambda (finish) (typeset ctx #t tex finish)) #f))
 
   (define (clear-math-images!)
     (runtime-set! 'org-math-images

@@ -2,7 +2,7 @@
 (library (cf org-icalendar)
   (export icalendar-commands calendar-export! agenda-calendar)
   (import (chezscheme) (cf icalendar) (cf org-icalendar-entry) (cf org-export-data)
-          (cf org-agenda-data) (cf org-sources) (cf org-output) (cf org-outline) (cf interactive)
+          (cf org-agenda-data) (cf org-sources) (cf org-output) (only (cf org-export-stack) remember-export!) (cf org-outline) (cf interactive)
           (only (cf org-tree) org-directive) (only (cf runtime) buffer-value)
           (only (cf files) ssh-path? absolute-path) (only (cf recovery) expand-path))
 
@@ -51,6 +51,7 @@
       (lambda (item)
         (when (member (car item) inputs) (error 'icalendar "Cannot overwrite an Org source"))) outputs)
     (publish-text! ctx outputs)
+    (for-each (lambda (item) (remember-export! ctx (car item))) outputs)
     (if (null? (cdr outputs)) (string-append "Exported " (caar outputs))
         (format "Exported ~a calendars" (length outputs))))
   (define (calendar-export! ctx mode get-source)

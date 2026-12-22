@@ -77,7 +77,7 @@
                          (block-words v)))
               ((equal? k "select_tags") (set! select (block-words v)))
               ((equal? k "exclude_tags") (set! exclude (block-words v)))
-              ((member k '("title" "subtitle" "date" "author" "language" "beamer_theme" "email" "description"))
+              ((member k '("title" "subtitle" "date" "author" "language" "beamer_theme" "email" "description" "keywords"))
                (set! keys (cons (cons k v) keys))))))))
     (define (filter-headings!)
       (define arch (string-downcase (value options "arch" "headline")))
