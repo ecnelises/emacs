@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Work in civil days. Local timezone changes must not turn +1 into +0 or +2.
 (library (cf org-planning)
-  (export org-day org-planning-label org-plan-edits org-tags-edit org-local-tags tag-char? org-repeat-edits org-calendar-days
+  (export org-day planning-date org-planning-label org-plan-edits org-tags-edit org-local-tags tag-char? org-repeat-edits org-calendar-days
           org-planning-end org-task-edits org-section-events event-day event-rule event-label event-suffix event-until event-offset event-last org-task-blocker)
   (import (chezscheme) (cf org-outline) (cf org-calendar) (cf org-stamp) (cf org-properties) (cf org-log) (only (cf runtime) buffer-value)
           (only (cf org-startup) org-startup-options))
@@ -375,6 +375,11 @@
         (and match (cons day (string-append (event-label match) " <" (stamp-day date)
                                             (event-suffix match) ">")))))
     (if (null? events) '() (filter values (map on-day dates))))
+
+  (define (planning-date rows head key)
+    (let ((old (find (lambda (f) (equal? key (field-name f)))
+                     (read-fields rows head (lambda (s) (error 'org s))))))
+      (and old (parse-day (field-day old)))))
 
   (define (org-plan-edits rows head key input now settings prompt)
     (define edit (org-plan-edit rows head key input now))

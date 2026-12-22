@@ -3,7 +3,7 @@
 ;; offsets, including for a backwards region or an unterminated last line.
 (library (cf org-edit)
   (export org-edit-commands (rename (priority-edit org-priority-edit) (transpose org-transpose-text)))
-  (import (chezscheme) (cf org-outline) (cf org-startup) (cf org-log) (cf org-planning) (cf org-properties)
+  (import (chezscheme) (cf org-outline) (cf org-startup) (cf org-log) (cf org-planning) (cf org-date-picker) (cf org-properties)
           (cf interactive) (cf org-note) (cf org-tags) (cf org-tree) (only (cf org-list-edit) org-insert-list-item!) (cf orderless)
           (only (cf registers) track! visit-mark) (only (cf runtime) buffer-value runtime-ref) (only (cf org-table) org-table-edit org-table-field?)
           (only (cf arguments) current-prefix-argument)
@@ -35,17 +35,18 @@
             (else (edit a a (string-append (if (= prefix a) " " "") "[#" input "]"
                                              (if (= n a) "" " ")))))))
 
+  (define (metadata-point x edits before-title?)
+    (and x
+         (fold-left (lambda (v e)
+                      (let ((a (vector-ref e 0)) (b (vector-ref e 1)) (n (string-length (vector-ref e 2))))
+                        (cond ((< x a) v)
+                              ((and (= x a) (not (and before-title? (= a b)))) v)
+                              ((>= x b) (+ v (- a b) n))
+                              (else (- v (max 0 (- x a n)))))))
+                    x edits)))
   (define (apply-metadata ctx p m edit message before-title?)
     (define edits (if (vector? edit) (list edit) edit))
-    (define (map-point x)
-      (and x
-           (fold-left (lambda (v e)
-                        (let ((a (vector-ref e 0)) (b (vector-ref e 1)) (n (string-length (vector-ref e 2))))
-                          (cond ((< x a) v)
-                                ((and (= x a) (not (and before-title? (= a b)))) v)
-                                ((>= x b) (+ v (- a b) n))
-                                (else (- v (max 0 (- x a n)))))))
-                      x edits)))
+    (define (map-point x) (metadata-point x edits before-title?))
     (if (for-all (lambda (e) (string=? (vector-ref e 2) (ctx 'view 'read (vector-ref e 0) (vector-ref e 1))))
                  edits)
         "Org unchanged"
@@ -53,17 +54,23 @@
           (ctx 'apply (list->vector edits) (map-point p) (map-point m))
           message)))
 
+  (define (plan-day rows head key p)
+    (lambda (day prompt)
+      (let ((edits (org-plan-edits rows head key (org-day day) (current-date)
+                                   (org-startup-options rows) prompt)))
+        (cons (metadata-point p edits #f) edits))))
   (define (metadata ctx rows head p m key)
     (define tags? (equal? key "tags"))
     (define input
       (if tags? (org-tag-input ctx rows head)
           (trim-right (trim-left
             (ctx 'prompt (string-append key " YYYY-MM-DD, today, +/-N [HH:MM] [+1w], - clears: "))))))
-    (define edit
-      (if tags? (org-tags-edit (vector-ref rows head) input)
-          (org-plan-edits rows head key input (current-date) (org-startup-options rows)
-                          (lambda (s) (ctx 'prompt s)))))
-    (apply-metadata ctx p m edit (if tags? "Tags updated" (string-append key " updated")) #f))
+    (if (and (not tags?) (equal? input "?"))
+        (open-calendar! ctx (or (planning-date rows head key) (current-date)) 'plan (plan-day rows head key p))
+        (let ((edit (if tags? (org-tags-edit (vector-ref rows head) input)
+                        (org-plan-edits rows head key input (current-date) (org-startup-options rows)
+                                        (lambda (s) (ctx 'prompt s))))))
+          (apply-metadata ctx p m edit (if tags? "Tags updated" (string-append key " updated")) #f))))
 
   ;; For adjacent subtrees A B -> B A, keep the document's final newline
   ;; convention. If B ends at an unterminated EOF, transfer A's separator

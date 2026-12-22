@@ -292,7 +292,7 @@ checkOrgEditingUI (void)
     if (!w || ![w.firstResponder isKindOfClass:NSTextView.class]) return;
     NSTextView *v = (NSTextView *)w.firstResponder;
     NSTextView *bar = find (w.contentView, @"ChezModeLine");
-    if (!ready (v) || ![v.string containsString:@"第二项"]) return;
+    if (!ready (v) || ((step < 21 || step > 22) && ![v.string containsString:@"第二项"])) return;
     NSRange item = [v.string rangeOfString:@"第二项"];
     NSString *original = @"* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n";
     switch (step)
@@ -402,10 +402,30 @@ checkOrgEditingUI (void)
         REQUIRE (w.documentEdited);
         for (int i = 0; i < 2; ++i) key (w, @"z", 6, NSEventModifierFlagCommand);
         break;
+      case 20:
+        if (w.documentEdited || ![v.string isEqual:original]) return;
+        v.selectedRange = NSMakeRange (NSMaxRange (item), 0);
+        key (w, @"c", 8, ctrl);
+        key (w, @">", 47, shift);
+        break;
+      case 21:
+        if (![v.string containsString:@"Mo Tu We Th Fr Sa"]) return;
+        capture (v, @"org-calendar.png");
+        key (w, @"\uf703", 124, fn | shift);
+        break;
+      case 22:
+        if (![v.string containsString:@"RET select"]) return;
+        key (w, @"c", 8, ctrl);
+        key (w, @"<", 43, shift);
+        break;
+      case 23:
+        if (![v.string containsString:@"第二项<"] || ![v.string containsString:@">\n"]) return;
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
       default:
         if (w.documentEdited) return;
         REQUIRE ([v.string isEqual:original]);
-        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns and undo passed");
+        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns, calendar and undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

@@ -607,6 +607,31 @@ Use `C-c C-s` for a schedule and `C-c C-d` for a deadline. Enter a date,
 `-1`, `+2w` or `+1m`. A lone `-` clears the field. A date by itself
 retains the previous time, repeater and warning.
 
+### Calendar
+
+Use `C-c >` to inspect the timestamp at point or an active date on the
+line. A prefix starts at today. `M-x calendar` opens from any buffer.
+The grid shows three months. Move by days or weeks with arrows, by
+months with `<` and `>`, by years with Meta-Shift-Up and Down.
+Use `g` for a date or a relative offset from the selected cell and
+`.` for today. Set `(set-default! 'calendar-week-start-day 1)` for
+Monday, or use 0 through 6 for Sunday through Saturday.
+
+In the calendar `!` lists live Org entries for that day. `c` opens its
+one-day agenda. In the agenda `c` goes back to the calendar.
+Return in a browsing calendar remembers the date. In an Org buffer
+`C-c <` inserts it or updates a timestamp without losing its time or
+repeater. Use `C-c <` directly in a calendar opened with `C-c >` to
+do both at once. `M-x org-toggle-timestamp-type` changes the delimiters.
+
+At a timestamp, schedule or deadline prompt enter `?` and press Return
+to pick a day. Return in the grid commits one undoable edit and `q`
+cancels. A changed, closed or narrowed source cannot receive that edit.
+The calendar uses Org events for entries. Emacs diary expressions
+and holiday libraries are outside this view.
+
+### Repeaters
+
 | Input | When you complete the task |
 | --- | --- |
 | `today 08:30 +1d` | Advance the previous date by one day, even if it remains overdue. |

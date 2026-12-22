@@ -6,7 +6,7 @@
   (export make-pages)
   (import (chezscheme) (cf hooks) (cf files) (cf navigator) (cf orderless) (cf minibuffer)
           (cf actions) (cf directory-edit) (cf buffer-regexp) (cf kmacro) (cf workbench-history) (cf interactive) (cf special)
-          (only (cf runtime) runtime-ref runtime-set!) (cf org-agenda-edit) (only (cf org-agenda-export) write-agenda!) (only (cf recovery) content-id))
+          (only (cf runtime) runtime-ref runtime-set!) (cf org-agenda-edit) (only (cf org-agenda-export) write-agenda!) (only (cf org-date-picker) open-calendar!) (only (cf recovery) content-id))
 
   (define (short path)
     (let ((home (getenv "HOME")))
@@ -354,6 +354,11 @@
          (view 'undo-if (car agenda-undo))
          (set! agenda-undo (cdr agenda-undo))
          (render! s) "Undid agenda edit")
+        ((calendar)
+         (leave-on-success
+           (lambda ()
+             (invoke (session-command "org-agenda-goto-calendar" "" '#()
+                       (lambda (ctx) (open-calendar! ctx data 'agenda))) 1))))
         ((capture clock-goto)
          (leave-on-success
            (lambda () (invoke (require-action
