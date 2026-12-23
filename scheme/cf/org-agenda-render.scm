@@ -3,7 +3,7 @@
 ;; calendars, unlinked time grids, daily totals and source previews.
 (library (cf org-agenda-render)
   (export agenda-block-rows agenda-preview-rows)
-  (import (chezscheme) (cf special) (cf org-agenda-data) (cf org-outline)
+  (import (chezscheme) (cf special) (cf org-agenda-data) (cf org-agenda-clock) (cf org-outline)
           (cf org-column-data) (cf org-column-layout) (cf org-column-spec)
           (only (cf org-tree) org-join) (only (cf runtime) buffer-value)
           (cf org-calendar) (cf org-sources) (cf org-clock-data))
@@ -31,10 +31,14 @@
   (define (agenda-block-rows view-name scope dates query narrow features restriction filter-status
                              help? matches marks visible-marks offset)
     (define report? (and (pair? dates) (memq 'report features)))
-    (define header (format "~a~a   ~a matches~a~a~a~a" view-name
+    (define notes (and (pair? dates) (or (memq 'clockcheck features) (memq 'issues features))
+                       (agenda-clock-notes matches)))
+    (define header (format "~a~a   ~a matches~a~a~a~a~a" view-name
                      (if (string=? query "") "" (string-append "  " query))
                      (length matches) (if (string=? narrow "") "" (string-append "   / " narrow))
                      filter-status
+                     (cond (notes (format "   ~a clock issues" (hashtable-size notes)))
+                           ((memq 'log-only features) "   Log only") (else ""))
                      (if restriction (string-append "   Restricted to " (restriction-label restriction)) "")
                      (if report?
                          (string-append "   Clocked "
@@ -63,6 +67,9 @@
               (when mark? (hashtable-set! visible-marks key #t))
               (push (page-link (if mark? (string-append "* " label) label)
                                "org-agenda-switch-to" (hit-detail hit) (+ offset i))))
+            (when notes
+              (let ((issue (hashtable-ref notes hit #f)))
+                (when issue (push (page-text (string-append "    ! " issue))))))
             (when (info-blocker (hit-info hit))
               (push (page-text (string-append "    " (info-blocker (hit-info hit))))))
             (for-each (lambda (s) (push (page-text (string-append "    " s)))) (hit-body hit))
@@ -76,12 +83,12 @@
     (when help?
       (for-each (lambda (s) (push (page-text s)))
         '("n/p move    RET visit    g refresh    / filter    q return"
-          "SPC preview and scroll    DEL scroll back    F follow    C-x u undo"
+          "SPC preview    DEL scroll back    C cycle    F follow    V dispatch    C-x u undo"
           "d day    w week    v m month    y year    b/f period    . today    j jump to date"
           "v t open    v u unscheduled    D completed    M tags    S search    T show tags"
           "< category   ^ top heading   = regexp   | clear filters   ~ limit   ! deadlines"
           "t TODO    C-c C-s schedule    C-c C-d deadline    , priority    : tags    s save"
-          "I start    O stop    X cancel clock    l log    R report    E text    G grid"
+          "I start    O stop    X cancel    l log    v L log only    v c check clocks    R report"
           "m mark    u unmark    * mark all    % mark regexp    U clear marks    B bulk edit"
           "C-c C-w refile    W refile to another file"
           "a archive    A show archived    P property    +/- priority    ? hide help")))
@@ -99,8 +106,32 @@
     (when (null? matches) (push (page-text "No matching entries. v t open tasks    S search    g refresh")))
     (reverse out))
 
-  (define (agenda-preview-rows base index hit page)
-    (define rows (org-scan (info-entry (hit-info hit))))
+  ;; Use the rows from the same revision as the link. Expanding a large
+  ;; entry must not visit its file or change a live buffer's folds.
+  (define (preview-lines hit level)
+    (define meta (hit-info hit))
+    (define rows (info-rows meta))
+    (define head (info-head meta))
+    (define last (case level ((0) (+ head 1)) ((1) (org-end rows head +inf.0)) (else (org-end rows head))))
+    (let loop ((i head) (lines '()))
+      (cond
+        ((>= i last) (list->vector (reverse lines)))
+        (else
+         (let* ((row (vector-ref rows i)) (body (row-body row)))
+           (cond
+             ((and (= level 2) (> i head) (positive? (row-level row)))
+              (loop (org-end rows i) (cons body lines)))
+             ((and (< level 4) (equal? (row-opener row) ":end:"))
+              (let skip ((j (+ i 1)))
+                (cond ((>= j last) (loop j lines))
+                      ((string-ci=? (trim-right (trim-left (row-body (vector-ref rows j)))) ":end:")
+                       (loop (+ j 1) (cons (string-append body " …") lines)))
+                      (else (skip (+ j 1))))))
+             (else (loop (+ i 1) (cons body lines)))))))))
+
+  (define (agenda-preview-rows base index hit page level)
+    (define rows (preview-lines hit level))
+    (define label (vector-ref '#("Folded" "Entry" "Children" "Subtree" "Subtree and drawers") level))
     (define count (vector-length rows))
     (define size 6)
     (define pages (max 1 (div (+ count (- size 1)) size)))
@@ -108,10 +139,10 @@
     (define start (* n size))
     (define stop (min count (+ size start)))
     (define excerpt
-      (cons (page-text (format "    Entry ~a/~a  ·  ~a" (+ n 1) pages (hit-detail hit)))
+      (cons (page-text (format "    ~a ~a/~a  ·  ~a" label (+ n 1) pages (hit-detail hit)))
             (let loop ((i start))
               (if (>= i stop) '()
-                  (cons (page-text (string-append "    │ " (row-body (vector-ref rows i))))
+                  (cons (page-text (string-append "    │ " (vector-ref rows i)))
                         (loop (+ i 1)))))))
     (let loop ((xs base) (out '()))
       (cond ((null? xs) (error 'org-agenda "Select an entry first"))

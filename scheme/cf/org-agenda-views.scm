@@ -16,7 +16,7 @@
     '(org-columns-default-format-for-agenda org-agenda-overriding-header org-agenda-span org-agenda-start-day org-agenda-start-on-weekday
       org-agenda-sorting-strategy org-agenda-sort-noeffort-is-high
       org-agenda-max-entries org-agenda-max-tags org-agenda-max-todos org-agenda-max-effort
-      org-agenda-start-with-log-mode org-agenda-start-with-entry-text-mode
+      org-agenda-start-with-log-mode org-agenda-clock-consistency-checks org-agenda-start-with-entry-text-mode
       org-agenda-start-with-archives-mode org-agenda-start-with-clockreport-mode org-agenda-use-time-grid
       org-agenda-include-deadlines org-agenda-skip-comment-trees org-deadline-warning-days
       org-agenda-todo-ignore-with-date org-agenda-todo-ignore-scheduled org-agenda-todo-ignore-deadlines
@@ -98,7 +98,9 @@
       ((tags) "Tags") ((tasks-by-tag) "Tagged tasks") ((search) "Search") ((regexp) "Regexp") ((backlinks) "Links to this entry")))
   (define (effective-features features)
     (fold-left (lambda (m item)
-                 (let ((key (car item)))
+                 (let ((key (if (eq? 'log (car item))
+                                (case (buffer-value (cdr item) #f) ((clockcheck) 'clockcheck) ((only) 'log-only) (else 'log))
+                                (car item))))
                    (if (not (buffer-value (cdr item) #f)) m
                        (if (memq key m) (remq key m) (cons key m)))))
       features '((log . org-agenda-start-with-log-mode) (report . org-agenda-start-with-clockreport-mode)

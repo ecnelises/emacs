@@ -916,6 +916,7 @@ In `*Org Agenda*` use `n` and `p` to move, RET to visit, `g` to refresh,
 | --- | --- |
 | `d` / `w` / `v W` / `v m` / `y` | Day, week, fortnight, month or year |
 | `SPC` / `DEL` / `F` | Preview the selected entry and page forward, page back or follow the selection |
+| `C` / `V` | Cycle preview depth or dispatch another agenda in the current window |
 | `RET` / `TAB` / `C-c C-o` | Visit the source heading, visit its exact timestamp or open a link in the entry |
 | `b` / `f` | Previous or next period. `.` returns to today and `j` jumps to a date. |
 | `v t` / `D` / `v u` | Open, completed or undated tasks |
@@ -938,11 +939,31 @@ In `*Org Agenda*` use `n` and `p` to move, RET to visit, `g` to refresh,
 | `C-x u` / `C-x C-w` | Undo the latest agenda edit or export the visible results |
 | `I` / `O` / `X` | Clock in, clock out or remove the running clock |
 | `l` / `R` | Show CLOSED and CLOCK records or a daily time report |
+| `v L` / `v c` | Show only the log or check clock intervals |
 | `s` or `C-x C-s` | Save modified Org buffers only |
 
 The page refreshes after an edit. If another program changes an unopened
 source, refresh with `g` before editing it. Use `C-u 3 C-c a a` for three
 days, or `v SPC` to restore the default calendar.
+
+Use `M-x org-agenda-menu` to find a local action by key or command name.
+`C` cycles the inline preview through entry, children, subtree and folded.
+A numeric prefix to `org-agenda-show-1` selects 0 folded, 1 entry,
+2 children, 3 subtree or 4 subtree with drawers. Previews share the agenda
+snapshot. They leave the source file's visibility and point unchanged.
+
+`v c` shows clock records alone. `org-agenda-show-clocking-issues`
+adds the checks to a normal calendar. Both report open clocks, gaps,
+overlaps and unusually short or long intervals. A clock that crosses
+midnight has one interval even when the daily report shows two rows.
+Use `(set-default! 'org-agenda-start-with-log-mode 'clockcheck)`
+to start in this view. For example, allow a lunch break around 13:00.
+
+```scheme
+(set-default! 'org-agenda-clock-consistency-checks
+  '(:max-duration "10:00" :min-duration 0 :max-gap "0:05"
+    :gap-ok-around ("4:00" "13:00")))
+```
 
 Bulk edits ask for confirmation. Note prompts identify the file and
 heading. Cancelling a later note cancels the entire batch. A heading appearing on several days

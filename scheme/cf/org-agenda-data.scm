@@ -3,7 +3,7 @@
 ;; One source heading can have several independently editable timestamps.
 (library (cf org-agenda-data)
   (export agenda-inventory collect-hits calendar? range-days shift-month year-start
-          hit-day hit-rank hit-title hit-detail hit-source hit-body hit-minutes hit-event hit-info
+          hit-day hit-rank hit-title hit-detail hit-source hit-body hit-minutes hit-event hit-clock hit-info
           info-tags info-category info-top info-state info-priority info-score info-effort info-entry info-blocker
           info-name info-state-order info-habit? info-events info-rows info-head)
   (import (chezscheme) (cf org-priority) (cf orderless) (cf org-outline) (cf org-calendar) (cf org-planning)
@@ -11,7 +11,7 @@
           (cf org-match) (cf org-schedule) (only (cf runtime) buffer-value)
           (only (cf org-tree) org-directive) (only (cf recovery) content-id))
 
-  (define-record-type hit (fields day rank title detail source body minutes event info))
+  (define-record-type hit (fields day rank title detail source body minutes event clock info))
   (define-record-type info (fields tags category top state priority score effort entry blocker name state-order habit? events rows head))
   (define (trim s) (trim-left (trim-right s)))
   (define (tail s a) (substring s a (string-length s)))
@@ -78,8 +78,10 @@
     (define now (current-date))
     (define today (cons (org-day now) now))
     (define days (map (lambda (date) (cons (org-day date) date)) dates))
-    (define log? (memq 'log features))
-    (define clock? (or log? (memq 'report features)))
+    (define checks? (memq 'clockcheck features))
+    (define only? (or checks? (memq 'log-only features)))
+    (define log? (and (not checks?) (or only? (memq 'log features))))
+    (define clock? (or checks? log? (memq 'report features) (memq 'issues features)))
     (define warning (buffer-value 'org-deadline-warning-days 14))
     (define calendar (make-agenda-calendar days today warning features))
     (define include-task? (make-task-filter now warning))
@@ -130,14 +132,17 @@
                               (and range (preview s range))))))
         (define body (delay (cond ((memq 'body features) (entry-text rows i))
                                   ((force found) => list) (else '()))))
-        (define (add day rank label . duration)
+        (define (record day rank label minutes event clock)
           (set! count (+ count 1))
           (when (> count 50000) (error 'org-agenda "Over 50000 matches. Narrow the agenda"))
           (set! out (cons (make-hit day (string-append rank (format "~3,'0d" (- 100 (div score 1000))))
                             (string-append (if (equal? label "") "" (string-append label "  ")) title)
                             (if (equal? category (path-root name)) name (string-append category " · " name))
-                            target (force body) (and (pair? duration) (car duration))
-                            (and (pair? duration) (pair? (cdr duration)) (cadr duration)) (force info)) out)))
+                            target (force body) minutes event clock (force info)) out)))
+        (define add
+          (case-lambda
+            ((day rank label) (record day rank label #f #f #f))
+            ((day rank label duration event) (record day rank label duration event #f))))
         (define (add-clock item)
           (let* ((start (clock-start item)) (a (org-day start))
                  (b (org-day (or (clock-end item) now))))
@@ -149,8 +154,8 @@
                           (time (if (equal? day a) (format "~2,'0d:~2,'0d" (date-hour start) (date-minute start))
                                     "00:00")))
                       (when (or (positive? mins) (equal? day a))
-                        (add day time (string-append time (if (clock-end item) "  Clock " "  Running ")
-                                                    (clock-label mins)) mins))))))
+                        (record day time (string-append time (if (clock-end item) "  Clock " "  Running ")
+                                                    (clock-label mins)) mins #f item))))))
               days)))
         (when (and (filter? (string-foldcase (apply string-append name " " category " " title
                                                (map (lambda (t) (string-append " " t)) tags))))
@@ -166,10 +171,10 @@
                      (else #f)))
           (case scope
             ((calendar overview)
-             (when (and (eq? scope 'overview) state (not done?) (include-task? events))
+             (when (and (not only?) (eq? scope 'overview) state (not done?) (include-task? events))
                (let-values (((rank summary) (org-planning-label rows i (car today))))
                  (add "tasks" (or rank "4") (trim summary))))
-             (calendar (force events) done? (equal? (property "STYLE") "habit") rows i add)
+             (unless only? (calendar (force events) done? (equal? (property "STYLE") "habit") rows i add))
              (when log?
                (for-each
                  (lambda (event)
