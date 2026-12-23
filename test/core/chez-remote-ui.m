@@ -159,8 +159,8 @@ cf_remote_ui_test (const char *fixture)
       case 24:
         if (!w.documentEdited || ![v.string isEqual:@"X本地 first 😀\n"]) return;
         REQUIRE ([readText (file) isEqual:@"outside\n"]);
-        key (w, @"x", 7, ctrl);
-        key (w, @"r", 15, 0);
+        // C-x r is the register prefix. Redo the checked revert.
+        key (w, @"Z", 6, NSEventModifierFlagCommand | NSEventModifierFlagShift);
         break;
       case 26:
         if (!prompt || ![field.accessibilityLabel containsString:@"TAB for SSH"]) return;

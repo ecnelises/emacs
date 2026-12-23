@@ -22,7 +22,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "lib-src/emacs-remote.cpp", "lib-src/rev-emacsclient.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/RevEmacs.icns",
-                 "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EXTENSIONS.md", "scheme/review.scm", "scheme/EDITING-NOTES.md", "scheme/org-tex.py", "scheme/org-odf.py", "scheme/ssh-file.py", "scheme/babel-python.py", "scheme/babel-ruby.rb", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm",
+                 "scheme/PCRE2-LICENCE.md", "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EXTENSIONS.md", "scheme/review.scm", "scheme/EDITING-NOTES.md", "scheme/org-tex.py", "scheme/org-odf.py", "scheme/ssh-file.py", "scheme/babel-python.py", "scheme/babel-ruby.rb", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm",
                  "scheme/gui.scm", "scheme/tty.scm"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
@@ -45,6 +45,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         application = build / "Rev Emacs.app"
         archive = build / "RevEmacs.zip"
         assert application.is_dir() and archive.is_file()
+        with_pcre = (build / "share/chez-emacs/PCRE2-LICENCE.md").is_file()
         before = archive.stat().st_mtime_ns
         run([cmake, "--build", build, "--target", "package-emacs"], check=True)
         assert archive.stat().st_mtime_ns == before
@@ -76,6 +77,8 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         for location in (bundle / "Contents/Resources", home / "moved prefix/share/chez-emacs"):
             for name in ("WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "REMOTE.md", "REMOTE-BENCH.md", "ORG.md", "METAL.md", "review.scm", "org-tex.py", "org-odf.py", "ssh-file.py", "babel-python.py", "babel-ruby.rb", "evaluate.scm", "native.scm", "tty.scm", "gui.scm", "init.scm"):
                 assert (location / name).is_file()
+            if with_pcre:
+                assert (location / "PCRE2-LICENCE.md").read_bytes() == (root / "scheme/PCRE2-LICENCE.md").read_bytes()
             assert not any(p.suffix in (".sls", ".ss") for p in location.rglob("*"))
             assert {p.name for p in (location / "cf").glob("*.scm")} == expected
         assert (bundle / "Contents/Resources/editor.fasl").is_file()

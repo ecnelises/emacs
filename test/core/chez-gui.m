@@ -301,7 +301,11 @@ cf_gui_test (const char *scratch)
             key (w, @"]", 30, cmd); break;
           case 11:
             CHECK ([v.string isEqualToString:@"😀x你中\n😀x你中"]);
-            key (w, @"2", 19, cmd); break;
+            // This case needs a different buffer in each pane. The
+            // mirrored Command-2 split is checked at steps 26 and 109.
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @"w", 13, 0);
+            key (w, @"2", 19, 0); break;
           case 12:
             CHECK (first.enclosingScrollView.superview.subviews.count == 2);
             key (w, @"E", 14, cmd | NSEventModifierFlagShift);
@@ -801,10 +805,10 @@ cf_gui_test (const char *scratch)
             v.selectedRange = [v.string rangeOfString:@"中文"];
             break;
           case 141:
-            // The shared prefix reader must distinguish C-c C-x c from archive.
+            // C-c C-x C inserts a child. Lowercase c clones a subtree.
             key (w, @"c", 8, NSEventModifierFlagControl);
             key (w, @"x", 7, NSEventModifierFlagControl);
-            key (w, @"c", 8, 0); break;
+            key (w, @"C", 8, NSEventModifierFlagShift); break;
           case 142:
             CHECK (w.documentEdited && [v.string hasSuffix:@"\n** TODO \n"]);
             CHECK (NSEqualRanges (v.selectedRange, NSMakeRange (v.string.length - 1, 0)));

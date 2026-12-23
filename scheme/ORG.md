@@ -1412,8 +1412,9 @@ Unchanged files are skipped. Publishing never deletes obsolete pages.
 ## Upstream comparison
 
 The reference is [GNU ELPA Org 9.8.13](https://elpa.gnu.org/packages/org-9.8.13.tar).
-The comparison uses org.el, org-cycle.el, org-fold.el, org-capture.el,
-org-datetree.el and the [9.8 release notes](https://orgmode.org/Changes.html).
+The [comparison script](../test/core/org-reference.py) lists the exact
+modules used for the command inventory. The [9.8 release notes](https://orgmode.org/Changes.html)
+give context for behavior changes.
 The parser recognizes all 71 entries in `org-startup-options`. The
 count includes aliases and negative forms. It measures keyword coverage
 only. See the [reference and reproduction notes](EDITING-NOTES.md#org-reference-for-rev-emacs-december-22-2026).
@@ -1426,9 +1427,11 @@ with that release loaded under `-Q`. They check each line start with
 | --- | --- |
 | Outline display | Independent drawer and block folds are tested across heading cycles. Custom visibility hooks and arbitrary numbering functions remain outside the fixtures. |
 | Previews | Inline displays reveal the active line. Custom preview handlers, multiline TeX and arbitrary math commands remain unsupported. |
-| Tables | Named remote references stay in the current document. Full symbolic Calc, units, arbitrary Lisp, the external constants catalog, table.el and some formula debugging and display commands remain outside the implementation. |
-| Tasks | Bulk prompts and clock-out use the minibuffer. Habit history is textual and does not include every color or scoring rule. Arbitrary agenda skip functions are unavailable. |
+| Tables | Named remote references stay in the current document. Symbolic Calc, units, arbitrary Lisp, the external constants catalog and merged table.el cells remain unsupported. |
+| Tasks | Bulk prompts and clock-out use the minibuffer. Habit history is textual and does not include every color or scoring rule. Diary expressions, astronomy, holiday providers, sticky agenda buffers and arbitrary skip functions are unavailable. |
 | Capture | Scheme procedures supply dynamic targets and date hierarchies. Captures stay editable in their destination and require a separate save. |
+| Citations | The basic exporter resolves local bibliography entries. Full CSL styles and multiline citation editing are unavailable. |
+| Integration | Rev has its own document snapshots, persistence and Scheme extensions. The Elisp element cache, persistence internals, Customize and package loader have no direct equivalent. |
 | Other modules | Nested export lists, complex links, backend templates, custom publishing functions and terminal-dependent Babel programs remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
 
 File options and templates are data. Rev Emacs extensions use Chez

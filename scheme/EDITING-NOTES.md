@@ -27,9 +27,9 @@ See [Org coverage](ORG.md#upstream-comparison) for differences that a
 name check cannot detect. Only the GNU reference process runs Elisp.
 
 The third command compares names against Rev's bundled profile after a
-daily build. On December 22, the GNU process loaded 725 interactive
-`org-*` commands from the pinned tree. Rev registered 619 of the same
-names and lacked 106. Among them, 118 of 137 commands from org-agenda.el
+daily build. On December 23, 2026, the GNU process loaded 725 interactive
+`org-*` commands from the pinned tree. Rev registered 670 of the same
+names and lacked 55. Among them, 123 of 137 commands from org-agenda.el
 and 74 of 74 from org-table.el had exact name matches. The
 [inventory script](../test/core/org-reference.py) lists the modules it
 requires. It includes their dependencies, filters out unloaded autoloads
@@ -40,7 +40,8 @@ Add `--extended` to include optional modules such as org-colview,
 org-habit, org-timer, org-lint and org-mouse. Keep this second sample
 separate so changes in loaded modules do not inflate the historical
 comparison. The expanded sample currently has 827 commands, with
-467 same-name matches including 29 of 30 in org-colview.
+710 same-name matches including 29 of 30 in org-colview and 8 of 8 in
+org-timer. The base sample excludes these optional modules.
 
 ### Differential task and display checks
 
@@ -50,11 +51,15 @@ unpacked 9.8.13 directory. Each case creates an isolated home.
 
 ```sh
 export GNU_EMACS ORG_SOURCE
-for suite in org-parity org-time org-links org-table org-field org-babel org-export org-odt \
-             org-archive org-list org-clock org-attach org-agenda-edit org-columns; do
-  python3 "test/core/${suite}-workflow.py" --embedded out/daily/emacs out/daily/share/chez-emacs
-done
+cmake --build --preset daily
+ctest --preset daily -R '^core\.(org.*|indirect|info)$' --output-on-failure
 ```
+
+As of December 23, 33 workflow scripts use the pinned source when
+`ORG_SOURCE` is set. Some compare text, point, outline visibility or
+dates. Others read upstream data such as the Info manual and the entity
+catalog. The ordinary build needs neither a GNU executable nor the tarball.
+Keep the two runs separate when recording results.
 
 The column-view fixture compares twelve complete dynamic tables, including
 row and tag filters, formulas, CJK widths and links. It also edits the
@@ -63,8 +68,12 @@ source through the grid, changes column order and rejects stale edits.
 The agenda fixture compares the edited source after changing the hours and
 minutes of individual occurrences. It also checks the ordered results of a
 two-block agenda with a duration budget, reversed priority order and an
-entry limit. The AppKit test exercises preview, priority and undo against
-a temporary home.
+entry limit. Clock checks compare the four messages for overlap, gap,
+short and long records. The stopwatch suite fixes elapsed time at 70
+seconds for six text and point comparisons and checks two changes to a
+region. Rev deliberately handles an existing sign as part of the field
+during recalibration. See [timers](ORG.md#stopwatch-and-countdown).
+The AppKit test exercises preview, priority and undo in a temporary home.
 
 Compare visible line starts in five initial states and three subsequent
 TAB states each, exact buffers for ten TODO transitions, four cookie
