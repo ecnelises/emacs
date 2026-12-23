@@ -117,7 +117,7 @@
             ((current-kill) (ring 'current))
             ((yank-start) (ring 'yank-start))
             ((saved-mark remember-mark pop-mark) (apply view op args))
-            ((yank) (submit!) (ring 'yank (and (pair? args) (car args))) "Yanked")
+            ((yank) (submit!) (apply ring 'yank args) "Yanked")
             ((kill-line kill) (submit!) (apply ring 'kill name args) "Cut")
             ((copy-text) (ring 'copy (car args)) "Copied")
             ((copy)

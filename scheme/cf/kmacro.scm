@@ -24,15 +24,21 @@
         (abort-macro!)
         (error 'kmacro "Macro too large. Recording cancelled"))
       (set! recording (cons event recording))))
+  ;; The last command or insertion, for C-x z. Kept outside recording.
+  (define last-event #f)
   (define (record-insert! text electric?)
+    (unless (playback?) (set! last-event (list 'insert text electric?)))
     (when recording (record! (list 'insert text electric?) (+ 32 (string-length text)))))
   (define (control? name)
     (member name '("kmacro-start-macro" "start-kbd-macro" "kmacro-end-macro" "end-kbd-macro"
                    "kmacro-end-and-call-macro" "call-last-kbd-macro" "kmacro-start-macro-or-insert-counter"
                    "kmacro-name-last-macro" "name-last-kbd-macro" "kmacro-cycle-ring-next"
                    "kmacro-cycle-ring-previous" "apply-macro-to-region-lines"
-                   "execute-extended-command" "execute-extended-command-for-buffer" "repeat-complex-command")))
+                   "execute-extended-command" "execute-extended-command-for-buffer" "repeat-complex-command"
+                   "repeat")))
   (define (record-command! name)
+    (when (and (not (playback?)) (not (control? name)))
+      (set! last-event (list name (current-prefix-argument) (universal-prefix?))))
     (when (and recording (not (playback?)) (not (control? name)))
       (record! (list name (current-prefix-argument) (universal-prefix?)) 64)))
   ;; Recording an answer does not authorize a future file operation.
@@ -167,6 +173,10 @@
   (define (kmacro-commands)
     (define (cmd name doc proc . keys) (counted-command name doc (list->vector keys) proc))
     (list
+      (cmd "repeat" "Repeat the most recent command or insertion."
+        (lambda (ctx)
+          (unless last-event (error 'repeat "No command to repeat"))
+          (request (list last-event) (max 1 (ctx 'argument)) #f)) "C-x z")
       (cmd "kmacro-start-macro" "Begin a keyboard macro." start "C-x (")
       (cmd "start-kbd-macro" "Begin a keyboard macro." start)
       (cmd "kmacro-end-macro" "Finish the current keyboard macro." end "C-x )")

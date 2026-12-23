@@ -322,6 +322,14 @@
       (counted-command "backward-delete-char" "Delete backward or remove the region." '#("DEL") (horizontal -1 #t))
       (counted-command "open-line" "Insert line breaks without moving point." '#("C-o") open-line)
       (session-command "transpose-chars" "Interchange adjacent characters." '#("C-t") transpose)
+      (counted-command "delete-horizontal-space"
+        "Delete spaces and tabs around point. With an argument, only before point." '#("M-\\")
+        (lambda (ctx)
+          (define view (reader ctx))
+          (let*-values (((p m) (ctx 'selection))
+                        ((a) (skip-horizontal view p 0 -1))
+                        ((b) (if (current-prefix-argument) p (skip-horizontal view p (view 'size) 1))))
+            (if (< a b) (begin (ctx 'apply (vector (vector a b "")) a #f) "") ""))))
       (counted-command "just-one-space" "Combine horizontal spaces." '#("M-SPC") spacing)
       (session-command "delete-blank-lines" "Remove extra blank lines." '#("C-x C-o") delete-blank-lines)
       (counted-command "kill-line" "Cut to the end of the line." '#("C-k") kill-line)
@@ -330,8 +338,12 @@
       (session-command "kill-region" "Cut the active region." '#("C-w") (region #t))
       (session-command "kill-ring-save" "Copy the active region." '#("M-w") (region #f))
       (counted-command "yank" "Insert the latest item from the kill ring.
-With C-u, leave point before the text and the mark after it." '#("C-y")
-        (lambda (ctx) (ctx 'yank (universal-prefix?))))
+With C-u, leave point before the text and the mark after it.\nWith a numeric argument N, insert the Nth most recent kill." '#("C-y")
+        ;; C-u N C-y inserts the Nth most recent kill, as in GNU.
+        (lambda (ctx)
+          (let ((n (current-prefix-argument)))
+            (ctx 'yank (universal-prefix?)
+                 (and n (not (universal-prefix?)) (integer? n) (positive? n) n)))))
       (counted-command "zap-to-char" "Cut through the next occurrence of a character." '#("M-z") zap)))
 
   ;; GNU's zap-to-char kills through the Nth occurrence, backward for a

@@ -37,10 +37,11 @@
           (view 'remember-mark from)
           (set! start from))))
     ;; C-u C-y leaves point before the text and the mark after it.
-    (define (yank! before?)
+    (define (yank! before? nth)
       (when (null? entries) (error 'yank "Nothing to yank"))
       (let-values (((p m) (selection)))
-        (let ((s (car entries)) (from (min p (or m p))))
+        (let ((s (list-ref entries (modulo (- (or nth 1) 1) (length entries))))
+              (from (min p (or m p))))
           (run "insert-text" s)
           (pasted! s from)
           (when before?
@@ -89,7 +90,7 @@
                (record! s))
            (set! last-kill (location))))
         ((pasted) (apply pasted! args))
-        ((yank) (yank! (and (pair? args) (car args))))
+        ((yank) (yank! (and (pair? args) (car args)) (and (pair? args) (pair? (cdr args)) (cadr args))))
         ((choose) (choose!))
         (else (error 'kill-ring "Unknown operation")))))
 )
