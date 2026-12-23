@@ -4,22 +4,22 @@
 (library (cf org-agenda-data)
   (export agenda-inventory collect-hits calendar? range-days shift-month year-start
           hit-day hit-rank hit-title hit-detail hit-source hit-body hit-minutes hit-event hit-info
-          info-tags info-category info-top info-state info-priority info-effort info-entry info-blocker
+          info-tags info-category info-top info-state info-priority info-score info-effort info-entry info-blocker
           info-name info-state-order info-habit? info-events info-rows info-head)
-  (import (chezscheme) (cf orderless) (cf org-outline) (cf org-calendar) (cf org-planning)
+  (import (chezscheme) (cf org-priority) (cf orderless) (cf org-outline) (cf org-calendar) (cf org-planning)
           (cf org-sources) (cf org-clock-data) (cf org-properties) (cf org-tags)
           (cf org-match) (cf org-schedule) (only (cf runtime) buffer-value)
           (only (cf org-tree) org-directive) (only (cf recovery) content-id))
 
   (define-record-type hit (fields day rank title detail source body minutes event info))
-  (define-record-type info (fields tags category top state priority effort entry blocker name state-order habit? events rows head))
+  (define-record-type info (fields tags category top state priority score effort entry blocker name state-order habit? events rows head))
   (define (trim s) (trim-left (trim-right s)))
   (define (tail s a) (substring s a (string-length s)))
   (define (calendar? scope) (memq scope '(calendar overview)))
   (define (comment? title keywords)
     (let* ((state (org-task-state title keywords))
            (s (if state (trim-left (tail title (string-length state))) title))
-           (s (if (org-priority? s) (trim-left (tail s 4)) s)))
+           (s (trim-left (tail s (or (org-priority-length s) 0)))))
       (or (starts? s "COMMENT ") (equal? s "COMMENT"))))
 
   (define (stuck? rows head keywords)
@@ -34,9 +34,6 @@
                            '("TODO" "NEXT" "NEXTACTION")) #f)
                   (else (loop (+ i 1))))))))
 
-  (define (priority title state)
-    (let ((s (if state (trim-left (tail title (string-length state))) title)))
-      (if (org-priority? s) (string (string-ref s 2)) "B")))
   (define (section-text rows head . exact?)
     (let loop ((i head) (out (open-output-string)))
       (if (or (= i (vector-length rows)) (and (> i head) (positive? (row-level (vector-ref rows i)))))
@@ -101,11 +98,13 @@
         (filter (lambda (entry) (org-inherit? (car entry) inherit)) props))
       (define defaults (eligible (org-file-properties rows)))
       (define name (path-last file))
+      (define scale (priority-scale rows))
       (define default-category (or (org-directive rows "#+CATEGORY:") (path-root name)))
       (define (heading i title tags category properties top)
         (define state (org-task-state title keywords))
         (define done? (and state (cdr (assoc state keywords))))
-        (define prio (priority title state))
+        (define prio (priority-title scale title state))
+        (define score (priority-score scale prio))
         (define events (delay (org-section-events rows i)))
         (define (property key)
           (cond ((equal? key "TODO") state) ((equal? key "PRIORITY") prio)
@@ -120,7 +119,7 @@
         (define target (vector file slot rev (org-pos rows i) id))
         (define info
           (delay
-            (make-info tags category top state prio (property "EFFORT")
+            (make-info tags category top state prio score (property "EFFORT")
                        (section-text rows i #t)
                        (and state (not done?) (memq 'blocked features) (org-task-blocker rows i keywords))
                        (org-heading-name (vector-ref rows i) keywords)
@@ -134,7 +133,7 @@
         (define (add day rank label . duration)
           (set! count (+ count 1))
           (when (> count 50000) (error 'org-agenda "Over 50000 matches. Narrow the agenda"))
-          (set! out (cons (make-hit day (string-append rank prio)
+          (set! out (cons (make-hit day (string-append rank (format "~3,'0d" (- 100 (div score 1000))))
                             (string-append (if (equal? label "") "" (string-append label "  ")) title)
                             (if (equal? category (path-root name)) name (string-append category " · " name))
                             target (force body) (and (pair? duration) (car duration))

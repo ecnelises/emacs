@@ -25,7 +25,7 @@
         ((category-keep) (hashtable-ref categories (info-category meta) 0))
         ((tag-up tag-down) (let ((tags (info-tags meta))) (and (pair? tags) (string-foldcase (car (reverse tags))))))
         ((todo-state-up todo-state-down) (info-state-order meta))
-        ((priority-up priority-down) (- (char->integer (string-ref (info-priority meta) 0))))
+        ((priority-up priority-down) (info-score meta))
         ((habit-up habit-down) (if (info-habit? meta) 1 0))
         ((time-up time-down) (and (hit-event hit) (event-time (hit-event hit))))
         ((timestamp-up timestamp-down) (day-value (info-events meta) #f))

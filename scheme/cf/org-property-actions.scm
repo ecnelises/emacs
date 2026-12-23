@@ -2,7 +2,7 @@
 ;; Property operations shared by source editing and column view.
 (library (cf org-property-actions)
   (export org-property-commands property-options property-next column-computations)
-  (import (chezscheme) (cf org-outline) (cf org-properties) (cf interactive)
+  (import (chezscheme) (cf org-priority) (cf org-outline) (cf org-properties) (cf interactive)
           (cf org-column-data) (cf org-column-spec) (cf org-planning) (cf org-tree)
           (only (cf arguments) current-prefix-argument)
           (only (cf runtime) buffer-value))
@@ -25,7 +25,7 @@
     (define text (org-entry-value rows head (string-append name "_ALL") #t))
     (cond (text (words text))
           ((equal? name "TODO") (map car (org-task-keywords rows)))
-          ((equal? name "PRIORITY") '("A" "B" "C"))
+          ((equal? name "PRIORITY") (priority-options (priority-scale rows)))
           ((or checkbox? (member value '("[X]" "[-]" "[ ]")))
            (buffer-value 'org-columns-checkbox-allowed-values '("[ ]" "[X]")))
           (else '())))

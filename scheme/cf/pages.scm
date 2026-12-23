@@ -68,6 +68,8 @@
                                 ("org-schedule" . "org-agenda-schedule")
                                 ("org-deadline" . "org-agenda-deadline")
                                 ("org-priority" . "org-agenda-priority")
+                                ("org-priority-show" . "org-agenda-show-priority")
+                                ("org-show-priority" . "org-agenda-show-priority")
                                 ("org-set-tags" . "org-agenda-set-tags")
                                 ("org-set-tags-command" . "org-agenda-set-tags")
                                 ("org-add-note" . "org-agenda-add-note")
@@ -191,6 +193,10 @@
         (runtime-set! 'cycle-children '()))
       (unless (member name '("org-todo" "org-agenda-todo" "org-todo-yesterday"))
         (when (eq? (runtime-ref 'last-todo) #t) (runtime-set! 'last-todo #f)))
+      (unless (or (null? (runtime-ref 'org-priority-cycle))
+                  (member name '("execute-extended-command" "org-priority-up" "org-priority-down" "org-shiftup" "org-shiftdown"
+                                 "org-agenda-priority-up" "org-agenda-priority-down")))
+        (runtime-set! 'org-priority-cycle '()))
       (when (pair? (runtime-ref 'org-table-target)) (runtime-set! 'org-table-target '()))
       (record-command! name)
       (cond

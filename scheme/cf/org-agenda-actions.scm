@@ -57,6 +57,8 @@
       (source "deadline" "Change the selected deadline." 'deadline)
       (source "set-tags" "Change tags on the source heading." 'tags)
       (source "add-note" "Add a note on the source heading." 'note)
+      (command "show-priority" "Show the selected entry's priority score."
+        (lambda (ctx) (format "Priority is ~a" (info-score (hit-info (selected ctx))))))
       (source "priority" "Set the priority on the source heading." 'priority)
       (source "priority-up" "Raise the selected priority." 'priority-up)
       (source "priority-down" "Lower the selected priority." 'priority-down)

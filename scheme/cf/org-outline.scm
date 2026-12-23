@@ -4,7 +4,7 @@
   (export org-checkbox org-checked? org-statistics-cookie
           org-scan row-body row-level row-literal? row-source? row-properties? row-logbook? row-opener row-eol row-start
           org-row-at org-end org-parents org-pos org-title org-heading-name org-index org-newline org-task-state org-task-keywords org-task-sequences org-task-sequence org-task-next
-          org-fold-ranges org-table-line? org-priority? org-list-marker (rename (depth org-heading-depth))
+          org-fold-ranges org-table-line? org-priority? org-priority-length org-list-marker (rename (depth org-heading-depth))
           starts? find-string trim-left trim-right skip-space)
   (import (chezscheme) (only (cf source) find-string))
 
@@ -268,18 +268,25 @@
                   (and (starts? title k)
                        (or (= n (string-length k)) (space? (string-ref title (string-length k)))) k)))
               (if (pair? config) (car config) default-keywords))))
-  (define (org-priority? s)
-    (and (>= (string-length s) 4) (starts? s "[#")
-         (or (char<=? #\A (string-ref s 2) #\Z) (char<=? #\0 (string-ref s 2) #\9))
-         (char=? (string-ref s 3) #\])
-         (or (= 4 (string-length s)) (> (skip-space s 4) 4))))
+  ;; Org priorities are one uppercase letter or a decimal from 0 to 64.
+  (define (org-priority-length s)
+    (define n (string-length s))
+    (and (>= n 4) (starts? s "[#")
+         (let* ((c (string-ref s 2)) (d (string-ref s 3))
+                (end (cond ((and (char=? d #\]) (or (char<=? #\A c #\Z) (char<=? #\0 c #\9))) 4)
+                           ((and (>= n 5) (char=? (string-ref s 4) #\])
+                                 (or (and (char<=? #\1 c #\5) (char<=? #\0 d #\9))
+                                     (and (char=? c #\6) (char<=? #\0 d #\4)))) 5)
+                           (else #f))))
+           (and end (or (= n end) (space? (string-ref s end))) end))))
+  (define (org-priority? s) (and (org-priority-length s) #t))
   ;; Links and capture outlines should keep finding the same heading
   ;; through task transitions, priority changes and tag edits.
   (define (org-heading-name row keywords)
     (let* ((title (org-title row)) (state (org-task-state title keywords))
            (a (if state (skip-space title (string-length state)) 0))
            (s (substring title a (string-length title)))
-           (s (if (org-priority? s) (substring s (skip-space s 4) (string-length s)) s))
+           (s (cond ((org-priority-length s) => (lambda (n) (substring s (skip-space s n) (string-length s)))) (else s)))
            (n (string-length s)))
       (let loop ((i n))
         (cond ((or (zero? i) (not (char=? (string-ref s (- n 1)) #\:))) s)

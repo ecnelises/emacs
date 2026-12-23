@@ -356,13 +356,13 @@ checkOrgEditingUI (void)
         key (w, @"+", 24, shift);
         break;
       case 11:
-        if (![v.string containsString:@"[#A] 第二项"]) return;
+        if (![v.string containsString:@"[#B] 第二项"]) return;
         key (w, @"x", 7, ctrl);
         key (w, @"u", 32, 0);
         break;
       case 12:
         if (![v.string containsString:@"TODO 第二项"]) return;
-        REQUIRE (![v.string containsString:@"[#A]"]);
+        REQUIRE (![v.string containsString:@"[#B]"]);
         key (w, @"q", 12, 0);
         break;
       case 13:
@@ -514,10 +514,23 @@ checkOrgEditingUI (void)
         if (v.enclosingScrollView.hasHorizontalRuler) return;
         key (w, @"z", 6, NSEventModifierFlagCommand);
         break;
+      case 38:
+        if (w.documentEdited) return;
+        REQUIRE ([v.string isEqual:original]);
+        v.selectedRange = NSMakeRange (0, 0);
+        break;
+      case 39:
+        key (w, @"1", 18, 0);
+        break;
+      case 40:
+        if (![v.string hasPrefix:@"* [#A] Work"]) return;
+        REQUIRE (w.documentEdited && v.selectedRange.location == 0);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
       default:
         if (w.documentEdited) return;
         REQUIRE ([v.string isEqual:original]);
-        NSLog (@"F9 breakpoints, Org list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input and guides, Babel key and undo passed");
+        NSLog (@"F9 breakpoints, Org speed keys, list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input and guides, Babel key and undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

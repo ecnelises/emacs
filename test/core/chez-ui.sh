@@ -50,7 +50,9 @@ cat "$3/init.scm" >"$dir/.ui.scm"
 cat >>"$dir/.ui.scm" <<'SCM'
 (import (cf extensions))
 (set-default! 'org-agenda-files '())
-(when (getenv "CF_UI_ORG_EDIT") (set-default! 'org-table-header-line-p #t))
+(when (getenv "CF_UI_ORG_EDIT")
+  (set-default! 'org-table-header-line-p #t)
+  (set-default! 'org-use-speed-commands #t))
 (load-shared-object (getenv "CF_UI_PROBE"))
 ((foreign-procedure "cf_ui_test" () void))
 SCM

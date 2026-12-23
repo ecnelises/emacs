@@ -15,7 +15,7 @@
     (define title (org-heading-name row keywords))
     (define start (skip-space s (row-level row)))
     (define a (if state (skip-space s (+ start (string-length state))) start))
-    (define b (if (org-priority? (substring s a (string-length s))) (skip-space s (+ a 4)) a))
+    (define b (skip-space s (+ a (or (org-priority-length (substring s a (string-length s))) 0))))
     (define offset (+ (row-start row) b))
     (unless (org-property-value? text) (error 'org "Enter a single-line headline"))
     (vector offset (+ offset (string-length title))

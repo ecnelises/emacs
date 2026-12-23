@@ -220,7 +220,12 @@
                    ((eqv? (at i) right) (cons (+ i 1) 'org-date))
                    (else (loop (+ i 1)))))))
         ((eqv? c #\<) #f)
-        ((and (has? 1 #\#) (has? 3 #\])) (cons (+ a 4) 'org-priority))
+        ((and (has? 1 #\#) (has? 3 #\])
+              (or (char<=? #\A (at (+ a 2)) #\Z) (char<=? #\0 (at (+ a 2)) #\9)))
+         (cons (+ a 4) 'org-priority))
+        ((and (has? 1 #\#) (has? 4 #\]) (char<=? #\1 (at (+ a 2)) #\6)
+              (char<=? #\0 (at (+ a 3)) (if (has? 2 #\6) #\4 #\9)))
+         (cons (+ a 5) 'org-priority))
         ((and (has? 2 #\]) (memv (at (+ 1 a)) '(#\space #\- #\X #\x)))
          (cons (+ a 3) (if (memv (at (+ 1 a)) '(#\X #\x)) 'org-done 'org-checkbox)))
         (else

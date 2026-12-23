@@ -6,7 +6,7 @@
           column-item-head column-item-level column-item-tags column-item-props
           column-item-values column-item-computed column-item-visible?
           column-item-key column-raw)
-  (import (chezscheme) (cf org-column-spec) (cf org-outline) (cf org-tree)
+  (import (chezscheme) (cf org-priority) (cf org-column-spec) (cf org-outline) (cf org-tree)
           (cf org-properties) (cf org-planning) (cf org-tags)
           (cf org-clock-data) (cf org-clock-sum) (cf org-calendar) (only (cf runtime) buffer-value))
 
@@ -31,14 +31,11 @@
                   (offset (- a (row-start row))) (s (row-body row))
                   (end (find-string s (if (equal? key "CLOSED") "]" ">") offset)))
              (and end (substring s offset (+ 1 end)))))))
-  (define (priority row state)
-    (let* ((title (org-title row))
-           (rest (if state (trim-left (substring title (string-length state) (string-length title))) title)))
-      (if (org-priority? rest) (string (string-ref rest 2)) "B")))
   (define (column-raw item key)
     (cond ((assoc key (column-item-props item)) => cdr)
           (else #f)))
   (define (column-items rows top specs file)
+    (define scale (priority-scale rows))
     (define n (length specs))
     (define first (or top 0))
     (define last (if top (org-end rows top) (vector-length rows)))
@@ -75,7 +72,7 @@
       (define (key name)
         (cond ((equal? name "ITEM") (clock-title h))
               ((equal? name "TODO") state)
-              ((equal? name "PRIORITY") (priority row state))
+              ((equal? name "PRIORITY") (priority-title scale (org-title row) state))
               ((equal? name "TAGS") (tags-text (org-local-tags row)))
               ((equal? name "ALLTAGS") (tags-text tags))
               ((equal? name "FILE") (and file (path-last file)))

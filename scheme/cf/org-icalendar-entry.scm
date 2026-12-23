@@ -3,7 +3,7 @@
 ;; the outline once, carrying inherited fields and identifiers with it.
 (library (cf org-icalendar-entry)
   (export emit-calendar-entries)
-  (import (chezscheme) (cf icalendar) (cf org-icalendar-time) (cf org-outline)
+  (import (chezscheme) (cf org-priority) (cf icalendar) (cf org-icalendar-time) (cf org-outline)
           (cf org-planning) (cf org-properties) (cf org-tags) (cf org-tree) (cf org-bracket)
           (only (cf org-export-data) export-skip?) (only (cf runtime) buffer-value)
           (only (cf recovery) content-id))
@@ -37,9 +37,11 @@
                     (begin (display gap out) (display (plain line) out) (set! gap " ")))))))
         (let ((s (get-output-string out)))
           (if (and (fixnum? limit) (< limit (string-length s))) (substring s 0 limit) s)))))
-  (define (task-priority title state)
-    (define s (trim-left (substring title (string-length state) (string-length title))))
-    (cond ((starts? s "[#A]") "1") ((starts? s "[#C]") "9") (else "5")))
+  (define (task-priority scale title state)
+    (define rank (priority-number (priority-title scale title state)))
+    (define hi (priority-high scale))
+    (define span (- (priority-low scale) hi))
+    (number->string (if (= span 0) 5 (max 1 (min 9 (+ 1 (div (* 8 (- rank hi)) span)))))))
   (define (categories kinds local all category state)
     (define items
       (apply append
@@ -50,6 +52,7 @@
 
   (define (emit-calendar-entries emit identify now file rows selected)
     (define n (vector-length rows))
+    (define scale (priority-scale rows))
     (define keywords (org-task-keywords rows))
     (define category (or (org-directive rows "#+CATEGORY:") (path-root (path-last file))))
     (define kinds (buffer-value 'org-icalendar-categories))
@@ -127,7 +130,7 @@
                              (and (memq 'todo-due deadline-types) due) zone)
         (metadata summary)
         (emit "SEQUENCE:1")
-        (emit "PRIORITY:" (task-priority title state))
+        (emit "PRIORITY:" (task-priority scale title state))
         (emit "STATUS:" (if done? "COMPLETED" "NEEDS-ACTION"))
         (emit "END:VTODO")))
     (define (next i)

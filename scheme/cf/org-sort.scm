@@ -3,7 +3,7 @@
 ;; at their original boundaries, especially at an unterminated last line.
 (library (cf org-sort)
   (export org-sort-commands)
-  (import (chezscheme) (cf interactive) (cf org-outline) (cf org-table)
+  (import (chezscheme) (cf org-priority) (cf interactive) (cf org-outline) (cf org-table)
           (cf org-calendar) (only (cf arguments) current-prefix-argument))
 
   (define (trim s) (trim-right (trim-left s)))
@@ -13,7 +13,7 @@
       (if state (drop title (string-length state)) title)))
   (define (title-key title keywords)
     (let ((s (without-state title keywords)))
-      (if (org-priority? s) (drop s 4) s)))
+      (drop s (or (org-priority-length s) 0))))
   (define (list-key s)
     (let ((title (drop s (org-list-marker s))))
       (if (and (>= (string-length title) 3)
@@ -54,14 +54,13 @@
                   (and (starts? (string-upcase s) key) (drop s (string-length key)))))
               lines)))
 
-  (define (sort-key method property title lines keywords)
+  (define (sort-key method property title lines keywords scale)
     (define (active line) (stamp line "<" ">"))
     (define (inactive line) (stamp line "[" "]"))
     (case method
       ((#\a) (if (current-prefix-argument) title (string-foldcase title)))
       ((#\n) (numeric-key title))
-      ((#\p) (let ((s (without-state (car lines) keywords)))
-               (char->integer (if (org-priority? s) (string-ref s 2) #\B))))
+      ((#\p) (priority-number (priority-title scale (without-state (car lines) keywords) #f)))
       ((#\o) (let ((state (org-task-state (car lines) keywords)))
                (let loop ((keys keywords) (i 0))
                  (if (or (null? keys) (equal? state (caar keys))) i (loop (cdr keys) (+ i 1))))))
@@ -149,6 +148,7 @@
                       "Sort by [a]lpha [n]umber [p]riority t[o]do [t]ime [s]cheduled [d]eadline [c]reated p[r]operty (uppercase reverses)"
                       "Sort by [a]lpha [n]umber [t]ime (uppercase reverses)")))
            (method (char-downcase key))
+           (scale (and (char=? method #\p) (priority-scale rows)))
            (property (and heading? (char=? method #\r) (trim (ctx 'prompt "Property: "))))
            (less? (if (memv method '(#\n #\p #\o)) < string<?)))
       (define (extract g)
@@ -169,7 +169,7 @@
                                (if (or (not (row-literal? r)) drawer?) (cons s out) out)
                                (or (row-properties? r)
                                    (and drawer? (not (string-ci=? (trim s) ":END:")))))))))))
-          (cons (sort-key method property title lines keywords) g)))
+          (cons (sort-key method property title lines keywords scale) g)))
       (define (before? a b)
         ;; Missing dates or properties stay at the bottom in either direction.
         (and (car a) (or (not (car b))

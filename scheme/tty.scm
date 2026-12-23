@@ -10,7 +10,7 @@
   (load (path-build root "editor.fasl")))
 (import (cf inline) (cf org-inline) (cf org-table-guide) (cf org-layout) (cf mode-line) (cf runtime) (cf decorations) (cf pages) (cf minibuffer) (only (cf tools) clipboard-transfer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf cells) (cf daily) (cf peer) (cf editor))
 
-(import (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
+(import (only (cf org-speed) org-speed-entry) (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
         (only (cf coding) electric-key? electric-char?))
 (define-values (base-handlers startup-warning) (startup-editor-profile root))
 (define handlers base-handlers)
@@ -985,6 +985,14 @@
       ;; A terminal read can coalesce a delimiter and the next regular
       ;; keystroke. Give each delimiter the same semantics at any typing
       ;; speed. Bracketed paste comes through as a pair and stays literal.
+      (when (and (not arg?) (string? key) (> (string-length key) 1)
+                 (eq? 'org (mode-name (workspace 'mode slot)))
+                 (with-buffer (workspace 'id slot) 'org (lambda () (buffer-value 'org-use-speed-commands)))
+                 (let-values (((p m) (selection)))
+                   (and (= p (vector-ref (view 'line-at p) 2))
+                        (< p (view 'size)) (equal? "*" (view 'read p (+ p 1))))))
+        (queue-rest! key 1)
+        (set! key (substring key 0 1)))
       (when (and (not arg?) (string? key) (> (string-length key) 1))
         (let split ((i 0))
           (cond ((= i (string-length key)) (void))
@@ -1040,6 +1048,9 @@
          => (lambda (token)
               (let ((result (resolve-key handlers #f token pick)))
                 (if (string? result) (prefix-key result) (invoke result (or (current-prefix-argument) 1))))))
+        ((and (string? key)
+              (org-speed-entry handlers view selection (workspace 'id slot) (mode-name (workspace 'mode slot)) key))
+         => (lambda (entry) (view 'undo-boundary) (invoke entry (or (current-prefix-argument) 1))))
         ((string? key)
          (let ((count (current-prefix-argument)))
            (unless (eqv? count 0)

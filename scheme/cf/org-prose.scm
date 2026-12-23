@@ -82,7 +82,7 @@
     (define start (skip-space text (row-level row)))
     (define state (org-task-state (org-title row) (org-task-keywords rows)))
     (define a (if state (skip-space text (+ start (string-length state))) start))
-    (if (org-priority? (substring text a (string-length text))) (skip-space text (+ a 4)) a))
+    (skip-space text (+ a (or (org-priority-length (substring text a (string-length text))) 0))))
   (define (item-start row)
     (define s (row-body row))
     (define marker (org-item-marker row))

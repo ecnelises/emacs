@@ -613,8 +613,27 @@ or a list of names, such as `'("TEAM" "OWNER")`, for selective
 inheritance. Values can start in `#+PROPERTY:`, be extended by
 `:TEAM+:` and be cleared by a local `:TEAM: nil`.
 
-Use `C-c C-x !` (`org-priority`) with `A`, `B`, `C` or `-` to set or
-clear the priority. A heading such as `* TODO [#A] Read :work:` still
+Use `C-c C-x !` (`org-priority`) and enter a priority or `-` to clear it.
+The default scale is A to C with B as default. `#+PRIORITIES: 0 64 20`
+uses 0 through 64 with a default of 20. `S-up` and `S-down` on a fresh
+heading start at the default. Repeating past the end removes the
+cookie, then wraps. `org-priority-show` prints the numeric score.
+The Scheme options `org-priority-highest`, `org-priority-lowest` and
+`org-priority-default` take either uppercase characters or integers
+from 0 to 64. Set `org-priority-start-cycle-with-default` to `#f` to
+start one step above or below the default.
+
+Enable optional speed keys in `init.scm` with
+`(set-default! 'org-use-speed-commands #t)`. At the first star, `n/p`
+visit visible headings, `f/b` siblings, `u` the parent, `t` changes TODO
+and `0/1/2/3` clear or set highest, default and lowest priority.
+`?` opens a searchable list of speed commands. `C-q` quotes a literal
+key. Override or remove individual bindings with
+`(set-default! 'org-speed-commands '(("z" . org-todo) ("t" . #f)))`.
+Explicit local bindings take precedence. `M-x org-version` identifies
+the upstream reference for this implementation.
+
+A heading such as `* TODO [#A] Read :work:` still
 matches the link `[[*Read]]`. These commands are included in the Scheme
 `(org-commands)` registry. Existing profiles already using it need no
 new bindings.

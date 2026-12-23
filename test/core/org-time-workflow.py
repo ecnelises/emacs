@@ -57,7 +57,7 @@ with TemporaryDirectory() as tmp:
         check(undo, raw)
     raw = "* TODO Task\n正文\n"
     with editor(path, raw) as (send, check):
-        check(up, raw.replace("TODO", "TODO [#A]"))
+        check(up, raw.replace("TODO", "TODO [#B]"))
         check(undo, raw)
         check(next_line + right + b"\x17", raw.replace("正文", "文"))
         check(undo, raw)
