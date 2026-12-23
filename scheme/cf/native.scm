@@ -490,7 +490,8 @@
                            views (list->vector ids))
                          '#()))
                  '() (and file-at (file-at (if format? (car ids) focus)))
-                 void (list->vector ids) (and format? plans)))))
+                 (if (and (eq? op 'revert-many) (pair? (cddr args))) (caddr args) void)
+                 (list->vector ids) (and format? plans)))))
             ((apply)
              (let ((name (car args)) (edits (cadr args)) (p (caddr args)) (m (cadddr args)))
                (invoke

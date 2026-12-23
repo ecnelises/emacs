@@ -76,3 +76,34 @@ with TemporaryDirectory() as tmp:
         check(undo, custom)
         check(b"\x03\x18pK\rV\r", custom.replace("body", ":PROPERTIES:\n:K: V\n:END:\nbody"))
 print("Indirect saves, restrictions, read-only guards, quick revert and Agenda passed")
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    folder = root / "org"
+    folder.mkdir()
+    path = root / "one.org"
+    second = folder / "two.org"
+    a, b = "* TODO One\n", "* TODO Two\n"
+    second.write_text(b)
+    prepare = mx("org-agenda-prepare-buffers")
+    reload_all = mx("org-revert-all-org-buffers")
+    with editor(path, a) as (send, check):
+        send(clone + b"\x03at", b"Open tasks   2 matches")
+        send(prepare, b"Prepared 2 agenda buffers, 1 newly opened")
+        send(b"q" + prepare, b"Prepared 2 agenda buffers, 0 newly opened")
+        send(b"\x05!" + reload_all, b"discarding unsaved edits in 1")
+        send(b"no\r", b"No files reloaded")
+        check(b"", "* TODO One!\n")
+        path.write_text("* TODO Changed\n")
+        second.unlink()
+        send(reload_all + b"yes\r", b"File removed. Buffer kept")
+        send(b"\x03at", b"Open tasks   2 matches")
+        # A failed read must not publish the first file's staged edit.
+        send(b"", b"One!")
+        second.write_text("* DONE Changed too\n")
+        send(reload_all + b"yes\r", b"Checked 2 Org files, reverted 2")
+        send(b"q" + undo + mx("org-save-all-org-buffers"), b"Saved 2 buffers")
+        assert path.read_text() == "* TODO One!\n" and second.read_text() == b
+        send(redo + mx("org-save-all-org-buffers"), b"Saved 2 buffers")
+        assert path.read_text() == "* TODO Changed\n" and second.read_text() == "* DONE Changed too\n"
+print("Agenda source deduplication, explicit visits and all-or-nothing grouped reload passed")

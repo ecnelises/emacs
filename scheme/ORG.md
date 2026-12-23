@@ -848,6 +848,18 @@ for case-sensitive titles. Ties are stable. One undo restores the order.
 
 ## Agenda
 
+The default agenda reads unopened files on demand. Use
+`M-x org-agenda-prepare-buffers` to visit them in the background.
+An indirect buffer shares its base's agenda entry. With `org-switchb`,
+`C-u` limits choices to files and `C-u C-u` to open agenda files.
+
+After updating files on disk, `M-x org-revert-all-org-buffers` asks
+before reloading local Org files, including unsaved buffers. It verifies
+all files and decodes them before changing any live text. A changed,
+missing or narrowed input stops the group. Use `C-x u` in a changed
+file to undo the whole group. `M-x org-save-all-org-buffers` writes
+modified Org files.
+
 `M-x org-agenda` opens a dispatcher. With the bundled profile the
 same choices are available after `C-c a`.
 

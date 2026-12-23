@@ -77,7 +77,12 @@
           (if (cdr next) (ctx 'jump (cdr next) #f) (ctx 'open-path (car next)))
           (string-append "Agenda file: " (car next)))))
     (define (switch-org ctx)
-      (let ((items (filter (lambda (i) (eq? (ctx 'buffer-mode i) 'org)) (ctx 'buffer-order))))
+      (define arg (current-prefix-argument))
+      (define active (and (eqv? arg 16) (map cdr (org-sources ctx files))))
+      (let ((items (filter (lambda (i)
+                             (and (eq? (ctx 'buffer-mode i) 'org)
+                                  (or (not arg) (not (ctx 'untitled? i)))
+                                  (or (not active) (memv i active)))) (ctx 'buffer-order))))
         (when (null? items) (error 'org-switchb "No open Org buffers"))
         (let* ((rows (map (lambda (i) (cons (ctx 'buffer-name i) i)) items))
                (i (ctx 'pick "Org buffer" (orderless-filter rows))))
@@ -287,7 +292,10 @@
       (session-command "org-remove-file" "Exclude the current file from the agenda."
                        '#("C-c ]") (include-file 'forget))
       (command "org-cycle-agenda-files" "Visit the next agenda file." cycle-file)
-      (command "org-switchb" "Switch to an open Org buffer." switch-org)
+      (counted-command "org-switchb" "Switch to an Org buffer, C-u files only, C-u C-u agenda only." '#() switch-org)
+      (command "org-agenda-prepare-buffers" "Open the local agenda files without switching buffers."
+        (lambda (ctx) (org-prepare-sources ctx files)))
+      (command "org-revert-all-org-buffers" "Reload local Org files as a single undo group." org-revert-files)
       (command "org-save-all-org-buffers" "Save modified Org buffers only." (lambda (ctx) (ctx 'save-org)))
       (session-command "org-agenda-custom-command" "Select a custom agenda."
         '#("C-c a C-c") choose-custom)

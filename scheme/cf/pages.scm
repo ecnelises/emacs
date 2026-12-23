@@ -102,7 +102,7 @@
                                 ("write-file" . "org-agenda-write")
                                 ("undo" . "org-agenda-undo"))) => cdr)
                  ((prefix? "org-agenda-" name) name)
-                 ((member name '("org-agenda-schedule" "org-agenda-deadline" "org-agenda-refile"
+                 ((member name '("org-revert-all-org-buffers" "org-agenda-schedule" "org-agenda-deadline" "org-agenda-refile"
                                  "org-store-agenda-views" "org-save-all-org-buffers")) name)
                  (else #f))))
     (define (base) (or (project-override) (dir) (workspace 'directory (focused))))
@@ -207,9 +207,13 @@
          (leave-on-success (lambda () (invoke entry count))))
         ((agenda-command name) =>
          (lambda (command)
-           (if (member command '("org-save-all-org-buffers" "org-store-agenda-views"))
-               (invoke (require-action command) 1)
-               (run-action! (require-action command) count))))
+           (cond ((member command '("org-save-all-org-buffers" "org-store-agenda-views"))
+                  (invoke (require-action command) 1))
+                 ((member command '("org-agenda-prepare-buffers" "org-revert-all-org-buffers"))
+                  (let ((msg (invoke (require-action command) 1)))
+                    (render! (current-special))
+                    msg))
+                 (else (run-action! (require-action command) count)))))
         ((and page (member name '("workbench-project-find-file" "project-find-file")))
          (leave-on-success
            (lambda ()
@@ -264,7 +268,7 @@
         (cond
           ((memq op '(path buffer-path buffer-label buffer-name buffer-directory default-directory project-root))
            (string->immutable-string (apply ctx op args)))
-          ((memq op '(mode selection slot count buffer-id buffer-mode buffer-order dirty? untitled? agenda-files commands page-list
+          ((memq op '(mode selection slot count base-buffer buffer-id buffer-mode buffer-order dirty? untitled? agenda-files commands page-list
                            page-available? recent available? projects project-buffers visible-size visible view))
            (apply ctx op args))
           ((not action?) (error 'page "Read-only page renderer" op))

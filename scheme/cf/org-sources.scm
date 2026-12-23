@@ -2,7 +2,8 @@
 ;; Both agenda views use the same inventory. Prefer live buffers so
 ;; unsaved changes are included, and leave unopened files off the MRU.
 (library (cf org-sources)
-  (export local-org-input for-each-org-source org-sources org-restrict same-restriction? restriction-label restriction-bounds)
+  (export local-org-input for-each-org-source org-sources org-prepare-sources org-revert-files
+          org-restrict same-restriction? restriction-label restriction-bounds)
   (import (chezscheme) (cf files) (cf org-outline) (only (cf runtime) buffer-value)
           (only (cf recovery) content-id))
 
@@ -42,7 +43,8 @@
     (unless (and (list? paths) (for-all (lambda (p) (and (string? p) (positive? (string-length p)))) paths))
       (error 'org-agenda "Expected a list of Org files or directories"))
     (do ((i 0 (+ i 1))) ((= i (ctx 'count)))
-      (when (eq? (ctx 'buffer-mode i) 'org) (add (ctx 'buffer-path i) i)))
+      (when (and (eq? (ctx 'buffer-mode i) 'org) (= i (ctx 'base-buffer i)))
+        (add (ctx 'buffer-path i) i)))
     (for-each
       (lambda (file)
         (let ((path (expand-home file)))
@@ -60,6 +62,31 @@
       paths)
     (map (lambda (name) (hashtable-ref seen name (cons name #f)))
          (ctx 'agenda-files (reverse names))))
+
+  ;; Normal agenda rendering stays lazy. Only an explicit preparation
+  ;; command visits these files. Pin their contents across the two passes.
+  (define (org-prepare-sources ctx files)
+    (define pending '())
+    (define count 0)
+    (for-each-org-source ctx files
+      (lambda (file text slot)
+        (set! count (+ 1 count))
+        (unless slot (set! pending (cons (cons file (content-id text)) pending)))))
+    (for-each (lambda (item) (ctx 'find-document (car item) (cdr item))) (reverse pending))
+    (format "Prepared ~a agenda buffers, ~a newly opened" count (length pending)))
+  (define (org-revert-files ctx)
+    (define targets
+      (filter (lambda (i) (and (eq? (ctx 'buffer-mode i) 'org)
+                              (not (ctx 'untitled? i)) (not (ssh-path? (ctx 'buffer-path i)))))
+              (iota (ctx 'count))))
+    (define dirty (filter (lambda (i) (ctx 'dirty? i)) targets))
+    (when (null? targets) (error 'org "No local Org files open"))
+    (unless (ctx 'confirm
+              (format "Reload ~a Org files, discarding unsaved edits in ~a?" (length targets) (length dirty)))
+      (error 'org "Cancelled. No files reloaded"))
+    (let ((changes (ctx 'revert-org targets)))
+      (format "Checked ~a Org files, reverted ~a~a" (length targets) changes
+              (if (> changes 0) ". C-x u to undo together" ""))))
 
   ;; Keep the document identity across slot changes and renames. A prefix
   ;; digest lets a subtree grow as tasks are edited without silently moving
