@@ -47,7 +47,7 @@ cf_sidebar_layout (void)
     {
       host.split.frame = area;
       [host.split adjustSubviews];
-      if (page) page.enclosingScrollView.frame = area;
+      if (page.window == host.window) page.enclosingScrollView.frame = area;
       if (host.terminal) host.terminal.frame = area;
     }
 }
@@ -154,7 +154,7 @@ cf_sidebar_layout (void)
   if ([self.style isEqual:style]) return;
   self.style = style;
   self.backgroundColor = [paper blendedColorWithFraction:.045 ofColor:ink] ?: paper;
-  self.enclosingScrollView.backgroundColor = self.backgroundColor;
+  viewport_background (self.enclosingScrollView, self.backgroundColor);
   NSFont *title = editor_font (YES, 1, YES);
   NSFont *folder = editor_font (YES, -1, YES);
   NSFont *file = editor_font (YES, -1, NO);
@@ -177,7 +177,9 @@ cf_sidebar_layout (void)
                      NSForegroundColorAttributeName:directory ? accent : ink,
                      NSParagraphStyleAttributeName:p}]];
     }
+  NSPoint origin = self.visibleRect.origin;
   [self.textStorage setAttributedString:text];
+  if (origin.y > 0) [self scrollPoint:origin];
   [self.window invalidateCursorRectsForView:self];
   [self removeAllToolTips];
   [self addToolTipRect:self.bounds owner:self userData:NULL];
@@ -198,9 +200,16 @@ cf_gui_sidebar (int count)
 {
   @autoreleasepool
     {
-      [host.sidebar removeFromSuperview];
-      host.sidebar = nil;
-      if (count > 0)
+      if (count <= 0)
+        {
+          [host.sidebar removeFromSuperview];
+          host.sidebar = nil;
+          cf_sidebar_layout ();
+          return;
+        }
+      // Expanding a directory updates the existing scrolled document.
+      CFSidebarView *view = host.sidebar.documentView;
+      if (!view)
         {
           NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
           scroll.autoresizingMask = NSViewHeightSizable | NSViewMaxXMargin;
@@ -208,12 +217,9 @@ cf_gui_sidebar (int count)
           scroll.autohidesScrollers = YES;
           host.sidebar = scroll;
           cf_sidebar_layout ();
-          CFSidebarView *view = [[CFSidebarView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
+          view = [[CFSidebarView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
           view.identifier = @"ChezSidebar";
           view.accessibilityLabel = @"Files";
-          view.entries = [NSMutableArray arrayWithCapacity:count];
-          view.expected = count;
-          view.pressed = NSNotFound;
           view.editable = view.selectable = view.allowsUndo = NO;
           view.automaticLinkDetectionEnabled = NO;
           view.verticallyResizable = YES;
@@ -228,7 +234,10 @@ cf_gui_sidebar (int count)
           [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(windowResized:)
                 name:NSWindowDidResizeNotification object:host.window];
         }
-      else cf_sidebar_layout ();
+      view.style = nil;
+      view.entries = [NSMutableArray arrayWithCapacity:count];
+      view.expected = count;
+      view.pressed = NSNotFound;
     }
 }
 

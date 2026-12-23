@@ -108,6 +108,11 @@
   (define (project-management-commands)
     (define (command name doc keys run) (session-command name doc keys run))
     (list
+      (command "projectile-switch-project" "Switch Project" '#("C-c p p") switch-project!)
+      (command "projectile-switch-to-buffer" "Switch to Project Buffer" '#("C-c p b")
+               (lambda (ctx) (switch-buffer! ctx (local-root ctx))))
+      (command "projectile-dired" "Dired at Project Root" '#("C-c p d")
+               (lambda (ctx) (ctx 'open-path (local-root ctx))))
       (command "project-switch-project" "Switch Project"
                '#("C-x p p") switch-project!)
       (command "project-switch-to-buffer" "Switch to Project Buffer" '#("C-x p b")

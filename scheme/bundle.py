@@ -15,7 +15,7 @@ info = {
     "CFBundlePackageType": "APPL",
     "CFBundleName": "Rev Emacs",
     "CFBundleDisplayName": "Rev Emacs",
-    "CFBundleExecutable": "emacs",
+    "CFBundleExecutable": exe.name,
     "CFBundleShortVersionString": "31.1",
     "CFBundleVersion": "31.1.1",
     "CFBundleIconFile": "Emacs.icns",

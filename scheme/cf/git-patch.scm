@@ -152,6 +152,7 @@
             (format "Hunk ~a/~a" (+ 1 k) n)))))
     (list (open "vc-diff" '#("C-x v =") #t 'auto) (open "vc-root-diff" '#("C-x v D") #f 'auto)
           (open "git-diff" '#() #t #f) (open "git-diff-staged" '#() #t #t)
+          (open "magit-diff-unstaged" '#() #f #f) (open "magit-diff-staged" '#() #f #t)
           (transfer "git-stage-hunk" #t) (transfer "git-unstage-hunk" #f)
           (move "git-diff-next-hunk" 1) (move "git-diff-previous-hunk" -1)
           (session-command "git-diff-visit" "Open the corresponding worktree line." '#() visit-line)

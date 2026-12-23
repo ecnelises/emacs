@@ -171,29 +171,41 @@
               (check (= 1 (row-level (vector-ref (org-scan s) 0)))
                      "Start a capture template with a top-level heading")))))
       templates)
-    (for-each
-      (lambda (key)
-        (when (> (string-length key) 1)
-          (check (group? (assoc (substring key 0 (- (string-length key) 1)) templates))
-                 "Missing capture key group"))
-        (when (group? (assoc key templates))
-          (check (exists (lambda (entry) (child? entry key)) templates) "Empty capture key group")))
-      keys)
-    templates)
+    ;; A template can declare just "wpt". Supply the missing w and wp
+    ;; groups while preserving explicit group titles and declaration order.
+    (let ((implicit '()))
+      (for-each
+        (lambda (key)
+          (do ((i 1 (+ 1 i))) ((= i (string-length key)))
+            (let ((prefix (substring key 0 i)))
+              (cond ((assoc prefix templates)
+                     => (lambda (entry) (check (group? entry) "Capture key is also a prefix")))
+                    ((not (assoc prefix implicit))
+                     (set! implicit (cons (list prefix (string-append prefix "…")) implicit)))))))
+        keys)
+      (let ((all (append templates implicit)))
+        (for-each
+          (lambda (entry)
+            (when (group? entry)
+              (check (exists (lambda (other) (child? other (car entry))) all) "Empty capture key group")))
+          all)
+        all)))
 
   (define (choose ctx templates)
     (if (legacy? (car templates))
         (let ((pattern (if (null? (cdr templates)) (cdar templates)
                            (ctx 'pick "Org capture" (orderless-filter templates)))))
           (list #f "Task" 'entry 'default pattern))
-        (let pick ((prefix "") (label "Org capture"))
+        (let pick ((prefix "") (label "Org capture") (parents '()))
           (let* ((choices (filter (lambda (e) (child? e prefix)) templates))
                  (keys (map (lambda (e) (format " [~a]~a" (string-ref (car e) (string-length prefix)) (cadr e)))
                             choices))
                  (key (ctx 'read-key (apply string-append label keys)))
                  (entry (assoc (string-append prefix (string key)) choices)))
-            (check entry "Unknown capture key")
-            (if (group? entry) (pick (car entry) (cadr entry)) entry)))))
+            (cond ((and (pair? parents) (memv key '(#\backspace #\delete)))
+                   (pick (caar parents) (cdar parents) (cdr parents)))
+                  ((group? entry) (pick (car entry) (cadr entry) (cons (cons prefix label) parents)))
+                  (else (check entry "Unknown capture key") entry))))))
 
   ;; Date headings use a fixed, sortable numeric prefix followed by an
   ;; optional localized label. Match the prefix before comparing ordering.
@@ -501,7 +513,8 @@
                        '#() (lambda (ctx) (refile-capture! ctx drafts)))
       (session-command "org-capture-quick" "Quickly append a TODO or use the profile's templates."
                        '#("C-c o")
-                       (lambda (ctx) (capture ctx (or templates '(("Task" . "* TODO %?"))) 'insert #f)))
+                       (lambda (ctx) (capture ctx (buffer-value 'org-capture-templates
+                                                  (or templates '(("Task" . "* TODO %?")))) 'insert #f)))
       (session-command "org-capture-today" "Capture a new TODO scheduled for today."
                        '#("C-c C-x t")
                        (lambda (ctx) (capture ctx '(("Today" . "* TODO %?\nSCHEDULED: %t")) 'insert #f)))

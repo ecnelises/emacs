@@ -28,7 +28,7 @@ def session(root, source, **overrides):
         nonlocal pending
         if keys:
             os.write(master, keys)
-        deadline = time.monotonic() + 6
+        deadline = time.monotonic() + (6 if keys else int(os.getenv("CHEZ_TEST_STARTUP_TIMEOUT", 6)))
         while marker not in pending:
             if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
                 raise AssertionError((marker, pending[-750:]))
@@ -54,7 +54,7 @@ def session(root, source, **overrides):
 
 with tempfile.TemporaryDirectory(prefix="palette ") as tmp:
     root = Path(tmp).resolve()
-    config = root / "emacs"
+    config = root / "revemacs"
     config.mkdir()
     theme = config / "theme.local"
     init = config / "init.scm"

@@ -15,7 +15,7 @@ the version so the system Org library cannot silently become the reference.
 ```sh
 emacs -Q --batch -L "$ORG_SOURCE" --eval "(progn (require 'org) (princ (org-version nil t)))"
 GNU_EMACS="$(command -v emacs)" ORG_SOURCE="$ORG_SOURCE" \
-  python3 test/core/org-options-workflow.py --embedded out/daily/emacs out/daily/share/chez-emacs
+  python3 test/core/org-options-workflow.py --embedded out/daily/revemacs out/daily/share/chez-emacs
 python3 test/core/org-reference.py "$(command -v emacs)" "$ORG_SOURCE" > org-commands.tsv
 ```
 
@@ -101,7 +101,7 @@ driver as `core.emacs` from the checkout after building the daily preset.
 
 ```sh
 EMACS_CHEZ_TTY_BENCH=1 python3 test/core/chez-tty.py --embedded \
-  "$PWD/out/daily/emacs" "$PWD/out/daily/share/chez-emacs"
+  "$PWD/out/daily/revemacs" "$PWD/out/daily/share/chez-emacs"
 ```
 
 ### Background tasks and Org, December 21, 2026
@@ -245,8 +245,8 @@ the two ways of loading the same libraries, launch each command 11 times
 from the checkout and pipe the same three input forms into each process.
 
 ```sh
-printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs -Q --batch
-printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/emacs --script scheme/native.scm @embedded
+printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/revemacs -Q --batch
+printf '(insert-text "ok")\n(show)\n(quit)\n' | out/daily/revemacs --script scheme/native.scm @embedded
 ```
 
 The first command with the bundled library took 34.89 ms median. The
@@ -307,7 +307,7 @@ The same run scanned 128 files containing 918,144 bytes. The first
 structure check took 20.56 ms. The next 20 measured 7.61 / 8.27 ms
 p50 / p95. A literal miss took 7.89 ms first and 7.89 / 8.56 ms on
 repeat. The OS file cache stayed warm. Eleven separate launches of
-`out/daily/emacs -Q --batch` with `(quit)` on stdin measured 80.7 ms
+`out/daily/revemacs -Q --batch` with `(quit)` on stdin measured 80.7 ms
 median from process start through exit. This includes loading Scheme
 code. It excludes terminal rendering, AppKit layout and display latency.
 

@@ -101,6 +101,6 @@
     (define base (or (absolute-env "XDG_CONFIG_HOME") (and home (path-build home ".config"))))
     (define (history file project?)
       (guard (c (else '()))
-        (let ((s (and base (history-text (path-build (path-build base "emacs") file)))))
+        (let ((s (and base (history-text (path-build (path-build base "revemacs") file)))))
           (if s (entries s home project?) '()))))
     (values (history "recentf" #f) (history "projects.eld" #t))))

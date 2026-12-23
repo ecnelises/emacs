@@ -1,9 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf display)
-  (export make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
+  (export font-families make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
           org-terminal-window org-window-start theme-appearance theme-rgb theme-tty)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose)
-          (only (cf orderless) orderless-filter)
+          (only (cf orderless) orderless-filter orderless-exact-filter)
           (only (cf org-font-lock) make-org-fontifier make-org-context))
   (define (focus-range view p mode)
     (and (focus-mode?)
@@ -15,17 +15,37 @@
       ((code) (if (code-mode? mode) 1 0))
       ((relative) 2) ((#f) 0) (else 1)))
   (define (gutter? mode) (positive? (gutter-style mode)))
+  ;; Cocoa supplies the installed families. Terminal profiles can still
+  ;; configure a Mac by name or select a common family from this list.
+  (define font-families
+    (make-parameter (lambda () '("IBM Plex Mono" "Menlo" "Monaco" "SF Mono" "Source Code Pro"))))
+  (define (size-suffix spec)
+    (define n (string-length spec))
+    (let loop ((i (- n 1)))
+      (cond ((negative? i) #f)
+            ((char<=? #\0 (string-ref spec i) #\9) (loop (- i 1)))
+            (else (and (< i (- n 1)) (char=? #\- (string-ref spec i)) i)))))
   (define (frame-font! ctx options)
     (define current (vector-ref options 3))
     (define points (vector-ref options 4))
-    (define spec (ctx 'prompt (format "Font family[-size] (RET ~a-~a): " current points)))
-    ;; Family names and PostScript names can themselves contain dashes.
+    (define families (cons current (remove current ((font-families)))))
+    (define search (orderless-exact-filter (map (lambda (s) (cons s s)) families) values))
+    (define (candidates query)
+      (let* ((i (size-suffix query)) (key (if i (substring query 0 i) query))
+             (suffix (if i (substring query i (string-length query)) "")))
+        (let-values (((labels targets total) (search key)))
+          (if (zero? total)
+              ;; Preserve free-form PostScript names and explicit sizes.
+              (values (vector query) (vector query) 1)
+              (let ((names (vector-map (lambda (s) (string-append s suffix)) targets)))
+                (values names names total))))))
+    (define (complete action query choices index)
+      (and (eq? action 'tab) (not (equal? query (vector-ref choices index)))
+           (vector-ref choices index)))
+    (define spec (ctx 'pick (format "Font family[-size] (RET ~a-~a)" current points)
+                      candidates 'command complete))
     (define n (string-length spec))
-    (define split
-      (let loop ((i (- n 1)))
-        (cond ((negative? i) #f)
-              ((char<=? #\0 (string-ref spec i) #\9) (loop (- i 1)))
-              (else (and (< i (- n 1)) (char=? #\- (string-ref spec i)) i)))))
+    (define split (size-suffix spec))
     (define family (if (zero? n) current (substring spec 0 (or split n))))
     (define size (if split (string->number (substring spec (+ split 1) n)) points))
     (unless (and (<= 1 (string-length family) 256)

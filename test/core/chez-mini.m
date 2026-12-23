@@ -14,6 +14,7 @@
 @implementation CFMiniTestHost
 @end
 static CFMiniTestHost *host;
+static BOOL quitPending;
 
 static NSFont *
 editor_font (BOOL variable, CGFloat delta, BOOL bold)
@@ -267,6 +268,9 @@ main (void)
       [mini updateLayout];
       CHECK (refresh (mini.metalReadback) && aligned (input));
       CHECK (samePath (input, @"~/文档/计划/"));
+      quitPending = YES;
+      CHECK (cf_gui_mini_read (0, -1) < 0 && quitPending);
+      quitPending = NO;
       cf_gui_mini_close ();
       CHECK (!mini && host.window.firstResponder == host.view);
       [host.window close];

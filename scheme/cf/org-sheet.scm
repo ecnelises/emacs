@@ -274,7 +274,10 @@
            (let loop ((i r) (j 0))
              (unless (= j (vector-length rect))
                (let ((v (vector-ref body i)))
-                 (when v (vector-copy! (vector-ref rect j) 0 v c (vector-length (vector-ref rect j))))
+                 (when v
+                   (let ((row (vector-ref rect j)))
+                     (do ((k 0 (+ k 1))) ((= k (vector-length row)))
+                       (vector-set! v (+ c k) (vector-ref row k)))))
                  (loop (+ i 1) (if v (+ j 1) j)))))
            (update "Table rectangle pasted"))))
       (else

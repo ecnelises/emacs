@@ -59,15 +59,25 @@ cf_gui_test (const char *scratch)
       NSString *path = [NSString stringWithUTF8String:scratch];
       __block unsigned prompts = 0;
       __block unsigned filtering = 0;
+      // The embedded app must finish native termination, even with other
+      // buffers open. Merely closing the edited buffer cannot pass this.
+      [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationWillTerminateNotification
+        object:nil queue:nil usingBlock:^(NSNotification *note) {
+          if (prompts != 13) exit (17);
+          [@"quit" writeToFile:[path stringByAppendingString:@".quit"] atomically:YES
+                     encoding:NSUTF8StringEncoding error:NULL];
+        }];
       NSTimer *modal = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
         NSWindow *panel = NSApp.modalWindow;
         if (!panel)
           return;
         // Only confirmations may be modal.
         // Approve replacement, cancel closing a dirty buffer, then discard it.
-        if (prompts < 4 || prompts > 6) exit (5);
-        [NSApp stopModalWithCode:prompts++ == 5
-          ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn];
+        // At the end, cancel Quit once and then choose Continue.
+        if ((prompts < 4 || prompts > 6) && prompts != 11 && prompts != 12) exit (5);
+        BOOL cancel = prompts == 5 || prompts == 11;
+        ++prompts;
+        [NSApp stopModalWithCode:cancel ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn];
       }];
       [NSRunLoop.mainRunLoop addTimer:modal forMode:NSModalPanelRunLoopMode];
       [NSTimer scheduledTimerWithTimeInterval:0.16 repeats:YES block:^(NSTimer *timer) {
@@ -770,7 +780,8 @@ cf_gui_test (const char *scratch)
                     NSView *doc = ((NSScrollView *)panel).documentView;
                     if (![doc.identifier isEqual:@"ChezSidebar"]) continue;
                     for (NSAccessibilityElement *item in doc.accessibilityChildren)
-                      if ([item.accessibilityLabel isEqualToString:@"two"]) file = item;
+                      if ([[item.accessibilityLabel stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]
+                            isEqualToString:@"two"]) file = item;
                   }
               CHECK (file && [file accessibilityPerformPress]);
               break;
@@ -1030,7 +1041,15 @@ cf_gui_test (const char *scratch)
             key (w, @"x", 7, NSEventModifierFlagOption); break;
           case 185:
             CHECK (filtering == 31 && v.editable && !w.documentEdited && !v.selectedRange.location);
+            [v insertText:@"unsaved" replacementRange:v.selectedRange];
+            key (w, @"x", 7, NSEventModifierFlagControl);
             key (w, @"q", 12, cmd); break;
+          case 186:
+            CHECK (prompts == 12 && w.documentEdited && [v.string hasPrefix:@"unsaved"]);
+            key (w, @"q", 12, cmd); break;
+          case 187:
+            NSLog (@"Continue returned to the editor instead of quitting");
+            exit (18);
           }
       }];
     }

@@ -966,7 +966,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert table.read_text() == "result\nresult\nresult"
 
     if embedded:
-        config = Path(tmp, "settings", "emacs")
+        config = Path(tmp, "settings", "revemacs")
         config.mkdir(parents=True)
         os.environ["XDG_CONFIG_HOME"] = str(config.parent)
         init = config / "init.scm"

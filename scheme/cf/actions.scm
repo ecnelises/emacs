@@ -177,7 +177,7 @@
     (define (git name doc op)
       (session-command name doc '#()
         (lambda (ctx) (git-write ctx op))))
-    (append (git-patch-commands) (git-history-commands) (git-branch-commands)
+    (append (magit-commands) (git-patch-commands) (git-history-commands) (git-branch-commands)
      (list
       (session-command "workbench-act" "Choose an action for the selection, file or repository."
                        '#("C-c ; e" "C-; e" "C-.") context-actions)

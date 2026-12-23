@@ -154,7 +154,8 @@
                      "describe-command" "apropos-command" "list-command-history")))
     (define (allowed? name)
       (or (not page)
-          (and (dir) (or (directory-key name) (equal? name "org-attach-dired-to-subtree")))
+          (and (dir) (or (directory-key name)
+                         (member name '("org-attach-dired-to-subtree" "dired-sidebar-toggle-sidebar" "workbench-sidebar"))))
           (agenda-command name)
           (help? name)
           (and (current-special)
@@ -171,8 +172,8 @@
                          "make-frame-command" "make-frame" "other-frame" "delete-frame" "delete-other-frames"
                          "find-file-other-frame" "switch-to-buffer-other-frame"
                          "consult-recent-file" "workbench-open-notes"
-                         "workbench-project-find-file" "project-find-file" "project-dired" "project-list-buffers"
-                         "project-switch-to-buffer" "consult-org-agenda" "org-agenda-today" "org-agenda-week"
+                         "workbench-project-find-file" "project-find-file" "projectile-find-file" "project-dired" "project-list-buffers"
+                         "project-switch-to-buffer" "projectile-switch-to-buffer" "projectile-dired" "consult-org-agenda" "org-agenda-today" "org-agenda-week"
                          "org-agenda" "org-agenda-list" "org-todo-list" "org-tags-view" "org-search-view"
                          "org-agenda-overview" "org-agenda-list-stuck-projects"
                          "org-agenda-unscheduled" "org-agenda-done" "org-agenda-todo-keyword" "org-tags-view-todo"
@@ -183,9 +184,10 @@
                  (and h (> (vector-length (car h)) 4) (equal? (vector-ref (car h) 4) "Modes"))))
           (and (eq? (active) 'home)
                (member name '("workbench-search" "workbench-project-terminal" "workbench-git-status"
+                              "ielm" "magit-status" "magit-dispatch" "dired-sidebar-toggle-sidebar" "workbench-sidebar"
                               "org-capture" "org-capture-today" "workbench-github-dispatch" "workbench-freshrss"
                               "workbench-project-search" "workbench-project-compile"
-                              "project-switch-project" "project-find-dir" "project-find-regexp" "project-shell"
+                              "project-switch-project" "projectile-switch-project" "project-find-dir" "project-find-regexp" "project-shell"
                               "project-vc-dir" "project-compile"
                               "workbench-project-test")))))
     (define (invoke-visible entry count)
@@ -205,6 +207,8 @@
       (record-command! name)
       (cond
         ((and (dir) (directory-key name)) => dired-key)
+        ((and (dir) (member name '("dired-sidebar-toggle-sidebar" "workbench-sidebar")))
+         (leave-on-success (lambda () (project 'sidebar (dir)))))
         ((and (dir) (equal? name "org-attach-dired-to-subtree"))
          (leave-on-success (lambda () (invoke entry count))))
         ((agenda-command name) =>
@@ -218,7 +222,7 @@
                     (render! (current-special))
                     msg))
                  (else (run-action! (require-action command) count)))))
-        ((and page (member name '("workbench-project-find-file" "project-find-file")))
+        ((and page (member name '("workbench-project-find-file" "project-find-file" "projectile-find-file")))
          (leave-on-success
            (lambda ()
              (let-values (((root found?) (project-root (base))))
@@ -252,7 +256,7 @@
     (define (action-entry name)
       (let ((h (command name)))
         (and h (session-action? (cdr h))
-             (not (member name '("eval-expression" "eval-region" "eval-buffer" "eval-last-sexp" "load-file"))) h)))
+             (not (member name '("eval-expression" "eval-region" "eval-buffer" "eval-print-last-sexp" "eval-defun" "eval-last-sexp" "load-file"))) h)))
     (define (require-action name)
       (or (action-entry name) (error 'page "Expected a registered session command" name)))
     (define (emit-row! add row home?)

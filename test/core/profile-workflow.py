@@ -32,7 +32,7 @@ def editor(*args, start=b"C-x C-s save", erase=None):
         remaining = keys
         while remaining:
             remaining = remaining[os.write(master, remaining):]
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + (8 if keys else int(os.getenv("CHEZ_TEST_STARTUP_TIMEOUT", 8)))
         while marker not in pending:
             if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
                 raise AssertionError((args, keys, marker, pending[-700:]))
@@ -64,7 +64,7 @@ def editor(*args, start=b"C-x C-s save", erase=None):
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
-    profile = root / "cfg" / "emacs" / "init.scm"
+    profile = root / "cfg" / "revemacs" / "init.scm"
     profile.parent.mkdir(parents=True)
     env = dict(HOME=str(root), XDG_CONFIG_HOME=str(profile.parent.parent),
                CHEZ_EDITOR_STATE=str(root / "state"), PATH="/usr/bin:/bin",

@@ -347,7 +347,10 @@ p95 (const double *samples, NSUInteger count)
       CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
       layer.colorspace = space;
       CGColorSpaceRelease (space);
-      layer.backgroundColor = [(id<CFCanvasBackground>)view backgroundColor].CGColor;
+      // TextKit paints the backing during resize and first acquisition.
+      // Leave it visible until the first opaque Metal frame arrives.
+      if (![view isKindOfClass:NSTextView.class])
+        layer.backgroundColor = [(id<CFCanvasBackground>)view backgroundColor].CGColor;
       [view.layer insertSublayer:layer atIndex:0];
     }
   return self;

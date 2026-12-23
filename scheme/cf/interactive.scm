@@ -450,7 +450,8 @@
              (submit!)
              (apply workspace 'project-history args))
             ((project)
-             (unless (memq (car args) '(file directory project-dir sidebar sidebar-refresh sidebar-find search regexp
+             (unless (memq (car args) '(file directory project-dir sidebar sidebar-refresh sidebar-find
+                                       sidebar-project sidebar-hidden sidebar-up search regexp
                                        replace-regexp directory-search diagnostics compile test shell git kill-buffers
                                        definition references index back script stop output next-error previous-error
                                        remote-revert remote-disconnect))

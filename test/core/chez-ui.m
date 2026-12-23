@@ -545,6 +545,12 @@ checkOrgEditingUI (void)
         break;
       case 42:
         if ([(NSFont *)[v valueForKey:@"fixedFace"] pointSize] != initialSize + 1) return;
+        REQUIRE (!bar.verticallyResizable && NSMinY (bar.frame) == 0);
+        REQUIRE (NSWidth (bar.frame) == NSWidth (w.contentView.bounds));
+        REQUIRE (NSMaxY ([bar.layoutManager usedRectForTextContainer:bar.textContainer])
+                 + 2 * bar.textContainerInset.height <= NSHeight (bar.frame));
+        REQUIRE (NSMinY ([v.enclosingScrollView convertRect:v.enclosingScrollView.bounds
+                                                    toView:w.contentView]) >= NSMaxY (bar.frame));
         key (w, @"x", 7, ctrl);
         key (w, @"0", 29, ctrl);
         break;
@@ -728,6 +734,9 @@ cf_ui_test (void)
         REQUIRE ([[NSApp.mainMenu itemWithTitle:@"Project"].submenu itemWithTitle:@"Switch Project"]);
         NSFont *variable = [v valueForKey:@"variableFace"];
         REQUIRE (bar && !bar.editable && bar.string.length && !w.documentEdited);
+        REQUIRE (w.titlebarAppearsTransparent && [w.backgroundColor isEqual:v.backgroundColor]);
+        REQUIRE ([v.enclosingScrollView.contentView.backgroundColor isEqual:v.backgroundColor]);
+        REQUIRE (v.enclosingScrollView.verticalScrollElasticity == NSScrollElasticityNone);
         REQUIRE ([[bar valueForKey:@"metalMetrics"][@"height"] integerValue] <= 32 * w.backingScaleFactor);
         REQUIRE ([bar.string containsString:@"daily.org"] && hasInk (bar, @"daily.org", v.textColor));
         if ([NSFont fontWithName:@"IBM Plex Mono" size:17])
@@ -891,19 +900,22 @@ cf_ui_test (void)
       }
     else if (step == 14 || step == 15)
       {
+        static __weak NSTextView *tree;
         NSTextView *side = find (w.contentView, @"ChezSidebar");
         if (!side || !ready (side)) return;
         REQUIRE (v == pane && !side.acceptsFirstResponder);
         if (step == 14)
           {
             REQUIRE ([side.string containsString:@"daily.org"] && [side.string containsString:@"folder/"]);
+            tree = side;
             capture (side, @"sidebar.png");
             id folder = side.accessibilityChildren[1];
-            REQUIRE ([[folder accessibilityLabel] isEqual:@"folder/"] && [folder accessibilityPerformPress]);
+            REQUIRE ([[folder accessibilityLabel] hasSuffix:@"folder/"] && [folder accessibilityPerformPress]);
           }
         else
           {
-            REQUIRE (![side.string containsString:@"daily.org"]);
+            if (![side.string containsString:@"preview.png"]) return;
+            REQUIRE (side == tree && [side.string containsString:@"daily.org"]);
             key (w, @"c", 8, NSEventModifierFlagControl);
             key (w, @";", 41, 0);
             key (w, @"b", 11, 0);

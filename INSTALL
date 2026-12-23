@@ -13,8 +13,8 @@ Autotools configure step or existing Emacs executable is used.
     ctest --preset daily
     cmake --install out/daily --prefix "$HOME/.local/chez-editor"
 
-Keep bin and share together.  Run bin/emacs -nw for the terminal or
-bin/emacs --gui for Cocoa.  For macOS packaging, build package-emacs.
+Keep bin and share together.  Run bin/revemacs -nw for the terminal or
+bin/revemacs --gui for Cocoa.  For macOS packaging, build package-emacs.
 The previous GNU build guide is available in revision ebf0fa2e4ea.
 
 This file is part of GNU Emacs.

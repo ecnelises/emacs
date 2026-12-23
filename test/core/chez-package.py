@@ -51,12 +51,13 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         assert archive.stat().st_mtime_ns == before
         application.rename(home / "first build.app")
         run([cmake, "--build", build, "--target", target], check=True)
-        assert (application / "Contents/MacOS/emacs").is_file()
+        assert (application / "Contents/MacOS/revemacs").is_file()
         run([cmake, "--install", build, "--prefix", home / "install"], check=True)
         (home / "install").rename(home / "moved prefix")
         run(["/usr/bin/ditto", "-x", "-k", archive, home], check=True)
         bundle = home / "Rev Emacs.app"
         info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        assert info["CFBundleExecutable"] == "revemacs"
         assert info["CFBundleIdentifier"] == "com.ecnelises.emacs"
         assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Rev Emacs"
         assert (bundle / "Contents/Resources" / info["CFBundleIconFile"]).read_bytes() == (
@@ -72,7 +73,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     source.rename(home / "unavailable-source")
     build.rename(home / "unavailable-build")
     if embedded:
-        binary = bundle / "Contents/MacOS/emacs"
+        binary = bundle / "Contents/MacOS/revemacs"
         expected = {p.name for p in (root / "scheme/cf").glob("*.scm")}
         for location in (bundle / "Contents/Resources", home / "moved prefix/share/chez-emacs"):
             for name in ("WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "REMOTE.md", "REMOTE-BENCH.md", "ORG.md", "METAL.md", "review.scm", "org-tex.py", "org-odf.py", "ssh-file.py", "babel-python.py", "babel-ruby.rb", "evaluate.scm", "native.scm", "tty.scm", "gui.scm", "init.scm"):
@@ -93,7 +94,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         tty = ["--package", package]
     env = dict(HOME=tmp, PATH="/usr/bin:/bin", LC_ALL="en_US.UTF-8")
     if embedded:
-        cli = home / "moved prefix/bin/emacs"
+        cli = home / "moved prefix/bin/revemacs"
         result = run([cli, "-Q", "--batch"], env=env, cwd=home, check=True,
                      input=b'(insert-text "installed")\n(show)\n(quit)\n', capture_output=True)
         assert b'"installed"' in result.stdout, result

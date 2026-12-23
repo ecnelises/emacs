@@ -395,6 +395,14 @@ static int requested = -1;
   if (mode >= 0 && mode <= 2) requested = mode;
 }
 
+- (void)updateRedrawPolicy
+{
+  // Background layout grows long documents below the viewport. Only
+  // redraw for each size change while AppKit is reflowing live text.
+  self.layerContentsRedrawPolicy = enabled && !verify && !self.hasImagePreviews && !self.inLiveResize
+    ? NSViewLayerContentsRedrawOnSetNeedsDisplay : NSViewLayerContentsRedrawDuringViewResize;
+}
+
 - (void)applyRendererMode
 {
   [canvas detach];
@@ -404,11 +412,7 @@ static int requested = -1;
   enabled = CFMetalTextView.rendererMode != 0;
   verify = CFMetalTextView.rendererMode == 2;
   if (enabled) self.wantsLayer = YES;
-  // During background layout TextKit repeatedly grows a long document
-  // below the viewport. The Metal sublayer covers only the visible area.
-  // Repaint for content and viewport changes, not every new line group.
-  self.layerContentsRedrawPolicy = enabled && !verify && !self.hasImagePreviews
-    ? NSViewLayerContentsRedrawOnSetNeedsDisplay : NSViewLayerContentsRedrawDuringViewResize;
+  [self updateRedrawPolicy];
   self.needsDisplay = YES;
 }
 
@@ -469,10 +473,21 @@ static int requested = -1;
   if (metal || canvas) [self setNeedsDisplayInRect:self.visibleRect];
 }
 
+- (void)viewWillStartLiveResize
+{
+  [super viewWillStartLiveResize];
+  if (!enabled) return;
+  // Invalidate the whole viewport before dropping the old drawable.
+  // An exposed strip alone would leave the rest of the backing empty.
+  self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+  [self setNeedsDisplayInRect:self.visibleRect];
+}
+
 - (void)viewDidEndLiveResize
 {
   [super viewDidEndLiveResize];
-  if (enabled) self.needsDisplay = YES;
+  [self updateRedrawPolicy];
+  if (enabled) [self setNeedsDisplayInRect:self.visibleRect];
 }
 
 - (void)viewWillMoveToWindow:(NSWindow *)window
@@ -568,11 +583,6 @@ static int requested = -1;
 - (void)drawDirect:(NSRect)visible scale:(CGFloat)scale
 {
   CFTimeInterval start = CACurrentMediaTime ();
-  if (canvas && ![canvas matches:self visible:visible scale:scale])
-    {
-      [canvas detach];
-      canvas = nil;
-    }
   if (!canvas) canvas = [[CFMetalCanvas alloc] initWithView:self visible:visible scale:scale];
   if (!canvas || canvas.failed)
     {
@@ -625,18 +635,22 @@ static int requested = -1;
   NSRect visible = [self convertRectFromBacking:NSIntegralRect ([self convertRectToBacking:clipped])];
   if (!verify && !self.hasImagePreviews)
     {
+      // Each Metal canvas has a fixed drawable size. Replacing it on
+      // every drag event can retire every frame before it is presented.
+      // Paint synchronously during the drag and under the first new frame.
       [CATransaction begin];
       [CATransaction setDisableActions:YES];
-      if (self.layer && self.drawsBackground && scale > 0 && !NSIsEmptyRect (visible)
-          && [self.layoutManager isKindOfClass:CFMetalLayoutManager.class])
-        [self drawDirect:visible scale:scale];
-      else
+      BOOL ready = !self.inLiveResize && self.layer && self.drawsBackground && scale > 0
+        && !NSIsEmptyRect (visible) && [self.layoutManager isKindOfClass:CFMetalLayoutManager.class];
+      if (canvas && (!ready || ![canvas matches:self visible:visible scale:scale]))
         {
           [canvas detach];
           canvas = nil;
         }
+      BOOL prime = !canvas;
+      if (ready) [self drawDirect:visible scale:scale];
       [CATransaction commit];
-      if (!canvas && !NSIsEmptyRect (visible)) [super drawRect:dirty];
+      if ((!canvas || prime) && !NSIsEmptyRect (visible)) [super drawRect:dirty];
       return;
     }
   BOOL ready = !self.inLiveResize && !self.hasMarkedText && !NSIsEmptyRect (visible)

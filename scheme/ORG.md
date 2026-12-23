@@ -1223,6 +1223,10 @@ note or shows the current branches with archived subtrees folded.
 | `M-0 C-c c` | Insert at point in this Org buffer at the current level. |
 | `M-1 C-c c` | Prompt for a capture date. |
 
+Capture templates can have multi-key prefixes. For example, `"wpt"`
+is selected with `C-c c w p t`. Missing groups are created automatically.
+Backspace returns to the preceding group. See [template examples](WORKBENCH.md).
+
 `C-c o` quickly enters a TODO or uses your profile templates. To put a task
 straight on today's agenda, use `C-c C-x t` (`org-capture-today`) and
 enter its title. The shortcut uses the same configured destination with

@@ -80,6 +80,9 @@ from init.scm.
 | C-h m | See the current document's modes, variables and custom keys |
 | C-h B | Search bindings and **run** a selection |
 | M-: / C-c z : | Evaluate trusted Scheme directly in this editor |
+| C-M-x | Evaluate the top-level Scheme form at point |
+| M-x ielm | Open a live Scheme transcript sharing the editor's bindings |
+| C-j in lisp-interaction-mode or C-c z P | Evaluate the last form and insert its value as a comment |
 | C-x C-e | Read accessible text up to point and run only the final top-level datum |
 | C-c z R / C-c z B | Run the region or the accessible buffer in this editor |
 | C-c z L | Load a local UTF-8 Scheme source file into the session |
@@ -93,16 +96,25 @@ confirmation. Use only trusted code. Live evaluation runs synchronously
 with the editor's permissions. A long loop can block the UI. The separate
 process also has your account's permissions.
 
-Definitions persist across evaluations. Re-registering an interactive
-command updates all keys that refer to its name. Previously created
-procedures can retain their earlier lexical bindings. Re-evaluate dependent
-definitions together when changing a helper. Profile reload starts from a
+In `M-x ielm`, type `(define (greeting) "hello")` and press `C-j`.
+Type `(greeting)` and press `C-j` again. The result appears as a Scheme
+comment. In an untitled interaction buffer `C-j` runs immediately. Use
+only trusted forms. In file buffers the command asks for confirmation.
+
+Definitions in the profile, `M-:`, `ielm`, and loaded source share one
+top-level environment. Redefining a helper updates commands that call
+it through that binding. A closure that explicitly captured a value in
+a local variable keeps that value. Re-registering an interactive command
+updates all keys that refer to its name. Profile reload starts from a
 fresh environment, clears transient commands, pages, keys and variables,
 then reapplies mode hooks to open documents. Documents, selections, pane
 layout and undo history survive. Imported compiled libraries require a
 rebuild and restart.
 
 A failed evaluation or failed reload leaves the previous registry active.
+The live evaluator restores existing mutable top-level values on error.
+New names, syntax definitions and mutations inside objects can survive a
+failed evaluation. Reload the profile to start with fresh bindings.
 Pending insertions are submitted as one edit after validation. An exception
 in a native edit hook discards the proposed edit and its staged settings.
 Undo covers document edits. It does not undo configuration, filesystem

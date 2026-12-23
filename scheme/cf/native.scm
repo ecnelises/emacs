@@ -79,7 +79,7 @@
          (let* ((xdg (getenv "XDG_CONFIG_HOME")) (home (getenv "HOME"))
                 (dir (if (and xdg (path-absolute? xdg)) xdg
                          (and home (path-absolute? home) (path-build home ".config"))))
-                (root (and dir (path-build dir "emacs"))))
+                (root (and dir (path-build dir "revemacs"))))
            (and root (find file-exists?
                            (map (lambda (name) (path-build root name))
                                 '("init.scm" "init.ss")))))))

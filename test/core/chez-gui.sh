@@ -9,7 +9,7 @@ export SHELL=/bin/sh
 unset ENV
 export CHEZ_EDITOR_STATE="$dir/state"
 touch "$dir/.chez-project"
-trap 'rm -f "$dir"/state/*/*.draft "$dir"/state/*/point "$dir"/state/recent/paths "$dir"/state/theme.local; rmdir "$dir"/state/* "$dir/state"; rm -f "$dir/.chez-project" "$dir/one.scm" "$dir/two" "$dir/lib.scm" "$dir/bad.scm" "$dir/two.new.scm" "$dir/.probe.scm" "$dir/two.org"; rmdir "$dir"' EXIT
+trap 'rm -f "$dir"/state/*/*.draft "$dir"/state/*/point "$dir"/state/recent/paths "$dir"/state/theme.local; rmdir "$dir"/state/* "$dir/state"; rm -f "$dir/.chez-project" "$dir/one.scm" "$dir/two" "$dir/lib.scm" "$dir/bad.scm" "$dir/two.new.scm" "$dir/.probe.scm" "$dir/two.org" "$dir/two.quit"; rmdir "$dir"' EXIT
 printf '* TODO 计划🌟 [0/1]\n- [ ] 中文 😀 [X]\n' >"$dir/two.org"
 printf '😀中' >"$dir/one.scm"
 printf '(define (answer) 42)' >"$dir/lib.scm"
@@ -27,6 +27,7 @@ if test "$4" = "@embedded"; then
   ((foreign-procedure "cf_gui_test" (string) void) (getenv "CF_TEST_FILE")))
 EOF
     "$1" --gui --scheme-init="$dir/.probe.scm" "$dir/one.scm"
+    test -f "$dir/two.quit"
 else
     "$1" --script "$2/test/core/chez-gui.scm" "$3" "${5:-$2/scheme/gui.scm}" "$4" "$dir/one.scm" "$dir/two"
 fi

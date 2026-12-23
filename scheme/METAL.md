@@ -27,9 +27,9 @@ override or use `'auto` for the new default. To troubleshoot without
 editing the profile, use the bundled profile in a new process.
 
 ```sh
-EMACS_COCOA_METAL=0 out/daily/emacs -Q --gui
-EMACS_COCOA_METAL=1 out/daily/emacs -Q --gui
-EMACS_COCOA_METAL=verify out/daily/emacs -Q --gui
+EMACS_COCOA_METAL=0 out/daily/revemacs -Q --gui
+EMACS_COCOA_METAL=1 out/daily/revemacs -Q --gui
+EMACS_COCOA_METAL=verify out/daily/revemacs -Q --gui
 ```
 
 ## Direct drawing
@@ -43,7 +43,11 @@ minibuffer field, menus, window controls and accessibility use AppKit.
 * The main thread records positioned glyph IDs, their actual fallback
   fonts, temporary style attributes and solid rectangles. The same
   coordinate system controls the cursor and selections. It constructs
-  no CPU reference frame in direct mode.
+  no CPU reference frame for normal direct repaints.
+* While dragging a window edge, AppKit redraws the text as each new
+  width reflows. It also paints the backing under the first drawable
+  of a new size. The Metal queue resumes after the drag, using the
+  same TextKit layout manager and selection.
 * TextKit selects actual bold and italic faces for headings and emphasis.
   The file prompt and the editable path share a font. The field editor's
   shaped first glyph determines the baseline correction for fallback fonts.

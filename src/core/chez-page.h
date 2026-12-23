@@ -234,7 +234,7 @@ cf_gui_page_open (const char *title, const char *subtitle)
       scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
       scroll.hasVerticalScroller = YES;
       scroll.autohidesScrollers = YES;
-      scroll.backgroundColor = host.view.backgroundColor;
+      viewport_background (scroll, host.view.backgroundColor);
       page = [[CFPageView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
       page.identifier = @"ChezPage";
       page.workbench = !strcmp (title, "Workbench");

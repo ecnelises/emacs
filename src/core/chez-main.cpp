@@ -12,6 +12,7 @@
 #include <cerrno>
 #ifdef __APPLE__
 # include <mach-o/dyld.h>
+extern "C" void cf_gui_terminate (void);
 #endif
 #include "scheme.h"
 
@@ -77,9 +78,9 @@ executable (const char *argv0)
 static void
 usage (std::ostream &out)
 {
-  out << "Usage: emacs [-nw | --gui | --batch] [-Q | --scheme-init=FILE] [--recover] [--] [FILE ...]\n"
-         "       emacs [-nw | --gui] [--server[=NAME] | --daemon[=NAME] | --fg-daemon[=NAME]]\n"
-         "       emacs --script FILE [ARG ...]\n"
+  out << "Usage: revemacs [-nw | --gui | --batch] [-Q | --scheme-init=FILE] [--recover] [--] [FILE ...]\n"
+         "       revemacs [-nw | --gui] [--server[=NAME] | --daemon[=NAME] | --fg-daemon[=NAME]]\n"
+         "       revemacs --script FILE [ARG ...]\n"
          "  -nw, --tty   edit in the current terminal\n"
          "  --gui        open the Cocoa editor on macOS\n"
          "  --batch      read line-oriented Scheme editor commands from stdin\n"
@@ -170,6 +171,9 @@ try
         setenv ("REV_EMACS_DAEMON", mode.c_str (), 1);
         if (mode == "tty") cf_tty_detached (1);
       }
+#ifdef __APPLE__
+    const bool gui_session = script.empty () && mode == "gui";
+#endif
     if (script.empty ())
       {
 #ifndef __APPLE__
@@ -204,10 +208,13 @@ try
     Sbuild_heap (exe.c_str (), nullptr);
     const int result = Sscheme_script (script.c_str (), args.size (), args.data ());
     Sscheme_deinit ();
+#ifdef __APPLE__
+    if (!result && gui_session) cf_gui_terminate ();
+#endif
     return result;
   }
 catch (const std::exception &e)
   {
-    std::cerr << "emacs: " << e.what () << '\n';
+    std::cerr << "revemacs: " << e.what () << '\n';
     return 1;
   }

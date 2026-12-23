@@ -43,6 +43,11 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
 - (NSView *)hitTest:(NSPoint)p { return nil; }
 - (NSColor *)backgroundColor { return host.view.backgroundColor ?: NSColor.textBackgroundColor; }
 - (void)drawRect:(NSRect)dirty { [(CFMiniBuffer *)self.superview paintRows]; }
+- (void)viewDidEndLiveResize
+{
+  [super viewDidEndLiveResize];
+  self.needsDisplay = YES;
+}
 @end
 
 @implementation CFMiniLabel
@@ -296,7 +301,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
     {
       [CATransaction begin];
       [CATransaction setDisableActions:YES];
-      BOOL enabled = CFMetalTextView.rendererMode == 1 && surface.layer && surface.window
+      BOOL enabled = !surface.inLiveResize && CFMetalTextView.rendererMode == 1 && surface.layer && surface.window
         && scale > 0 && !NSIsEmptyRect (visible);
       if (canvas.failed) failed = YES;
       if (!enabled) failed = NO;
@@ -330,7 +335,9 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
     {
       NSRect r = [surface convertRect:self.rows[self.selected].frame fromView:self];
       NSColor *color = host.view.selectedTextAttributes[NSBackgroundColorAttributeName];
-      mini_fill (packet, NSInsetRect (r, -14, 0), color ?: NSColor.selectedTextBackgroundColor);
+      r.origin.x = NSMinX (visible);
+      r.size.width = NSWidth (visible);
+      mini_fill (packet, r, color ?: NSColor.selectedTextBackgroundColor);
       mini_fill (packet, NSMakeRect (0, r.origin.y, 3, r.size.height), self.prompt.textColor);
     }
   if (!packet) return;
@@ -554,7 +561,7 @@ cf_gui_mini_read (int total, int selected)
       NSString *before = editor.string.copy;
       // Pull events only until committed text changes or a key selects an
       // action. Never call back into Scheme or filter a partial IME preedit.
-      while (editor && !host.action && !host.files.count && !mini.action
+      while (editor && !quitPending && !host.action && !host.files.count && !mini.action
              && (editor.hasMarkedText || [before isEqualToString:editor.string]))
         @autoreleasepool
           {
@@ -571,7 +578,7 @@ cf_gui_mini_read (int total, int selected)
                        dataUsingEncoding:NSUTF8StringEncoding];
       mini.capture = 0;
       mini.used = 0;
-      if (!host.payload || host.action || host.files.count || mini.action < 0
+      if (!host.payload || quitPending || host.action || host.files.count || mini.action < 0
           || (!editor && !mini.action))
         return -1;
       return (int)host.payload.length;

@@ -1,7 +1,7 @@
 # Workbench in Scheme
 
 Use [init.scm](init.scm) as the starting point for a trusted personal profile
-at `$XDG_CONFIG_HOME/emacs/init.scm` or `~/.config/emacs/init.scm`. Keep any
+at `$XDG_CONFIG_HOME/revemacs/init.scm` or `~/.config/revemacs/init.scm`. Keep any
 existing profile and merge the changes you want. The editor skips `init.el`
 and `user-lisp/workbench`. The command implementations live in [cf/](cf/).
 Use `C-c W` for the dashboard, `M-x` to find a command, `C-c , R` to
@@ -32,6 +32,9 @@ variables need new Scheme code.
 
 | Earlier configuration | Integrated workflow |
 | --- | --- |
+| `dired-sidebar` | `C-c ; B` toggles a project tree. Pick an entry with `C-c ; j`. |
+| `magit` | `C-x g` opens status. `C-x M-g` filters Git actions. |
+| `projectile` | `C-c p f` finds a file, `C-c p b` switches buffers, and `C-c p p` switches projects. |
 | `startup-support`, `workbench-core`, `workbench` | `(cf profile)` installs editing and language defaults. `C-c W` opens Workbench. `/` searches the combined list. `q` returns to the document. |
 | `editor-ui`, `focus-mode`, `themes/lacold-*` | `C-; t` chooses a theme, `C-; T` switches between paired variants, `C-; f` focuses text. Ten Lacold palettes, Solarized and system appearance are available. |
 | `macos-keys`, `editor-tools` | [Movement and selection](KEYS.md), `C-c d` duplicate, undo/redo, contextual help and kill history share the Scheme command table. AppKit handles native input and pasteboard operations. |
@@ -67,7 +70,7 @@ the same minibuffer as `C-x C-f`. The Scheme commands `dired` and
 
 With `start-workbench` enabled, Workbench and recent-file lookups
 supplement this editor's history with `recentf` and `projects.eld` from
-`$XDG_CONFIG_HOME/emacs/` or `~/.config/emacs/`. Workbench shows project
+`$XDG_CONFIG_HOME/revemacs/` or `~/.config/revemacs/`. Workbench shows project
 roots from open and recent files first. The [history reader](cf/workbench-history.scm)
 recognizes literal strings in the generated `recentf-list` assignment
 and single-path project records. It skips missing, remote and unsafe
@@ -198,7 +201,11 @@ prompts too. References count from one and follow their prompts.
 Suffix a prompt with `t` or `u`
 to read a date and `T` or `U` for a date with a time. Use `%<%F %R>`
 for an ISO date and local time. A two-element entry starts a group
-whose members extend its key.
+whose members extend its key. You can omit group rows. For example,
+`("wpt" "Ticket" entry current "* TODO %?")` creates both `w` and `wp`
+prefixes. Use `C-c c w p t` to select it. Backspace returns one level
+and `C-g` cancels. Each complete key must be unique and cannot also
+serve as a prefix.
 
 ```scheme
 (import (cf extensions))

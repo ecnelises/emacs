@@ -20,15 +20,15 @@
 # written by Paul Eggert
 
 
-.PHONY: all emacs check install clean
-all: emacs
-emacs:
+.PHONY: all revemacs check install clean
+all: revemacs
+revemacs:
 	cmake --preset daily
 	cmake --build --preset daily --target daily-editor
-check: emacs
+check: revemacs
 	cmake --build --preset daily
 	ctest --preset daily
-install: emacs
+install: revemacs
 	cmake --install out/daily $(if $(prefix),--prefix "$(prefix)")
 clean:
 	@test ! -f out/daily/CMakeCache.txt || cmake --build --preset daily --target clean

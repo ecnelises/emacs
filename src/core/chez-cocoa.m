@@ -54,6 +54,9 @@
 static CFEditingWindow *host, *applicationHost;
 static NSMutableDictionary<NSNumber *, CFEditingWindow *> *frames;
 static int pendingFrame, closingFrame;
+// Quit belongs to the application, even when focus moves to another
+// frame or a command is reading input in the minibuffer.
+static BOOL quitPending;
 
 // A prefix is still being read by the document. This overlay must not
 // become first responder, intercept a click, or modify the text storage.
@@ -190,6 +193,19 @@ apply_face (CFCodeView *v, NSRange range, unsigned traits)
     }
 }
 
+// The clip view remains visible past the end of short documents and
+// while TextKit recomputes the document height after a font change.
+static void
+viewport_background (NSScrollView *scroll, NSColor *paper)
+{
+  scroll.drawsBackground = YES;
+  scroll.backgroundColor = paper;
+  scroll.contentView.drawsBackground = YES;
+  scroll.contentView.backgroundColor = paper;
+  scroll.verticalScrollElasticity = NSScrollElasticityNone;
+  scroll.horizontalScrollElasticity = NSScrollElasticityNone;
+}
+
 #import "chez-minibuffer.h"
 #import "chez-page.h"
 
@@ -269,11 +285,17 @@ rulers_visible (NSScrollView *scroll, BOOL numbers)
     }
   [super viewWillMoveToWindow:window];
 }
+- (void)viewDidEndLiveResize
+{
+  [super viewDidEndLiveResize];
+  self.needsDisplay = YES;
+}
 - (void)drawRect:(NSRect)rect
 {
   CGFloat scale = self.window.backingScaleFactor;
   NSRect visible = NSIntersectionRect (self.visibleRect, self.bounds);
-  BOOL direct = !self.metalFailed && CFMetalTextView.rendererMode == 1 && NSGraphicsContext.currentContext.isDrawingToScreen
+  BOOL direct = !self.inLiveResize && !self.metalFailed && CFMetalTextView.rendererMode == 1
+    && NSGraphicsContext.currentContext.isDrawingToScreen
     && !NSIsEmptyRect (visible) && self.numberStyle && self.layer && scale > 0;
   // Match the text viewport so Core Animation never stretches the
   // rounded drawable to a fractional gutter width or height.
@@ -771,7 +793,22 @@ void cf_gui_scroll_to (int pane, size_t index)
 }
 @end
 
+static void
+present_window (NSWindow *window)
+{
+  if (!window || getenv ("CHEZ_EDITOR_TEST_BACKGROUND")) return;
+  [NSApp unhide:nil];
+  if (window.miniaturized) [window deminiaturize:nil];
+  [window makeKeyAndOrderFront:nil];
+  [NSApp activateIgnoringOtherApps:YES];
+}
+
 @implementation CFEditingWindow
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)sender hasVisibleWindows:(BOOL)visible
+{
+  present_window (host.window);
+  return YES;
+}
 - (void)application:(NSApplication *)sender openFiles:(NSArray<NSString *> *)paths
 {
   // During finishLaunching AppKit also replays argv as Open Documents.
@@ -795,7 +832,7 @@ void cf_gui_scroll_to (int pane, size_t index)
   else if (frames.count > 1)
     closingFrame = self.frameID;
   else
-    host.action = 1;
+    quitPending = YES;
   return NO;
 }
 - (void)windowDidBecomeKey:(NSNotification *)note
@@ -805,12 +842,14 @@ void cf_gui_scroll_to (int pane, size_t index)
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
 {
-  host.action = 1;
+  // The Scheme event loop must flush edits and check all buffers first.
+  quitPending = YES;
   return NSTerminateCancel;
 }
 - (void)request:(NSMenuItem *)sender
 {
-  host.action = (int)sender.tag;
+  if (sender.tag == 1) quitPending = YES;
+  else host.action = (int)sender.tag;
 }
 - (void)textStorage:(NSTextStorage *)storage
   didProcessEditing:(NSTextStorageEditActions)mask
@@ -945,6 +984,8 @@ create_window (BOOL testing)
                                                 styleMask:style
                                                   backing:NSBackingStoreBuffered defer:NO];
   host.window = window;
+  window.titlebarAppearsTransparent = YES;
+  if (@available(macOS 11.0, *)) window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
   window.releasedWhenClosed = NO;
   window.delegate = host;
   window.contentMinSize = NSMakeSize (360, 180);
@@ -964,7 +1005,12 @@ create_window (BOOL testing)
   host.status.editable = NO;
   host.status.selectable = NO;
   host.status.allowsUndo = NO;
+  host.status.verticallyResizable = NO;
+  host.status.horizontallyResizable = NO;
+  host.status.minSize = NSZeroSize;
+  host.status.maxSize = NSMakeSize (CGFLOAT_MAX, CGFLOAT_MAX);
   host.status.textContainerInset = NSMakeSize (10, 4);
+  host.status.textContainer.containerSize = NSMakeSize (840, CGFLOAT_MAX);
   host.status.textContainer.widthTracksTextView = YES;
   host.status.textContainer.maximumNumberOfLines = 1;
   host.status.textContainer.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -987,11 +1033,8 @@ cf_gui_present (int visible)
     {
       if (!visible)
         [host.window orderOut:nil];
-      else if (!getenv ("CHEZ_EDITOR_TEST_BACKGROUND"))
-        {
-          [host.window makeKeyAndOrderFront:nil];
-          [NSApp activateIgnoringOtherApps:YES];
-        }
+      else
+        present_window (host.window);
     }
 }
 
@@ -1181,7 +1224,16 @@ cf_gui_close (void)
       frames = nil;
       applicationHost = host = nil;
       pendingFrame = closingFrame = 0;
+      quitPending = NO;
     }
+}
+
+// The embedded editor calls this after Scheme has unwound the session,
+// removed the delegate and shut down its runtime. No second quit request.
+void
+cf_gui_terminate (void)
+{
+  @autoreleasepool { [NSApp terminate:nil]; }
 }
 
 void
@@ -1199,14 +1251,6 @@ cf_gui_status (const char *path, const char *status, const char *message, int di
       NSString *echo = [NSString stringWithUTF8String:message];
       NSFont *font = editor_font (NO, -3, NO);
       NSFont *messageFont = editor_font (YES, -2, NO);
-      CGFloat height = 8 + ceil (MAX (font.ascender - font.descender + font.leading,
-                                       messageFont.ascender - messageFont.descender + messageFont.leading));
-      height = MAX (28, height);
-      if (NSHeight (host.status.frame) != height)
-        {
-          [host.status setFrameSize:NSMakeSize (NSWidth (host.window.contentView.bounds), height)];
-          cf_sidebar_layout ();
-        }
       NSMutableAttributedString *line = [[NSMutableAttributedString alloc] initWithString:fields
         attributes:@{NSFontAttributeName:font, NSForegroundColorAttributeName:ink}];
       NSRange sep = [fields rangeOfString:@"   "];
@@ -1233,7 +1277,37 @@ cf_gui_status (const char *path, const char *status, const char *message, int di
       host.status.toolTip = echo.length ? echo : fields;
       if (![host.status.textStorage isEqualToAttributedString:line])
         [host.status.textStorage setAttributedString:line];
+      // Measure the actual single line, including bold and fallback glyphs.
+      // Keep a stable minimum when the echo area appears or disappears.
+      NSLayoutManager *layout = host.status.layoutManager;
+      NSTextContainer *container = host.status.textContainer;
+      [layout ensureLayoutForTextContainer:container];
+      CGFloat leading = MAX ([layout defaultLineHeightForFont:font],
+                             [layout defaultLineHeightForFont:messageFont]);
+      CGFloat used = MAX (leading, NSMaxY ([layout usedRectForTextContainer:container]));
+      CGFloat height = MAX (28, ceil (used + 2 * host.status.textContainerInset.height));
+      NSRect bar = NSMakeRect (0, 0, NSWidth (host.window.contentView.bounds), height);
+      if (!NSEqualRects (host.status.frame, bar))
+        {
+          host.status.frame = bar;
+          cf_sidebar_layout ();
+        }
       cf_sidebar_sync ();
+    }
+}
+
+const char *
+cf_gui_font_families (void)
+{
+  static NSMutableData *bytes;
+  @autoreleasepool
+    {
+      NSArray *families = NSFontManager.sharedFontManager.availableFontFamilies;
+      NSString *names = [[families sortedArrayUsingSelector:@selector(localizedCaseInsensitiveCompare:)]
+                         componentsJoinedByString:@"\n"];
+      bytes = [[names dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+      [bytes appendBytes:"" length:1];
+      return bytes.bytes;
     }
 }
 
@@ -1295,6 +1369,8 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       memcpy (p, colors, sizeof p);
       v.textColor = theme ? rgb (p[0]) : NSColor.textColor;
       v.backgroundColor = theme ? rgb (p[1]) : NSColor.textBackgroundColor;
+      host.window.backgroundColor = v.backgroundColor;
+      viewport_background (scroll, v.backgroundColor);
       v.insertionPointColor = theme ? rgb (p[2]) : NSColor.textColor;
       v.selectedTextAttributes = @{NSBackgroundColorAttributeName:
          theme ? rgb (p[3]) : NSColor.selectedTextBackgroundColor};
@@ -1998,7 +2074,7 @@ cf_gui_next (unsigned char *result)
         NSNumber *clicked = nil;
         if (responder != v && [responder isKindOfClass:CFCodeView.class])
           clicked = [host.panes allKeysForObject:((NSTextView *) responder).enclosingScrollView].firstObject;
-        if ((host.action || clicked || pendingFrame || closingFrame) && v.hasMarkedText)
+        if ((quitPending || host.action || clicked || pendingFrame || closingFrame) && v.hasMarkedText)
           [v unmarkText];
         if (!v.hasMarkedText)
           {
@@ -2023,6 +2099,13 @@ cf_gui_next (unsigned char *result)
                 [(CFCodeView *)v publishSelection:fields];
                 memcpy (result, fields, sizeof fields);
                 return edit ? (host.pasted ? 44 : host.composed ? 60 : 6) : 7;
+              }
+            if (quitPending && (!host.action || host.action == 15))
+              {
+                // Quit supersedes a queued Close Buffer, including on Cancel.
+                host.action = 0;
+                quitPending = NO;
+                return 1;
               }
             if (host.copied)
               {
@@ -2056,6 +2139,9 @@ cf_gui_next (unsigned char *result)
               }
             if (host.files.count && !host.action)
               {
+                // Finder can open a document in an already running, hidden
+                // application. Wait for any pending frame switch above.
+                present_window (host.window);
                 host.payload = [host.files.firstObject dataUsingEncoding:NSUTF8StringEncoding];
                 [host.files removeObjectAtIndex:0];
                 uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
@@ -2093,7 +2179,7 @@ cf_gui_next (unsigned char *result)
         // Deliver its completed edit/selection before interpreting the
         // next chord, otherwise the delayed selection cancels the prefix.
         if (event.type == NSEventTypeKeyDown && !v.hasMarkedText
-            && (host.prefix != NSNotFound || host.action || host.copied
+            && (host.prefix != NSNotFound || quitPending || host.action || host.copied
                 || !NSEqualRanges (v.selectedRange, host.lastSelection)
                 || host.window.firstResponder != responder))
           {
@@ -2117,6 +2203,15 @@ cf_gui_next (unsigned char *result)
         // with Shift held. Dispatch history and reload explicitly.
         NSString *key = event.type == NSEventTypeKeyDown
           ? event.charactersIgnoringModifiers.lowercaseString : nil;
+        // A pending editor prefix must never consume the application shortcut.
+        if ([key isEqualToString:@"q"]
+            && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
+                                       | NSEventModifierFlagOption | NSEventModifierFlagShift))
+               == NSEventModifierFlagCommand)
+          {
+            quitPending = YES;
+            continue;
+          }
         if (host.terminal && key && event.window == host.window)
           {
             BOOL cmd = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
@@ -2277,7 +2372,7 @@ cf_gui_next (unsigned char *result)
         else if (event)
           [NSApp sendEvent:event];
         [NSApp updateWindows];
-        if (!event && !v.hasMarkedText && !host.action && host.prefix == NSNotFound)
+        if (!event && !v.hasMarkedText && !quitPending && !host.action && host.prefix == NSNotFound)
           return 12;
       }
 }

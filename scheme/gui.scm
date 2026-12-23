@@ -14,6 +14,13 @@
 (import (cf inline) (cf org-inline) (cf org-table-guide) (cf org-layout) (cf runtime) (cf decorations) (cf orderless) (cf pages) (cf minibuffer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
 
 (import (only (cf org-speed) org-speed-entry) (only (cf org-typing) org-input-line?) (only (cf text-flow) writing-mode?) (cf kmacro) (cf isearch) (cf arguments) (cf rectangle))
+(define installed-fonts (foreign-procedure "cf_gui_font_families" () string))
+(font-families
+  (lambda ()
+    (let ((in (open-input-string (installed-fonts))))
+      (let loop ((names '()))
+        (let ((name (get-line in)))
+          (if (eof-object? name) (reverse names) (loop (cons name names))))))))
 (define sidebar (foreign-procedure "cf_gui_sidebar" (int) void))
 (define sidebar-row (foreign-procedure "cf_gui_sidebar_row" (int string) void))
 (define grid-size (foreign-procedure "cf_gui_terminal_size" () unsigned))
@@ -908,10 +915,12 @@
                                                   (not (panes 'multiple-tabs?))
                                                   (null? (cdr (panes 'frame-ids)))
                                                   (null? (cdr (panes 'ids)))))
+                 (set! prefix #f)
+                 (argument 'clear)
                  (if (and (exists dirty? (iota (workspace 'count)))
-                          (not (zero? (confirm "Discard all unsaved edits?"))))
+                          (not (zero? (confirm "Quit Rev Emacs and discard all unsaved edits?"))))
                      #t
-                     (begin (life 'discard) (life 'stop) #f)))
+                     (begin (life 'discard) #f)))
                 ((= action 58)
                  (when (positive? (scrolled?))
                    (for-each (lambda (id) (panes 'visit id (lambda () (decorate id)))) (panes 'ids)))
@@ -919,12 +928,15 @@
                 (else (dispatch action) (poll-terminal) (workspace 'tick)
                       (let* ((idle? (and (not prefix) (not console-size) (= action 12)))
                              (done (life 'poll (and (not (pages 'page)) idle?) idle?)))
-                        (cond ((eq? done 'server-shutdown) (life 'discard) (life 'stop) #f)
+                        (cond ((eq? done 'server-shutdown) (life 'discard) #f)
                               ((eq? done 'client-open)
                                (dismiss!) (show) (present-gui 1) (report (project 'editor-server 'message)) #t)
                               ((eq? done 'redisplay) (show) #t)
                               (else (when done (dismiss!) (show) (report done)) #t))))))
-        (loop)))))
+        (loop))))
+  ;; A before-close hook can still veto discard. Once it succeeds,
+  ;; shutting down services must never resume the editor command loop.
+  (life 'stop))
 
 (dynamic-wind
   (lambda () (when (zero? (open-gui)) (error 'gui "requires the AppKit main thread")))

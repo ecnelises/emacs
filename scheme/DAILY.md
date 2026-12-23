@@ -30,8 +30,8 @@ and packaging. No dependency download is part of this build.
 cmake --preset daily
 cmake --build --preset daily
 ctest --preset daily
-out/daily/emacs -nw notes.txt second.txt
-out/daily/emacs --gui notes.txt second.txt
+out/daily/revemacs -nw notes.txt second.txt
+out/daily/revemacs --gui notes.txt second.txt
 ```
 
 On a resource-constrained Linux host, configure with
@@ -51,7 +51,7 @@ and keep `bin` and `share` together when moving it.
 
 `scheme/run terminal` and `tty` select `-nw`. `cocoa` and `gui`
 select `--gui`. `native` selects the [batch protocol](#line-oriented-host).
-They use `out/daily/emacs` when present and otherwise try the module build.
+They use `out/daily/revemacs` when present and otherwise try the module build.
 The `terminal` and `cocoa` presets use the same embedded runtime in their
 own directories. The `cocoa` preset starts a window by default.
 Use `--` before a file name starting with a dash.
@@ -88,8 +88,11 @@ The GUI test requires a logged-in desktop.
 
 ### Personal startup and migration
 
-The editor reads `$XDG_CONFIG_HOME/emacs/init.scm`, falling back to the
-configuration directory `$HOME/.config` when XDG is unset or relative.
+The editor reads `$XDG_CONFIG_HOME/revemacs/init.scm`, falling back to the
+file `$HOME/.config/revemacs/init.scm` when XDG is unset or relative.
+Move your Scheme profile and its relative imports from the old `emacs`
+directory into `revemacs`. Update launchers and `$EDITOR` to use
+`revemacs`. The companion binaries remain `emacsclient` and `emacs-remote`.
 Use a copy of [init.scm](init.scm) for a first profile. In that same
 directory the editor tries `init.ss` only if `init.scm` is absent. An
 error in `init.scm` never executes an older profile. Both names work
@@ -140,7 +143,7 @@ the server, then visit ssh+native://user@host/path/ with a trailing slash.
 Use the following single-file route when the helper is unavailable.
 
 Press `C-x C-f` or ⌘O and enter `ssh://user@alias/absolute/path`.
-You can also launch `out/daily/emacs -nw ssh://alias/home/me/notes.org`.
+You can also launch `out/daily/revemacs -nw ssh://alias/home/me/notes.org`.
 Use a previously configured OpenSSH host or alias with non-interactive
 login, a known host key and remote Python 3. Spaces and Unicode in the
 path are literal. The user and host support letters, digits, underscores,
@@ -264,7 +267,7 @@ Save As requires a new destination. It retains point, history and
 navigation identity. Save All checks for unnamed edits, changed disk
 content and failing before-save hooks before writing. Each file is then
 committed separately. A later failure reports how many files were saved.
-Retry Save All to write only outstanding changes. Launch `emacs --recover`
+Retry Save All to write only outstanding changes. Launch `revemacs --recover`
 without paths to recover an available untitled draft. See
 [draft storage](#recovering-standalone-sessions) for privacy and timing.
 
@@ -303,12 +306,12 @@ one expanded manual. It displays files as text and never evaluates them.
 ## Local clients
 
 Start a service with `M-x server-start` or an interactive launch such as
-`emacs --gui --server=work`. The bundle includes its client beside the
+`revemacs --gui --server=work`. The bundle includes its client beside the
 editor in `Contents/MacOS`. The installed prefix includes both in `bin`.
 For a standalone terminal service, use the following commands.
 
 ~~~sh
-out/daily/emacs -nw --daemon=work
+out/daily/revemacs -nw --daemon=work
 out/daily/emacsclient -s work --ping
 out/daily/emacsclient -s work -t +12:3 notes.org
 out/daily/emacsclient -s work --shutdown
@@ -719,8 +722,13 @@ controlled by the terminal application.
 Cocoa requests regular weight for the main font and the Han fallback by default. Line numbers use the document font and size,
 with a bold current line.
 Use `M-x set-frame-font RET Menlo-18 RET` to try a different family
-and point size in the current session. Omit the size to keep it or
-submit an empty prompt to see the requested family and size.
+and point size in the current session. Filter installed Cocoa families
+and use TAB to complete a name before appending a size from 9 to 42.
+Return selects the highlighted family. Omit the size to preserve it.
+An unmatched PostScript name can also be entered directly. The terminal
+offers common family names and the current setting. The Cocoa title bar
+and scroll margins follow the document background. Opening a document
+from Finder brings the editor window forward and restores it if minimized.
 `M-x set-font-weight` offers regular, medium, semibold and bold for the
 main font. Set `han-font-weight` in your Scheme profile to adjust the
 Han fallback. Actual weights depend on the installed family. Input methods can supply
@@ -752,11 +760,18 @@ menu actions and ⌘⇧L. Session font settings reset on profile reload.
 
 Up to 32 tabs remember independent split layouts and window histories.
 Only one AppKit window is created. Selecting a tab never reopens a closed
-file. The sidebar shows non-hidden local entries, omits links and special
-files and keeps a snapshot until navigation or refresh. Cocoa shows up to
-256 clickable entries. The terminal reserves space at widths above 60
-columns and shows the rows that fit. The filtered list searches the
-whole snapshot. Use C-x C-j for hidden files and sorting.
+file. Use `C-c ; B` (`dired-sidebar-toggle-sidebar`) for the project tree
+or `C-c ; b` for the current directory. In Dired either opens the listed
+directory. Click a folder or choose it with `C-c ; j` to expand or collapse
+it. Selecting a file opens it in the editor. `C-c ; .` toggles hidden files,
+`C-c ; u` moves to the parent, and `C-c ; r` refreshes expanded directories.
+The snapshot skips links and special files. The terminal reserves space
+above 60 columns. The filtered list searches the whole snapshot.
+
+Projectile commands use the same project roots and open buffers as
+`C-x p`. Under `C-c p`, use `p` to switch projects, `f` for files, `b`
+for buffers, `d` for Dired, `D` for directories, `s g` for a regexp
+search, `c` to compile or `P` to run project tests.
 Cocoa also recognizes registered C-c, C-x and C-; prefixes. C-g cancels
 a pending prefix, a completion hint or the current language request.
 
@@ -786,13 +801,13 @@ Typing alone never starts an SSH connection.
   (⌥Delete on Cocoa) removes a component. Backspace after a trailing
   slash does the same. `C-g` cancels the prompt.
 
-Try `out/daily/emacs -nw .` to start in Dired. From a document,
+Try `out/daily/revemacs -nw .` to start in Dired. From a document,
 `C-x d` prompts for a directory and `C-x C-j` locates the current local
 file in Dired. See [Dired keys and file actions](WORKBENCH.md#files-and-git).
 
 ## Workbench packages in Scheme
 
-Try `out/daily/emacs -Q -nw tasks.org notes.scm` or replace `-nw` with
+Try `out/daily/revemacs -Q -nw tasks.org notes.scm` or replace `-nw` with
 `--gui`. The bundled profile enables the following commands. Its line
 and task searches cover open documents. A personal profile can add
 agenda files and [Workbench history](WORKBENCH.md#startup-and-history).
@@ -893,6 +908,18 @@ differences. `E` opens a comparison. Use `a`, `b` or `o` there to
 choose upper, lower or base, or `q` to return without editing.
 
 ### Reviewing Git changes
+
+`C-x g` (`magit-status`) opens a read-only status page for the local
+repository. Use `n` and `p` to move between changes, `d` to inspect the
+selected diff, Return to visit a file, `s` to stage, `u` to unstage, and
+`c` to review the index and commit. `g` refreshes the snapshot and `q`
+returns to the document. For partially staged files choose the row in
+the relevant section. The editor checks for stale status before writing.
+
+`C-x M-g` (`magit-dispatch`) offers log, blame, branch, merge, stash,
+fetch, pull and push commands. Use `magit-stage-hunk` or
+`magit-unstage-hunk` in a file to start a hunk review. These Scheme
+commands share the existing Git checks and confirmations.
 
 `C-c g` runs the optional `git` executable on PATH in the nearest local
 worktree. Use this on trusted repositories. It reports the branch and
@@ -1410,7 +1437,7 @@ UTF-8 source limit as project search applies.
 
 ### Independent Cocoa editor on macOS
 
-Run `out/daily/emacs --gui` with optional local UTF-8 paths.
+Run `out/daily/revemacs --gui` with optional local UTF-8 paths.
 A missing file starts empty. For the module build, add `chez_cocoa` to
 the build targets and pass `gui.scm` in place of `tty.scm`.
 
@@ -1490,7 +1517,7 @@ real input sources before relying on this for extended composition work.
 
 ### Full-screen terminal
 
-`out/daily/emacs -nw` starts the editor on a POSIX terminal.
+`out/daily/revemacs -nw` starts the editor on a POSIX terminal.
 Give UTF-8 paths for any initial buffers, including new files.
 
 | Keys | Operation |
@@ -1532,7 +1559,9 @@ See [workspaces](#workspaces-and-window-history) for pane commands.
 Closing a buffer releases its lock and asks before discarding unsaved
 edits. History retains changes to surviving buffers, including the
 surviving part of grouped edits. Undo never reopens a closed buffer.
-On Cocoa, ⌘W quits when only one buffer remains. Use ⌘Q to quit all.
+On Cocoa, ⌘W quits when only one buffer, pane, tab and frame remain.
+⌘Q quits the whole application. If any buffer has unsaved edits, Cancel
+keeps the session open. Continue discards those edits and quits.
 
 For example, search with C-s, type a word and press C-j. Cut with C-w,
 switch buffers with C-x b RET and insert with C-y. Save both with C-u C-x s.
@@ -1641,7 +1670,7 @@ The embedded editor discovers a personal profile automatically. For the
 module build, or to select a particular copy, run
 
 ```sh
-CHEZ_EDITOR_PROFILE="$HOME/.config/emacs/init.scm" scheme/run tty notes.txt
+CHEZ_EDITOR_PROFILE="$HOME/.config/revemacs/init.scm" scheme/run tty notes.txt
 ```
 
 Keep insert-text and find-next with one string parameter each. The names

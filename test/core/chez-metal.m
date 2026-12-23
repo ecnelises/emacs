@@ -12,6 +12,14 @@
 - (BOOL)isKeyWindow { return self.focus ? self.focus > 0 : super.isKeyWindow; }
 @end
 
+// Drive live resize without sending mouse events to the user's desktop.
+@interface ProbeTextView : CFMetalTextView
+@property BOOL simulateResize;
+@end
+@implementation ProbeTextView
+- (BOOL)inLiveResize { return self.simulateResize || [super inLiveResize]; }
+@end
+
 static NSInteger
 cursorPixels (CFMetalTextView *v, NSInteger *first)
 {
@@ -64,7 +72,7 @@ main (void)
       unsetenv ("EMACS_COCOA_METAL");
       CHECK (CFMetalTextView.rendererMode == 1);
       CFMetalTextView.rendererMode = 2;
-      CFMetalTextView *view = [[CFMetalTextView alloc] initWithFrame:window.contentView.bounds];
+      ProbeTextView *view = [[ProbeTextView alloc] initWithFrame:window.contentView.bounds];
       view.richText = NO;
       view.font = [NSFont fontWithName:@"Menlo" size:16];
       view.textContainerInset = NSMakeSize (12, 12);
@@ -144,6 +152,21 @@ main (void)
       drain (window, 0.4);
       CHECK (layout == view.layoutManager && [view.metalMetrics[@"completed"] integerValue] > 0);
       CHECK (![view.metalMetrics[@"checked"] integerValue]);
+      view.simulateResize = YES;
+      [view viewWillStartLiveResize];
+      CHECK (view.layerContentsRedrawPolicy == NSViewLayerContentsRedrawDuringViewResize);
+      for (NSNumber *width in @[@668, @420, @542])
+        {
+          [window setContentSize:NSMakeSize (width.doubleValue, 271)];
+          drain (window, 0.04);
+          CHECK (!view.metalMetrics && layout == view.layoutManager);
+          CHECK (NSEqualRanges (selection, view.selectedRange));
+        }
+      view.simulateResize = NO;
+      [view viewDidEndLiveResize];
+      drain (window, 0.4);
+      CHECK (view.layerContentsRedrawPolicy == NSViewLayerContentsRedrawOnSetNeedsDisplay);
+      CHECK ([view.metalMetrics[@"direct"] boolValue] && [view.metalMetrics[@"completed"] integerValue] > 0);
       for (int i = 0; i < 40; ++i)
         {
           [view scrollPoint:NSMakePoint (0, i * 14)];

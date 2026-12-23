@@ -5,14 +5,14 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out="$here/../out"
 case ${1:-} in
     terminal|cocoa|tty|gui|native)
-        if [ -x "$out/daily/emacs" ]; then
+        if [ -x "$out/daily/revemacs" ]; then
             case $1 in
                 terminal|tty) mode=-nw ;;
                 cocoa|gui) mode=--gui ;;
                 native) mode=--batch ;;
             esac
             shift
-            exec "$out/daily/emacs" "$mode" "$@"
+            exec "$out/daily/revemacs" "$mode" "$@"
         fi ;;
 esac
 if [ -z "${EMACS_CHEZ:-}" ]; then

@@ -285,6 +285,12 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
   [super viewWillMoveToWindow:window];
 }
 
+- (void)viewDidEndLiveResize
+{
+  [super viewDidEndLiveResize];
+  self.needsDisplay = YES;
+}
+
 - (void)drawRect:(NSRect)dirty
 {
   if (!NSGraphicsContext.currentContext.isDrawingToScreen)
@@ -297,7 +303,8 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
   // A titled window may report visibility above the content bounds.
   NSRect clip = NSIntersectionRect (self.bounds, self.visibleRect);
   NSRect visible = [self convertRectFromBacking:NSIntegralRect ([self convertRectToBacking:clip])];
-  BOOL enabled = CFMetalTextView.rendererMode == 1 && self.layer && scale > 0 && !NSIsEmptyRect (visible);
+  BOOL enabled = !self.inLiveResize && CFMetalTextView.rendererMode == 1 && self.layer
+    && scale > 0 && !NSIsEmptyRect (visible);
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
   if (canvas.failed) failed = YES;

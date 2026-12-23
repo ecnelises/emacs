@@ -102,6 +102,7 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 | Inspect modes, command, variable or command keys | C-h m / f / v / w |
 | Inspect the Unicode scalar at point and its Cocoa font | C-x = or M-x describe-char |
 | Evaluate trusted Scheme in this editor | M-: or C-c z : |
+| Current definition or live interaction buffer | C-M-x or M-x ielm, then C-j |
 | Last top-level form, region, accessible buffer | C-x C-e / C-c z R / C-c z B |
 | Load an extension or reload the profile | C-c z L / C-c , R |
 | Local line numbers, relative numbers, syntax | C-c ; n / R / s |
@@ -111,6 +112,9 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
+| Toggle project tree, choose entry | C-c ; B / C-c ; j | C-; B / C-; j |
+| Magit status or dispatch | C-x g / C-x M-g | C-x g / C-x M-g |
+| Projectile files, buffers, projects | C-c p f / b / p | C-c p f / b / p |
 | Open Workbench | C-c W or C-c ; w | ⌘⇧W or C-; w |
 | [Complete a filename or directory](DAILY.md#opening-files-and-directories) | C-x C-f | C-x C-f or ⌘O |
 | Choose a local or native remote directory | C-x d | C-x d |
