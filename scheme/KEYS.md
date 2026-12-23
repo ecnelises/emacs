@@ -61,6 +61,7 @@ Use `M-X` for mode-specific commands. Pause after a prefix such as
 | C-g in search | Remove a failing suffix, or cancel a successful search and restore folds and point |
 | M-% / M-x replace-string | Confirm individual changes / replace all from point or within the active region |
 | C-k, M-d, M-DEL, C-w | Kill to line end, forward word, backward word, or region. Consecutive kills combine. |
+| Ctrl-Shift-Backspace (`C-S-DEL`) | Cut the entire visible line including its newline. Use `M-x kill-whole-line` if the terminal drops the modifiers. |
 | M-w, C-y, M-y | Copy the region, yank, or browse the kill ring |
 | M-u / M-l / M-c, C-x C-u / C-x C-l | Uppercase, lowercase or capitalize words, or change case in the region |
 | C-o, C-t, M-SPC, C-x C-o | Open a line, transpose characters, normalize horizontal space, delete blank lines |
@@ -234,8 +235,9 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c a o` / `C-c A` / `C-c a w` | Quick pickers for tasks, today or next seven days |
 | `C-c [` / `C-c ]` | Include this Org file in the agenda / remove it |
 | `C-c C-x C-i` / `C-c C-x C-o` / `C-c C-x C-j` | Start / stop / jump to a task clock |
-| `C-c c` / `C-c a c` / `M-x org-capture` | Capture with templates. Use `C-c a c` for a selection. `C-c C-c` finishes, `C-c C-k` aborts |
-| `C-c o` / `C-c C-x t` | Quick TODO / capture a task for today |
+| `C-c c` / `C-c a c` / `M-x org-capture` | Capture with templates. Use `C-c a c` for a selection. |
+| `C-c o` / `C-c C-x t` | Quick TODO / capture a task for today. RET also accepts a quick title. |
+| `C-c C-c` / `C-c C-k` / `C-c C-w` during capture | Finish / abort / refile an entry |
 | `TAB` / `S-TAB` | Cycle an Org subtree / the whole outline, or move between table fields |
 | M-RET / M-S-RET | Insert a heading or list item / a TODO or checkbox item |
 | C-RET / C-S-RET | Insert a sibling heading / TODO after the entire subtree in Cocoa |

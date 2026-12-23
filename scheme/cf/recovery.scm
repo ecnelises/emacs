@@ -686,6 +686,13 @@
                next)))
           ((dirty?) (dirty? (car args)))
           ((modified?) (dirty? (view 'base-buffer (car args))))
+          ((recheck-saved)
+           ;; Cancelling a draft can restore the saved text at a new
+           ;; revision. Compare the entire base buffer against the latest
+           ;; save, including saves made while the draft was active.
+           (let* ((j (view 'base-buffer (car args))) (d (doc j)))
+             (when (equal? (text j) (or (document-original d) ""))
+               (document-saved-set! d (view 'stamp j)))))
           ((untitled?) (document-untitled? (doc (car args))))
           ((id) (document-id (doc (car args))))
           ((lookup) (find (lambda (i) (eq? (car args) (document-id (doc i)))) indices))

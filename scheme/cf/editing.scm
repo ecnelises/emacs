@@ -180,6 +180,30 @@
                               (else end))))
       (ctx 'kill (min p q) (max p q) (< q p))))
 
+  ;; Compute both ends before editing. A folded subtree belongs to its
+  ;; visible line, and CRLF is one separator in either direction.
+  (define (kill-whole-line ctx)
+    (define view (reader ctx))
+    (define n (ctx 'argument))
+    (define folds (fold-lines view (buffer-folds ctx)))
+    (define-values (p m) (ctx 'selection))
+    (define info (view 'line-at p))
+    (define count (vector-ref info 1))
+    (define row (visible-line folds (vector-ref info 0)))
+    (define (start line)
+      (let ((i (step-line folds line)))
+        (if (>= i count) (view 'size) (vector-ref (view 'line-range i) 0))))
+    (define (end line)
+      (if (negative? line) 0
+          (let* ((i (- (min count (step-line folds (+ line 1))) 1))
+                 (range (view 'line-range i)))
+            (line-end view i count (vector-ref range 0) (vector-ref range 1)))))
+    (define a (if (negative? n) (end (+ row n)) (start row)))
+    (define b (if (positive? n) (start (+ row n)) (end row)))
+    (cond ((< a b) (ctx 'kill a b p))
+          ((zero? n) "")
+          (else (error 'kill-whole-line (if (negative? n) "Beginning of buffer" "End of buffer")))))
+
   (define (region cut?)
     (lambda (ctx)
       (let-values (((p m) (ctx 'selection)))
@@ -301,6 +325,8 @@
       (counted-command "just-one-space" "Combine horizontal spaces." '#("M-SPC") spacing)
       (session-command "delete-blank-lines" "Remove extra blank lines." '#("C-x C-o") delete-blank-lines)
       (counted-command "kill-line" "Cut to the end of the line." '#("C-k") kill-line)
+      (counted-command "kill-whole-line" "Cut the entire visible line, including its newline."
+                       '#("C-S-DEL") kill-whole-line)
       (session-command "kill-region" "Cut the active region." '#("C-w") (region #t))
       (session-command "kill-ring-save" "Copy the active region." '#("M-w") (region #f))
       (session-command "yank" "Insert the latest item from the kill ring." '#("C-y") (lambda (ctx) (ctx 'yank))))))

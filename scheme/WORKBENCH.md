@@ -184,8 +184,10 @@ Use `C-x C-s` to save changes. The archive command writes the destination
 on confirmation and leaves the source edit unsaved. A relative archive
 path resolves beside the source file.
 
-In legacy label/pattern pairs, use a top-level heading and one `%?` for
-the entered title, `%u` or `%U` for an inactive date or date and time,
+For legacy label/pattern pairs, `C-c o` accepts the title with RET or
+`C-c C-c`. Regular `org-capture` now opens the expanded draft at `%?`.
+Use a top-level heading and one `%?` for the entered title,
+`%u` or `%U` for an inactive date or date and time,
 `%t` or `%T` for an active date or date and time, and `%%` for a percent.
 Elisp expressions and shell commands in the old templates need a Scheme
 command of their own. The template expander never evaluates input.

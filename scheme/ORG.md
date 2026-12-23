@@ -1207,12 +1207,14 @@ Use `t` for Task, `s` for Today, `d` for Deadline, `e` for Event, `n` for
 Note, `j` for Journal or `l` for Link. For an event, enter a date and time
 such as `+2 16:15` or just a time for today. Task templates use the first
 active keyword if the file has no TODO keyword.
-Edit at point. `C-c C-c` finishes and `C-c C-k` aborts. With a terminal
+Edit at point. The header keeps the capture keys visible as you type.
+`C-c C-c` finishes and `C-c C-k` aborts. With a terminal
 selection use `C-c a c` or `M-x org-capture`. `M-x org-capture-string`
 prompts for initial text to use for `%i`. With `org-capture-mode` active,
 `C-c C-w` refiles the captured entry, including its descendants. A
-cancelled picker keeps the draft. Abort refuses to remove changes
-outside the capture. Use `org-capture-finalize` to release that guard
+cancelled picker keeps the draft. If you edited the draft, confirm
+before discarding it. Abort refuses to remove changes outside the
+capture. Use `org-capture-finalize` to release that guard
 after reviewing the file. Outside capture, `C-c C-k` cancels a log
 note or shows the current branches with archived subtrees folded.
 
@@ -1229,8 +1231,11 @@ Backspace returns to the preceding group. See [template examples](WORKBENCH.md).
 
 `C-c o` quickly enters a TODO or uses your profile templates. To put a task
 straight on today's agenda, use `C-c C-x t` (`org-capture-today`) and
-enter its title. The shortcut uses the same configured destination with
-a fixed scheduled task template. By default capture uses the current Org
+enter its title. In a quick title buffer, use RET or `C-c C-c` to insert
+the whole task as one undoable edit, `C-c C-k` to discard the title, or
+`C-c C-w` to choose a new parent. Cancelling that picker leaves the
+expanded draft open for editing. The today shortcut uses a fixed scheduled
+task template. By default capture uses the current Org
 buffer or `~/inbox.org` from other modes. Save with `C-x C-s`.
 
 To move a task out of your inbox, place point in its subtree, press

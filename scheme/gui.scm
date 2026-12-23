@@ -279,7 +279,7 @@
   (define versions (make-eqv-hashtable))
   (define decorated (make-eqv-hashtable))
   (define inline-for (make-org-inline-reader view #t))
-  (define guide-for (make-table-guide view))
+  (define guide-for (make-org-guide view))
   (define (send-inline id lines active)
     (let* ((items (inline-visible lines active))
            (n (length items))
@@ -359,7 +359,7 @@
                 (let ((bounds (make-bytevector 16)))
                   (viewport id bounds)
                   (view 'from-utf16 (bytevector-u64-native-ref bounds 0))))
-              (= id (panes 'focused))))
+              (= id (panes 'focused)) (modulo (hint-size) 65536)))
           '()))
     (define state (list config rev folds index inline active guides))
     ;; Set up the layout before asking which rows are on screen. A fold

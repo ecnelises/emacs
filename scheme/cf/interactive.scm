@@ -258,6 +258,7 @@
             ((buffer-directory) (workspace 'directory (car args)))
             ((untitled?) (workspace 'untitled? (car args)))
             ((dirty?) (workspace 'dirty? (car args)))
+            ((recheck-saved) (workspace 'recheck-saved i))
             ((buffer-text saved-content coding disk-text) (workspace op (car args)))
             ((set-coding) (submit!) (workspace 'set-coding i (car args)))
             ((revert) (submit!) (workspace 'revert i (car args) #f))
@@ -525,7 +526,8 @@
                    (workspace 'id j)))
                args))
             (else (error 'session "Unknown request" op))))
-        (unless (member name '("consult-yank-pop" "exchange-point-and-mark" "kill-line" "org-kill-line" "kill-region"
+        (unless (member name '("consult-yank-pop" "exchange-point-and-mark" "kill-line" "kill-whole-line"
+                               "org-kill-line" "kill-region"
                                "kill-word" "backward-kill-word" "kill-sexp" "backward-kill-sexp"
                                "kill-sentence" "backward-kill-sentence" "delete-char" "backward-delete-char"))
           (ring 'reset))

@@ -2,7 +2,7 @@
 ;; The pinned heading follows the first visible line, while the field
 ;; readout follows point. Two windows can show different parts of a table.
 (library (cf org-table-guide)
-  (export make-table-guide)
+  (export make-org-guide)
   (import (chezscheme) (cf org-outline) (cf org-table) (cf inline)
           (only (cf org-inline) table-cookie) (only (cf runtime) buffer-value editor-buffer-id set-mode!))
   (define (index rows)
@@ -43,12 +43,22 @@
       (when (and active? follow? (not number) (buffer-value 'org-table-exit-follow-field-mode-when-leaving-table))
         (set-mode! 'org-table-follow-field-mode #f))
       (map clean (filter values (list label value)))))
-  (define (make-table-guide view)
+  ;; Both hosts reserve up to two rows above the editable text. Keep
+  ;; capture actions visible even when the echo area changes or scrolls.
+  (define (capture-guide width)
+    (define actions "C-c C-c finish  C-c C-k abort")
+    (define refile "C-c C-w refile")
+    (cond ((not (eq? (buffer-value 'org-capture-type 'entry) 'entry)) (list actions))
+          ((< width 54) (list actions refile))
+          (else (list (string-append actions "  " refile)))))
+  (define (make-org-guide view)
     (define cache '())
-    (lambda (slot inline at top active?)
+    (lambda (slot inline at top active? width)
       (define header? (buffer-value 'org-table-header-line-mode))
       (define follow? (buffer-value 'org-table-follow-field-mode))
-      (if (or header? follow?)
+      (cond
+        ((buffer-value 'org-capture-mode #f) (capture-guide width))
+        ((or header? follow?)
           (guard (c (else '()))
             (let* ((key (list (editor-buffer-id) (view 'stamp slot) (view 'scope)))
                    (lookup (cond ((assoc key cache) => cdr)
@@ -57,6 +67,6 @@
                                     (set! cache (cons (cons key lookup)
                                                   (if (< (length cache) 4) cache (list-head cache 3))))
                                     lookup)))))
-              (lookup inline at (and header? (top)) follow? active?)))
-          '())))
+              (lookup inline at (and header? (top)) follow? active?))))
+        (else '()))))
 )

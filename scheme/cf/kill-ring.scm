@@ -71,8 +71,13 @@
            ;; must leave the last successful kill available to yank.
            (view 'apply (car args) (vector (vector a b "")) a #f)
            (if (and append? (pair? entries))
-               (let ((combined (if (and (pair? (cdddr args)) (cadddr args))
-                                   (string-append s (car entries)) (string-append (car entries) s))))
+               ;; Whole-line kills can straddle the previous kill. Put
+               ;; the old text back at point between the two fragments.
+               (let* ((direction (and (pair? (cdddr args)) (cadddr args)))
+                      (split (cond ((integer? direction) (max 0 (min (- direction a) (- b a))))
+                                   (direction (- b a)) (else 0)))
+                      (combined (string-append (substring s 0 split) (car entries)
+                                               (substring s split (- b a)))))
                  (set! entries (cdr entries))
                  (record! combined))
                (record! s))

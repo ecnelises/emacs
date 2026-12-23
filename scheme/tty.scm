@@ -123,7 +123,7 @@
   (define panes
     (make-panes workspace view (lambda (i) (switch i) (set! slot i))))
   (define inline-for (make-org-inline-reader view))
-  (define guide-for (make-table-guide view))
+  (define guide-for (make-org-guide view))
   (define org-layout-for (make-org-layout-reader view))
   (define style-for (make-styler workspace view))
   (define decorate-spans (make-decoration-styler workspace view))
@@ -359,7 +359,7 @@
                                   (lambda ()
                                     (guide-for slot inline p
                                       (lambda () (vector-ref (view 'line-range (step-line folds provisional)) 0))
-                                      active?)))
+                                      active? available)))
                                 '()))
                   ((height) (- lines 1 (length guides)))
                   ((next-top) (if (> cursor (+ first height))
@@ -1068,7 +1068,7 @@
             (view 'seek (if (> goal 8192) (min (+ from goal) to)
                             (+ from (column-offset (view 'read from (min to (+ from (* goal 3) 10))) goal))) m))))
       (unless (memv key '(16 14 up down shift-up shift-down page-up page-down)) (set! goal #f))
-      (unless (memv key '(3 4 11 23 24 127 M-d M-DEL execute yank-pop)) (ring 'reset))
+      (unless (memv key '(3 4 11 23 24 127 M-d M-DEL C-S-DEL execute yank-pop)) (ring 'reset))
       (set! message "")
       (cond
         ((and hint (eq? key 'backtab))

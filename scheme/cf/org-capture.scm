@@ -113,8 +113,9 @@
                 (else (error 'org-capture "Unknown capture template escape")))
               (loop (+ i 2)))))))))
 
-  ;; Keep the original (label . pattern) interface for quick captures.
-  ;; Keyed templates put point at %? so the entry can be edited in place.
+  ;; Quick commands accept a title in a temporary buffer. Regular capture
+  ;; always puts point at %?, including for the older (label . pattern) form.
+  (define-record-type quick (fields owner entry))
   (define (legacy? entry) (and (pair? entry) (nonempty? (car entry)) (nonempty? (cdr entry))))
   (define (option entry name fallback)
     (let loop ((options (list-tail entry 5)))
@@ -410,10 +411,40 @@
     (if (or (zero? a) (char=? (string-ref before (- a 1)) #\newline)) "" eol))
   (define (org-capture-commands require-org path templates toggle)
     (define drafts (make-drafts))
-    (define (finish ctx) (finish-capture! ctx drafts))
-    (define (abort ctx) (abort-capture! ctx drafts))
+    (define (edit-title ctx request text)
+      (ctx 'make-auxiliary "*Org Capture*" text request '(("RET" . org-capture-finalize))
+           #f (string-length text) 'org 'org-capture-mode)
+      "New Org task. RET finishes")
+    (define (store-title ctx request refile?)
+      (define owner (quick-owner request))
+      (define text (ctx 'view 'visible))
+      (define title (trim text))
+      (check (single? title) "Expected a single nonempty task title")
+      (check (ctx 'lookup-id owner) "Capture source closed")
+      ;; Expand in the original buffer and publish the complete entry as
+      ;; one undo group. Restore the form if a prompt or target fails.
+      (ctx 'finish-auxiliary '() owner #f)
+      (let ((message
+             (guard (e (else (ctx 'follow (lambda (here) (edit-title here request text))) (raise e)))
+               (ctx 'follow
+                 (lambda (here)
+                   (capture-selected here (quick-entry request) #f (if refile? 'insert 'store) title))))))
+        (if refile?
+            (ctx 'follow (lambda (here) (refile-capture! here drafts)))
+            message)))
+    (define (finish ctx)
+      (let ((q (ctx 'auxiliary)))
+        (if (quick? q) (store-title ctx q #f) (finish-capture! ctx drafts))))
+    (define (refile ctx)
+      (let ((q (ctx 'auxiliary)))
+        (if (quick? q) (store-title ctx q #t) (refile-capture! ctx drafts))))
+    (define (abort ctx)
+      (let ((q (ctx 'auxiliary)))
+        (if (quick? q)
+            (begin (ctx 'finish-auxiliary '() (quick-owner q) #f) "Capture aborted")
+            (abort-capture! ctx drafts))))
     (define (commit-or-toggle ctx)
-      (if (capture-at-point? ctx drafts) (finish ctx) (toggle ctx)))
+      (if (or (quick? (ctx 'auxiliary)) (capture-at-point? ctx drafts)) (finish ctx) (toggle ctx)))
     (define (visit ctx entry outline anywhere?)
       (require-org ctx)
       (let*-values (((text) (ctx 'view 'visible)) ((rows) (org-scan text)) ((eol) (org-newline rows))
@@ -425,7 +456,7 @@
                    (items (org-scan missing)) (last (- (vector-length items) 2)))
               (ctx 'apply (vector (vector a a extra)) (+ a (string-length padding) (org-pos items last)) #f)))
         "Capture target"))
-    (define (insert ctx entry s cursor outline anywhere? builtin?)
+    (define (insert ctx entry s cursor outline anywhere? builtin? editing?)
       (require-org ctx)
       (let*-values (((before) (ctx 'view 'visible)) ((rows) (org-scan before)) ((eol) (org-newline rows))
                     ((keywords) (org-task-keywords rows)) ((step) (org-level-step rows))
@@ -457,13 +488,17 @@
                                (if (and (zero? a) (string=? missing "")) "" (gap ':empty-lines-before))))
                     ((body point) (render (caddr entry) added s cursor eol))
                     ((addition) (string-append start body (gap ':empty-lines-after)))
-                    ((editing?) (and (car entry) (not (option entry ':immediate-finish #f))))
                     ((at) (+ a (string-length start))))
         (commit-capture! ctx drafts (caddr entry) before a addition at (+ at point) editing?)))
 
     (define (configured) (buffer-value 'org-capture-templates (or templates standard)))
     (define (capture ctx templates mode initial)
-      (let* ((entry (choose ctx (validate templates))) (today (current-date)) (file (ctx 'path))
+      (let ((entry (choose ctx (validate templates))))
+        (if (and (eq? mode 'quick) (not (car entry)))
+            (edit-title ctx (make-quick (ctx 'buffer-id (ctx 'slot)) entry) "")
+            (capture-selected ctx entry (eq? templates standard) mode initial))))
+    (define (capture-selected ctx entry builtin? mode initial)
+      (let* ((today (current-date)) (file (ctx 'path))
              (now (if (and (not (eq? mode 'visit))
                            (or (option entry ':time-prompt #f) (eqv? (current-prefix-argument) 1)))
                       (capture-date ctx today) today)))
@@ -476,7 +511,7 @@
             ((#\a) (format "[[file:~a][~a]]" file (path-last file)))))
         (define (expand)
           (let* ((template (list-ref entry 4)) (pattern (if (procedure? template) (template) template))
-                 (title (and (not (car entry)) (trim (or initial (ctx 'prompt "New Org task: "))))))
+                 (title (and (not (car entry)) initial (trim initial))))
             (when title (check (single? title) "Expected a single nonempty task title"))
             (check (nonempty? pattern) "Capture template procedure must return a nonempty string")
             (expand-template pattern title source now ctx)))
@@ -485,7 +520,8 @@
                                                                now (option entry ':tree-type #f))))
           (define (publish here)
             (if (eq? mode 'visit) (visit here entry outline anywhere?)
-                (insert here entry s cursor outline anywhere? (eq? templates standard))))
+                (insert here entry s cursor outline anywhere? builtin?
+                        (not (or (eq? mode 'store) (option entry ':immediate-finish #f))))))
           (if target
               (ctx (if (fixnum? target) 'call-in-buffer 'call-in-file)
                    target (session-command "org-capture" "Capture" '#() publish))
@@ -510,14 +546,14 @@
                        '#() (lambda (ctx) (capture ctx (configured) 'visit #f)))
       (session-command "org-capture-goto-last-stored" "Return to the last stored capture." '#() last-capture)
       (session-command "org-capture-refile" "Refile the captured subtree and finish the draft."
-                       '#() (lambda (ctx) (refile-capture! ctx drafts)))
+                       '#() refile)
       (session-command "org-capture-quick" "Quickly append a TODO or use the profile's templates."
                        '#("C-c o")
                        (lambda (ctx) (capture ctx (buffer-value 'org-capture-templates
-                                                  (or templates '(("Task" . "* TODO %?")))) 'insert #f)))
+                                                  (or templates '(("Task" . "* TODO %?")))) 'quick #f)))
       (session-command "org-capture-today" "Capture a new TODO scheduled for today."
                        '#("C-c C-x t")
-                       (lambda (ctx) (capture ctx '(("Today" . "* TODO %?\nSCHEDULED: %t")) 'insert #f)))
+                       (lambda (ctx) (capture ctx '(("Today" . "* TODO %?\nSCHEDULED: %t")) 'quick #f)))
       (session-command "org-capture-finalize" "Finish this capture, leaving changes ready to save."
                        '#() finish)
       (session-command "org-capture-kill" "Discard this capture without touching other entries."

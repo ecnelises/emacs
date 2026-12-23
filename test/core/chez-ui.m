@@ -578,9 +578,38 @@ checkOrgEditingUI (void)
         if (v.selectedRange.location + [@"共享😀" length] != item.location) return;
         key (w, @"z", 6, NSEventModifierFlagCommand);
         break;
-      default:
+      case 47:
         if (w.documentEdited || matchingPanes (w.contentView, original) != 2) return;
         REQUIRE ([v.string isEqual:original]);
+        v.selectedRange = NSMakeRange (4, 0);
+        key (w, @"\x7f", 51, ctrl | shift);
+        break;
+      case 48:
+        if (![v.string hasPrefix:@"- [X] First\n"]) return;
+        REQUIRE ([v.string isEqual:[original substringFromIndex:[original rangeOfString:@"\n"].location + 1]]);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 49:
+        if (w.documentEdited || ![v.string isEqual:original]) return;
+        key (w, @"c", 8, ctrl);
+        key (w, @"c", 8, 0);
+        key (w, @"t", 17, 0);
+        break;
+      case 50:
+        {
+          NSScrollView *scroll = v.enclosingScrollView;
+          if (!scroll.hasHorizontalRuler || ![v.string containsString:@"* TODO "]) return;
+          NSArray *lines = [scroll.horizontalRulerView valueForKey:@"lines"];
+          NSString *header = [lines componentsJoinedByString:@" "];
+          REQUIRE ([header containsString:@"C-c C-c finish"] && [header containsString:@"C-c C-k abort"]
+                   && [header containsString:@"C-c C-w refile"]);
+          key (w, @"c", 8, ctrl);
+          key (w, @"k", 40, ctrl);
+        }
+        break;
+      default:
+        if (w.documentEdited || v.enclosingScrollView.hasHorizontalRuler || ![v.string isEqual:original]) return;
+        NSLog (@"Ctrl-Shift-Backspace, capture header and abort passed");
         NSLog (@"Text scale, indirect editing, independent point and shared undo passed");
         NSLog (@"F9 breakpoints, Org speed keys, list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input and guides, Babel key and undo passed");
         [timer invalidate];

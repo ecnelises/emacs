@@ -2031,7 +2031,7 @@ modified_key (NSEvent *event, BOOL ctrl, BOOL option, BOOL shift)
     case 36: case 76: name = shift ? @"S-RET" : @"RET"; break;
     case 48: name = @"TAB"; break;
     case 49: name = @"SPC"; break;
-    case 51: name = @"DEL"; break;
+    case 51: name = shift ? @"S-DEL" : @"DEL"; break;
     case 123: case 124: case 125: case 126:
       name = @[@"left", @"right", @"down", @"up"][event.keyCode - 123];
       if (shift) name = [@"S-" stringByAppendingString:name];

@@ -61,6 +61,31 @@ with TemporaryDirectory() as tmp:
         send(b"\x03;jsibling\r", b"Opened sibling.txt")
         send(b"\x03;b", b"Sidebar closed")
 
+    # CSI-u and xterm modifyOtherKeys both encode Ctrl-Shift-Backspace.
+    whole, other = b"\x1b[127;6u", b"\x1b[27;6;8~"
+    top = b"\x1b<"
+    lines = "one\r\n二😀\r\nthree\r\nlast"
+    with editor(root / "lines.txt", lines) as (send, check):
+        middle = top + b"\x0e\x06"
+        check(middle + whole, "one\r\nthree\r\nlast")
+        check(undo, lines)
+        check(middle + whole + other + b"\x19", lines)
+        check(middle + b"\x0b" + whole + b"\x19", lines)
+        check(middle + b"\x1b2" + whole, "one\r\nlast")
+        check(undo, lines)
+        check(middle + b"\x1b0" + other, "one\r\n\r\nthree\r\nlast")
+        check(undo, lines)
+        check(middle + b"\x1b-" + whole, "one\r\nthree\r\nlast")
+        check(undo, lines)
+        check(b"\x1b>" + mx("kill-whole-line"), "one\r\n二😀\r\nthree\r\n")
+        check(undo, lines)
+        check(top + b"\x1b[8;6u", "二😀\r\nthree\r\nlast")
+
+    tree = "* Parent\nchild\n** Nested\nbody\n* Next\n"
+    with editor(root / "fold.org", tree) as (send, check):
+        check(b"\t" + whole, "* Next\n")
+        check(undo, tree)
+
     templates = r'''
 (import (cf extensions))
 (set-default! 'org-capture-templates
@@ -72,8 +97,52 @@ with TemporaryDirectory() as tmp:
         send(b"\x03cwp", b"[t]Task")
         send(b"\x7f", b"[p]wp")
         send(cancel, b"Cancelled")
+        header = send(b"\x03cwpt", b"Editing capture")
+        # After input replaces the echo area, the header still advertises
+        # all actions. Deleting the entire draft must not strand its mode.
+        assert b"C-c C-c finish  C-c C-k abort  C-c C-w refile" in header
+        typing = send(b"x", b"\x1b[2;9H")
+        assert b"\x1b[1;1H" not in typing
+        send(whole + b"\x03\x0b", b"Capture aborted")
         check(b"\x03cwptfix\x03\x03", "* TODO fix\n")
         check(b"\x03owpnidea\x03\x03", "* TODO fix\n* Note idea\n")
+
+    with editor(root / "quick.org", "* Work\n", size=(12, 46)) as (send, check):
+        header = send(b"\x03o", b"New Org task")
+        assert b"C-c C-k abort" in header and b"C-c C-w refile" in header
+        hints = send(b"skip\x03", b"org-capture-refile")
+        assert b"org-capture-finalize" in hints and b"org-capture-kill" in hints
+        send(b"\x0b", b"Capture aborted")
+        check(b"\x03oPlan\x03\x03", "* Work\n* TODO Plan\n")
+        check(undo, "* Work\n")
+        send(b"\x03\x18ttoday\x03\x0b", b"Capture aborted")
+        check(b"\x03oQuick\r", "* Work\n* TODO Quick\n")
+        send(b"\x03oMove\x03\x17", b"Refile under")
+        send(cancel, b"Cancelled")
+        check(b"\x03\x17Work\r", "* Work\n** TODO Move\n* TODO Quick\n")
+
+    pairs = r'''
+(import (cf extensions))
+(set-default! 'org-capture-templates '(("Note" . "* Note %?")))
+'''
+    with editor(root / "pairs.org", "* TODO Keep\n", pairs) as (send, check):
+        send(mx("org-capture"), b"Editing capture")
+        # Moving point out of the draft must not toggle the existing task.
+        check(b"write" + top + b"\x03\x03", "* TODO Keep\n* Note write\n")
+        check(b"\x03oQuick\r", "* TODO Keep\n* Note write\n* Note Quick\n")
+
+    capture, abort = b"\x03ct", b"\x03\x0b"
+    with editor(root / "clean.org", "* Keep\n") as (send, check):
+        send(capture + b"discard" + abort, b"Type yes")
+        send(b"yes\r", b"Capture aborted")
+        # Closing immediately must not prompt to save the restored file.
+    with editor(root / "dirty.org", "* Keep\n") as (send, check):
+        quit_editor = b"\x18\x03"
+        send(b"\x05!" + capture + abort + quit_editor, b"Discard unsaved edits?")
+        check(b"no\r", "* Keep!\n")
+        check(capture, "* Keep!\n* TODO \n")
+        send(abort + quit_editor, b"Discard unsaved edits?")
+        check(b"no\r", "* Keep!\n")
 
     if shutil.which("git"):
         repo = root / "repo"
