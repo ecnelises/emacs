@@ -147,10 +147,17 @@
                          (parameterize ((current-prefix-argument (cadr event))
                                         (universal-prefix? (caddr event)))
                            (command op (or (cadr event) 1)))
-                         (when (and (zero? count) (equal? old (position))
-                                    (member op '("next-line" "previous-line" "forward-char" "backward-char"
-                                                 "forward-word" "backward-word")))
-                           (stop (finished (+ n 1)))))))
+                         ;; A character or line motion which cannot move
+                         ;; is GNU's beginning/end-of-buffer error. It
+                         ;; ends every repetition, not only C-u 0 runs.
+                         ;; Word motion at a buffer edge is not an error
+                         ;; in GNU, so it only ends an unbounded run.
+                         (when (equal? old (position))
+                           (cond ((member op '("next-line" "previous-line" "forward-char" "backward-char"))
+                                  (stop (format "Keyboard macro stopped in run ~a: ~a reached the buffer edge"
+                                                (+ n 1) op)))
+                                 ((and (zero? count) (member op '("forward-word" "backward-word")))
+                                  (stop (finished (+ n 1)))))))))
                     (step)))))
             (when (and (zero? count) (equal? before (position))) (stop (finished (+ n 1))))
             (when (and row (not (= (car before) (view 'slot))))

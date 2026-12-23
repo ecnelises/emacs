@@ -102,6 +102,20 @@
     (view 'remember-mark origin)
     (if interactive? (review from) (all! from)))
 
+  ;; C-w in I-search: the rest of the word at point, or a single
+  ;; character when point is not on a word constituent.
+  (define (word-at view p)
+    (let* ((n (view 'size)) (s (view 'read p (min n (+ p 256)))) (k (string-length s)))
+      (define (word? c) (or (char-alphabetic? c) (char-numeric? c)))
+      (cond ((zero? k) "")
+            ((not (word? (string-ref s 0))) (substring s 0 1))
+            (else (let loop ((i 1))
+                    (if (and (< i k) (word? (string-ref s i))) (loop (+ i 1)) (substring s 0 i)))))))
+  (define (regexp-quote s)
+    (list->string
+      (apply append (map (lambda (c) (if (memv c (string->list "\\^$.*+?[]()|{}")) (list #\\ c) (list c)))
+                         (string->list s)))))
+
   (define (make-literal-search workspace view selection focused)
     (define last-query "")
     (define report (make-match-report workspace view focused))
@@ -183,6 +197,10 @@
                 (set! pending action))
               (case (if pending 'edit action)
                 ((prompt) (read-complete))
+                ((yank-word)
+                 (let ((w (word-at view (if hit (if back? (car hit) (cdr hit)) origin))))
+                   (if (string=? w "") (loop query back? base hit failed? wrapped?)
+                       (edit (string-append input w)))))
                 ((edit)
                  (unless (<= (string-length input) 65536) (error 'isearch "Search is too long"))
                  (edit input))
@@ -325,6 +343,11 @@
                  (if (and fail (not direct?)) (loop valid base hit valid #f #f)
                      (error 'isearch "Cancelled")))
                 ((edit) (if direct? (loop input base #f "" #f #f) (lookup input base wrapped?)))
+                ((yank-word)
+                 (let ((w (word-at view (if hit (if back? (car hit) (cdr hit)) origin))))
+                   (if (string=? w "") (loop q base hit valid fail wrapped?)
+                       (let ((s (string-append input (regexp-quote w))))
+                         (if direct? (loop s base #f "" #f #f) (lookup s base wrapped?))))))
                 ((forward backward)
                  (let* ((reverse? (eq? action 'backward))
                         (same? (eq? (and back? #t) reverse?))

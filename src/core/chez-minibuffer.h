@@ -449,6 +449,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
                    && [key isEqualToString:@"n"]) self.action = 15;
           else if (self.capture == 3 && ctrl && [key isEqualToString:@"s"]) self.action = 10;
           else if (self.capture == 3 && ctrl && [key isEqualToString:@"r"]) self.action = 11;
+          else if (self.capture == 3 && ctrl && [key isEqualToString:@"w"]) self.action = 16;
           else if (self.capture == 3 && ctrl && [key isEqualToString:@"u"])
             {
               [editor selectAll:nil];

@@ -126,7 +126,7 @@
         (set! previous (if (= action 9) input reply))
         (values (if (>= action 100) (- action 100)
                     (vector-ref '#(edit return tab next prev parent literal backtab delete-component chord
-                                   forward backward exit cancel history-prev history-next) action))
+                                   forward backward exit cancel history-prev history-next yank-word) action))
                 reply))))
   (dynamic-wind (lambda () (mini-open title "")) (lambda () (run exchange)) mini-close))
 

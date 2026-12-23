@@ -215,3 +215,17 @@ with TemporaryDirectory() as tmp:
         send(b"q", b"Previous buffer")
         check(b"q", "q" + source)
     print("Diff navigation, read-only edits and undo, special-mode q and buffer isolation passed")
+    # Replayed against GNU Emacs 31.1 -Q: M-z kills through the Nth
+    # occurrence (case folded for a lowercase character), C-u C-y leaves
+    # point before the text, and C-w in I-search adds the word at point.
+    edit(b"\x1bzt", "wo three\nnext line\n")
+    edit(b"\x1b2\x1bzt", "hree\nnext line\n")
+    edit(b"\x1bzT!", "!" + source)
+    edit(end + b"\x1b-\x1bzn!", "one two three\nnext li!")
+    edit(b"\x1bd\x15\x19!", "!one two three\nnext line\n")
+    edit(b"\x1bd\x15\x19" + exchange + b"!", "! two three\nnext line\n")
+    edit(search + b"\x17\r!", "one! two three\nnext line\n")
+    edit(search + b"t\x17\r!", "one two! three\nnext line\n")
+    edit(search + b"\x17\x17\r!", "one !two three\nnext line\n")
+    edit(b"\x1b\x13\x17\x17\r!", "one !two three\nnext line\n")
+    print("zap-to-char, C-u C-y and I-search C-w matched GNU")

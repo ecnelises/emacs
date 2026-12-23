@@ -28,6 +28,10 @@ with TemporaryDirectory() as tmp:
         check(start + b"\x13a\r+" + end + b"\x152" + replay, "a+1 a+2 a+3")
         check(first + start + b"\x1b%a\rb\r." + end + replay, "b+1 b+2 a+3")
         check(start + b"X" + cancel + first + replay, "b+1 bX+2 b+3")
+    # GNU stops a repeated macro at the first beginning/end-of-buffer
+    # error instead of typing the rest of the repetitions in place.
+    with editor(path, "123") as (send, check):
+        check(start + b"\x06x" + end + b"\x15100" + replay, "1x2x3x")
     with editor(path, "") as (send, check):
         check(start + b"\x153X" + end + replay, "XXXXXX")
         check(start + b"\x15" + prefix + b"\t" + end + replay, "XXXXXX04")

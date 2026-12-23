@@ -596,6 +596,7 @@
           ((7 cancel eof) (values 'cancel s))
           ((13) (values 'return s)) ((10) (values 'literal s))
           ((18) (values 'backward s)) ((19) (values 'forward s))
+          ((23) (values 'yank-word s))
           ((8 127) (values 'edit (substring s 0 (max 0 (- (string-length s) 1)))))
           ((21) (values 'edit ""))
           (else (cond ((string? key) (values 'edit (string-append s key)))
