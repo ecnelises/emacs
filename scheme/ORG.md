@@ -391,10 +391,19 @@ the common Org margin. Editing and indenting never execute code.
 ### Display and previews
 
 `M-x org-indent-mode` and `M-x org-num-mode` toggle visual prefixes.
+Use `org-entities-help` to look up any of the 414 entries from Org
+9.8.13. `org-insert-entity` inserts the source name, or its Unicode
+text with a prefix. An exact name like `alpha` takes precedence over
+`Alpha`. `org-entities-create-table` inserts the reference as an editable
+eight-column table, escaping bars in every representation.
+
 `M-x org-toggle-link-display`, `C-c C-x \` and `C-c C-x C-t` toggle link
 descriptions, named entities and custom timestamps. Inline displays
 reveal the original source on the editing line. Cursor positions,
 searches, copies and saves use the original characters.
+
+`M-x org-toggle-tags-groups` controls tag-group expansion in subsequent
+searches. The Scheme setting `org-group-tags` defaults to `#t`.
 
 `C-c C-x C-v` (`org-link-preview`) previews local raster links in a
 region or the current section, or toggles a single link at point.

@@ -3,7 +3,7 @@
 ;; tags on the headline. A source line is indented without executing it.
 (library (cf org-lines)
   (export org-line-commands)
-  (import (chezscheme) (cf interactive) (cf org-outline) (cf org-indent)
+  (import (chezscheme) (cf interactive) (cf org-outline) (cf org-indent) (only (cf tools) format-edit)
           (only (cf org-tree) org-join) (only (cf org-prose) org-title-start)
           (only (cf org-table) org-enter-field org-table-edit) (only (cf org-planning) org-local-tags org-tags-edit)
           (only (cf org-link-scan) org-link-at org-links-in) (only (cf org-stamp) stamp-at)
@@ -35,8 +35,11 @@
                         (indent? (trim-right left)) (else left)))
     (define suffix (if split? (trim (substring s off end)) ""))
     (define pre (string-append title eol (spaces (if indent? (org-section-column (row-level row)) 0))))
-    (ctx 'apply (vector (vector a (+ a (string-length s)) (string-append pre suffix)))
-         (+ a (string-length pre)) #f)
+    ;; A split inside a folded title keeps the untouched suffix and the
+    ;; hidden descendants anchored. Replacing the entire line loses both.
+    (let ((e (format-edit s (string-append pre suffix))))
+      (ctx 'apply (vector (vector (+ a (vector-ref e 0)) (+ a (vector-ref e 1)) (vector-ref e 2)))
+           (+ a (string-length pre)) #f))
     "")
   (define (return! ctx op)
     (define electric? (buffer-value 'electric-indent-mode))

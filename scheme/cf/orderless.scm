@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Keep matching and candidate identity identical in both interactive hosts.
 (library (cf orderless)
-  (export orderless-filter orderless-matcher path-filter display-label)
+  (export orderless-filter orderless-exact-filter orderless-matcher path-filter display-label)
   (import (chezscheme) (cf daily))
 
   (define (components s)
@@ -72,6 +72,26 @@
          (lambda (query)
            (let ((match? (orderless-matcher query)))
              (lambda (s) (and (match? s) 0)))) 1 search-key limit))))
+
+  ;; Case matters for named records such as alpha/Alpha and BibTeX keys.
+  ;; Prefer the exact identifier while retaining fuzzy matches below it.
+  (define (orderless-exact-filter rows key)
+    (define index (make-hashtable string-hash string=?))
+    (define search (orderless-filter rows))
+    (for-each (lambda (r) (hashtable-set! index (key (cdr r)) r)) (reverse rows))
+    (lambda (query)
+      (let-values (((labels targets count) (search query)))
+        (let ((r (hashtable-ref index query #f)) (n (vector-length labels)))
+          (when (and r (> n 0))
+            (let loop ((i 0))
+              (cond ((or (= i n) (eq? (vector-ref targets i) (cdr r)))
+                     (let ((k (min i (- n 1))))
+                       (vector-copy! labels 0 labels 1 k)
+                       (vector-copy! targets 0 targets 1 k)
+                       (vector-set! labels 0 (display-label (car r)))
+                       (vector-set! targets 0 (cdr r))))
+                    (else (loop (+ 1 i))))))
+          (values labels targets count)))))
 
   ;; Each row pairs a label with an opaque value. Two identical labels
   ;; can refer to different lines or buffers. Return a bounded display

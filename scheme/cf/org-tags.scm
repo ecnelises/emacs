@@ -58,7 +58,7 @@
               (if (string? entry) (equal? name entry)
                   (with-regexp-first (car entry) (lambda (match) (match name))))) group))
   (define (org-tag-expander rows)
-    (define groups (catalog-groups (parse-tags rows)))
+    (define groups (if (buffer-value 'org-group-tags) (catalog-groups (parse-tags rows)) '()))
     (define cache (make-hashtable string-hash string=?))
     ;; Expand toward wider terms. Track visited group names even if a
     ;; malformed file makes the group graph cyclic.

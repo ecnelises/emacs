@@ -50,6 +50,11 @@ with TemporaryDirectory() as tmp:
                 send(b"\x0e" + b"\t"*i + mx("inspect-lines"), target)
                 check(b"", raw)
     print("20 local visibility states matched the Org 9.8.13 fixtures")
+    raw = "* Alpha\nbody text\n** Beta\nchild body\n* Next\nother\n"
+    for offset in (3,5):
+        with editor(path,raw,inspect) as (send,check):
+            send(b"\t" + b"\x06"*offset + b"\r" + mx("inspect-lines"), b"Visible (2 3 6 7)")
+            check(b"",raw[:offset]+"\n"+raw[offset:])
     extra = """(import (cf extensions))
     (set-default! 'org-num-max-level 2)
     (set-default! 'org-num-skip-tags '("skip"))
@@ -202,3 +207,26 @@ with TemporaryDirectory() as tmp:
     with editor(path,raw) as (send,check):
         check(end+todo,raw.replace("0%","100%").replace("*** TODO","*** DONE"))
     print("Hierarchical task and checkbox cookies and bulk updates passed")
+
+    raw = "#+TAGS: [ Project : sprint ]\n* Plan :sprint:\n"
+    with editor(path, raw) as (send, check):
+        send(mx("org-toggle-tags-groups"),b"Tag groups disabled")
+        send(agenda+b"mProject\r",b"No matching entries")
+        send(b"q"+mx("org-toggle-tags-groups"),b"Tag groups enabled")
+        send(agenda+b"mProject\r",b"1 matches")
+        send(b"q",b"Cancelled")
+    with editor(path, "* Test\n") as (send, check):
+        check(b"\x1b>"+mx("org-insert-entity")+b"alpha\r","* Test\n\\alpha")
+        check(undo+b"\x15"+mx("org-insert-entity")+b"alpha\r","* Test\nα")
+    with editor(path, "") as (send, check):
+        send(mx("org-entities-create-table")+save,b"Saved",12)
+        lines = path.read_text().split("\n")
+        assert len(lines) == 417 and all(s.count("|")==9 for s in lines[:1]+lines[2:-1]),(len(lines),lines[:2])
+        assert any("lambda" in s and "&lambda;" in s and "λ" in s for s in lines)
+        assert any("vbar" in s and "\\vert{}" in s for s in lines)
+        if "ORG_SOURCE" in os.environ:
+            names = upstream(root, "", """(require 'org-entities)
+                 (dolist (e org-entities) (when (consp e) (princ (string-trim (car e))) (terpri)))""")
+            assert [s.split("|")[1].strip() for s in lines[2:-1]] == names.splitlines()
+        check(undo,"")
+    print("Tag group toggle and 414 GNU entity rows, escaping, insertion and undo passed")
