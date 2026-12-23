@@ -234,4 +234,13 @@ with TemporaryDirectory() as tmp:
     edit(b"\x0b\x0b\x18z\x18z", "")
     edit(forward * 2 + b"\x1b\\!", "a!b", "a   b")
     edit(forward * 2 + b"\x1b-\x1b\\!", "a!  b", "a   b")
-    print("zap-to-char, C-u C-y, C-u N C-y, I-search C-w, C-x z and delete-horizontal-space matched GNU")
+    # M-/ is dabbrev-expand outside source buffers: nearest earlier word
+    # first, repeated M-/ cycles, then later words. One undo restores.
+    edit(end + b"\x1b/!", "foobar\nfoobar!", "foobar\nfo")
+    edit(end + b"\x1b/\x1b/!", "food foobar\nfood!", "food foobar\nfo")
+    edit(eol + b"\x1b/!", "foobar!\nfoobar", "fo\nfoobar")
+    edit(end + b"\x1b/" + undo + b"!", "foobar\nfo!", "foobar\nfo")
+    edit(forward + b"\x1b\x0f!", "a!\n b", "ab")
+    edit(b"\x1bh\x17", "\nc\n", "a\nb\n\nc\n")
+    edit(down * 2 + b"\x1bh\x17", "a\n\nd\n", "a\n\nb\nc\n\nd\n")
+    print("zap-to-char, C-u C-y, C-u N C-y, I-search C-w, C-x z and delete-horizontal-space, M-/, C-M-o and M-h matched GNU")

@@ -387,7 +387,9 @@
       (lambda (ctx op)
         (case op
           ((terminal) 'terminal)
-          ((complete) (ctx 'complete))
+          ((complete)
+           ;; Outside source buffers M-/ is GNU's dabbrev-expand.
+           (if (code-mode? (ctx 'mode)) (ctx 'complete) (dabbrev-expand ctx)))
           ((next-error previous-error)
            (if (sparse-active? ctx) (sparse-next! ctx (eq? op 'next-error)) (ctx 'project op)))
           (else (ctx 'project op)))) row))

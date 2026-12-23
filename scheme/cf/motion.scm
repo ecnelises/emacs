@@ -105,6 +105,19 @@
         (ctx 'apply '#() (cdr bounds) (car bounds))
         "Marked")))
 
+;; GNU M-h: point at the separator line before the paragraph (or the
+  ;; buffer start) and the mark after the paragraph's final newline.
+  (define (mark-paragraph ctx)
+    (define (view . args) (apply ctx 'view args))
+    (let*-values (((p m) (ctx 'selection))
+                  ((bounds) (focus-bounds view p (ctx 'mode) 'paragraph)))
+      (unless bounds (error 'mark "Blank line or paragraph too large"))
+      (let* ((a (car bounds)) (b (cdr bounds)) (n (view 'size))
+             (end (if (and (< b n) (equal? (view 'read b (+ b 1)) "\n")) (+ b 1) b))
+             (start (if (and (>= a 2) (equal? (view 'read (- a 2) a) "\n\n")) (- a 1) a)))
+        (ctx 'apply '#() start end)
+        "Marked")))
+
   (define (mark-word ctx)
     (let*-values (((p m) (ctx 'selection))
                   ((end) (target ctx 'word (or m p) #f)))
@@ -148,7 +161,7 @@
       (session-command "capitalize-region" "Capitalize the region." '#() (convert-case string-titlecase #t))
       (counted-command "mark-word" "Extend mark to word end" '#("M-@") mark-word)
       (session-command "mark-sentence" "Select the current sentence" '#("C-c , .") (select-prose 'sentence))
-      (session-command "mark-paragraph" "Select the current paragraph" '#("C-c , a") (select-prose 'paragraph))
+      (session-command "mark-paragraph" "Select the current paragraph, point at its start" '#("M-h" "C-c , a") mark-paragraph)
       (session-command "exchange-point-and-mark" "Swap selection ends" '#("C-x C-x") exchange)
       (session-command "org-transpose-words" "Transpose words including Org emphasis characters."
                        '#() (lambda (ctx) (transpose ctx 'org)))
