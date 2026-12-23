@@ -900,6 +900,8 @@ new_pane (void)
   NSTextView *v = [[CFCodeView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
   v.layoutManager.delegate = (CFCodeView *)v;
   v.richText = NO;
+  // Org guides own the horizontal ruler. Keep AppKit paragraph controls off it.
+  v.usesRuler = NO;
   v.allowsUndo = NO;
   v.importsGraphics = NO;
   v.automaticQuoteSubstitutionEnabled = NO;
@@ -1433,6 +1435,7 @@ cf_gui_table_guides (int pane, const char *first, const char *second)
           if (![ruler isKindOfClass:CFTableRuler.class])
             {
               ruler = [[CFTableRuler alloc] initWithScrollView:scroll orientation:NSHorizontalRuler];
+              ruler.reservedThicknessForMarkers = 0;
               ruler.clientView = view;
               scroll.horizontalRulerView = ruler;
             }

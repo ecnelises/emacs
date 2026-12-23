@@ -599,7 +599,14 @@ checkOrgEditingUI (void)
         {
           NSScrollView *scroll = v.enclosingScrollView;
           if (!scroll.hasHorizontalRuler || ![v.string containsString:@"* TODO "]) return;
-          NSArray *lines = [scroll.horizontalRulerView valueForKey:@"lines"];
+          NSRulerView *guide = scroll.horizontalRulerView;
+          REQUIRE (scroll.rulersVisible && !guide.accessoryView && !guide.markers.count);
+          REQUIRE (NSHeight (guide.frame) == guide.ruleThickness);
+          NSRect caret = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
+          NSRect headerFrame = [w convertRectToScreen:[guide convertRect:guide.bounds toView:nil]];
+          REQUIRE (NSHeight (caret) > 0 && NSMaxY (caret) <= NSMinY (headerFrame));
+          capture (v, @"org-capture.png");
+          NSArray *lines = [guide valueForKey:@"lines"];
           NSString *header = [lines componentsJoinedByString:@" "];
           REQUIRE ([header containsString:@"C-c C-c finish"] && [header containsString:@"C-c C-k abort"]
                    && [header containsString:@"C-c C-w refile"]);
