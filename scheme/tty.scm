@@ -157,6 +157,24 @@
     (cond ((= (+ line 1) count) b)
           ((and (>= (- b a) 2) (equal? (view 'read (- b 2) b) "\r\n")) (- b 2))
           (else (- b 1))))
+  ;; The visible end of a fold can sit inside a line after DEL joins
+  ;; two paragraphs. Append the unhidden suffix and map every mouse hit
+  ;; over the ellipsis to a real scalar boundary.
+  (define (fold-suffix range)
+    (let ((info (view 'line-at (cdr range))))
+      (max (cdr range) (apply content-end (vector->list info)))))
+  (define (folded-text start end text mapping range width)
+    (if (not range) (values text mapping)
+        (let* ((at (cdr range)) (stop (min (fold-suffix range) (+ at (* 3 width))))
+               (suffix (view 'read at stop))
+               (line (string-append text " …" suffix))
+               (n (string-length text)) (len (string-length line))
+               (positions (make-vector (+ len 1) (- end start))))
+          (if mapping (vector-copy! mapping 0 positions 0 n)
+              (do ((i 0 (+ i 1))) ((= i n)) (vector-set! positions i i)))
+          (do ((i (+ n 2) (+ i 1))) ((> i len))
+            (vector-set! positions i (+ (- at start) (- i n 2))))
+          (values line positions))))
   (define (resize!)
     (unless (eq? last-colors (theme-rgb))
       (update-colors!)
@@ -312,7 +330,9 @@
     (define folds (fold-lines view ranges))
     (let*-values (((p m) (view 'pane-selection id))
                   ((rect) (setting (lambda () (rectangle-columns view p m))))
-                  ((edge) (find (lambda (r) (= p (cdr r))) ranges))
+                  ((bol) (and (pair? ranges) (vector-ref (view 'line-at p) 2)))
+                  ((edge) (find (lambda (r) (<= bol (cdr r) p)) ranges))
+                  ((tail?) (and edge (< (cdr edge) (fold-suffix edge))))
                   ((display-p) (if edge (car edge) p))
                   ((info) (view 'line-at display-p))
                   ((focus) (focus-range view p mode))
@@ -403,7 +423,8 @@
                               ((items) (and (= from a) (< (- b from) 65536)
                                             (inline-line inline a (and (= row line) (not projected)))))
                               ((text) (view 'read from (if items b (min b (+ from (* 3 width))))))
-                              ((s mapping) (if items (inline-project text items) (values text #f))))
+                              ((base positions) (if items (inline-project text items) (values text #f)))
+                              ((s mapping) (folded-text from b base positions (assv b ranges) width)))
                   (unless (or clipped? (zero? hide))
                     (set! s (string-append (make-string (min hide (string-length s)) #\space)
                                            (substring s (min hide (string-length s)) (string-length s)))))
@@ -411,7 +432,7 @@
                   (track! (+ offset (- vrow top)) left-edge available id height from (+ gutter padding) s number mapping)
                   (let-values (((lo hi) (rectangle-range rect row a
                                               (if (and rect (> from a)) (view 'read a b) text) p m)))
-                    (render (if (assv row folds) (string-append s " …") s) (- width padding) from
+                    (render s (- width padding) from
                             lo hi spans focus number mapping hints))))))))
       (track! (+ offset height) left-edge available id height #f 0 "")
       (paint (+ offset height)
@@ -433,7 +454,8 @@
                                    (mode-line-text items workspace panes view slot p m line count (- p start)))))
                     available 0 0 0))
           (reset-ink)))
-      (values (+ offset 1 (- cursor top)) (+ left-edge gutter col 1))))
+      (let ((x (if tail? (+ col 2 (columns (view 'read (max (cdr edge) (- p width)) p))) col)))
+        (values (+ offset 1 (- cursor top)) (+ left-edge gutter (min (- width 1) x) 1)))))
   ;; A single read may split at an electric delimiter, then again at
   ;; a one-key local command. Its prompt must receive both suffixes.
   (define (queue-rest! key start)

@@ -134,7 +134,7 @@
                       ((level) (org-heading-depth old))
                       ((depth) (org-heading-depth new)))
           (cond
-            ((and (< b at) (positive? level) (= level depth)
+            ((and (positive? level) (= level depth)
                   (or (= old-start new-start) (= (+ old-start delta) new-start)))
              (cons (shift r) out))
             ((or (zero? level) (and (< b at) (or (= old-start new-start) (positive? depth)))) out)
@@ -144,10 +144,15 @@
                       (children (and head (vector-ref head 2))))
                  (cond
                    ((not (and (pair? children) (= (vector-ref head 1) (cdr r)))) out)
-                   ((< b at) (cons (shift (cons (before-line text (caar children)) (cdr r))) out))
+                   ((or (< b at) (and (> new-start old-start) (zero? depth)))
+                    (cons (shift (cons (before-line text (caar children)) (cdr r))) out))
                    (else (append (map shift (child-folds text head)) out)))))))))
       (define (keep r out)
         (cond ((< (cdr r) a) (cons r out))
+              ;; Deleting the separator after a folded subtree joins
+              ;; visible text to the ellipsis. The subtree is intact.
+              ((and (= (cdr r) a end) (< a b) (<= (- b a) 2)
+                    (member (substring (force before) a b) '("\n" "\r\n"))) (cons r out))
               ((>= (car r) line-end) (cons (shift r) out))
               ((<= b (car r)) (edit-title r out))
               (else out)))

@@ -227,13 +227,17 @@
 
   ;; Splitting here and inserting after the subtree are separate commands.
   ;; Never split a stars prefix, a CRLF pair, or a literal block.
-  (define (insert-heading ctx rows i head p op)
+  (define (insert-heading ctx rows i head point op)
     (define row (vector-ref rows i))
     (define child? (memq op '(subheading todo-subheading)))
     (define todo? (memq op '(meta-todo todo-heading todo-subheading)))
     (define level (if head (row-level (vector-ref rows head)) 1))
     (define start (row-start row))
     (define end (+ start (string-length (row-body row))))
+    ;; org-insert-subheading advances one scalar at the beginning of a
+    ;; nonempty line before inserting and demoting the new heading.
+    (define p (if (and (eq? op 'subheading) (= point start) (< point end))
+                  (+ point 1) point))
     (define eol (if (string=? (row-eol row) "") (org-newline rows) (row-eol row)))
     (define beginning? (and head (= i head) (<= p (+ start level))))
     (define before? (and beginning? (= p start) (not (eq? op 'subheading))))

@@ -51,10 +51,47 @@ with TemporaryDirectory() as tmp:
                 check(b"", raw)
     print("20 local visibility states matched the Org 9.8.13 fixtures")
     raw = "* Alpha\nbody text\n** Beta\nchild body\n* Next\nother\n"
-    for offset in (3,5):
+    for offset in (1, 3, 5, 7):
+        split = offset if offset > 1 else len("* Alpha")
+        expected = raw[:split]+"\n"+raw[split:]
+        if "ORG_SOURCE" in os.environ:
+            result = upstream(root, raw, f"""
+              (org-cycle) (forward-char {offset}) (call-interactively 'org-return)
+              (save-excursion (goto-char 1) (forward-line)
+                (while (not (eobp))
+                  (unless (invisible-p (point)) (princ (format "%d " (line-number-at-pos))))
+                  (forward-line)))
+              (terpri) (princ (buffer-string))""")
+            assert result == "2 3 6 7 \n" + expected, (offset, result)
         with editor(path,raw,inspect) as (send,check):
             send(b"\t" + b"\x06"*offset + b"\r" + mx("inspect-lines"), b"Visible (2 3 6 7)")
-            check(b"",raw[:offset]+"\n"+raw[offset:])
+            check(b"",expected)
+    joined = raw.replace("child body\n", "child body")
+    if "ORG_SOURCE" in os.environ:
+        result = upstream(root, raw, """
+          (org-cycle) (forward-line 4) (org-delete-backward-char 1)
+          (save-excursion (goto-char 1)
+            (while (not (eobp))
+              (unless (invisible-p (point)) (princ (char-to-string (char-after))))
+              (forward-char)))
+          (princ (buffer-string))""")
+        assert result == "* Alpha* Next\nother\n" + joined, result
+    for newline in ("\n", "\r\n"):
+        doc = raw.replace("\n", newline)
+        with editor(path, doc, inspect) as (send, check):
+            output = send(b"\t\x0e\x7f"+mx("inspect-lines"), b"Visible (5)")
+            assert "…* Next".encode() in output, output[-450:]
+            check(b"", joined.replace("\n", newline))
+            check(b"!", joined.replace("* Next", "!* Next").replace("\n", newline))
+    for body_text in ("body text", "中文", "  body"):
+        doc = raw.replace("body text", body_text)
+        expected = doc.replace(body_text, ("** " + body_text[1:] if body_text.startswith(" ") else
+                                           body_text[0] + "\n** " + body_text[1:]), 1)
+        if "ORG_SOURCE" in os.environ:
+            assert upstream(root, doc, "(forward-line) (org-insert-subheading nil) (princ (buffer-string))") == expected
+        with editor(path, doc) as (send, check):
+            check(b"\x0e" + mx("org-insert-subheading"), expected)
+    print("Fold edges, visible joined text and subheadings matched the Org 9.8.13 fixtures")
     extra = """(import (cf extensions))
     (set-default! 'org-num-max-level 2)
     (set-default! 'org-num-skip-tags '("skip"))
