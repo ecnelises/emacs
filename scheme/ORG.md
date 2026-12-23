@@ -278,6 +278,23 @@ The previous Rev shortcuts for `org-append-todo-subheading` and
 `org-move-subtree-down` are now `C-c C-x C` and `C-c C-x j`.
 Use `M-x org-insert-todo-subheading` to insert a child at point.
 
+## Editing a subtree in its own window
+
+`C-c C-x b` shows the current subtree in an indirect buffer and leaves
+the original window selected. Use `C-x o` to edit it. This also works on
+an agenda entry. A positive prefix selects the enclosing level and a
+negative one counts levels upward. Repeating the command for the same
+file can reuse its last view. Use `C-u` to keep that view. Change the
+display with `(set-default! 'org-indirect-buffer-display 'current-window)`
+or use `'new-frame` or the default `'other-window` in the Chez profile.
+
+Text, undo and save are shared. The subtree starts unfolded. Toggle
+tasks, edit properties, check items or align tables within the view.
+Task transitions read the original workflow and update parent cookies
+outside the subtree in the same transaction. Return to the full base
+buffer for refile, archive and file exports. The old table shortcut
+`C-c C-x b` is now `S-TAB` or `M-x org-table-previous-field`.
+
 ## Elements and navigation
 
 `C-c C-j` selects a heading by its outline path. `C-c %` remembers a
@@ -501,7 +518,7 @@ In headings, typing before the tag field respects `org-auto-align-tags`.
 | `C-c {` | `org-table-toggle-formula-debugger` | Inspect each calculation before committing the result. |
 | `TAB` or `C-c C-x f` | `org-table-next-field` | Align, skip separator lines and append a row if necessary. |
 | `C-c *` or `C-u C-c *` | `org-table-recalculate` | Recalculate this row or the whole table. On `#+TBLFM`, use `C-c C-c` for the whole table. |
-| `C-c C-x b` | `org-table-previous-field` | Return to the previous field. |
+| `S-TAB` | `org-table-previous-field` | Return to the previous field. |
 | `M-x org-table-insert-row` | `org-table-insert-row` | Insert a row above point. |
 | `C-c C-x i` | `org-table-insert-row-below` | Insert a row below point. |
 | `C-c -` | `org-table-insert-hline` | Insert a separator below point. |

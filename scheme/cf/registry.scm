@@ -297,9 +297,9 @@
       ("global-font-lock-mode" "Default Syntax Highlighting" global-syntax)
       ("toggle-syntax" "Toggle Syntax Colors" syntax "C-c ; s" "C-; s")
       ("text-scale-increase" "Larger Type" larger "s-=" "s-+")
-      ("text-scale-reset" "Reset Type Size" reset "s-0")
+      ("text-scale-reset" "Reset Type Size" reset "s-0" "C-x C-0")
       ("focus-mode" "Focus Writing" focus "C-; f" "C-c ; f")
-      ("text-scale-decrease" "Smaller Type" smaller "s--")))
+      ("text-scale-decrease" "Smaller Type" smaller "s--" "C-x C--" "C-x -")))
 
   (define (display-entry row)
     (command-entry "View" adjust-display! row))
@@ -561,6 +561,9 @@
               (map (lambda (entry) (grouped entry "Project")) (project-management-commands))
               (map language-entry language-commands) (map display-entry display-commands)
         (list syntax-info workbench-format-buffer
+              (grouped (counted-command "text-scale-adjust" "Adjust type size by a signed count, or reset with zero."
+                         '#("C-x C-+" "C-x C-=" "C-x +")
+                         (lambda (ctx) (adjust-display! ctx 'adjust))) "View")
               (counted-command "undo" "Undo changes in this buffer, including grouped edits." '#("C-x u")
                  (lambda (ctx) (ctx 'undo-buffer)))
               (counted-command "undo-only" "Undo changes in this buffer without stepping into redo." '#()

@@ -19,27 +19,26 @@ struct EditMap
   std::shared_ptr<const EditMap> previous;
   std::vector<std::vector<emacs_rope_delta>> batches;
 
-  size_t forward (size_t at) const noexcept
+  size_t forward (size_t at, emacs_position_bias bias = EMACS_POSITION_BEFORE) const noexcept
   {
     if (previous)
-      at = previous->forward (at);
+      at = previous->forward (at, bias);
     for (const auto &changes : batches)
       for (auto i = changes.rbegin (); i != changes.rend (); ++i)
-        if (i->start < at)
-          at = emacs_map_offset (at, i->start, i->end, i->characters, EMACS_POSITION_BEFORE);
+        if (i->start <= at)
+          at = emacs_map_offset (at, i->start, i->end, i->characters, bias);
     return at;
   }
-  size_t backward (size_t at) const noexcept
+  size_t backward (size_t at, emacs_position_bias bias = EMACS_POSITION_BEFORE) const noexcept
   {
     for (auto batch = batches.rbegin (); batch != batches.rend (); ++batch)
       for (const auto &e : *batch)
         {
-          if (e.start >= at)
+          if (e.start > at)
             break;
-          at = emacs_map_offset (at, e.start, e.start + e.characters,
-                                 e.end - e.start, EMACS_POSITION_BEFORE);
+          at = emacs_map_offset (at, e.start, e.start + e.characters, e.end - e.start, bias);
         }
-    return previous ? previous->backward (at) : at;
+    return previous ? previous->backward (at, bias) : at;
   }
 };
 
@@ -97,10 +96,12 @@ struct Draft
   }
 
   explicit Draft (std::string_view s) : buffer (s, 0), view (buffer.view ()) {}
-  explicit Draft (const Draft &base)
+  explicit Draft (const Draft &base, bool copy_view = true)
     : stamp (base.stamp), buffer (base.buffer.snapshot (), 0), view (buffer.view ())
   {
     edit = base.edit;
+    if (!copy_view)
+      return;
     restriction = base.restriction;
     if (restriction)
       {
@@ -254,8 +255,10 @@ cf_text_join_edits (const Draft *middle, Draft *child) noexcept
       && next->scope == prior->scope && next->scope == middle->restriction
       && next->scope == child->restriction)
     {
-      // Only an immediate, unjoined child can gain a predecessor.
-      if (next->positions->previous || next->positions == prior->positions)
+      // Indirect buffers share the delta chain, but keep independent
+      // restriction-relative edges. Link the same predecessor only once.
+      if ((next->positions->previous && next->positions->previous != prior->positions)
+          || next->positions == prior->positions)
         return;
       next->positions->previous = prior->positions;
       next->parent = prior->parent;
@@ -279,6 +282,54 @@ cf_text_relocate (const Draft *before, const Draft *after, size_t at) noexcept
     return before->edit->positions->backward (at);
   return -1;
 }
+
+// Reuse the writer's rope and journal, never its accessible range or
+// window selections. Both ends of a restriction include boundary inserts.
+// Undo of an edit predating this view uses the same map in reverse.
+Draft *
+cf_text_project (const Draft *old, const Draft *writer) noexcept
+try
+  {
+    auto next = std::make_unique<Draft> (*writer, false);
+    bool same = old->stamp == writer->stamp;
+    bool forward = writer->edit && writer->edit->parent == old->stamp;
+    if (!same && !forward && !(old->edit && old->edit->parent == writer->stamp))
+      return nullptr;
+    auto mapped = [&] (size_t at, emacs_position_bias bias = EMACS_POSITION_BEFORE) {
+      if (same)
+        return at;
+      return forward ? writer->edit->positions->forward (at, bias)
+                     : old->edit->positions->backward (at, bias);
+    };
+    next->restriction = old->restriction;
+    if (next->restriction)
+      next->view.narrow (mapped (old->start ()), mapped (old->end (), EMACS_POSITION_AFTER));
+    next->view.move (mapped (old->view.positions ().point.charpos));
+    // A new clone starts without any windows of its own.
+    if (!same)
+      for (auto &[id, s] : old->others)
+        next->others.emplace (id, next->track (mapped (*s.point->position ()),
+                                               s.mark ? ptrdiff_t (mapped (s.anchor ())) : -1));
+    if (auto &edit = next->edit; edit && !same)
+      {
+        // The shared delta map is absolute. Its display edges, however,
+        // are expressed relative to the writer's potentially different view.
+        size_t before = old->buffer.snapshot ().text ().characters () - old->end ();
+        size_t after = next->buffer.snapshot ().text ().characters () - next->end ();
+        bool valid = forward && edit->scope == writer->restriction;
+        size_t left = valid ? writer->start () + edit->prefix : 0;
+        size_t right = valid ? next->buffer.snapshot ().text ().characters ()
+                               - writer->end () + edit->suffix : 0;
+        edit->scope = next->restriction;
+        size_t limit = std::min (old->length (), next->length ());
+        edit->prefix = old->start () == next->start () && left > next->start ()
+                         ? std::min (left - next->start (), limit) : 0;
+        edit->suffix = before == after && right > after
+                         ? std::min (right - after, limit - edit->prefix) : 0;
+      }
+    return next.release ();
+  }
+catch (...) { return nullptr; }
 
 // Only used within one buffer. Unknown ancestry invalidates decorations
 // conservatively. Keep redisplay's cross-buffer UTF-16 diff independent.

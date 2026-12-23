@@ -218,7 +218,7 @@ mark modified buffers with `*`. Use `S` to save or `D` to close the marked
 buffers. Use `d` and then `x` to close flagged buffers. A dirty close needs
 confirmation. `C-c w l` retains the simple document picker.
 
-`C-x C-v` replaces the visited file. `M-x revert-buffer` reloads a local
+`C-x C-v` replaces the visited file. `C-x x g` or `M-x revert-buffer` reloads a local
 file as an undoable edit. Use `M-x auto-revert-mode` for the current
 buffer or `M-x global-auto-revert-mode` to watch clean local files during
 idle time. Dirty or narrowed buffers keep their contents. A conflicting
@@ -235,6 +235,21 @@ mode and inherit the current local directory for opening and saving.
 Use `C-x 4 b` to switch or create in another window. `M-x rename-buffer`
 changes only the name, and `M-x generate-new-buffer` creates a unique
 name even if the original is already open.
+
+`C-x 4 c` opens an indirect buffer in the other window. Supply a prefix
+to name it. Use `M-x clone-indirect-buffer` in the current window.
+Each view has its own point, narrowing, local options and mode. Text,
+undo and redo are shared, including edits made before the clone existed.
+`C-x C-s` saves the complete base document. Only the base owns a file
+lock or writes a recovery draft. Read-only protection on the base also
+blocks edits through its clones. Close clones with `C-x k` before
+closing the base, or return with `M-x switch-to-buffer-base`. An edit
+batch that tries to write two views of one file is rejected. Cloning is
+limited to local and scratch buffers. Desktop restore omits clones.
+
+`C-x C-+`, `C-x C--` and `C-x C-0` adjust or reset the Cocoa type size.
+`M-x text-scale-adjust` accepts a signed point count, with zero for reset.
+The size is shared across the editor. A terminal controls its own fonts.
 
 Type part of a command name to filter as you go. An exact name ranks
 first. Press Return on an empty prompt to browse commands or enter

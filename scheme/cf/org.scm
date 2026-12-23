@@ -9,12 +9,20 @@
           (only (cf arguments) current-prefix-argument universal-prefix?)
           (only (cf org-planning) org-task-edits) (cf orderless))
 
-  (define (require-org ctx)
+  (define (require-local-org ctx)
     (unless (eq? (ctx 'mode) 'org) (error 'org "Select an Org buffer"))
-    (unless (zero? (ctx 'view 'scope)) (error 'org "Widen the Org buffer first")))
+    (unless (or (zero? (ctx 'view 'scope)) (not (= (ctx 'base-buffer) (ctx 'slot))))
+      (error 'org "Widen the Org buffer first")))
+  (define (require-org ctx)
+    (require-local-org ctx)
+    (unless (and (= (ctx 'base-buffer) (ctx 'slot)) (zero? (ctx 'view 'scope)))
+      (error 'org "Use the full base buffer for this operation")))
 
   (define (with-outline ctx action)
     (require-org ctx)
+    (with-local-outline ctx action))
+  (define (with-local-outline ctx action)
+    (require-local-org ctx)
     (let*-values (((p m) (ctx 'selection))
                   ((rows) (org-scan (ctx 'view 'visible)))
                   ((i) (org-row-at rows p)))
@@ -38,7 +46,7 @@
         (ctx 'apply (list->vector edits) (map-pos p) (map-pos m))))
     message)
   (define (update-statistics ctx)
-    (with-outline ctx
+    (with-local-outline ctx
       (lambda (rows i p parents)
         (let* ((keys (org-task-keywords rows))
                (target (if (current-prefix-argument) 'all (and (pair? parents) (car parents))))
@@ -75,7 +83,13 @@
           ((assv key (apply append choices)) => cdr)
           (else (error 'org "Cancelled"))))
 
-  (define (todo ctx rows parents p op)
+  (define (todo ctx local path p op)
+    ;; Compute transitions against the original file. Its keyword sets,
+    ;; dependency rules and parent cookies can be outside the subtree.
+    (define base (ctx 'base-buffer))
+    (define indirect? (not (= base (ctx 'slot))))
+    (define rows (if indirect? (org-scan (ctx 'buffer-text base)) local))
+    (define parents (if indirect? (org-parents rows (org-row-at rows (ctx 'absolute-point))) path))
     (define head (heading parents))
     (define keys '())
     (define sets
@@ -114,13 +128,16 @@
         (let-values (((edits message) (org-task-edits rows head keywords target now options prompt)))
           (values (task-statistics rows keywords edits) message)))
       (lambda (edits message)
-        (apply-edits ctx edits message)
+        (if indirect?
+            (unless (null? edits)
+              (ctx 'edit-peers (list (vector (ctx 'buffer-id base) (ctx 'stamp) (list->vector edits)))))
+            (apply-edits ctx edits message))
         (runtime-set! 'last-todo (and (memq op '(todo yesterday)) #t))
-        message)))
+        message) 'absolute))
 
   (define (toggle op)
     (lambda (ctx)
-      (with-outline ctx
+      (with-local-outline ctx
         (lambda (rows i p parents)
           (let* ((row (vector-ref rows i)) (col (org-checkbox row))
                  (hit (ctx 'click)))
@@ -170,7 +187,7 @@
                   (else (error 'org "Place point on a checkbox or heading"))))))))
 
   (define (mark-subtree ctx)
-    (with-outline ctx
+    (with-local-outline ctx
       (lambda (rows i p parents)
         (let ((j (heading parents)))
           (ctx 'apply '#() (org-pos rows j) (org-pos rows (org-end rows j)))
@@ -207,13 +224,13 @@
     (define-minor-mode! 'org-table-follow-field-mode "Follow the complete field at point." #f)
     (define-minor-mode! 'org-beamer-mode "Edit Beamer environments." #f)
     (minor-mode-set-key! 'org-beamer-mode "C-c C-b" 'org-beamer-select-environment)
-    (append (org-note-commands) (org-time-commands with-outline) (org-export-commands require-org) (org-footnote-commands with-outline)
-      (org-archive-commands with-outline) (org-list-commands with-outline)
-      (org-traversal-commands) (org-navigation-commands with-outline) (org-indent-commands) (org-line-commands) (org-typing-commands) (org-speed-commands with-outline) (org-catalog-commands) (org-cite-commands with-outline) (org-prose-commands)
-      (org-subtree-commands with-outline apply-edits) (org-wrap-commands with-outline)
-      (org-edit-commands require-org) (org-table-commands with-outline session-command) (org-sheet-commands with-outline)
+    (append (org-note-commands) (org-time-commands with-local-outline) (org-export-commands require-org) (org-footnote-commands with-outline)
+      (org-archive-commands with-outline) (org-list-commands with-local-outline)
+      (org-traversal-commands) (org-navigation-commands with-outline) (org-indent-commands) (org-line-commands) (org-typing-commands) (org-speed-commands with-local-outline) (org-catalog-commands) (org-cite-commands with-outline) (org-prose-commands)
+      (org-subtree-commands with-local-outline apply-edits) (org-wrap-commands with-local-outline)
+      (org-edit-commands require-local-org) (org-table-commands with-local-outline session-command) (org-sheet-commands with-outline)
       (org-sort-commands require-org) (org-clock-commands with-outline) (clock-edit-commands with-outline)
-      (org-property-commands with-outline apply-edits) (org-column-commands with-outline) (org-sparse-commands with-outline)
+      (org-property-commands with-local-outline apply-edits) (org-column-commands with-outline) (org-sparse-commands with-outline)
       (org-dynamic-commands with-outline (list clocktable-writer columnview-writer))
       (org-capture-commands require-org path templates (toggle 'auto))
       (org-link-commands require-org with-outline) (org-attachment-commands with-outline)

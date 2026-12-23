@@ -421,8 +421,8 @@
             (render (if (eq? items 'auto)
                         (format " Chez ~a ~a/~a  ~a~a~a:~a  ~a  ~a"
                                 (cond ((setting (lambda () (buffer-value 'buffer-read-only)))
-                                       (if (dirty? slot) "RO*" "RO"))
-                                      ((dirty? slot) "*") (else "-"))
+                                       (if (workspace 'modified? slot) "RO*" "RO"))
+                                      ((workspace 'modified? slot) "*") (else "-"))
                                 (+ slot 1) (workspace 'count) (panes 'tab-status)
                                 (if (zero? (view 'scope)) "" "Narrow ") (+ line 1) (+ 1 (- display-p start))
                                 (mode-name (workspace 'mode slot))

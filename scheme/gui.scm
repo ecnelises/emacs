@@ -259,7 +259,7 @@
               (with-buffer (workspace 'id slot) (mode-name (workspace 'mode slot))
                 (lambda () (mode-line-text (buffer-value 'mode-line-format)
                              workspace panes view slot p mark line total (- p start))))
-              message (if (dirty? slot) 1 0))))
+              message (if (workspace 'modified? slot) 1 0))))
   ;; Metal renders all panes in a window. The profile sets the default,
   ;; while a live toggle persists until a new default or profile reload.
   (define initial-backend (metal-mode -1))

@@ -83,6 +83,7 @@
                                 ("org-todo-yesterday" . "org-agenda-todo-yesterday")
                                 ("org-open-at-point" . "org-agenda-open-link")
                                 ("org-attach" . "org-agenda-attach")
+                                ("org-tree-to-indirect-buffer" . "org-agenda-tree-to-indirect-buffer")
                                 ("org-archive-subtree" . "org-agenda-archive")
                                 ("org-archive-subtree-default" . "org-agenda-archive-default")
                                 ("org-archive-to-archive-sibling" . "org-agenda-archive-to-archive-sibling")
@@ -301,6 +302,7 @@
                      ((refile) "org-refile") ((refile-other) "org-refile-to-file")
                      ((clock-in) "org-clock-in") ((clock-out) "org-clock-out")
                      ((clock-cancel) "org-clock-cancel")
+                     ((indirect) "org-tree-to-indirect-buffer")
                      (else (error 'org-agenda "Unknown agenda action"))))
       (unless (and s (eq? (special-render s) (agenda-visit-renderer request)))
         (error 'org-agenda "Open the Org agenda first"))
@@ -313,7 +315,7 @@
         (project 'visit i (agenda-visit-point request))
         (if edit
             (let ((selected index) (answer (invoke (require-action edit) 1)))
-              (if (or (workspace 'auxiliary (focused)) (memq action '(link attach)))
+              (if (or (workspace 'auxiliary (focused)) (memq action '(link attach indirect)))
                   (begin (close!) answer)
                   (begin
                     (render! s)

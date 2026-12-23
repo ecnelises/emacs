@@ -7,6 +7,7 @@
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
+  (define project-view (foreign-procedure "cf_text_project" (void* void*) void*))
   (define share (foreign-procedure "cf_text_share" (void*) void*))
   (define shared (foreign-procedure "cf_text_shared" (void*) int))
   (define release (foreign-procedure "cf_text_free" (void*) void))
@@ -241,7 +242,7 @@
       (error 'native "expected one or more buffers"))
     (let ((current #f) (history (make-history release)) (live #t) (busy #f)
           (focus 0) (count (vector-length texts))
-          (file-at #f) (id-at #f) (layout '()))
+          (file-at #f) (id-at #f) (layout '()) (indirect '()))
       ;; Keep at most twenty adjacent self-inserts in one undo group.
       ;; The normal transaction and hooks still run for every input event.
       (define typing #f)
@@ -312,6 +313,57 @@
       (define (selection)
         (ready)
         (values (point (vector-ref (car current) focus)) (vector-ref (cdr current) focus)))
+      ;; Every indirect buffer points straight to the original, even
+      ;; when cloning a clone. Allocate only a view on the same rope.
+      (define (owner i)
+        (let ((row (assv i indirect))) (if row (cdr row) i)))
+      (define (clone! source range)
+        (let* ((base (vector-ref (car current) source))
+               (copy (check (project-view base base)))
+               (links (cons (cons count (owner source)) indirect)))
+          (dynamic-wind
+            void
+            (lambda ()
+              (when range (check (restrict! copy (car range) (cdr range) 0)))
+              (set! current (cons (vector-append (car current) (vector copy))
+                                  (vector-append (cdr current) '#(#f))))
+              (set! copy #f)
+              (set! indirect links)
+              (set! typing #f)
+              (set! count (+ count 1))
+              (- count 1))
+            (lambda () (when copy (release copy))))))
+      ;; Project one writer's edit to all sibling views before publication.
+      ;; A saved undo frame may already contain some or all of the views.
+      ;; A user batch must never edit the same document twice.
+      (define (synchronize! drafts marks slots restoring?)
+        (define writers '())
+        (define (old i) (vector-ref (car current) i))
+        (define (next i) (vector-ref drafts i))
+        (define (publish! i writer)
+          (let* ((before (old i)) (copy (check (project-view before writer)))
+                 (m (vector-ref (cdr current) i)))
+            (release (next i))
+            (vector-set! drafts i copy)
+            (vector-set! marks i
+              (and m (min (size copy)
+                          (max 0 (- (relocate before copy (+ (origin before) m)) (origin copy))))))))
+        (if (null? indirect) slots
+            (begin
+              (vector-for-each
+                (lambda (i)
+                  (unless (= (stamp (old i)) (stamp (next i)))
+                    (let* ((base (owner i)) (prev (assv base writers)))
+                      (cond ((not prev) (set! writers (cons (cons base (next i)) writers)))
+                            ((and restoring? (= (stamp (cdr prev)) (stamp (next i)))) (void))
+                            (else (error 'edit "Two views of the same buffer in one edit"))))))
+                slots)
+              (let loop ((i 0) (all '()))
+                (if (= i count) (list->vector all)
+                    (let ((row (assv (owner i) writers)))
+                      (when (and row (not (= (stamp (next i)) (stamp (cdr row)))))
+                        (publish! i (cdr row)))
+                      (loop (+ i 1) (if row (cons i all) all))))))))
       ;; A new slot doesn't exist in older history. No earlier transaction
       ;; needs a copy of the new document or a change to its slot list.
       (define (append-buffer! s at)
@@ -328,11 +380,14 @@
             (lambda () (when base (release base))))))
       (define (close-buffer! before!)
         (define removed focus)
+        (define (index i) (if (> i removed) (- i 1) i))
         (define (omit v)
           (let ((result (make-vector (- count 1))))
             (do ((i 0 (+ i 1))) ((= i (- count 1)) result)
               (vector-set! result i (vector-ref v (if (< i removed) i (+ i 1)))))))
         (when (= count 1) (error 'close "Cannot close the last buffer"))
+        (when (exists (lambda (link) (= removed (cdr link))) indirect)
+          (error 'close "Close the indirect buffers first"))
         (let ((next (cons (omit (car current)) (omit (cdr current)))) (expired #f))
           (dynamic-wind
             (lambda ()
@@ -341,6 +396,9 @@
             before!
             (lambda () (set! expired #t) (set! busy #f)))
           (history-close! history removed)
+          (set! indirect
+            (map (lambda (link) (cons (index (car link)) (index (cdr link))))
+                 (remp (lambda (row) (= (car row) removed)) indirect)))
           (release (vector-ref (car current) removed))
           (set! layout '())
           (set! current next)
@@ -507,6 +565,8 @@
                  (and (pair? args) (eq? (car args) 'keep-region) (- m (min m p))))))
             ((widen) (widen! d (cdr current) focus))
             ((append) (append-buffer! (car args) (if (null? (cdr args)) 0 (cadr args))))
+            ((clone-indirect) (apply clone! args))
+            ((base-buffer) (owner (car args)))
             ((close) (close-buffer! (car args)))
             ((file-at) (set! file-at (car args))
                        (set! id-at (and (pair? (cdr args)) (cadr args))))
@@ -620,7 +680,7 @@
           (lambda (i)
             (unless (= (stamp (vector-ref (car current) i)) (stamp (vector-ref next i)))
               (set! entries (cons (remember i) entries)))) slots)
-        (history-record! history (and (not (reverting?)) focus) entries))
+        (history-record! history (and (not (reverting?)) (owner focus)) entries))
       (define (step! backward? slot)
         (define (label i) (if file-at (file-at i) (format "buffer ~a" (+ i 1))))
         (define (restore entries)
@@ -630,7 +690,10 @@
               (lambda ()
                 (set! next (cons (allocate (car current) share) (vector-copy (cdr current))))
                 (restore-entries! next entries)
-                (check-writable! (car next) slots)
+                (synchronize! (car next) (cdr next) slots #t)
+                (check-writable! (car next)
+                  (if (null? indirect) slots
+                      (list->vector (cons focus (map (lambda (e) (owner (car e))) entries)))))
                 (track-ranges! (car next))
                 (let ((inverse (map (lambda (e) (remember (car e))) entries)))
                   (drop current)
@@ -640,7 +703,7 @@
               (lambda () (when next (drop next))))))
         (ready)
         (set! typing #f)
-        (history-step! history backward? (history-change history backward? slot label) restore))
+        (history-step! history backward? (history-change history backward? (and slot (owner slot)) label) restore))
       ;; Keep the low-level API's chronological workspace operations.
       ;; Interactive undo and redo select the current buffer's own branch.
       (define (undo) (step! #t #f))
@@ -698,7 +761,6 @@
                          (error 'native "invalid mark"))))
                     (else (error 'native "invalid result")))
                   (when changed
-                    (unless (reverting?) (check-writable! draft slots))
                     (vector-for-each (lambda (slot) (vector-set! marks slot #f)) slots))
                   (when (or (not targets) (memv focus (vector->list targets)))
                     (vector-set! marks focus mark))
@@ -714,6 +776,13 @@
                           (check (move (vector-ref draft i) (format-point edit (point old))))
                           (vector-set! marks i (format-point edit (vector-ref marks i)))))
                       format-plans))
+                  (when changed
+                    (let ((writers slots))
+                      (set! slots (synchronize! draft marks slots #f))
+                      (unless (reverting?)
+                        (check-writable! draft writers)
+                        (unless (null? indirect)
+                          (check-writable! draft (vector-map owner writers))))))
                   ;; Run before publication. An exception drops every draft
                   ;; and leaves the redo stack intact.
                   (when path
@@ -726,7 +795,9 @@
                   (precommit)
                   (when changed
                     (if (and (join-typing?) (history-token history))
-                        (join-edits! (vector-ref (car current) focus) (vector-ref draft focus))
+                        (vector-for-each
+                          (lambda (i) (join-edits! (vector-ref (car current) i) (vector-ref draft i)))
+                          slots)
                         (record-change! draft slots)))
                   (drop current)
                   (set! current (cons draft marks))

@@ -79,11 +79,10 @@
       ((focus)
        (set-display-option! 7 (not (focus-mode?)))
        (if (focus-mode?) "Focus on" "Focus off"))
-      ((larger smaller reset)
-       (let ((size (case op
-                     ((reset) (vector-ref options 6))
-                     ((larger) (min 42 (+ 1 (vector-ref options 4))))
-                     (else (max 9 (- (vector-ref options 4) 1))))))
+      ((larger smaller reset adjust)
+       (let* ((delta (case op ((reset) 0) ((larger) 1) ((smaller) -1) (else (ctx 'argument))))
+              (size (if (zero? delta) (vector-ref options 6)
+                        (max 9 (min 42 (+ delta (vector-ref options 4)))))))
          (set-display-option! 4 size)
          (format "Font size ~a" size)))))
 

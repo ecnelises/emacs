@@ -362,9 +362,9 @@ with TemporaryDirectory() as folder:
         check(b"\x03\x03", aligned)
         check(undo, table)
         check(redo, aligned)
-        send(outline + b"b", b"First table field")
+        send(b"\x1b[Z", b"First table field")
         check(b"\t" + outline + b"f" + outline + b"fX", aligned.replace("😀 ", "X😀"))
-        check(undo + outline + b"bQ", aligned.replace("A", "QA"))
+        check(undo + b"\x1bxorg-table-previous-field\rQ", aligned.replace("A", "QA"))
         check(undo + outline + b"f" + outline + b"f" + outline + b"fZ",
               aligned + "\r\n| Z    |   |")
         check(undo + undo, aligned)

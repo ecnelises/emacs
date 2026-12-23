@@ -12,6 +12,9 @@ Use `M-X` for mode-specific commands. Pause after a prefix such as
 | --- | --- | --- |
 | Switch or create by name | C-x b | C-x b or ⌘B |
 | Switch or create in another window | C-x 4 b | C-x 4 b |
+| Clone an indirect buffer in another window | C-x 4 c | C-x 4 c |
+| Revert from disk | C-x x g | C-x x g |
+| Increase, decrease or reset type size | C-x + / C-x - / M-x text-scale-reset | C-x C-+ / C-x C-- / C-x C-0 |
 | Return to the most recently used buffer | C-x b RET | C-x b RET |
 | Cycle between buffers | C-x ← / C-x → | C-x ← / C-x → |
 | Ibuffer / quick picker | C-x C-b / C-c w l | C-x C-b / C-c w l |

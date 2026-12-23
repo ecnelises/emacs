@@ -264,6 +264,9 @@
       (session-command name label keys
         (lambda (ctx)
           (require-org ctx)
+          (when (and (or (refile? op) (memq op '(refile-other refile-goto)))
+                     (not (= (ctx 'slot) (ctx 'base-buffer))))
+            (error 'org "Refile from the base buffer"))
           (let*-values (((p m) (ctx 'selection))
                         ((rows) (org-scan (ctx 'view 'visible)))
                         ((i) (org-row-at rows (min p (or m p))))

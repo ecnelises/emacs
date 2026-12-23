@@ -299,6 +299,6 @@
       (command "org-table-iterate" "Recalculate a table until stable." '#() 'iterate)
       (command "org-table-next-field" "Align and move to the next table field." '#() 'next)
       (command "org-table-next-row" "Align and move down in this column." '#() 'down)
-      (command "org-table-previous-field" "Align and move back one field." '#("C-c C-x b") 'previous)
+      (command "org-table-previous-field" "Align and move back one field." '#() 'previous)
       (command "org-table-insert-hline" "Insert a horizontal rule below." '#() 'rule)))
 )

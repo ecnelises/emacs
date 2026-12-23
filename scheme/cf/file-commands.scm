@@ -58,7 +58,19 @@
         (if global? (set-default! 'global-auto-revert-mode on?) (set-local! 'auto-revert-mode on?))
         (format "~aAuto Revert ~a" (if global? "Global " "") (if on? "on" "off")))))
   (define (file-commands)
+    (define (clone other?)
+      (lambda (ctx)
+        (ctx 'clone-indirect
+             (and (current-prefix-argument) (ctx 'prompt "Indirect buffer name: ")) #f other?)))
     (list
+      (counted-command "clone-indirect-buffer-other-window" "Edit the same text with an independent window and restriction."
+        '#("C-x 4 c") (clone #t))
+      (counted-command "clone-indirect-buffer" "Edit this text through a new indirect buffer." '#() (clone #f))
+      (session-command "switch-to-buffer-base" "Visit the original buffer of this indirect buffer." '#()
+        (lambda (ctx)
+          (let ((j (ctx 'base-buffer)))
+            (when (= j (ctx 'slot)) (error 'indirect "This is the base buffer"))
+            (ctx 'jump j #f) (ctx 'buffer-name j))))
       (session-command "find-alternate-file" "Visit a file in place of this buffer." '#("C-x C-v")
         (lambda (ctx)
           (let ((path (ctx 'read-file "Find alternate file")))
@@ -71,6 +83,8 @@
         (lambda (ctx)
           (if (ssh-path? (ctx 'path)) (ctx 'project 'remote-revert)
               (begin (discard? ctx) (ctx 'revert #f)))))
+      (session-command "revert-buffer-quick" "Reload a clean file immediately, confirming any unsaved edits."
+        '#("C-x x g") (lambda (ctx) (ctx 'call "revert-buffer")))
       (session-command "revert-buffer-with-coding-system" "Reread this file with a coding system." '#("C-x RET r")
         (lambda (ctx) (let ((name (encoding ctx))) (discard? ctx) (ctx 'revert name))))
       (session-command "set-buffer-file-coding-system" "Choose a lossless file encoding." '#("C-x RET f")

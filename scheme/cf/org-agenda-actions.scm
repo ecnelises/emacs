@@ -47,6 +47,7 @@
                       (buffer-value 'org-agenda-move-date-from-past-immediately-to-today)))))))
     (list
       (source "switch-to" "Visit the selected source heading." 'visit)
+      (source "tree-to-indirect-buffer" "Show the selected live subtree in an indirect buffer." 'indirect)
       (source "goto" "Go to the source timestamp or heading." 'goto)
       (source "goto-mouse" "Go to the selected occurrence." 'goto)
       (source "todo" "Cycle the selected task and refresh." 'todo)

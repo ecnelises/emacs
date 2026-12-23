@@ -66,6 +66,15 @@ ready (NSView *v)
     && ![stats[@"failed"] boolValue];
 }
 
+static int
+matchingPanes (NSView *parent, NSString *source)
+{
+  if (parent.isHidden) return 0;
+  int count = [parent isKindOfClass:NSTextView.class] && [[(NSTextView *)parent string] isEqual:source];
+  for (NSView *v in parent.subviews) count += matchingPanes (v, source);
+  return count;
+}
+
 static NSFontTraitMask
 traits (NSTextView *v, NSString *token)
 {
@@ -281,6 +290,7 @@ checkOrgEditingUI (void)
 {
   [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
     static int step, attempts;
+    static CGFloat initialSize;
     const NSEventModifierFlags ctrl = NSEventModifierFlagControl;
     const NSEventModifierFlags opt = NSEventModifierFlagOption;
     const NSEventModifierFlags fn = NSEventModifierFlagFunction;
@@ -527,9 +537,45 @@ checkOrgEditingUI (void)
         REQUIRE (w.documentEdited && v.selectedRange.location == 0);
         key (w, @"z", 6, NSEventModifierFlagCommand);
         break;
-      default:
+      case 41:
         if (w.documentEdited) return;
+        initialSize = [(NSFont *)[v valueForKey:@"fixedFace"] pointSize];
+        key (w, @"x", 7, ctrl);
+        key (w, @"+", 24, ctrl | shift);
+        break;
+      case 42:
+        if ([(NSFont *)[v valueForKey:@"fixedFace"] pointSize] != initialSize + 1) return;
+        key (w, @"x", 7, ctrl);
+        key (w, @"0", 29, ctrl);
+        break;
+      case 43:
+        if ([(NSFont *)[v valueForKey:@"fixedFace"] pointSize] != initialSize) return;
+        v.selectedRange = NSMakeRange (item.location, 0);
+        key (w, @"x", 7, ctrl);
+        key (w, @"4", 21, 0);
+        key (w, @"c", 8, 0);
+        break;
+      case 44:
+        if (matchingPanes (w.contentView, original) != 2) return;
+        REQUIRE (v.selectedRange.location == item.location);
+        [v insertText:@"共享😀" replacementRange:v.selectedRange];
+        break;
+      case 45:
+        if (!w.documentEdited || matchingPanes (w.contentView, [original
+            stringByReplacingOccurrencesOfString:@"第二项" withString:@"共享😀第二项"]) != 2) return;
+        REQUIRE (v.selectedRange.location == item.location);
+        capture (v, @"indirect-edit.png");
+        key (w, @"x", 7, ctrl);
+        key (w, @"o", 31, 0);
+        break;
+      case 46:
+        if (v.selectedRange.location + [@"共享😀" length] != item.location) return;
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      default:
+        if (w.documentEdited || matchingPanes (w.contentView, original) != 2) return;
         REQUIRE ([v.string isEqual:original]);
+        NSLog (@"Text scale, indirect editing, independent point and shared undo passed");
         NSLog (@"F9 breakpoints, Org speed keys, list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input and guides, Babel key and undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);

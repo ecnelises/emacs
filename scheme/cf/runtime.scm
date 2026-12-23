@@ -2,7 +2,7 @@
 ;; The running editor has one extension registry. Its spine is persistent.
 ;; A failed profile, live evaluation or mode hook cannot partially publish it.
 (library (cf runtime)
-  (export with-runtime fresh-runtime with-buffer activate-buffer! forget-buffer! buffer-edit-mode explicit-buffer-modes
+  (export with-runtime fresh-runtime with-buffer activate-buffer! forget-buffer! clone-buffer-locals! buffer-edit-mode explicit-buffer-modes
           runtime-ref runtime-set! current-major-mode editor-buffer-id
           set-default! mode-default! set-local! kill-local-variable! local-variable?
           buffer-value with-variable-bindings variable-source variable-names mode-hook!
@@ -36,6 +36,11 @@
     (runtime-set! field (put (runtime-ref field) key entries)))
   (define (here)
     (or (editor-buffer-id) (error 'buffer "No current buffer")))
+  ;; These tables use immutable spines. Subsequent local-set-key! and
+  ;; set-local! operations in either view replace only its own entry.
+  (define (clone-buffer-locals! source target)
+    (for-each (lambda (field) (table! field target (table field source)))
+              '(locals org-file-settings local-keys)))
   (define (forget-buffer! id)
     (runtime-set! 'tracked-points
       (remp (lambda (r) (and (eq? id (cadr r)) (pair? (car r)) (memq (caar r) '(org-table-view org-preview org-clock-history org-clock-default org-mark))))
@@ -224,6 +229,7 @@
                     (or (and (char? value) (char<=? #\A value #\Z))
                         (and (fixnum? value) (<= 0 value 64))))
                    ((org-group-tags org-use-speed-commands org-priority-enable-commands org-priority-start-cycle-with-default) (boolean? value))
+                   ((org-indirect-buffer-display) (memq value '(other-window current-window new-frame)))
                    ((org-speed-commands)
                     (and (list? value) (for-all (lambda (item)
                       (and (pair? item) (string? (car item)) (= 1 (string-length (car item)))
@@ -340,6 +346,7 @@
                 '(org-group-tags . #t)
                 '(org-cite-global-bibliography)
                 '(org-use-speed-commands . #f)
+                '(org-indirect-buffer-display . other-window)
                 '(org-speed-commands)
                 '(org-tag-persistent-alist)
                 '(org-table-formula-constants)
