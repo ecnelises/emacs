@@ -36,6 +36,27 @@
     (define case-column #f)
     (define comment-column #f)
     (define continued-macro? #f)
+    ;; A class, struct or union head whose brace is on a later line.
+    (define class-head? #f)
+    (define (identifier-char? c)
+      (or (char-alphabetic? c) (char-numeric? c) (char=? c #\_)))
+    ;; Does code[from, to) introduce a class body? Only a key outside
+    ;; template brackets and before any parameter list counts, so
+    ;; template<class T> void f() { ... } still opens a function body.
+    (define (class-key? from to)
+      (let loop ((k from) (angle 0))
+        (and (< k to)
+             (let ((c (string-ref code k)))
+               (cond ((char=? c #\() #f)
+                     ((char=? c #\<) (loop (+ k 1) (+ angle 1)))
+                     ((char=? c #\>) (loop (+ k 1) (max 0 (- angle 1))))
+                     ((identifier-char? c)
+                      (let word ((e k))
+                        (if (and (< e to) (identifier-char? (string-ref code e))) (word (+ e 1))
+                            (or (and (zero? angle) (> e k)
+                                     (member (substring code k e) '("class" "struct" "union")))
+                                (loop e angle)))))
+                     (else (loop (+ k 1) angle)))))))
     ;; An unfinished C++ declaration at end of input can still be a
     ;; declaration prefix. Look for a terminator in the bounded context
     ;; once, without treating a literal or a comment as a terminator.
@@ -103,7 +124,11 @@
                                     (or (eqv? previous-end #\)) single-body?
                                         (and (pair? stack) (vector-ref (car stack) 5)
                                              (memv previous-end '(#\{ #\} #\; #\:)))))))))
-                 (set! stack (cons (vector depth close case-column ch unmatched-ifs statements?) stack)))
+                 ;; Index 6 marks a class body. Members there can end
+                 ;; with a colon, but a goto label cannot occur.
+                 (set! stack (cons (vector depth close case-column ch unmatched-ifs statements?
+                                           (and brace? (if (= i head) class-head? (class-key? head i))))
+                                   stack)))
                (when brace? (set! signature? #f))
                (when brace? (set! unmatched-ifs '()))
                (set! case-column #f)
@@ -150,13 +175,27 @@
                     (cond ((not (char=? (string-ref code k) #\:)) (loop (+ k 1)))
                           ((and (< k last) (char=? (string-ref code (+ k 1)) #\:)) (loop (+ k 2)))
                           (else k))))))
+      (define class-scope? (and (pair? stack) (vector-ref (car stack) 6)))
+      ;; An access label is the keyword, an optional Qt "slots"
+      ;; qualifier and a single colon. "public static int x;" is a
+      ;; member declaration, so it keeps the member column.
       (define access?
-        (and cpp? (not member-column) (exists word? '("public" "private" "protected"))))
-      (define goto-label?
+        (and cpp? (not member-column) colon
+             (exists (lambda (s)
+                       (and (word? s)
+                            (let ((k (skip-space (+ head (string-length s)))))
+                              (or (= k colon)
+                                  (and (or (word-at? "slots" k) (word-at? "Q_SLOTS" k))
+                                       (= (skip-space (+ k (if (word-at? "slots" k) 5 7))) colon))))))
+                     '("public" "private" "protected"))))
+      ;; "name:" alone. In a class body it is a member-level label such
+      ;; as Qt's "signals:", ends the statement and keeps the member column.
+      (define bare-label?
         (and colon (> colon head) (not ternary?) (not label?) (not access?)
              (let loop ((k head))
                (if (and (< k colon) (identifier? (string-ref code k))) (loop (+ k 1))
                    (= (skip-space k) colon)))))
+      (define goto-label? (and bare-label? (not class-scope?)))
       (define else? (word? "else"))
       (define conditional? (or (word? "if") (and else? (word-at? "if" (skip-space (+ head 4))))))
       (define controls? (or conditional? else? (exists word? '("for" "while" "switch" "catch" "foreach" "using"))))
@@ -212,7 +251,7 @@
           (when (and csharp? label?) (set! case-column (+ current width)))
           ;; For a constructor or base-class list, align the remaining
           ;; entries with the first entry, not with the preceding comma.
-          (when (and cpp? colon (not label?) (not access?) (not goto-label?)
+          (when (and cpp? colon (not label?) (not access?) (not bare-label?)
                      (or (eqv? colon head) (word? "class") (word? "struct")
                          (let ((left (tail code head colon)))
                            (and left (char=? (string-ref code left) #\))))))
@@ -220,7 +259,7 @@
               (set! member-column
                 (if (> first last) expression-column
                     (+ current (columns (substring text head first)))))))
-          (set! in-expression? (not (or (memv end '(#\; #\{ #\})) label? access? goto-label?)))
+          (set! in-expression? (not (or (memv end '(#\; #\{ #\})) label? access? bare-label?)))
           (unless in-expression? (set! member-column #f) (set! ternary? #f))
           (set! pending
             (cond ((unbraced?) (+ current width))
@@ -242,6 +281,9 @@
                   ((continuation?) (+ (or case-column depth) width))
                   (else #f)))
           (set! previous-end end)
+          (set! class-head?
+            (or (and class-head? (not (memv end '(#\; #\{ #\}))))
+                (and (not (memv end '(#\; #\{ #\}))) (class-key? head stop))))
           (set! single-body? (or label? (unbraced?)))))
       (values (if (and keep? inside-comment? (not star?)) (or comment-column col) col) blank-line?
               (or (and (eqv? prev #\nul) 'string) macro? (and inside-comment? (not star?)))

@@ -163,6 +163,32 @@ return 0;
     ):
         with editor(root / "sample.cpp", before) as (_, check):
             check(b"\x0e\x06\r!", after)
+    # Replayed GNU Emacs 31.1 -Q differences, 2026-12-21. An identifier
+    # followed by a colon is not a goto label in a class body (GNU keeps
+    # the member column). Only "public:" style lines are access labels,
+    # so a Java-like "public static int x;" stays a member. GNU -Q gives
+    # 23 columns to the members after that line, which is not mirrored.
+    with editor(root / "sample.cpp", "class C {\n  public:") as (_, check):
+        check(b"\x0e" + b"\x06" * 4 + b"\r!", "class C {\n  pu\n  !blic:")
+    for raw, columns in (
+        ("class Foo {\npublic static int value;\npublic int func() {\nreturn 2;\n}\n};\n", [0, 2, 2, 4, 2, 0]),
+        ("void f() {\nretry:\nx();\n}\n", [0, 1, 2, 0]),
+        ("template <class T> void f() {\nretry:\nx();\n}\n", [0, 1, 2, 0]),
+        ("struct S\n{\nready:\nint x;\n};\n", [0, 0, 2, 2, 0]),
+        ("class W {\npublic slots:\nvoid run();\nprotected :\nint x;\n};\n", [0, 0, 2, 0, 2, 0]),
+    ):
+        aligned = "".join(" " * n + s for n, s in zip(columns, raw.splitlines(True), strict=True))
+        with editor(root / "access.cpp", raw) as (_, check):
+            check(b"\x18h" + mx("indent-region"), aligned)
+            check(b"\x18h\t", aligned)
+    # Intended differences: GNU -Q pairs a quote typed after a digit, and
+    # marks the buffer modified when a closer skips whitespace to the
+    # next closer. Rev keeps the digit separator and leaves text alone.
+    for suffix in ("c", "cpp"):
+        with editor(root / ("sample." + suffix), "1") as (_, check):
+            check(b"\x05'!", "1'!")
+        with editor(root / ("sample." + suffix), "{\n    \n}") as (_, check):
+            check(b"\x0e\x05}!", "{\n    \n}!")
     macro = "#define START do { \\\n    int v = 10; \\\n    ++v;\n"
     raw = '''void f() {
 const int many = 1'000;
