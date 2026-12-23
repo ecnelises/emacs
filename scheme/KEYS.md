@@ -114,6 +114,7 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
 | Toggle project tree, choose entry | C-c ; B / C-c ; j | C-; B / C-; j |
+| Reveal the current file in the sidebar | C-c ; l | C-; l |
 | Magit status or dispatch | C-x g / C-x M-g | C-x g / C-x M-g |
 | Projectile files, buffers, projects | C-c p f / b / p | C-c p f / b / p |
 | Open Workbench | C-c W or C-c ; w | ⌘⇧W or C-; w |

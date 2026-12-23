@@ -942,16 +942,50 @@ cf_ui_test (void)
         REQUIRE (v == pane && !side.acceptsFirstResponder);
         if (step == 14)
           {
-            REQUIRE ([side.string containsString:@"daily.org"] && [side.string containsString:@"folder/"]);
+            REQUIRE ([side.string hasPrefix:@"Files "] && [side.string containsString:@"folder/"]);
+            REQUIRE (attribute (side, @"daily.org", NSBackgroundColorAttributeName));
             tree = side;
             capture (side, @"sidebar.png");
             id folder = side.accessibilityChildren[1];
-            REQUIRE ([[folder accessibilityLabel] hasSuffix:@"folder/"] && [folder accessibilityPerformPress]);
+            REQUIRE ([[folder accessibilityLabel] hasSuffix:@"folder/"]
+                     && [[folder accessibilityHelp] hasSuffix:@"/folder"] && [folder accessibilityPerformPress]);
           }
         else
           {
+            static BOOL requestedReveal, requestedRefresh;
+            static CGFloat fileY;
             if (![side.string containsString:@"preview.png"]) return;
             REQUIRE (side == tree && [side.string containsString:@"daily.org"]);
+            NSRect row = lineAt (side, @"daily.org", NO);
+            row.origin.y += side.textContainerOrigin.y;
+            if (!requestedReveal)
+              {
+                REQUIRE (!NSIntersectsRect (side.visibleRect, row));
+                key (w, @"c", 8, NSEventModifierFlagControl);
+                key (w, @";", 41, 0);
+                key (w, @"l", 37, 0);
+                requestedReveal = YES;
+                return;
+              }
+            if (!NSIntersectsRect (side.visibleRect, row)) return;
+            REQUIRE (attribute (side, @"daily.org", NSBackgroundColorAttributeName));
+            if (!requestedRefresh)
+              {
+                fileY = NSMinY (row) - NSMinY (side.visibleRect);
+                NSString *folder = [side.accessibilityChildren[1] accessibilityHelp];
+                REQUIRE ([@"" writeToFile:[folder stringByAppendingPathComponent:@"row-00.txt"]
+                    atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+                key (w, @"c", 8, NSEventModifierFlagControl);
+                key (w, @";", 41, 0);
+                key (w, @"r", 15, 0);
+                requestedRefresh = YES;
+                return;
+              }
+            if (![side.string containsString:@"row-00.txt"]) return;
+            CGFloat restoredY = NSMinY (row) - NSMinY (side.visibleRect);
+            if (fabs (restoredY - fileY) >= 2)
+              NSLog (@"Sidebar file row moved from %.1f to %.1f", fileY, restoredY);
+            REQUIRE (fabs (restoredY - fileY) < 2);
             key (w, @"c", 8, NSEventModifierFlagControl);
             key (w, @";", 41, 0);
             key (w, @"b", 11, 0);

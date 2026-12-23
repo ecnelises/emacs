@@ -357,6 +357,7 @@
       ("dired-sidebar-refresh-buffer" "Refresh the Directory Tree" sidebar-refresh)
       ("dired-sidebar-up-directory" "Show Parent Directory" sidebar-up "C-c ; u")
       ("dired-sidebar-toggle-hidden" "Toggle Hidden Files in the Directory Tree" sidebar-hidden "C-c ; .")
+      ("dired-sidebar-reveal-current-file" "Reveal Current File in Sidebar" sidebar-reveal "C-c ; l" "C-; l")
       ("workbench-sidebar" "Toggle File Sidebar" sidebar "C-; b" "C-c ; b")
       ("workbench-sidebar-find" "Find in Sidebar" sidebar-find "C-; j" "C-c ; j")
       ("workbench-sidebar-refresh" "Refresh Sidebar" sidebar-refresh "C-; r" "C-c ; r")

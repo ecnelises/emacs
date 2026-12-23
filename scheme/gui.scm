@@ -14,6 +14,7 @@
 (import (cf inline) (cf org-inline) (cf org-table-guide) (cf org-layout) (cf runtime) (cf decorations) (cf orderless) (cf pages) (cf minibuffer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
 
 (import (only (cf org-speed) org-speed-entry) (only (cf org-typing) org-input-line?) (only (cf text-flow) writing-mode?) (cf kmacro) (cf isearch) (cf arguments) (cf rectangle))
+(import (only (cf navigator) sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-row-label sidebar-row-path))
 (define installed-fonts (foreign-procedure "cf_gui_font_families" () string))
 (font-families
   (lambda ()
@@ -21,8 +22,9 @@
       (let loop ((names '()))
         (let ((name (get-line in)))
           (if (eof-object? name) (reverse names) (loop (cons name names))))))))
-(define sidebar (foreign-procedure "cf_gui_sidebar" (int) void))
-(define sidebar-row (foreign-procedure "cf_gui_sidebar_row" (int string) void))
+(define sidebar (foreign-procedure "cf_gui_sidebar" (int string) void))
+(define sidebar-row (foreign-procedure "cf_gui_sidebar_row" (int string string) void))
+(define sidebar-current (foreign-procedure "cf_gui_sidebar_current" (int int) void))
 (define grid-size (foreign-procedure "cf_gui_terminal_size" () unsigned))
 (define grid-show (foreign-procedure "cf_gui_terminal" (void*) void))
 (define metal-mode (foreign-procedure "cf_gui_metal" (int) int))
@@ -525,11 +527,20 @@
                 (else (send 1 0 0 (view 'visible))))
           (hashtable-set! versions id version))))
     (sync-renderer!)
-    (let ((rows (project 'sidebar-lines)))
-      (unless (eq? rows sidebar-items)
-        (set! sidebar-items rows)
-        (sidebar (if rows (length rows) 0))
-        (when rows (for-each sidebar-row (iota (length rows)) rows))))
+    (let* ((tree (project 'sidebar-tree)) (changed? (not (eq? tree sidebar-items))))
+      (when changed?
+        (set! sidebar-items tree)
+        (if tree
+            (let* ((rows (sidebar-tree-rows tree)) (count (vector-length rows)))
+              (sidebar count (sidebar-tree-root tree))
+              (do ((i 0 (+ i 1))) ((= i count))
+                (let ((row (vector-ref rows i)))
+                  (sidebar-row i (sidebar-row-label row) (sidebar-row-path row)))))
+            (sidebar 0 "")))
+      (when tree
+        (let ((active (project 'sidebar-active slot)))
+          (sidebar-current (or active -1)
+                          (if (and changed? (not passive?) (sidebar-tree-reveal tree)) 1 0)))))
     (let ((redisplay? (not (equal? geometry (cons (panes 'tree) (panes 'focused))))))
       (arrange! #f)
       ;; AppKit can collapse an inactive selection during reparenting or

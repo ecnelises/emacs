@@ -756,6 +756,7 @@ menu actions and ⌘⇧L. Session font settings reset on profile reload.
 | Dim lines outside the active line | C-c ; f | C-; f |
 | Toggle the file sidebar | C-c ; b | C-; b |
 | Filter sidebar entries or refresh | C-c ; j / C-c ; r | C-; j / C-; r |
+| Reveal the current file in the sidebar | C-c ; l | C-; l |
 | Workbench or contextual actions | C-c ; w / C-c ; e | C-; w / C-; e |
 
 Up to 32 tabs remember independent split layouts and window histories.
@@ -763,10 +764,15 @@ Only one AppKit window is created. Selecting a tab never reopens a closed
 file. Use `C-c ; B` (`dired-sidebar-toggle-sidebar`) for the project tree
 or `C-c ; b` for the current directory. In Dired either opens the listed
 directory. Click a folder or choose it with `C-c ; j` to expand or collapse
-it. Selecting a file opens it in the editor. `C-c ; .` toggles hidden files,
-`C-c ; u` moves to the parent, and `C-c ; r` refreshes expanded directories.
-The snapshot skips links and special files. The terminal reserves space
-above 60 columns. The filtered list searches the whole snapshot.
+it. The picker shows paths relative to the sidebar root. The active file
+is highlighted when its row is visible in the tree. Use `C-c ; l`
+(`dired-sidebar-reveal-current-file`) to expand its ancestors and scroll to
+it. Reveal opens the current project tree when the file is outside the
+displayed root, and shows hidden files if the path needs them.
+`C-c ; .` toggles hidden files, `C-c ; u` moves to the parent, and `C-c ; r`
+refreshes expanded directories. Reopening a collapsed branch restores its
+expanded subdirectories. The tree skips links and special files. The
+terminal reserves space above 60 columns.
 
 Projectile commands use the same project roots and open buffers as
 `C-x p`. Under `C-c p`, use `p` to switch projects, `f` for files, `b`

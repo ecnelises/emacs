@@ -52,7 +52,7 @@ with TemporaryDirectory() as tmp:
         assert re.search(rb"\x1b\[7m> Menlo {125}\x1b\[0m", menu), menu[-500:]
         send(mx("set-frame-font") + b"Menlo-Regular\r", b"Cocoa font: Menlo-Regular 19 pt")
 
-        opened = send(mx("dired-sidebar-toggle-sidebar"), b"Files " + root.name.encode())
+        opened = send(mx("dired-sidebar-toggle-sidebar"), b"2 entries   C-c ; j")
         assert b"src/" in opened and b"sibling.txt" in opened and b"redirect" not in opened
         expanded = send(b"\x03;jsrc/\r", b"4 entries   C-c ; j")
         assert "▾ src/".encode() in expanded and b"daily.scm" in expanded
@@ -60,6 +60,59 @@ with TemporaryDirectory() as tmp:
         send(b"\x03;jsrc/\r", "▸ src/".encode())
         send(b"\x03;jsibling\r", b"Opened sibling.txt")
         send(b"\x03;b", b"Sidebar closed")
+
+    tree = root / "tree"
+    nested = tree / "left" / "nested"
+    right = tree / "right"
+    nested.mkdir(parents=True)
+    right.mkdir()
+    (tree / ".chez-project").touch()
+    (right / "same.txt").write_text("right file\n")
+    for i in range(28):
+        (tree / f"item-{i:02}.txt").touch()
+    sidebar_status = b" entries   C-c ; j"
+    with editor(nested / "same.txt", "left file\n", size=(12, 120)) as (send, check):
+        shown = send(b"\x03;B", sidebar_status)
+        assert b"Files tree" in shown and "▸ left/".encode() in shown
+        shown = send(b"\x03;l", sidebar_status)
+        assert "▾ nested/".encode() in shown and b"\x1b[7m      same.txt" in shown
+        collapsed = send(b"\x1b[<0;3;3M\x1b[<0;3;3m", sidebar_status)
+        assert "▸ left/".encode() in collapsed
+        shown = send(b"\x1b[<0;3;3M\x1b[<0;3;3m", sidebar_status)
+        assert "▾ nested/".encode() in shown
+
+        send(b"\x03;jright/\r", sidebar_status)
+        shown = send(b"\x03;j", b"1/34  Filter:")
+        assert b"left/nested/same.txt" in shown and b"right/same.txt" in shown
+        send(b"right/same.txt\r", b"Opened same.txt")
+        check(b"\x1b<!", "!right file\n", right / "same.txt")
+        send(b"\x03;jitem-16.txt\r", b"Opened item-16.txt")
+        shown = send(b"\x03;l", sidebar_status)
+        assert b"\x1b[7m  item-16.txt" in shown and b"\x1b[2;1H\x1b[2K  item-07.txt" in shown
+        (tree / "aaa.txt").touch()
+        send(b"\x03;r", sidebar_status)
+        send(b"\x1b[<0;3;2M\x1b[<0;3;2m", b"Opened item-07.txt")
+
+        # An expanded branch can disappear between scans. The remaining
+        # listing must still refresh and must not follow a replacement link.
+        nested.rename(root / "moved")
+        nested.symlink_to(root / "moved")
+        send(b"\x03;jleft/nested/same.txt\r", b"Directory changed. Refresh the tree")
+        send(b"\x03;r", sidebar_status)
+        shown = send(b"\x03;jsame.txt", b"1/1")
+        assert b"right/same.txt" in shown and b"left/nested/same.txt" not in shown
+        send(cancel, b"Cancelled")
+
+    hidden = tree / ".meta"
+    hidden.mkdir()
+    with editor(hidden / "note.txt", "hidden file\n", size=(12, 120)) as (send, check):
+        shown = send(b"\x03;l", sidebar_status)
+        assert "▾ .meta/".encode() in shown and b"\x1b[7m    note.txt" in shown
+        send(b"\x03;b", b"Sidebar closed")
+        send(b"\x03;b", b"Files .meta   1 entries")
+        send(b"\x18\x06" + str(tree / "item-20.txt").encode() + b"\r", b"Opened file")
+        shown = send(b"\x03;l", sidebar_status)
+        assert b"Files tree" in shown and b"\x1b[7m  item-20.txt" in shown
 
     # CSI-u and xterm modifyOtherKeys both encode Ctrl-Shift-Backspace.
     whole, other = b"\x1b[127;6u", b"\x1b[27;6;8~"

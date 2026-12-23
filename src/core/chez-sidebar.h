@@ -1,17 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// One TextKit document, one viewport. Only opaque Scheme row indices
-// cross back into the editor. Truncation never changes the click target.
+// One TextKit document and one viewport. Paths identify scroll anchors
+// and tooltips. Activation sends the Scheme row index.
 @interface CFSidebarEntry : NSAccessibilityElement
 @property NSUInteger index, offset;
+@property NSString *path;
 @end
 
 @interface CFSidebarView : CFMetalTextView
 @property NSMutableArray<CFSidebarEntry *> *entries;
 @property NSUInteger expected, pressed;
+@property int currentIndex;
 @property NSArray *style;
+@property NSString *rootPath, *scrollAnchor;
+@property CGFloat scrollInset;
 - (NSRect)rectForEntry:(CFSidebarEntry *)entry;
 - (BOOL)activateEntry:(CFSidebarEntry *)entry;
 @end
+
+static NSString *
+sidebar_label (NSString *name)
+{
+  name = [[name componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]
+                componentsJoinedByString:@"↩"];
+  return [name stringByReplacingOccurrencesOfString:@"\t" withString:@"⇥"];
+}
 
 @implementation CFSidebarEntry
 - (NSRect)accessibilityFrame
@@ -130,7 +142,10 @@ cf_sidebar_layout (void)
 - (NSString *)view:(NSView *)view stringForToolTip:(NSToolTipTag)tag
              point:(NSPoint)point userData:(void *)data
 {
-  return [self entryAt:point].accessibilityLabel;
+  CFSidebarEntry *entry = [self entryAt:point];
+  if (entry) return entry.accessibilityHelp;
+  return point.y < NSMinY ([self rectForEntry:self.entries.firstObject])
+    ? sidebar_label (self.rootPath) : nil;
 }
 
 - (void)setFrameSize:(NSSize)size
@@ -143,6 +158,53 @@ cf_sidebar_layout (void)
     }
 }
 
+- (void)rememberScrollAnchor
+{
+  NSPoint origin = self.visibleRect.origin;
+  CFSidebarEntry *top = [self entryAt:origin];
+  self.scrollAnchor = top.path;
+  self.scrollInset = top ? origin.y - NSMinY ([self rectForEntry:top]) : 0;
+}
+
+- (NSRange)currentRange
+{
+  if (self.currentIndex < 0 || (NSUInteger)self.currentIndex >= self.entries.count)
+    return NSMakeRange (0, 0);
+  CFSidebarEntry *entry = self.entries[self.currentIndex];
+  return NSMakeRange (entry.offset, entry.accessibilityLabel.length);
+}
+
+- (void)paintCurrentFile
+{
+  NSRange range = [self currentRange];
+  if (!range.length) return;
+  NSColor *accent = host.syntaxColors[1] ?: NSColor.controlAccentColor;
+  NSColor *fill = [self.backgroundColor blendedColorWithFraction:.22 ofColor:accent];
+  [self.layoutManager addTemporaryAttribute:NSBackgroundColorAttributeName
+      value:fill ?: NSColor.selectedTextBackgroundColor forCharacterRange:range];
+}
+
+- (void)showCurrentFile:(int)index reveal:(BOOL)reveal
+{
+  if (index != self.currentIndex)
+    {
+      NSRange previous = [self currentRange];
+      if (previous.length)
+        {
+          self.entries[self.currentIndex].accessibilityValue = nil;
+          [self.layoutManager removeTemporaryAttribute:NSBackgroundColorAttributeName
+                                      forCharacterRange:previous];
+        }
+      self.currentIndex = index;
+      if (index >= 0 && (NSUInteger)index < self.entries.count)
+        self.entries[index].accessibilityValue = @"Current file";
+      [self paintCurrentFile];
+      [self setNeedsDisplayInRect:self.visibleRect];
+    }
+  NSRange range = [self currentRange];
+  if (reveal && range.length) [self scrollRangeToVisible:range];
+}
+
 - (void)refreshAppearance
 {
   if (!self.expected || self.entries.count != self.expected) return;
@@ -152,6 +214,7 @@ cf_sidebar_layout (void)
   NSColor *accent = host.syntaxColors[1] ?: NSColor.controlAccentColor;
   NSArray *style = @[source.variableFace ?: editor_font (YES, 0, NO), ink, paper, accent];
   if ([self.style isEqual:style]) return;
+  if (self.style) [self rememberScrollAnchor];
   self.style = style;
   self.backgroundColor = [paper blendedColorWithFraction:.045 ofColor:ink] ?: paper;
   viewport_background (self.enclosingScrollView, self.backgroundColor);
@@ -163,11 +226,16 @@ cf_sidebar_layout (void)
   p.lineBreakMode = NSLineBreakByTruncatingMiddle;
   NSMutableParagraphStyle *heading = [p mutableCopy];
   heading.paragraphSpacing = 5;
-  NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:@"Files\n"
+  NSString *titleText = [@"Files " stringByAppendingString:sidebar_label (self.rootPath.lastPathComponent)];
+  self.accessibilityLabel = titleText;
+  NSMutableAttributedString *text = [[NSMutableAttributedString alloc]
+    initWithString:[titleText stringByAppendingString:@"\n"]
     attributes:@{NSFontAttributeName:title, NSForegroundColorAttributeName:ink,
                  NSParagraphStyleAttributeName:heading}];
+  CFSidebarEntry *anchor = nil;
   for (CFSidebarEntry *entry in self.entries)
     {
+      if ([entry.path isEqualToString:self.scrollAnchor]) anchor = entry;
       entry.offset = text.length;
       NSString *label = entry.accessibilityLabel;
       BOOL directory = [label hasSuffix:@"/"];
@@ -179,7 +247,16 @@ cf_sidebar_layout (void)
     }
   NSPoint origin = self.visibleRect.origin;
   [self.textStorage setAttributedString:text];
-  if (origin.y > 0) [self scrollPoint:origin];
+  [self paintCurrentFile];
+  if (anchor || origin.y > 0)
+    {
+      // Lay out the new height before the clip view clamps the scroll point.
+      [self.layoutManager ensureLayoutForTextContainer:self.textContainer];
+      [self sizeToFit];
+      if (anchor) origin.y = NSMinY ([self rectForEntry:anchor]) + self.scrollInset;
+      [self scrollPoint:origin];
+    }
+  self.scrollAnchor = nil;
   [self.window invalidateCursorRectsForView:self];
   [self removeAllToolTips];
   [self addToolTipRect:self.bounds owner:self userData:NULL];
@@ -196,7 +273,7 @@ cf_sidebar_sync (void)
 }
 
 void
-cf_gui_sidebar (int count)
+cf_gui_sidebar (int count, const char *root)
 {
   @autoreleasepool
     {
@@ -234,30 +311,42 @@ cf_gui_sidebar (int count)
           [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(windowResized:)
                 name:NSWindowDidResizeNotification object:host.window];
         }
+      NSString *path = [NSString stringWithUTF8String:root] ?: @"/";
+      if ([view.rootPath isEqualToString:path]) [view rememberScrollAnchor];
+      else [view scrollPoint:NSZeroPoint];
+      view.rootPath = path;
       view.style = nil;
       view.entries = [NSMutableArray arrayWithCapacity:count];
       view.expected = count;
       view.pressed = NSNotFound;
+      view.currentIndex = -1;
     }
 }
 
 void
-cf_gui_sidebar_row (int index, const char *title)
+cf_gui_sidebar_row (int index, const char *title, const char *path)
 {
   @autoreleasepool
     {
       CFSidebarView *view = host.sidebar.documentView;
       if (index < 0 || (NSUInteger)index != view.entries.count || view.entries.count >= view.expected) return;
-      NSString *name = [NSString stringWithUTF8String:title] ?: @"�";
-      name = [[name componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]
-                        componentsJoinedByString:@"↩"];
-      name = [name stringByReplacingOccurrencesOfString:@"\t" withString:@"⇥"];
       CFSidebarEntry *entry = [CFSidebarEntry new];
       entry.accessibilityParent = view;
       entry.accessibilityRole = NSAccessibilityButtonRole;
-      entry.accessibilityLabel = name;
+      entry.accessibilityLabel = sidebar_label ([NSString stringWithUTF8String:title] ?: @"�");
+      entry.path = [NSString stringWithUTF8String:path] ?: @"�";
+      entry.accessibilityHelp = sidebar_label (entry.path);
       entry.index = index;
       [view.entries addObject:entry];
       if (view.entries.count == view.expected) [view refreshAppearance];
+    }
+}
+
+void
+cf_gui_sidebar_current (int index, int reveal)
+{
+  @autoreleasepool
+    {
+      [(CFSidebarView *)host.sidebar.documentView showCurrentFile:index reveal:reveal != 0];
     }
 }

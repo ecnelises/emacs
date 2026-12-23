@@ -10,9 +10,10 @@ if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
-trap 'rm -f "$dir/lists.org" "$dir/hints.c" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$long"; rmdir "$dir/folder" "$dir"' EXIT
+trap 'rm -f "$dir/lists.org" "$dir/hints.c" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$long"; rmdir "$dir/folder" "$dir"' EXIT
 mkdir "$dir/folder"
 cp "$(dirname "$0")/../../doc/lispintro/cons-3.png" "$dir/folder/preview.png"
+for i in $(seq 1 40); do touch "$dir/folder/row-$i.txt"; done
 touch "$long"
 cat >"$dir/daily.org" <<'ORG'
 #+TITLE: 一周计划 / Weekly notes
