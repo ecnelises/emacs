@@ -86,9 +86,17 @@
                      data)))
                (lambda () (close-port port)))))))
   (define (write-bytes path previous data executable?)
-    (let ((old (or previous #vu8())))
-      (case (save path (cond (previous 1) (executable? 2) (else 0)) old (bytevector-length old)
-                  data (bytevector-length data))
+    (define (attempt path previous)
+      (let ((old (or previous #vu8())))
+        (save path (cond (previous 1) (executable? 2) (else 0)) old (bytevector-length old)
+              data (bytevector-length data))))
+    (let ((status (attempt path previous)))
+      (case (if (and (= status -2) previous (not (file-exists? path #f)))
+                ;; Deleted on disk since it was loaded (a branch switch or
+                ;; a cleanup). GNU writes the buffer back. Exclusive
+                ;; creation cannot replace anything that appeared since.
+                (attempt path #f)
+                status)
         ((1) (void))
         ((0) (error 'save "file changed on disk"))
         ((-2) (error 'save "need a writable, owned regular file with one link"))

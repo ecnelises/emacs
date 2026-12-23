@@ -66,6 +66,33 @@ with TemporaryDirectory() as tmp:
         send(end+b"!"+save,b"Saved")
         assert path.read_bytes()=="新文件!".encode("gbk")
 
+    # A file deleted on disk is written back with exclusive creation.
+    # Read-only files and a second hard link are refused; core.emacs
+    # covers the symlink refusal.
+    import os
+    with editor(path, "text") as (send, check):
+        path.unlink()
+        send(b"!"+save, b"Saved")
+        assert path.read_text()=="!text"
+        path.unlink()
+        path.write_text("replaced")
+        send(b"?"+save, b"changed on disk")
+        assert path.read_text()=="replaced"
+        path.unlink()
+        check(b"", "!?text")
+    with editor(path, "keep") as (send, check):
+        os.chmod(path, 0o444)
+        send(b"X"+save, b"need a writable")
+        assert path.read_text()=="keep"
+        os.chmod(path, 0o644)
+        check(b"", "Xkeep")
+        pair = root/"pair.txt"
+        os.link(path, pair)
+        send(b"Y"+save, b"need a writable")
+        assert pair.read_text()=="Xkeep"
+        pair.unlink()
+        check(b"", "XYkeep")
+
     buffers=b"\x18\x02"
     state=str(root/"state")
     file3=root/"test.scm"
