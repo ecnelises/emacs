@@ -353,6 +353,7 @@
       (command "org-agenda-dim-blocked-tasks" "Identify and explain blocked tasks." (lambda (ctx) (toggle 'blocked ctx)))
       (command "org-agenda-reset-view" "Reset agenda filters and views." (lambda (ctx) (set! features '()) (open-view ctx 'calendar)))
       (command "org-agenda-redo-all" "Rebuild all sections of the agenda." show)
+      (command "org-agenda-info" "Open the agenda manual." (lambda (ctx) (make-agenda-control render 'info #f)))
       (command "org-agenda-toggle-time-grid" "Show time divisions." (lambda (ctx) (toggle 'grid ctx)))
       (command "org-agenda-later" "Move forward one agenda span." (shift 1))
       (command "org-agenda-earlier" "Move back one agenda span." (shift -1))

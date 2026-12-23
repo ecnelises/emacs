@@ -8,6 +8,12 @@ checkbox. Structural edits work on the whole buffer. Widen first with
 See [Workbench](WORKBENCH.md#notes-tasks-and-navigation) for profile
 settings, capture templates and archive behavior.
 
+Use `C-c C-x I` for help on the element at point or the agenda.
+`M-x org-info` opens the installed GNU Org manual from `INFOPATH` or
+`Info-directory-list`, falling back to this bundled guide. Use
+`[[info:rev-org#Tables][Tables]]` to link here or `M-x org-store-link`
+from an Info node. See [Offline manuals](DAILY.md#offline-manuals).
+
 ## Syntax and faces
 
 Headlines use eight colors, starting again at level nine. Tags, task

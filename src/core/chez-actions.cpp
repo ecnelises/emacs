@@ -221,3 +221,23 @@ cf_file_chmod (const char *path, int mode, const unsigned char *expected) noexce
   if (st.st_nlink != 1 || st.st_uid != geteuid ()) return -3;
   return fchmod (f.fd, mode) == 0 ? 1 : -1;
 }
+
+// Read a plain or gzip-compressed Info manual from a configured directory.
+// The byte cap also applies after decompression. zlib accepts concatenated
+// streams and verifies each trailer before reporting end of input.
+extern "C" intptr_t
+cf_info_read (const char *file, unsigned char *out, size_t cap) noexcept
+{
+  File input {open (file, O_RDONLY | O_CLOEXEC | O_NONBLOCK)};
+  struct stat st;
+  if (input.fd < 0 || fstat (input.fd, &st) || !S_ISREG (st.st_mode)
+      || st.st_size > 16 * 1024 * 1024 || cap > 16 * 1024 * 1024)
+    return -1;
+  auto stream = gzdopen (input.fd, "rb");
+  if (!stream) return -1;
+  input.fd = -1;
+  int n = gzread (stream, out, static_cast<unsigned> (cap));
+  bool complete = gzeof (stream);
+  if (gzclose (stream) != Z_OK || n < 0) return -1;
+  return complete ? n : -2;
+}

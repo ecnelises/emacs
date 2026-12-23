@@ -24,7 +24,7 @@
          (exists (lambda (name)
                    (let ((b (+ i (string-length name))))
                      (and (<= b (string-length s)) (string=? name (substring s i b)))))
-                 '("https://" "http://" "file:" "id:" "attachment:" "mailto:"))))
+                 '("https://" "http://" "file:" "id:" "info:" "attachment:" "mailto:"))))
   (define (external-link s i last-angle)
     (define n (string-length s))
     (define angle? (eqv? #\< (string-ref s i)))

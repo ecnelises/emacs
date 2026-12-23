@@ -279,6 +279,27 @@ the scroll wheel. Typing returns to the live viewport. Alternate-screen
 programs receive the shifted page keys directly. Use the separate [build commands](#compile-test-and-run-without-compileel)
 for retained logs and jumping to errors.
 
+## Offline manuals
+
+Use `C-h i` to browse the bundled Rev guides or `C-h r` for the editor
+manual. The directory also lists installed UTF-8 `.info` and `.info.gz`
+manuals, including manuals with numbered parts. Search paths come from
+`Info-directory-list`, then `INFOPATH`, then standard installation
+directories. Use absolute paths in your profile, for example
+
+```scheme
+(import (cf extensions))
+(set-default! 'Info-directory-list '("/opt/local/share/info"))
+```
+
+Use `m` for menu items, `TAB` or `S-TAB` to visit references and `RET`
+to follow a reference. Use `n`, `p`, `u`, `t` and `d` for next, previous,
+up, top and directory. Jump with `g` and a node such as `(rev-org)Agenda`.
+Use `s` and `}` to find text in this manual, `i` to filter nodes and
+index terms, `l` and `r` for history and `q` to return to your document.
+The reader supports single-line references, with 16 MiB available for
+one expanded manual. It displays files as text and never evaluates them.
+
 ## Local clients
 
 Start a service with `M-x server-start` or an interactive launch such as

@@ -10,6 +10,8 @@ Use `M-X` for mode-specific commands. Pause after a prefix such as
 
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
+| Offline manuals / editor manual | C-h i / C-h r | C-h i / C-h r |
+| Contextual Org manual | C-c C-x I | C-c C-x I |
 | Switch or create by name | C-x b | C-x b or ⌘B |
 | Switch or create in another window | C-x 4 b | C-x 4 b |
 | Clone an indirect buffer in another window | C-x 4 c | C-x 4 c |
