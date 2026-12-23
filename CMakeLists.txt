@@ -153,7 +153,8 @@ if(BUILD_TESTING)
     add_test(NAME core.minibuffer COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/minibuffer.scm" "${PROJECT_SOURCE_DIR}/scheme")
     add_test(NAME core.chez-source COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
-      "${PROJECT_SOURCE_DIR}/test/core/chez-source.scm" "${PROJECT_SOURCE_DIR}/scheme")
+      "${PROJECT_SOURCE_DIR}/test/core/chez-source.scm" "$<TARGET_FILE:chez_text>"
+      "${PROJECT_SOURCE_DIR}/scheme")
     add_test(NAME core.chez-changes COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-changes.scm" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/scheme")

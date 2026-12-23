@@ -602,6 +602,7 @@ cf_ui_test (void)
             key (w, @"x", 7, ctrl);
             key (w, @"l", 37, ctrl);
           }
+        for (int i = 0; i < 3; ++i) key (w, @"u", 32, ctrl);
         key (w, @"c", 8, ctrl);
         key (w, @"x", 7, ctrl);
         key (w, @"v", 9, ctrl);
@@ -610,7 +611,25 @@ cf_ui_test (void)
       }
     if (step == -1)
       {
-        if (![v isKindOfClass:NSTextView.class] || !ready (v) || !ready (bar)) return;
+        if (![v isKindOfClass:NSTextView.class] || !ready (bar)) return;
+        static int previews;
+        NSUInteger at = [v.string rangeOfString:@"[[file:folder/preview.png]]"].location;
+        REQUIRE (at != NSNotFound && !w.documentEdited);
+        id image = [v.textStorage attribute:@"CFOrgInline" atIndex:at effectiveRange:NULL];
+        if ([image isKindOfClass:NSImage.class] != (previews == 1)) return;
+        if (previews < 2)
+          {
+            // Image-bearing panes use AppKit. Check the image itself before
+            // requiring a Metal frame again on the text-only document.
+            NSLog (@"Org previews %@", previews ? @"restored" : @"cleared");
+            int count = previews++ ? 3 : 2;
+            for (int i = 0; i < count; ++i) key (w, @"u", 32, ctrl);
+            key (w, @"c", 8, ctrl);
+            key (w, @"x", 7, ctrl);
+            key (w, @"v", 9, ctrl);
+            return;
+          }
+        if (!ready (v)) return;
         lineAt (v, @"First body", YES);
         lineAt (v, @"第二级", NO);
         lineAt (v, @"第三级", YES);
@@ -1010,6 +1029,7 @@ cf_ui_test (void)
             if (!toggled)
               {
                 REQUIRE ([[v valueForKey:@"hasImagePreviews"] boolValue]);
+                for (int i = 0; i < 3; ++i) key (w, @"u", 32, ctrl);
                 key (w, @"c", 8, ctrl);
                 key (w, @"x", 7, ctrl);
                 key (w, @"v", 9, ctrl);

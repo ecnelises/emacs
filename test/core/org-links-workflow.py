@@ -109,3 +109,48 @@ with TemporaryDirectory() as tmp:
     ]:
         with editor(path,raw) as (send,check):
             check(follow+b"!", expected)
+
+    next_link = mx("org-next-link")
+    raw = ("* Index\n<<<red>>> <<<red fox>>> <<<资料>>>\n"
+           "~red fox~ =red= redder src_python{print('[[file:a]]')}\n"
+           "#+begin_example\nred fox\n#+end_example\nRed   fox. 请看资料库\n")
+    with editor(path,raw,"(import (cf extensions))(set-default! 'org-return-follows-link #t)") as (send,check):
+        send(b"\x0e\x03\x03", b"3 radio targets, 2 links")
+        check(next_link+follow+b"X",raw.replace("<<<red fox", "X<<<red fox"))
+        check(undo,raw)
+        check(b"\x1b<"+next_link+next_link+b"\r!",raw.replace("<<<资料", "!<<<资料"))
+    titled = root/"with space.org"
+    titled.write_text("* Destination\n")
+    with editor(path,"* Links\n<file:with space.org>\n") as (send,check):
+        send(mx("org-activate-angle-links"),b"Activated 1 links")
+        check(next_link+follow+todo,"* TODO Destination\n",titled)
+    info = root/"global.txt"
+    with editor(info,"one\nsee (file:linked.org).\n") as (send,check):
+        send(mx("org-activate-plain-links"), b"Select an Org buffer")
+        other.write_text("* Plain\n")
+        check(b"\x0e"+b"\x06"*6+mx("org-open-at-point-global")+todo,"* TODO Plain\n",other)
+    with editor(info,"plain\n") as (send,check):
+        check(mx("org-insert-link-global")+b"file:linked.org\rExample\r","[[file:linked.org][Example]]plain\n")
+        check(mx("org-link-open-from-string")+b"[[file:linked.org]]\r"+todo,"* DONE Plain\n",other)
+    print("Plain, global, angle and longest radio links, opaque text and CJK boundaries passed")
+
+    raw = "#+TITLE: File\r\n* Heading\r\n"
+    with editor(path,raw,**state) as (send,check):
+        send(mx("org-id-store-link")+b"\x1b>"+latest+save,b"Saved")
+        file_id = re.fullmatch(r":PROPERTIES:\r\n:ID: ([-a-f0-9]+)\r\n:END:\r\n"
+                               r"#\+TITLE: File\r\n\* Heading\r\n\[\[id:\1\]\[File\]\]",
+                               path.read_bytes().decode())
+        assert file_id,path.read_bytes()
+        check(undo+undo,raw)
+    raw = ":PROPERTIES:\n:ID: file-id\n:END:\n* One\n:PROPERTIES:\n:ID: here\n:END:\n"
+    with editor(path,raw) as (send,check):
+        check(mx("org-find-entry-with-id")+b"here\r"+todo,raw.replace("* One","* TODO One"))
+        check(undo,raw)
+        check(b"\x1b>"+mx("org-find-entry-with-id")+b"file-id\rX","X"+raw)
+    backlink = root/"org"/"backlink.org"
+    sources = "* Wrong\n[[id:here-too]]\n* Ignored\n=id:here=\n* Right\n[[id:here][target]]\n"
+    backlink.write_text(sources)
+    with editor(path,raw) as (send,check):
+        send(b"\x1b>"+mx("org-occur-link-in-agenda-files"),b"Links to this entry")
+        check(b"\r"+todo,sources.replace("* Right","* TODO Right"),backlink)
+    print("File and heading IDs, CRLF, exact backlinks and navigation passed")

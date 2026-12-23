@@ -153,7 +153,7 @@
          (unless item (error 'org "Missing property"))
          (cond ((= last (+ first 2))
                 ;; Preserve the presence or absence of the last newline.
-                (vector (if (equal? (row-eol (row last)) "") (end previous) (pos first))
+                (vector (if (and (>= previous 0) (equal? (row-eol (row last)) "")) (end previous) (pos first))
                         (pos (+ last 1)) ""))
                (else (let ((i (entry-index item))) (vector (pos i) (pos (+ i 1)) "")))))
         (item
@@ -165,9 +165,12 @@
            (if last
                (vector (pos last) (pos last)
                        (string-append (indent (body (- last 1))) line (eol (- last 1))))
-               (let ((sep (string-append (eol previous) (indent (body previous)))))
+               (if (negative? previous)
+                   (let ((nl (org-newline rows)))
+                     (vector 0 0 (string-append ":PROPERTIES:" nl line nl ":END:" nl)))
+                   (let ((sep (string-append (eol previous) (indent (body previous)))))
                  (vector (end previous) (end previous)
-                         (string-append sep ":PROPERTIES:" sep line sep ":END:")))))))))
+                         (string-append sep ":PROPERTIES:" sep line sep ":END:"))))))))))
 
   ;; A new short key like ID must not silently select CUSTOM_ID. Prefer
   ;; the literal input, then offer matching existing keys by arrow key.

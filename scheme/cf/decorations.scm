@@ -2,12 +2,12 @@
 ;; Display state is transactional Scheme data. Ranges use the same half-open
 ;; scalar offsets as commands. Never substitute text in the document.
 (library (cf decorations)
-  (export define-face! set-overlay! remove-overlay! overlays-at clear-overlays!
+  (export define-face! set-overlay-group! set-overlay! remove-overlay! overlays-at clear-overlays!
           display-stamp rebase-display! display-ranges reveal-point! reveal-range! clear-folds! fold-restorer
           fold-lines step-line visible-line scroll-peer! fold-commands buffer-folds visible-target
           merge-spans diagnostic-spans display-container-ranges! fold-org-entries! set-row-visibility!)
   (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline) (cf org-startup) (cf org-visibility)
-          (only (cf org-table) org-enter-field) (cf display-state) (cf org-tex) (only (cf arguments) current-prefix-argument universal-prefix?)
+          (only (cf org-table) org-enter-field) (cf display-state) (cf org-tex) (cf org-preview) (only (cf arguments) current-prefix-argument universal-prefix?)
           (only (cf org-font-lock) org-faces))
 
   (define (buffer-folds ctx)
@@ -52,6 +52,19 @@
         (let ((rest (remp (lambda (v) (eq? (vector-ref v 3) key)) marks)))
           (when (>= (length rest) 4096) (error 'overlay "Too many overlays"))
           (values (cons (vector a b (cdr (lookup-face face)) key face) rest) folds key)))))
+  (define (set-overlay-group! ctx key ranges face)
+    (define style (lookup-face face))
+    (define n (ctx 'view 'size))
+    (unless (and (symbol? key) style
+                 (for-all (lambda (r) (and (fixnum? (car r)) (fixnum? (cdr r))
+                                           (<= 0 (car r)) (< (car r) (cdr r)) (<= (cdr r) n))) ranges))
+      (error 'overlay "Invalid overlay group"))
+    (update! ctx
+      (lambda (marks folds)
+        (let ((rest (remp (lambda (v) (eq? (vector-ref v 3) key)) marks)))
+          (when (> (+ (length ranges) (length rest)) 4096) (error 'overlay "Too many overlays"))
+          (values (append (map (lambda (r) (vector (car r) (cdr r) (cdr style) key face)) ranges) rest)
+                  folds key)))))
   (define (remove-overlay! ctx key)
     (update! ctx
       (lambda (marks folds)
@@ -472,10 +485,21 @@
         (lambda (ctx) (cycle! ctx 'children)))
       (session-command "org-toggle-link-display" "Toggle descriptive links." '#()
         (toggle-org-display 'org-link-descriptive "Descriptive links"))
-      (session-command "org-link-preview" "Toggle local image previews in Cocoa." '#("C-c C-x C-v")
-        (toggle-org-display 'org-startup-with-link-previews "Link previews"))
-      (session-command "org-toggle-inline-images" "Toggle local image previews in Cocoa." '#()
-        (toggle-org-display 'org-startup-with-link-previews "Link previews"))
+      (session-command "org-link-preview" "Preview an image, region, section or buffer in Cocoa." '#("C-c C-x C-v")
+        (preview-command 'preview))
+      (session-command "org-link-preview-region" "Preview images in a region or buffer." '#() (preview-command 'display))
+      (session-command "org-link-preview-refresh" "Reload local image previews." '#() (preview-command 'refresh))
+      (session-command "org-link-preview-clear" "Clear local previews in a region or buffer." '#() (preview-command 'clear))
+      (session-command "org-toggle-inline-images" "Toggle inline images." '#() (preview-command 'toggle))
+      (session-command "org-display-inline-images" "Display inline images." '#() (preview-command 'display))
+      (session-command "org-redisplay-inline-images" "Refresh inline images." '#() (preview-command 'refresh))
+      (session-command "org-remove-inline-images" "Remove inline images." '#() (preview-command 'clear))
+      (session-command "org-toggle-time-stamp-overlays" "Toggle custom timestamp display." '#()
+        (toggle-org-display 'org-display-custom-times "Custom timestamps"))
+      (session-command "org-preview-latex-fragment" "Toggle formula previews." '#()
+        (lambda (ctx) (ctx 'call "org-latex-preview")))
+      (session-command "org-toggle-latex-fragment" "Toggle formula previews." '#()
+        (lambda (ctx) (ctx 'call "org-latex-preview")))
       (session-command "org-latex-preview" "Toggle single-line math previews." '#("C-c C-x C-l")
         (lambda (ctx)
           (let ((label ((toggle-org-display 'org-startup-with-latex-preview "Math previews") ctx)))

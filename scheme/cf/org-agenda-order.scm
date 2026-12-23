@@ -7,7 +7,7 @@
           (cf org-schedule) (only (cf runtime) buffer-value))
   (define (kind scope)
     (case scope ((calendar overview) 'agenda) ((tags tasks-by-tag) 'tags)
-          ((search regexp) 'search) (else 'todo)))
+          ((search regexp backlinks) 'search) (else 'todo)))
   (define (effort hit)
     (define value (info-effort (hit-info hit)))
     (or (and value (duration-minutes value))

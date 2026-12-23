@@ -163,7 +163,7 @@
                      ((tags) (tag? tags state property))
                      ((tasks-by-tag) (and state (not done?) (or (not honor?) (include-task? events)) (tag? tags state property)))
                      ((search) (terms (string-foldcase (string-append name " " (section-text rows i)))))
-                     ((regexp) (force found))
+                     ((regexp backlinks) (force found))
                      (else #f)))
           (case scope
             ((calendar overview)

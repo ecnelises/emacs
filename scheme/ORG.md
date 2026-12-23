@@ -334,12 +334,21 @@ when open and checks the file revision when visiting from disk. Duplicate
 heading names open a picker. Only internal jumps are available from SSH
 buffers. Links in literal blocks are inactive. A bracketed target and
 description may span lines. Escape literal brackets with a backslash.
-`org-next-link` and `org-previous-link` navigate bracketed links.
+`org-next-link` and `org-previous-link` navigate bracketed, plain and angle
+links and radio references. Define a target such as `<<<red fox>>>`,
+then press `C-c C-c` to highlight matching phrases. `C-c C-o` follows
+the longest match, including names embedded in Chinese prose. Use
+`org-open-at-point-global` or `org-insert-link-global` outside Org.
+`mailto:` accepts a single address and asks before opening a composer.
 Use `org-store-link` on a heading or file position. Insert the result
 with `org-insert-last-stored-link`, `org-insert-all-links` or Return at
 the target prompt. Executable links are disabled.
 
-`org-id-get-create` inserts a UUID when needed. `org-id-copy` copies
+`org-id-get-create` inserts a UUID when needed. Before the first
+heading it operates on the file property drawer. `org-id-store-link`
+forces ID creation. `org-find-entry-with-id` searches the current
+buffer. `org-occur-link-in-agenda-files` lists exact references to the
+current stored-link target without creating an ID. `org-id-copy` copies
 the ID. `org-id-goto` accepts an ID or lists available headings.
 `org-id-update-id-locations` rebuilds a private JSON index of ID and
 path pairs. An ID is rechecked against the actual text on every jump.
@@ -387,8 +396,15 @@ descriptions, named entities and custom timestamps. Inline displays
 reveal the original source on the editing line. Cursor positions,
 searches, copies and saves use the original characters.
 
-`C-c C-x C-v` (`org-link-preview`) toggles Cocoa previews of uncaptioned
-local raster links such as `[[file:images/chart.png]]`. Files must be
+`C-c C-x C-v` (`org-link-preview`) previews local raster links in a
+region or the current section, or toggles a single link at point.
+`C-u` clears those previews. Two `C-u` prefixes display the accessible
+buffer, three clear it. Numeric 1 and 11 include described images in
+the local scope and whole buffer respectively. An uncaptioned
+`[[file:images/chart.png]]` or a description containing only an explicit
+file or attachment image link works by default. Preview boundaries
+follow edits and undo. `org-link-preview-refresh` reloads the buffer.
+Files must be
 within the document directory, at most 16 MiB each. Up to 32 links are
 tried per view. Thumbnails fit 320 by 200 points. A missing or remote
 image leaves the original link visible. The terminal keeps textual links.
