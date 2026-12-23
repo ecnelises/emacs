@@ -969,6 +969,18 @@ state directory, or for this session when state is disabled. Use
 `org-cycle-agenda-files` to visit the next source or `org-switchb` to
 choose among open Org buffers.
 
+Use `M-x org-edit-agenda-file-list` from a document or agenda to edit
+the resolved local files. Use one path per line. `C-c C-c` or `C-x C-s`
+saves, and `C-c C-k` cancels. This stores up to 300 private choices.
+Relative paths in this view start at home. To keep a separate editable
+list instead, set `(set-default! 'org-agenda-files "~/agenda.list")`.
+The string names a text file. Its entries can be files or directories
+relative to the list itself, or absolute paths including `~/`. Blank lines
+and lines beginning with `#` or `;` are ignored. The editor checks for
+changes on disk before saving. Live buffers and explicit `C-c [` /
+`C-c ]` preferences continue to apply. To include just one Org document
+as a disk source, wrap its name in a Scheme list as shown below.
+
 ```scheme
 (import (cf extensions))
 (set-default! 'org-agenda-files '("~/work.org" "~/notes"))

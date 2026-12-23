@@ -3,7 +3,7 @@
 ;; unsaved changes are included, and leave unopened files off the MRU.
 (library (cf org-sources)
   (export local-org-input for-each-org-source org-sources org-prepare-sources org-revert-files
-          org-restrict same-restriction? restriction-label restriction-bounds)
+          org-restrict same-restriction? restriction-label restriction-bounds agenda-list-file agenda-paths)
   (import (chezscheme) (cf files) (cf org-outline) (only (cf runtime) buffer-value)
           (only (cf recovery) content-id))
 
@@ -25,16 +25,40 @@
            (string-ci=? (substring name (- n 4) n) ".org"))))
   (define (expand-home s)
     (if (starts? s "~/") (path-build (getenv "HOME") (substring s 2 (string-length s))) s))
+  (define (agenda-list-file)
+    (let ((p (buffer-value 'org-agenda-files #f)))
+      (and (string? p) (absolute-path (expand-home p)))))
+  (define (agenda-paths s parent)
+    (let ((in (open-string-input-port (or s ""))))
+      (let loop ((out '()))
+        (let ((line (get-line in)))
+          (if (eof-object? line) (reverse out)
+              (let* ((n (string-length line))
+                     (s (if (and (> n 0) (char=? (string-ref line (- n 1)) #\return))
+                            (substring line 0 (- n 1)) line))
+                     (p (trim-right (trim-left s))))
+                (cond ((or (equal? p "") (starts? p "#") (starts? p ";")) (loop out))
+                      (else
+                       (let ((path (expand-home p)))
+                         (when (or (ssh-path? path)
+                                   (exists (lambda (c) (char<? c #\space)) (string->list path)))
+                           (error 'org-agenda "Use local paths without control characters"))
+                         (loop (cons (if (path-absolute? path) path (path-build parent path)) out)))))))))))
 
   ;; Keep the path passed to the workspace for live buffers. Use absolute
   ;; paths for deduplication and for the user's remembered choices.
   (define (org-sources ctx files)
     (define seen (make-hashtable string-hash string=?))
     (define names '())
+    (define list-file (agenda-list-file))
     (define paths
+      (if list-file
+        (begin
+          (when (file-symbolic-link? list-file) (error 'org-agenda "Use the real agenda list path"))
+          (agenda-paths (load-source list-file) (path-parent list-file)))
       (buffer-value 'org-agenda-files
         (if (pair? files) files
-            (list (or (buffer-value 'org-default-notes-file #f) "~/inbox.org") "~/org"))))
+            (list (or (buffer-value 'org-default-notes-file #f) "~/inbox.org") "~/org")))))
     (define (add path i)
       (let ((name (if (and i (or (ssh-path? path) (ctx 'untitled? i))) path (absolute-path path))))
         (unless (hashtable-contains? seen name)

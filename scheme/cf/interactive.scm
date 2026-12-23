@@ -433,6 +433,8 @@
              (apply project op args))
             ((project-root) (project 'root))
             ((agenda-files) (workspace 'agenda-history 'list (car args)))
+            ((agenda-preferences) (workspace 'agenda-history 'snapshot #f))
+            ((set-agenda-files) (workspace 'agenda-history 'replace args))
             ((agenda-file)
              (when (or (workspace 'untitled? i) (workspace 'remote? i))
                (error 'org-agenda "Save to a local Org file first"))

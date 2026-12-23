@@ -107,3 +107,40 @@ with TemporaryDirectory() as tmp:
         send(redo + mx("org-save-all-org-buffers"), b"Saved 2 buffers")
         assert path.read_text() == "* TODO Changed\n" and second.read_text() == "* DONE Changed too\n"
 print("Agenda source deduplication, explicit visits and all-or-nothing grouped reload passed")
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    path = root / "one.org"
+    other_file = root / "more.org"
+    other_file.write_text("* TODO Extra\n")
+    edit_list = mx("org-edit-agenda-file-list")
+    commit_list, abort_list = b"\x03\x03", b"\x03\x0b"
+    state = str(root / "state")
+    with editor(path, a, CHEZ_EDITOR_STATE=state) as (send, check):
+        send(b"\x03at", b"Open tasks   1 match")
+        send(edit_list, b"Agenda files, one path")
+        send(end + b"~/missing.org" + commit_list, b"Missing or invalid local")
+        send(abort_list, b"Agenda file edits cancelled")
+        send(edit_list + end + b"~/more.org" + commit_list, b"Agenda files saved")
+        send(b"\x03at", b"Open tasks   2 matches")
+        send(b"q", b"Cancelled")
+    with editor(path, a, CHEZ_EDITOR_STATE=state) as (send, check):
+        send(b"\x03at", b"Open tasks   2 matches")
+        send(edit_list + start + b"\x0b\x0b" + commit_list, b"Agenda files saved")
+        send(b"\x03at", b"Open tasks   1 match")
+        send(b"q", b"Cancelled")
+    listing = root / "sources.list"
+    listing.write_bytes(b"# Agenda\r\nmore.org\r\n")
+    profile = """(import (cf extensions)) (set-default! 'org-agenda-files "~/sources.list")"""
+    with editor(path, a, profile) as (send, check):
+        send(b"\x03at", b"Open tasks   2 matches")
+        send(edit_list, b"Agenda files, one path")
+        listing.write_text("; changed\n")
+        send(end + b"; old" + commit_list, b"Agenda list changed")
+        send(abort_list, b"Agenda file edits cancelled")
+        assert listing.read_text() == "; changed\n"
+        send(edit_list + end + b"more.org" + b"\x18\x13", b"Agenda files saved")
+        assert listing.read_text() == "; changed\nmore.org"
+        send(b"\x03at", b"Open tasks   2 matches")
+        send(b"q", b"Cancelled")
+print("Agenda file list editing, persistence, exclusions and concurrent external changes passed")

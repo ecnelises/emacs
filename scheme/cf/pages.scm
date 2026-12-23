@@ -103,7 +103,7 @@
                                 ("undo" . "org-agenda-undo"))) => cdr)
                  ((prefix? "org-agenda-" name) name)
                  ((member name '("org-revert-all-org-buffers" "org-agenda-schedule" "org-agenda-deadline" "org-agenda-refile"
-                                 "org-store-agenda-views" "org-save-all-org-buffers")) name)
+                                 "org-store-agenda-views" "org-save-all-org-buffers" "org-edit-agenda-file-list")) name)
                  (else #f))))
     (define (base) (or (project-override) (dir) (workspace 'directory (focused))))
     (define (read! label directory?) (read-path! label (base) directory?))
@@ -207,7 +207,9 @@
          (leave-on-success (lambda () (invoke entry count))))
         ((agenda-command name) =>
          (lambda (command)
-           (cond ((member command '("org-save-all-org-buffers" "org-store-agenda-views"))
+           (cond ((equal? command "org-edit-agenda-file-list")
+                  (leave-on-success (lambda () (invoke (require-action command) 1))))
+                 ((member command '("org-save-all-org-buffers" "org-store-agenda-views"))
                   (invoke (require-action command) 1))
                  ((member command '("org-agenda-prepare-buffers" "org-revert-all-org-buffers"))
                   (let ((msg (invoke (require-action command) 1)))

@@ -6,7 +6,7 @@
           (cf org-agenda-data) (only (cf org-links) org-source-link) (only (cf org-date-picker) chosen-day) (cf org-agenda-render) (cf org-agenda-views) (only (cf org-agenda-export) store-views!) (cf org-agenda-edit) (cf org-agenda-actions) (cf org-agenda-filter)
           (only (cf arguments) current-prefix-argument)
           (only (cf org-properties) org-property-name? org-property-value?)
-          (cf org-outline) (cf org-calendar) (cf org-sources) (cf org-clock-data)
+          (cf org-outline) (cf org-calendar) (cf org-sources) (cf org-agenda-files) (cf org-clock-data)
           (only (cf regexp) with-regexp-first) (only (cf runtime) buffer-value))
   (define (trim s) (trim-left (trim-right s)))
 
@@ -285,7 +285,7 @@
            (filter (lambda (v)
                      (not (memv (string-ref (preset-key v) 0)
                                 (string->list "antTmMs/udocw<>1#?")))) (agenda-presets))))
-    (append extra-bindings (agenda-actions render selected) filter-commands
+    (append extra-bindings (agenda-file-commands files) (agenda-actions render selected) filter-commands
       (list
       (session-command "org-agenda-file-to-front" "Add the current file to the agenda."
                        '#("C-c [") (include-file 'remember))
