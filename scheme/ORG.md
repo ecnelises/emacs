@@ -344,6 +344,30 @@ Use `org-store-link` on a heading or file position. Insert the result
 with `org-insert-last-stored-link`, `org-insert-all-links` or Return at
 the target prompt. Executable links are disabled.
 
+### Citations
+
+Add `#+bibliography: references.bib` or a quoted path with spaces.
+Local BibTeX, BibLaTeX and CSL JSON are read on demand. Open buffers
+take precedence. Set `org-cite-global-bibliography` to a list of
+trusted filenames in Scheme for shared sources. The picker searches
+keys, names, years and titles. It rejects duplicate keys.
+
+* `C-c C-x @` inserts `[cite:@one; @two]`. Type `one,two` to cite both.
+  A prefix prompts for the style. Inside a key, update it in place.
+  At the @ sign insert before it. In a suffix insert after it.
+* `C-u C-c C-x @` on a reference removes it. Removing the only reference
+  removes the citation and cleans up surrounding whitespace.
+* `C-c C-o` follows a citation to its record. `M-x org-cite-follow` also
+  browses the bibliography. `C-c C-x [` inserts a LaTeX `\\cite{...}`.
+* Put `#+print_bibliography:` on a separate line to list cited entries.
+  Direct exports format single-line author/year citations and common
+  text, author, year, numeric and full styles. Fields are escaped as
+  text. This is a basic formatter with citation-order numbering.
+  External CSL processors, multi-line citations and automatic citation
+  resolution in bulk publishing remain outside this implementation.
+
+### Identifiers
+
 `org-id-get-create` inserts a UUID when needed. Before the first
 heading it operates on the file property drawer. `org-id-store-link`
 forces ID creation. `org-find-entry-with-id` searches the current

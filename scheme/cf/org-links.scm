@@ -7,7 +7,7 @@
           (rename (cf org-link-scan) (link-kind scanned-kind))
           (only (cf org-date-picker) open-calendar!) (only (cf org-stamp) stamp-at stamp-date)
           (only (cf decorations) set-overlay-group!) (only (cf org-tree) org-directive)
-          (cf files) (only (cf org-navigation) org-push-location!) (cf org-id) (cf org-attach-path) (cf org-properties) (cf org-bracket)
+          (cf files) (only (cf org-navigation) org-push-location!) (cf org-id) (cf org-attach-path) (only (cf org-citation) citation-at) (cf org-properties) (cf org-bracket)
           (only (cf runtime) runtime-ref runtime-set! buffer-value) (only (cf recovery) content-id) (only (cf regexp) with-regexp-first))
 
   (define (tail s a) (substring s a (string-length s)))
@@ -172,6 +172,7 @@
              (org-push-location! ctx)
              (ctx 'move (link-destination link) #f) "Radio target")
             (link (org-open-target ctx rows i (link-target link)))
+            ((and (eq? (ctx 'mode) 'org) (citation-at row (- p (row-start row)))) (ctx 'call "org-cite-follow"))
             ((stamp-at row p) => (lambda (s) (open-calendar! ctx (stamp-date s) 'calendar)))
             (else (error 'org "Place point on an Org link")))))
   (define (global-open ctx)

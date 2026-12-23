@@ -3,7 +3,7 @@
 ;; numeric dimensions and fixed control words can enter TeX unchanged.
 (library (cf org-latex)
   (export export-latex)
-  (import (chezscheme) (cf org-export-data) (cf org-math) (cf org-outline)
+  (import (chezscheme) (cf org-export-data) (cf org-cite-export) (cf org-math) (cf org-outline)
           (cf org-table) (cf org-startup) (only (cf org-block) block-join))
 
   (define (escape s)
@@ -18,7 +18,8 @@
             ((#\tab) (display "    " out))
             (else (unless (eq? 'Cc (char-general-category c)) (write-char c out))))) s)
       (get-output-string out)))
-  (define (render s)
+  (define (render s) (render-cited s render-fragment escape))
+  (define (render-fragment s)
     (define n (string-length s))
     (define out (open-output-string))
     (define marks '((#\* . "textbf") (#\/ . "emph") (#\_ . "underline") (#\= . "texttt") (#\~ . "texttt")))
@@ -178,6 +179,11 @@
         (let ((r (at i)) (s (trim-left (body i))))
           (cond
             ((positive? (row-level r)) (heading i) (loop (+ i 1)))
+            ((and (not (row-literal? r)) (print-bibliography? s))
+             (when (and slides? (not (inside? "frame"))) (frame frame-level ""))
+             (for-each (lambda (entry) (line (string-append "\\noindent{}" (escape entry) "\\par")))
+                       (bibliography-lines))
+             (loop (+ i 1)))
             ((and (not (row-opener r)) (export-skip? r)) (loop (+ i 1)))
             ((string=? s "") (newline out) (loop (+ i 1)))
             ((and (row-opener r) (member (row-opener r) '(":end:" "#+end_comment" "#+end_export")))

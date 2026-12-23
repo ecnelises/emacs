@@ -3,7 +3,7 @@
 ;; tags on the headline. A source line is indented without executing it.
 (library (cf org-lines)
   (export org-line-commands)
-  (import (chezscheme) (cf interactive) (cf org-outline) (cf org-indent) (only (cf tools) format-edit)
+  (import (chezscheme) (cf interactive) (cf org-outline) (cf org-indent) (only (cf org-citation) citation-at) (only (cf tools) format-edit)
           (only (cf org-tree) org-join) (only (cf org-prose) org-title-start)
           (only (cf org-table) org-enter-field org-table-edit) (only (cf org-planning) org-local-tags org-tags-edit)
           (only (cf org-link-scan) org-link-at org-links-in) (only (cf org-stamp) stamp-at)
@@ -74,7 +74,7 @@
                 (parameterize ((org-enter-field (eq? op 'normal))) (org-table-edit ctx rows i p 'down))
                 (insert p p eol)))
            ((and (buffer-value 'org-return-follows-link) (not literal?)
-                 (org-link-at (org-links-in rows) p))
+                 (or (org-link-at (org-links-in rows) p) (citation-at r off)))
             (ctx 'call "org-open-at-point"))
            ((and (buffer-value 'org-return-follows-link) (not literal?) (stamp-at r p))
             (ctx 'call "org-goto-calendar"))
