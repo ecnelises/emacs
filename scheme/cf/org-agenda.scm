@@ -6,7 +6,7 @@
           (cf org-agenda-data) (only (cf org-links) org-source-link) (only (cf org-date-picker) chosen-day) (cf org-agenda-render) (cf org-agenda-views) (only (cf org-agenda-export) store-views!) (cf org-agenda-edit) (cf org-agenda-actions) (cf org-agenda-filter)
           (only (cf arguments) current-prefix-argument)
           (only (cf org-properties) org-property-name? org-property-value?)
-          (cf org-outline) (cf org-calendar) (cf org-sources) (cf org-agenda-files) (cf org-clock-data)
+          (cf org-outline) (cf org-calendar) (cf org-sources) (cf org-agenda-files) (only (cf org-timer) set-countdown) (cf org-clock-data)
           (only (cf regexp) with-regexp-first) (only (cf runtime) buffer-value))
   (define (trim s) (trim-left (trim-right s)))
 
@@ -348,6 +348,10 @@
       (command "org-agenda-bulk-mark-all" "Mark all headings in this view." (mark 'all))
       (command "org-agenda-bulk-unmark-all" "Clear agenda marks." (mark 'clear))
       (command "org-agenda-bulk-action" "Edit marked headings as a single change." bulk)
+      (counted-command "org-agenda-set-timer" "Start a countdown for this agenda entry." '#()
+        (lambda (ctx)
+          (let ((info (hit-info (selected ctx))))
+            (set-countdown ctx (info-name info) (info-effort info)))))
       (command "org-agenda-cycle-show" "Cycle the source preview through children, subtree and folded."
         (preview 'cycle))
       (command "org-agenda-execute" "Dispatch another agenda view here." (lambda (ctx) (dispatch ctx 0)))

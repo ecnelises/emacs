@@ -280,7 +280,9 @@ for folding, repeaters, table editing, links and moving a subtree.
 | `C-c C-q` | Replace heading tags |
 | `C-c C-x c` / `C-c C-x d` | Clone with time shift / insert a drawer |
 | `C-c C-x M-w` / `C-c C-x C-w` / `C-c C-x C-y` | Copy, cut or paste a subtree or table rectangle |
-| `C-c C-,` / `C-c C-x ,` | Insert or wrap a block from a template |
+| `C-c C-,` / `C-c C-x T` | Insert or wrap a block from a template |
+| `C-c C-x 0` / `.` / `-` | Start stopwatch, insert elapsed time or add a timed list item |
+| `C-c C-x ;` / `,` / `_` | Start a countdown, pause or continue, stop |
 | `C-c /` / `C-c C-r` | Sparse tree / reveal context |
 | `C-c C-x n` / `C-c C-x C` | Insert a sibling TODO / a child TODO |
 | `C-c C-x u` / `C-c C-x j` | Move a subtree up / down among siblings |

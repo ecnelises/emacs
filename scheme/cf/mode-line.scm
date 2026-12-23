@@ -4,7 +4,7 @@
 (library (cf mode-line)
   (export mode-line-text character-info)
   (import (chezscheme) (only (cf hooks) mode-name) (only (cf runtime) buffer-value runtime-ref)
-          (only (cf org-clock-data) clock-label clock-duration))
+          (only (cf org-timer-state) timer-label) (only (cf org-clock-data) clock-label clock-duration))
   (define (character-info view p)
     (if (>= p (view 'size)) "End of buffer"
         (let* ((s (view 'read p (+ p 1))) (ch (string-ref s 0))
@@ -26,6 +26,7 @@
         ((percent) (cond ((zero? line) "Top") ((= count (+ line 1)) "End")
                          (else (format "~a%" (quotient (* 100 (+ line 1)) count)))))
         ((selection) (if (and mark (not (= point mark))) (format "~a selected" (abs (- point mark))) ""))
+        ((timer) (timer-label))
         ((clock)
          (let ((active (runtime-ref 'org-running-clock)))
            (if (vector? active)
@@ -41,4 +42,4 @@
                    (cond ((string=? value "") s) ((string=? s "") value)
                          (else (string-append s "   " value)))))
                "" (if (eq? items 'auto)
-                      '(modified buffer mode scope position percent selection clock tabs buffers) items))))
+                      '(modified buffer mode scope position percent selection clock timer tabs buffers) items))))

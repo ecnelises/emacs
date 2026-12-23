@@ -10,7 +10,7 @@ from editor_pty import editor, save, undo
 from org_upstream import mx, reference_edits
 
 outline = b"\x03\x18"
-clone, drawer, block = [outline + bytes([c]) for c in b"cd,"]
+clone, drawer, block = [outline + bytes([c]) for c in b"cdT"]
 copy, cut, paste = [outline + bytes([c]) for c in (0x1b, 0x17, 0x19)]
 copy += b"w"
 prefix = b"\x15"

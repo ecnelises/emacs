@@ -74,6 +74,7 @@
                                 ("org-set-tags-command" . "org-agenda-set-tags")
                                 ("org-add-note" . "org-agenda-add-note")
                                 ("org-set-property" . "org-agenda-set-property")
+                                ("org-timer-set-timer" . "org-agenda-set-timer")
                                 ("org-clock-in" . "org-agenda-clock-in")
                                 ("org-clock-out" . "org-agenda-clock-out")
                                 ("org-clock-cancel" . "org-agenda-clock-cancel")
@@ -103,6 +104,7 @@
                                 ("undo" . "org-agenda-undo"))) => cdr)
                  ((prefix? "org-agenda-" name) name)
                  ((member name '("org-revert-all-org-buffers" "org-agenda-schedule" "org-agenda-deadline" "org-agenda-refile"
+                                 "org-timer-pause-or-continue" "org-timer-stop" "org-timer-show-remaining-time"
                                  "org-store-agenda-views" "org-save-all-org-buffers" "org-edit-agenda-file-list")) name)
                  (else #f))))
     (define (base) (or (project-override) (dir) (workspace 'directory (focused))))

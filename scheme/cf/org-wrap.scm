@@ -158,7 +158,7 @@
                   ((comment) (ctx 'call (if (positive? (row-level (vector-ref rows i))) "org-toggle-comment" "comment-dwim")))
                   (else (wrap-block ctx rows p m)))))))))
     (list
-      (command "org-insert-structure-template" "Insert or wrap a block." '#("C-c C-," "C-c C-x ,") 'block)
+      (command "org-insert-structure-template" "Insert or wrap a block." '#("C-c C-," "C-c C-x T") 'block)
       (command "org-insert-block-template" "Insert or wrap a block." '#() 'block)
       (command "org-insert-drawer" "Insert a drawer or wrap selected lines." '#("C-c C-x d") 'drawer)
       (command "org-insert-property-drawer" "Insert or visit the property drawer." '#() 'properties)

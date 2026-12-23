@@ -272,13 +272,43 @@ instance. New siblings get fresh IDs even on nested headings unless
 `org-clone-delete-id` is true. Literal source blocks are left untouched.
 
 `C-c C-x d` wraps a selection in a named drawer or creates an empty one.
-Use `C-u C-c C-x d` for the property drawer. `C-c C-,` (also `C-c C-x ,`
+Use `C-u C-c C-x d` for the property drawer. `C-c C-,` (also `C-c C-x T`
 in a basic terminal) inserts a structure template. Use `s` for source,
 `e` for an example, `q` for a quote, or TAB for a custom type.
 `org-structure-template-alist` takes key and type pairs, for example
 `'(("p" . "src python") ("e" . "example"))`. `C-c C-x C-f` changes
 emphasis, `C-c :` toggles fixed width, and `M-;` on a heading toggles
 COMMENT. `C-c ;` remains the terminal display prefix.
+
+### Stopwatch and countdown
+
+`C-c C-x 0` starts a stopwatch. With `C-u` enter an offset, or accept the
+time at point. `C-c C-x .` inserts the time and `C-c C-x -` adds a timed
+description item. Both start a stopwatch if needed. To recalibrate a
+selection, use `C-u C-u C-c C-x .` and type a signed difference. RET
+makes the first timestamp zero. The entire region changes in one undo
+step. Rev parses the complete signed field, including multi-digit hours.
+This avoids the duplicate sign that can result from the reference's
+backward search on a negative timestamp.
+
+`C-c C-x ;` starts a countdown. It uses the entry's Effort in Org and
+Agenda, or asks for minutes or `h:mm:ss`. A numeric prefix gives minutes.
+Use `C-u` for the configured default when Effort is absent, a second
+`C-u` to replace a running countdown, or a third to ignore Effort and
+prompt. Use `M-x org-timer-show-remaining-time` to inspect it. The two
+timers are mutually exclusive and separate from clocked work.
+
+`C-c C-x ,` now pauses or resumes either timer. The terminal alternative
+for structure templates moved to `C-c C-x T`. Stop with `C-c C-x _` or
+`C-u C-c C-x ,`. The mode line includes the `timer` field by default.
+Expiry displays an editor message on the next idle turn. No system alarm
+or sound is scheduled. Timers end when the editor exits.
+
+```scheme
+(set-default! 'org-timer-default-timer "0:25:00")
+(set-default! 'org-timer-format "%s ")
+(set-default! 'org-timer-display 'mode-line)
+```
 
 The previous Rev shortcuts for `org-append-todo-subheading` and
 `org-move-subtree-down` are now `C-c C-x C` and `C-c C-x j`.

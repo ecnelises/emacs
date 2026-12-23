@@ -268,7 +268,7 @@
                         (and (list? value) (<= (length value) 32)
                              (for-all (lambda (item)
                                         (or (memq item '(buffer path modified mode position percent
-                                                               selection scope tabs buffers encoding clock))
+                                                               selection scope tabs buffers encoding clock timer))
                                             (and (string? item) (< (string-length item) 128)
                                                  (not (exists control? (string->list item)))))) value))))
                    (else (and (valid-calendar-option? name value)
