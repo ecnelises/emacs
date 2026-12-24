@@ -373,6 +373,11 @@
                   (sync! #t)
                   (set! scroll-top 0)
                   (set! message "New buffer"))
+                 ((equal? k2 "k")
+                  (rpc-call "buffer/kill" (json-object "force" #f))
+                  (sync! #t)
+                  (set! scroll-top 0)
+                  (set! message "Killed buffer"))
                  ((eqv? k2 19) ; C-x C-s save
                   (rpc-call "buffer/save" '())
                   (set! message "Saved")
@@ -400,6 +405,22 @@
                  (else (set! message "Unknown C-x command")))))
         ((eqv? key 19) (do-search! #f)) ; C-s
         ((eqv? key 18) (do-search! #t)) ; C-r
+        ((eq? key 'execute) ; M-x
+         (let ((query (prompt-line "M-x ")))
+           (when (and query (positive? (string-length query)))
+             (let* ((res (rpc-call "command/list" (json-object "query" query "limit" 20)))
+                    (cmds (field res "commands")))
+               (unless (and (vector? cmds) (positive? (vector-length cmds)))
+                 (error 'attach "No matching command"))
+               (let* ((items (vector->list cmds))
+                      (exact (find (lambda (c) (equal? query (field c "name"))) items))
+                      (chosen (field (or exact (car items)) "name"))
+                      (out (rpc-call "command/run" (json-object "name" chosen)))
+                      (msg (field out "message")))
+                 (sync! #t)
+                 (set! message (if (and (string? msg) (positive? (string-length msg)))
+                                   msg
+                                   (string-append "Ran " chosen))))))))
         ((or (eqv? key 6) (eq? key 'right)) (predict-move! (+ local-pt 1)))
         ((or (eqv? key 2) (eq? key 'left)) (predict-move! (- local-pt 1)))
         ((or (eqv? key 14) (eq? key 'down)) (predict-line! 1))

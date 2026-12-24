@@ -1224,6 +1224,9 @@
   (dynamic-wind void
     (lambda ()
       (guard (c (else (set! message (if (message-condition? c) (condition-message c) "Startup failed"))))
+        (project 'editor-server 'set-runner!
+          (lambda () (sync-commands!) handlers)
+          (lambda (entry count) (pages 'invoke entry count)))
         (sync-commands!)
         (let ((status (life 'start startup-warning (lambda () (draw #f) (bound "C-c W")))))
           (when status (set! message status))))

@@ -135,4 +135,4 @@ peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：
 | 2 | 作用域（`define-extension!`）+ 类型化接口（`(cf model)`） | 已完成：D 项扩展启停/重载 100 次无残留、失败回滚；`document`/`view`/`selection`/`transaction` + `define-editor-command` |
 | 3 | MCP 服务端 + 交互式多文件 hunk 审阅 | 已完成：`revemacs --mcp`（stdio JSON-RPC 读/搜/符号/修订守卫多文件编辑/一步撤销/沙箱 Scheme 求值）+ `*Proposal*`（`M-x review-proposal-file`、`review-proposal!`，逐 hunk `SPC` 切换、`C-c C-c` 原子提交一步撤销） |
 | 4 | 统一协议 + 无界面内核 | 已完成：`rev-emacs/1` JSON-RPC 2.0（本地 Unix socket，与 emacsclient 共存，`--rpc` / `--rpc-stdio` 瘦客户端、`buffer/save`、`proposal/open`）+ `revemacs --attach` 协议驱动 TTY 瘦客户端（编辑/保存/撤销/外部修改自动刷新/`C-x C-c` 仅断开客户端） |
-| 5 | 远端工作区服务与预测编辑 | 里程碑 1 已完成：`revemacs --attach --transport=CMD`（SSH/管道传输）、预测性本地回显、256 色语法高亮、`C-s`/`C-r` 搜索、客户端分屏（`C-x 2`/`1`/`o`）及 `C-x n` |
+| 5 | 远端工作区服务与预测编辑 | 已完成里程碑 1–2：`revemacs --attach --transport=CMD`（SSH/管道传输）、150 ms RTT 下 <100 ms 预测性本地回显、256 色语法高亮、`C-s`/`C-r` 搜索、客户端分屏（`C-x 2`/`1`/`o`）、`C-x n`/`C-x k` 及受限远端 `M-x`（`command/list` + `command/run`，禁用求值类命令） |

@@ -163,6 +163,22 @@ with TemporaryDirectory() as tmp:
                     assert split_out.count(b"[remote]") >= 2, split_out[-1200:]
                     send2(b"\x181", b"Single window")
 
+                    # M-x over RPC works; evaluation commands are blocked.
+                    blocked = subprocess.run(
+                        [exe, "--rpc", f"--socket={sock}", "command/run",
+                         json.dumps({"name": "eval-expression"})],
+                        env=env, capture_output=True, text=True, timeout=5,
+                    )
+                    assert blocked.returncode != 0 and "disabled over RPC" in blocked.stdout, blocked.stdout
+                    listed = rpc(env, sock, "command/list", {"query": "end-of-buffer"})
+                    assert any(c["name"] == "end-of-buffer" for c in listed["commands"]), listed
+                    send2(b"\x1bx", b"M-x ")
+                    send2(b"end-of-buffer\r", b"3:1")
+
+                    # C-x n creates a new buffer, C-x k kills it cleanly.
+                    send2(b"\x18n", b"New buffer")
+                    send2(b"\x18k", b"Killed buffer")
+
                     # Detach cleanly; daemon stays alive.
                     send2(b"\x18\x03", b"\x1b[?1049l")
                     assert rclient.wait(timeout=5) == 0
@@ -172,6 +188,75 @@ with TemporaryDirectory() as tmp:
         finally:
             os.close(master2)
             os.close(slave2)
+
+        # 3. 150 ms RTT predictive-echo latency test.
+        proxy = root / "delay_proxy.py"
+        proxy.write_text(f"""import subprocess, sys, threading, time
+p = subprocess.Popen([{str(exe)!r}, "--rpc-stdio", "--socket={sock}"],
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+def pump(src, dst, delay):
+    while True:
+        line = src.readline()
+        if not line:
+            break
+        time.sleep(delay)
+        dst.write(line)
+        dst.flush()
+    try:
+        dst.close()
+    except Exception:
+        pass
+t1 = threading.Thread(target=pump, args=(sys.stdin.buffer, p.stdin, 0.075), daemon=True)
+t2 = threading.Thread(target=pump, args=(p.stdout, sys.stdout.buffer, 0.075), daemon=True)
+t1.start(); t2.start()
+t1.join(); t2.join()
+sys.exit(p.wait())
+""", encoding="utf-8")
+
+        rpc(env, sock, "buffer/open", {"path": str(a_path)})
+        rpc(env, sock, "buffer/seek", {"point": 0})
+        master3, slave3 = pty.openpty()
+        buf3 = b""
+
+        def wait3(marker, timeout=8):
+            global buf3
+            end = time.monotonic() + timeout
+            while marker not in buf3:
+                if not select.select([master3], [], [], max(0, end - time.monotonic()))[0]:
+                    raise AssertionError((marker, buf3[-1000:]))
+                chunk = os.read(master3, 65536)
+                assert chunk, buf3[-1000:]
+                buf3 += chunk
+            got, buf3 = buf3.split(marker, 1)
+            return got
+
+        try:
+            fcntl.ioctl(master3, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+            with subprocess.Popen([exe, "--attach", f"--transport=python3 {proxy}"],
+                                  stdin=slave3, stdout=slave3, stderr=slave3,
+                                  cwd=root, env=env) as dclient:
+                try:
+                    wait3(b"HI hello")
+                    wait3(b"[remote]")
+                    t0 = time.monotonic()
+                    os.write(master3, b"Z")
+                    wait3(b"ZHI hello")
+                    echo_ms = (time.monotonic() - t0) * 1000.0
+                    assert echo_ms < 100.0, f"Predictive echo took {echo_ms:.1f} ms (expected < 100 ms under 150 ms RTT)"
+                    time.sleep(0.3)
+                    os.write(master3, b"\x18\x03")
+                    wait3(b"\x1b[?1049l")
+                    assert dclient.wait(timeout=5) == 0
+                finally:
+                    if dclient.poll() is None:
+                        dclient.kill()
+        finally:
+            os.close(master3)
+            os.close(slave3)
+
+        committed = rpc(env, sock, "buffer/read", {"path": str(a_path)})["text"]
+        assert committed.startswith("ZHI hello"), committed
+        rpc(env, sock, "buffer/undo")
 
         assert rpc(env, sock, "protocol/hello")["protocol"] == "rev-emacs/1"
     finally:

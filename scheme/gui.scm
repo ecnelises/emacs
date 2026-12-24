@@ -935,6 +935,9 @@
                (pages 'invoke entry (or (current-prefix-argument) 1)))))))
       (else (pages 'invoke (list-ref handlers (- action 100)) 1))))
   (install-menu)
+  (project 'editor-server 'set-runner!
+    (lambda () (sync-commands!) handlers)
+    (lambda (entry count) (pages 'invoke entry count)))
   (sync-commands!)
   (show)
   (report (or startup-warning ""))

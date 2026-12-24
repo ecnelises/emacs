@@ -4,7 +4,7 @@
 ;; requests beginning with '{' are routed here.
 (library (cf protocol)
   (export protocol-handle!)
-  (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax)
+  (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax) (cf orderless)
           (cf buffer-regexp) (cf hooks) (cf cells) (only (cf source) find-string))
 
   (define (str? x) (string? x))
@@ -138,7 +138,11 @@
         "size" (string-length text)
         "focused" (= slot (focused)))))
 
-  (define (protocol-handle! workspace view focused navigate daemon request-text)
+  (define blocked-rpc-commands
+    '("eval-expression" "eval-defun" "eval-last-sexp" "eval-print-last-sexp"
+      "eval-region" "eval-buffer" "load-file" "ielm" "run-scheme-script"))
+
+  (define (protocol-handle! workspace view focused navigate daemon list-commands run-command request-text)
     (define req-id #f)
     (define (cur-focused) (view 'slot))
     (guard (c
@@ -166,7 +170,7 @@
                  (json-object
                    "protocol" "rev-emacs/1"
                    "version" 1
-                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "attach" "styles" "search" "transport" "predict" "shutdown")
+                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "attach" "styles" "search" "transport" "predict" "commands" "shutdown")
                    "mode" (or daemon "interactive")))
                #t #f))
 
@@ -563,6 +567,57 @@
                  (values (ok-response req-id
                            (json-object "ok" #t "title" title "files" (length specs)))
                          #t (cons 'proposal-open (cons title specs))))))
+
+            ((string=? method "buffer/kill")
+             (let* ((force? (eq? #t (field params "force")))
+                    (i (cur-focused)))
+               (when (and (not force?) (workspace 'dirty? i))
+                 (fail "Buffer has unsaved edits (pass force: true to discard)"))
+               (navigate 'close)
+               (values (ok-response req-id (buffer-info workspace cur-focused (cur-focused)))
+                       #t 'client-open)))
+
+            ((string=? method "command/list")
+             (unless list-commands (fail "Command runner not available"))
+             (let* ((query (let ((q (field params "query"))) (if (str? q) q "")))
+                    (limit (let ((m (field params "limit")))
+                             (if (and (int? m) (positive? m)) (min m 200) 50)))
+                    (entries (list-commands))
+                    (matches? (and (positive? (string-length query)) (orderless-matcher query)))
+                    (out '())
+                    (count 0))
+               (for-each
+                 (lambda (entry)
+                   (when (< count limit)
+                     (let* ((spec (car entry))
+                            (name (vector-ref spec 0))
+                            (doc (if (> (vector-length spec) 1) (vector-ref spec 1) ""))
+                            (keys (if (> (vector-length spec) 2) (vector-ref spec 2) '#())))
+                       (when (and (not (member name blocked-rpc-commands))
+                                  (or (not matches?) (matches? (string-foldcase name))))
+                         (set! out (cons (json-object "name" name "doc" doc "keys" keys) out))
+                         (set! count (+ count 1))))))
+                 entries)
+               (values (ok-response req-id (json-object "commands" (list->vector (reverse out))))
+                       #t #f)))
+
+            ((string=? method "command/run")
+             (unless (and list-commands run-command) (fail "Command runner not available"))
+             (let* ((name (field params "name"))
+                    (prefix (let ((p (field params "prefix"))) (if (int? p) p 1))))
+               (unless (and (str? name) (positive? (string-length name)))
+                 (bad-params "name must be a nonempty string"))
+               (when (member name blocked-rpc-commands)
+                 (fail "Evaluation commands are disabled over RPC"))
+               (let ((entry (find (lambda (h) (equal? name (vector-ref (car h) 0)))
+                                  (list-commands))))
+                 (unless entry (fail (string-append "Unknown command: " name)))
+                 (let ((res (run-command entry prefix)))
+                   (values
+                     (ok-response req-id
+                       (json-object "ok" #t "command" name
+                                    "message" (if (str? res) res "")))
+                     #t 'client-open)))))
 
             ((string=? method "server/shutdown")
              (unless daemon (fail "Only a daemon accepts server/shutdown"))
