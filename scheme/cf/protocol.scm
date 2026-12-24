@@ -165,7 +165,7 @@
                  (json-object
                    "protocol" "rev-emacs/1"
                    "version" 1
-                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "shutdown")
+                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "attach" "shutdown")
                    "mode" (or daemon "interactive")))
                #t #f))
 
@@ -339,6 +339,116 @@
                                             "line" (line-of text (car d))))
                                         defs))))
                    #t #f))))
+
+            ((string=? method "session/state")
+             (let* ((i (focused))
+                    (text (workspace 'buffer-text i))
+                    (size (string-length text))
+                    (rev (content-id text))
+                    (pt (max 0 (min size (view 'point i))))
+                    (since-rev (field params "since_revision"))
+                    (since-pt (field params "since_point"))
+                    (buf-count (workspace 'count)))
+               (if (and (str? since-rev) (equal? since-rev rev)
+                        (int? since-pt) (= since-pt pt))
+                   (values
+                     (ok-response req-id
+                       (json-object "unchanged" #t "buffer_count" buf-count))
+                     #t #f)
+                   (let* ((info (view 'line-at pt))
+                          (line0 (vector-ref info 0))
+                          (line-count (vector-ref info 1))
+                          (range (view 'line-range line0))
+                          (col (max 0 (- pt (vector-ref range 0))))
+                          (untitled? (workspace 'untitled? i)))
+                     (values
+                       (ok-response req-id
+                         (json-object
+                           "unchanged" #f
+                           "id" (doc-id->string (workspace 'id i))
+                           "name" (workspace 'name i)
+                           "path" (if untitled? "" (workspace 'path i))
+                           "mode" (symbol->string (mode-name (workspace 'mode i)))
+                           "dirty" (workspace 'dirty? i)
+                           "read_only" (and (workspace 'auxiliary i) #t)
+                           "revision" rev
+                           "size" size
+                           "point" pt
+                           "line" (+ 1 line0)
+                           "column" col
+                           "line_count" line-count
+                           "buffer_count" buf-count
+                           "text" text))
+                       #t #f)))))
+
+            ((string=? method "buffer/switch")
+             (let* ((n (workspace 'count))
+                    (cur (focused))
+                    (id (field params "id"))
+                    (name (field params "name"))
+                    (dir (or (field params "direction") "next"))
+                    (target
+                      (cond
+                        ((str? id)
+                         (find (lambda (i) (string=? id (doc-id->string (workspace 'id i)))) (iota n)))
+                        ((str? name)
+                         (find (lambda (i) (string=? name (workspace 'name i))) (iota n)))
+                        ((equal? dir "prev") (modulo (- cur 1) n))
+                        (else (modulo (+ cur 1) n)))))
+               (unless target (fail "Buffer not found"))
+               (navigate 'select target)
+               (values (ok-response req-id (buffer-info workspace focused target)) #t 'client-open)))
+
+            ((string=? method "buffer/seek")
+             (let* ((pt (field params "point"))
+                    (size (view 'size)))
+               (unless (int? pt) (bad-params "point must be an integer"))
+               (let ((pos (max 0 (min size pt))))
+                 (view 'seek pos #f)
+                 (values (ok-response req-id (json-object "point" pos)) #t 'client-open))))
+
+            ((string=? method "buffer/insert")
+             (let* ((i (focused))
+                    (txt (field params "text"))
+                    (expected-rev (field params "expected_revision")))
+               (when (workspace 'auxiliary i) (fail "Buffer is read-only"))
+               (unless (and (str? txt) (not (memv #\nul (string->list txt))))
+                 (bad-params "text must be a string without NUL bytes"))
+               (let* ((current (workspace 'buffer-text i))
+                      (actual-rev (content-id current))
+                      (size (string-length current))
+                      (pt (max 0 (min size (view 'point i)))))
+                 (when (and (str? expected-rev) (not (equal? expected-rev actual-rev)))
+                   (fail (format "Revision mismatch: expected ~a, got ~a" expected-rev actual-rev)))
+                 (view 'apply-peers "protocol-insert" (list (cons i (vector (vector pt pt txt)))))
+                 (let* ((new-pt (+ pt (string-length txt)))
+                        (after (workspace 'buffer-text i)))
+                   (view 'seek (min (string-length after) new-pt) #f)
+                   (values (ok-response req-id
+                             (json-object "point" new-pt "revision" (content-id after)))
+                           #t 'client-open)))))
+
+            ((string=? method "buffer/delete")
+             (let* ((i (focused))
+                    (count (field params "count"))
+                    (expected-rev (field params "expected_revision")))
+               (when (workspace 'auxiliary i) (fail "Buffer is read-only"))
+               (unless (int? count) (bad-params "count must be an integer"))
+               (let* ((current (workspace 'buffer-text i))
+                      (actual-rev (content-id current))
+                      (size (string-length current))
+                      (pt (max 0 (min size (view 'point i))))
+                      (a (max 0 (min size (if (negative? count) (+ pt count) pt))))
+                      (b (max 0 (min size (if (negative? count) pt (+ pt count))))))
+                 (when (and (str? expected-rev) (not (equal? expected-rev actual-rev)))
+                   (fail (format "Revision mismatch: expected ~a, got ~a" expected-rev actual-rev)))
+                 (when (< a b)
+                   (view 'apply-peers "protocol-delete" (list (cons i (vector (vector a b "")))))
+                   (view 'seek a #f))
+                 (let ((after (workspace 'buffer-text i)))
+                   (values (ok-response req-id
+                             (json-object "point" a "revision" (content-id after)))
+                           #t 'client-open)))))
 
             ((string=? method "buffer/save")
              (let ((has-target? (or (field params "id") (field params "path")))

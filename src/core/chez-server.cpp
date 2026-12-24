@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <map>
 #include <sys/file.h>
 #include <poll.h>
 
@@ -312,5 +313,95 @@ cf_server_reply_raw (unsigned id, const char *data, int keep_open)
           }
         return;
       }
+}
+
+namespace {
+std::map<int, std::string> rpc_buffers;
+}
+
+int
+cf_rpc_connect (const char *name)
+{
+  try
+    {
+      const auto addr = rev::endpoint (name ? name : "server", false);
+      int sock = socket (AF_UNIX, SOCK_STREAM, 0);
+      if (sock < 0) return -1;
+      if (fcntl (sock, F_SETFD, FD_CLOEXEC) < 0
+          || connect (sock, reinterpret_cast<const sockaddr *> (&addr), sizeof addr) < 0
+          || !rev::same_user (sock))
+        {
+          close (sock);
+          return -1;
+        }
+      rpc_buffers[sock].clear ();
+      return sock;
+    }
+  catch (...)
+    {
+      return -1;
+    }
+}
+
+int
+cf_rpc_send (int sock, const char *line)
+{
+  if (sock < 0 || !line) return 0;
+  std::string payload = std::string (line) + "\n";
+  size_t off = 0;
+  while (off < payload.size ())
+    {
+      ssize_t n = send (sock, payload.data () + off, payload.size () - off, MSG_NOSIGNAL);
+      if (n > 0) { off += static_cast<size_t> (n); continue; }
+      if (n < 0 && errno == EINTR) continue;
+      return 0;
+    }
+  return 1;
+}
+
+int
+cf_rpc_recv (int sock, unsigned char *buf, size_t cap, int timeout_ms)
+{
+  if (sock < 0 || !buf || cap == 0) return -1;
+  auto &pending = rpc_buffers[sock];
+  for (;;)
+    {
+      if (auto nl = pending.find ('\n'); nl != std::string::npos)
+        {
+          if (nl > cap) return -1;
+          std::memcpy (buf, pending.data (), nl);
+          pending.erase (0, nl + 1);
+          return static_cast<int> (nl);
+        }
+      pollfd p {sock, POLLIN, 0};
+      int rc = poll (&p, 1, timeout_ms);
+      if (rc == 0) return 0;
+      if (rc < 0)
+        {
+          if (errno == EINTR) continue;
+          return -1;
+        }
+      char chunk[8192];
+      ssize_t n = recv (sock, chunk, sizeof chunk, 0);
+      if (n > 0)
+        {
+          if (pending.size () + static_cast<size_t> (n) > 16 * 1024 * 1024)
+            return -1;
+          pending.append (chunk, static_cast<size_t> (n));
+          continue;
+        }
+      if (n < 0 && errno == EINTR) continue;
+      return -1;
+    }
+}
+
+void
+cf_rpc_close (int sock)
+{
+  if (sock >= 0)
+    {
+      rpc_buffers.erase (sock);
+      close (sock);
+    }
 }
 }

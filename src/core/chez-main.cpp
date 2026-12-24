@@ -192,6 +192,7 @@ usage (std::ostream &out)
 {
   out << "Usage: revemacs [-nw | --gui | --batch] [-Q | --scheme-init=FILE] [--recover] [--] [FILE ...]\n"
          "       revemacs [-nw | --gui] [--server[=NAME] | --daemon[=NAME] | --fg-daemon[=NAME]]\n"
+         "       revemacs --attach [--socket=NAME]\n"
          "       revemacs --rpc [--socket=NAME] METHOD [JSON-PARAMS]\n"
          "       revemacs --rpc-stdio [--socket=NAME]\n"
          "       revemacs --script FILE [ARG ...]\n"
@@ -199,6 +200,7 @@ usage (std::ostream &out)
          "  --gui        open the Cocoa editor on macOS\n"
          "  --batch      read line-oriented Scheme editor commands from stdin\n"
          "  --mcp        run the MCP JSON-RPC 2.0 server on stdio\n"
+         "  --attach     attach a thin TTY client to a running editor over rev-emacs/1\n"
          "  --rpc        send one JSON-RPC 2.0 request to a running editor\n"
          "  --rpc-stdio  bridge JSON-RPC 2.0 lines between stdio and a running editor\n"
          "  -Q           use the bundled profile only\n"
@@ -251,6 +253,7 @@ try
         else if (opt == "--gui") mode = "gui";
         else if (opt == "--batch") mode = "native";
         else if (opt == "--mcp") mode = "mcp";
+        else if (opt == "--attach") mode = "attach";
         else if (opt == "--rpc") { rpc_oneshot = true; ++i; break; }
         else if (opt == "--rpc-stdio") rpc_stdio = true;
         else if (opt.starts_with ("--socket=") && opt.size () > 9)
@@ -298,7 +301,7 @@ try
         std::string params = i < argc ? argv[i] : "{}";
         return run_rpc_oneshot (socket_name, method, params);
       }
-    if (server && (mode == "native" || mode == "mcp" || !script.empty ()))
+    if (server && (mode == "native" || mode == "mcp" || mode == "attach" || !script.empty ()))
       throw std::runtime_error ("Server needs an interactive editor");
     if (background_index) return background (exe, argc, argv, background_index);
     if (notify >= 0)
@@ -323,7 +326,7 @@ try
         if (mode == "gui")
           { std::cerr << "Cocoa requires macOS\n"; return 2; }
 #endif
-        if (recover && (mode == "native" || mode == "mcp"))
+        if (recover && (mode == "native" || mode == "mcp" || mode == "attach"))
           { std::cerr << "Recovery requires an interactive editor\n"; return 2; }
         if (profile)
           setenv ("CHEZ_EDITOR_PROFILE", *profile ? profile : (root / "init.scm").c_str (), 1);
@@ -334,8 +337,9 @@ try
         setenv ("EMACS_CHEZ", exe.c_str (), 1);
         script = root / (mode + ".scm");
         args.push_back ("@embedded");
+        if (mode == "attach") args.push_back (socket_name.c_str ());
         if (recover) args.push_back ("--recover");
-        if (mode != "native" && mode != "mcp") args.push_back ("--");
+        if (mode != "native" && mode != "mcp" && mode != "attach") args.push_back ("--");
       }
     args.insert (args.end (), argv + i, argv + argc);
     const auto petite = root / "petite.boot", boot = root / "chez.boot";

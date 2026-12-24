@@ -44,7 +44,7 @@ foreach(boot petite.boot chez.boot)
 endforeach()
 file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/scheme"
   "${PROJECT_SOURCE_DIR}/scheme/cf/*.scm")
-set(chez_resources org-tex.py org-odf.py ssh-file.py babel-python.py babel-ruby.rb evaluate.scm native.scm mcp.scm tty.scm gui.scm init.scm DAILY.md WORKBENCH.md KEYS.md EXTENSIONS.md review.scm EDITING-NOTES.md METAL.md REMOTE.md REMOTE-BENCH.md ORG.md)
+set(chez_resources org-tex.py org-odf.py ssh-file.py babel-python.py babel-ruby.rb evaluate.scm native.scm mcp.scm attach.scm tty.scm gui.scm init.scm DAILY.md WORKBENCH.md KEYS.md EXTENSIONS.md review.scm EDITING-NOTES.md METAL.md REMOTE.md REMOTE-BENCH.md ORG.md)
 foreach(source IN LISTS chez_resources libraries)
   configure_file("scheme/${source}" "${chez_share}/${source}" COPYONLY)
 endforeach()
@@ -172,6 +172,8 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/test/core/mcp-workflow.py" "$<TARGET_FILE:emacs>")
     add_test(NAME core.protocol COMMAND "${CHEZ_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/test/core/protocol-workflow.py" "$<TARGET_FILE:emacs>")
+    add_test(NAME core.attach COMMAND "${CHEZ_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/test/core/attach-workflow.py" "$<TARGET_FILE:emacs>")
     chez_workflow(special special --embedded)
     chez_workflow(extensions extensions --embedded)
     chez_workflow(proposal proposal --embedded)
