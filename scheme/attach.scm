@@ -38,6 +38,7 @@
 
 (define recv-buf (make-bytevector (* 4 1024 1024)))
 (define next-id 0)
+(define pending-push? #f)
 
 (define (rpc-call method params)
   (set! next-id (+ next-id 1))
@@ -46,22 +47,45 @@
                                        "params" (or params '())))))
     (when (zero? (rpc-send sock req))
       (error 'attach "Disconnected from editor server"))
-    (let ((n (rpc-recv sock recv-buf (bytevector-length recv-buf) 5000)))
-      (when (<= n 0)
-        (error 'attach "Editor server closed connection"))
-      (let ((bv (make-bytevector n)))
-        (bytevector-copy! recv-buf 0 bv 0 n)
-        (let* ((resp (json-read (utf8->string bv)))
-               (err (field resp "error")))
-          (if err
-              (error 'attach (or (field err "message") "RPC error"))
-              (field resp "result")))))))
+    (let loop ()
+      (let ((n (rpc-recv sock recv-buf (bytevector-length recv-buf) 5000)))
+        (when (<= n 0)
+          (error 'attach "Editor server closed connection"))
+        (let ((bv (make-bytevector n)))
+          (bytevector-copy! recv-buf 0 bv 0 n)
+          (let ((resp (json-read (utf8->string bv))))
+            (if (and (not (field resp "id"))
+                     (equal? (field resp "method") "session/changed"))
+                (begin (set! pending-push? #t) (loop))
+                (let ((err (field resp "error")))
+                  (if err
+                      (error 'attach (or (field err "message") "RPC error"))
+                      (field resp "result"))))))))))
+
+(define (drain-notifications!)
+  (let loop ()
+    (let ((n (rpc-recv sock recv-buf (bytevector-length recv-buf) 0)))
+      (when (positive? n)
+        (let ((bv (make-bytevector n)))
+          (bytevector-copy! recv-buf 0 bv 0 n)
+          (let ((msg (guard (c (else #f)) (json-read (utf8->string bv)))))
+            (when (and msg (equal? (field msg "method") "session/changed"))
+              (set! pending-push? #t))))
+        (loop)))))
 
 (define hello (rpc-call "protocol/hello" '()))
 (unless (equal? (field hello "protocol") "rev-emacs/1")
   (rpc-close sock)
   (display "revemacs --attach: incompatible server protocol\n" (current-error-port))
   (exit 1))
+(define subscribed?
+  (let ((caps (field hello "capabilities")))
+    (and (vector? caps)
+         (member "notifications" (vector->list caps))
+         (begin
+           (guard (c (else #f))
+             (rpc-call "session/subscribe" (json-object "enabled" #t))
+             #t)))))
 
 (define (split-lines s)
   (let ((n (string-length s)))
@@ -458,7 +482,13 @@
             (cond ((eq? k 'eof) (set! running #f))
                   ((eq? k 'idle)
                    (guard (c (else (set! running #f)))
-                     (when (sync! #f) (draw!))))
+                     (if subscribed?
+                         (begin
+                           (drain-notifications!)
+                           (when pending-push?
+                             (set! pending-push? #f)
+                             (when (sync! #f) (draw!))))
+                         (when (sync! #f) (draw!)))))
                   (else
                    (handle-key k)
                    (when running (draw!))))

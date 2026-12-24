@@ -3,7 +3,7 @@
 ;; Shares the local Unix socket listener with legacy emacsclient requests;
 ;; requests beginning with '{' are routed here.
 (library (cf protocol)
-  (export protocol-handle!)
+  (export protocol-handle! protocol-state-notification)
   (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax) (cf orderless)
           (cf buffer-regexp) (cf hooks) (cf cells) (only (cf source) find-string))
 
@@ -170,7 +170,7 @@
                  (json-object
                    "protocol" "rev-emacs/1"
                    "version" 1
-                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "attach" "styles" "search" "transport" "predict" "commands" "shutdown")
+                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "attach" "styles" "search" "transport" "predict" "commands" "notifications" "shutdown")
                    "mode" (or daemon "interactive")))
                #t #f))
 
@@ -619,6 +619,12 @@
                                     "message" (if (str? res) res "")))
                      #t 'client-open)))))
 
+            ((string=? method "session/subscribe")
+             (let ((enabled? (let ((entry (assoc "enabled" params)))
+                               (or (not entry) (not (eq? #f (cdr entry)))))))
+               (values (ok-response req-id (json-object "subscribed" enabled?))
+                       #t (cons 'subscribe enabled?))))
+
             ((string=? method "server/shutdown")
              (unless daemon (fail "Only a daemon accepts server/shutdown"))
              (when (exists (lambda (j) (workspace 'dirty? j)) (iota (workspace 'count)))
@@ -628,4 +634,26 @@
             (else
              (values (error-response req-id -32601 (string-append "Method not found: " method))
                      #t #f)))))))
+
+  (define (protocol-state-notification workspace view)
+    (let* ((i (view 'slot))
+           (text (workspace 'buffer-text i))
+           (rev (content-id text))
+           (pt (max 0 (min (string-length text) (view 'point i))))
+           (dirty? (workspace 'dirty? i))
+           (cnt (workspace 'count))
+           (id (workspace 'id i))
+           (sig (list id rev pt dirty? cnt))
+           (msg (json-write
+                  (json-object
+                    "jsonrpc" "2.0"
+                    "method" "session/changed"
+                    "params" (json-object
+                               "id" (doc-id->string id)
+                               "name" (workspace 'name i)
+                               "revision" rev
+                               "point" pt
+                               "dirty" dirty?
+                               "buffer_count" cnt)))))
+      (values sig msg)))
 )

@@ -31,6 +31,7 @@ struct client
   std::string request;
   std::string pending;
   bool dispatched = false;
+  bool subscribed = false;
   clock_type::time_point deadline;
   void finish (const char *message)
   {
@@ -54,6 +55,7 @@ struct client
     request.clear ();
     pending.clear ();
     dispatched = false;
+    subscribed = false;
   }
   bool read_more ()
   {
@@ -212,13 +214,14 @@ cf_server_poll (unsigned char *bytes, size_t size)
           c.channel.reset (peer);
           if (!++sequence) ++sequence;
           c.id = sequence;
+          c.subscribed = false;
           c.deadline = now + std::chrono::seconds (10);
         }
     }
   for (auto &c : clients)
     if (c.id && !c.dispatched)
       {
-        if (now > c.deadline) { c.finish ("Incomplete request"); continue; }
+        if (!c.subscribed && now > c.deadline) { c.finish ("Incomplete request"); continue; }
         if (!c.read_more ()) continue;
         if (c.request.size () + 4 > size) { c.finish ("Request too large"); continue; }
         std::memcpy (bytes, &c.id, 4);
@@ -312,9 +315,67 @@ cf_server_reply_raw (unsigned id, const char *data, int keep_open)
             c.request.clear ();
             c.pending.clear ();
             c.dispatched = false;
+            c.subscribed = false;
           }
         return;
       }
+}
+
+void
+cf_server_set_subscribed (unsigned id, int on)
+{
+  for (auto &c : clients)
+    if (id && c.id == id)
+      {
+        c.subscribed = (on != 0);
+        if (c.subscribed)
+          c.deadline = clock_type::now () + std::chrono::hours (24);
+        return;
+      }
+}
+
+int
+cf_server_notify_subscribers (const char *data)
+{
+  if (!data) return 0;
+  std::string payload = std::string (data) + "\n";
+  int alive = 0;
+  for (auto &c : clients)
+    if (c.id && c.subscribed && c.channel.value >= 0)
+      {
+        size_t sent = 0;
+        auto deadline = clock_type::now () + std::chrono::milliseconds (200);
+        bool ok = true;
+        while (sent < payload.size ())
+          {
+            ssize_t n = send (c.channel.value, payload.data () + sent,
+                              payload.size () - sent, MSG_NOSIGNAL);
+            if (n > 0) { sent += static_cast<size_t> (n); continue; }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+              {
+                if (clock_type::now () >= deadline) { ok = false; break; }
+                pollfd p {c.channel.value, POLLOUT, 0};
+                poll (&p, 1, 20);
+                continue;
+              }
+            ok = false;
+            break;
+          }
+        if (ok)
+          ++alive;
+        else
+          {
+            c.channel.reset ();
+            c.terminal.reset ();
+            c.id = 0;
+            c.request.clear ();
+            c.pending.clear ();
+            c.dispatched = false;
+            c.subscribed = false;
+          }
+      }
+  return alive;
 }
 
 namespace {

@@ -22,21 +22,43 @@ def rpc_stdio(env, socket_name):
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        bufsize=0,
         env=env,
     )
+
+
+_stdio_buf = b""
+
+
+def read_json_line(proc, timeout=5.0):
+    global _stdio_buf
+    assert proc.stdout is not None
+    fd = proc.stdout.fileno()
+    deadline = time.monotonic() + timeout
+    while b"\n" not in _stdio_buf:
+        wait = max(0.0, deadline - time.monotonic())
+        if wait == 0.0 or not select.select([fd], [], [], wait)[0]:
+            return None
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            return None
+        _stdio_buf += chunk
+    line, _stdio_buf = _stdio_buf.split(b"\n", 1)
+    return json.loads(line.decode("utf-8"))
 
 
 def call(proc, req_id, method, params=None):
     payload = {"jsonrpc": "2.0", "id": req_id, "method": method}
     if params is not None:
         payload["params"] = params
-    assert proc.stdin is not None and proc.stdout is not None
-    proc.stdin.write(json.dumps(payload) + "\n")
+    assert proc.stdin is not None
+    proc.stdin.write((json.dumps(payload) + "\n").encode("utf-8"))
     proc.stdin.flush()
-    line = proc.stdout.readline()
-    assert line, f"EOF waiting for response to {method}"
-    return json.loads(line)
+    while True:
+        msg = read_json_line(proc, timeout=5.0)
+        assert msg is not None, f"EOF/timeout waiting for response to {method}"
+        if "id" in msg and msg["id"] == req_id:
+            return msg
 
 
 with TemporaryDirectory() as tmp:
@@ -148,6 +170,41 @@ with TemporaryDirectory() as tmp:
             # Unknown method returns -32601.
             unknown = call(proc, 16, "no/such-method")
             assert unknown["error"]["code"] == -32601, unknown
+
+            # Async push notification: subscribe, mutate via second client, receive session/changed.
+            sub = call(proc, 17, "session/subscribe", {"enabled": True})
+            assert sub["result"]["subscribed"] is True, sub
+            cur_a = call(proc, 18, "buffer/open", {"path": str(a_path)})["result"]["revision"]
+            edit_res = subprocess.run(
+                [exe, "--rpc", f"--socket={sock}", "buffer/edit", json.dumps({
+                    "files": [{
+                        "path": str(a_path),
+                        "expected_revision": cur_a,
+                        "edits": [{"start": 0, "end": 5, "text": "PUSH!"}],
+                    }],
+                })],
+                env=env, capture_output=True, text=True, timeout=5,
+            )
+            assert edit_res.returncode == 0, (edit_res.stdout, edit_res.stderr)
+            pushed_rev = json.loads(edit_res.stdout)["result"]["files"][0]["revision"]
+            got_push = None
+            seen_msgs = []
+            try:
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline:
+                    msg = read_json_line(proc, timeout=max(0.1, deadline - time.monotonic()))
+                    if msg is None:
+                        break
+                    seen_msgs.append(msg)
+                    if msg.get("method") == "session/changed" and "id" not in msg:
+                        if msg["params"]["revision"] == pushed_rev:
+                            got_push = msg
+                            break
+                assert got_push is not None, f"Did not receive async session/changed push notification (expected rev {pushed_rev}, seen={seen_msgs})"
+            finally:
+                # Revert edit so daemon is clean for shutdown.
+                subprocess.run([exe, "--rpc", f"--socket={sock}", "buffer/undo"],
+                               env=env, capture_output=True, text=True, timeout=5)
         finally:
             if proc.stdin:
                 proc.stdin.close()
