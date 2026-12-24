@@ -4,11 +4,12 @@
 (library (cf git-repo)
   (export git-root git-run git-argv git-string git-fields git-lines git-check! git-here git-file
           git-object? git-head index-state git-metadata repo-path checked-path)
-  (import (chezscheme) (cf files) (cf tools) (only (cf source) find-string))
+  (import (chezscheme) (cf files) (cf tools) (only (cf source) find-string)
+          (only (cf git-query) git-program git-root?))
 
   (define (git-root dir)
     (let loop ((d dir))
-      (cond ((file-exists? (path-build d ".git")) d)
+      (cond ((git-root? d) d)
             ((equal? d (path-parent d)) #f)
             (else (loop (path-parent d))))))
   (define (git-check! root)
@@ -49,7 +50,7 @@
     (for-each (lambda (s)
                 (unless (and (string? s) (not (find-string s "\x0;" 0)))
                   (error 'git "Invalid argument"))) args)
-    (append (list "git" "--no-pager" "--literal-pathspecs" "-C" root
+    (append (list (git-program) "--no-pager" "--literal-pathspecs" "-C" root
                   "--git-dir=.git" "--work-tree=." "-c" "core.fsmonitor=false"
                   "-c" "color.ui=false") args))
   (define (git-run root args capture? . input)

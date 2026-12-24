@@ -51,6 +51,24 @@ main ()
 {
   std::setlocale (LC_CTYPE, "");
   assert (!screen (0, 1) && !screen (513, 10));
+  {
+    auto t = screen (5, 2);
+    feed (t, "abcd\033[31m中e\u0301\033[0m\r\nxy");
+    auto *v = t.get ();
+    assert (emacs_vt_state (v).history == 1);
+    uint32_t out[16] {};
+    auto copy = [&] (int a, int b) {
+      auto size = emacs_vt_copy (v, a, b, nullptr, 0);
+      assert (size <= 16 && size == emacs_vt_copy (v, a, b, out, 16));
+      return std::u32string (out, out + size);
+    };
+    assert (copy (1, 15) == U"bcd中e\u0301\nxy");
+    assert (copy (6, 7) == U"中" && copy (5, 6) == U"中");
+    assert (copy (7, 9) == U"e\u0301" && copy (-1, 4).empty ());
+    assert (emacs_vt_scroll_view (v, 1) == 1 && copy (0, 8) == U"abcd中e\u0301");
+    feed (t, "\033[?1049hZ");
+    assert (copy (0, 5) == U"Z" && copy (0, 15).empty ());
+  }
   std::string input
     = "1\r\n2\r\n3\r\n4\033[2;3r\033[3H\n\033[2;1H"
       "\033[31;1m中é👋🏽\033[0m\033]52;c;ignored\033\\"
@@ -115,6 +133,9 @@ main ()
   for (int i = 0; i < 600; ++i)
     feed (v, "\r\n");
   assert (emacs_vt_state (v.get ()).history == 512);
+  auto discarded = emacs_vt_state (v.get ()).discarded;
+  feed (v, "\r\n\033[K");
+  assert (discarded > 0 && emacs_vt_state (v.get ()).discarded == discarded + 1);
   {
     auto t = screen (7, 3);
     auto *vt = t.get ();

@@ -20,6 +20,7 @@
 
 namespace {
 struct Terminal {
+  unsigned id = 0;
   int master = -1;
   pid_t pid = -1;
   std::unique_ptr<emacs_vt, decltype (&emacs_vt_free)> grid {nullptr, emacs_vt_free};
@@ -183,6 +184,16 @@ struct Terminal {
 
 std::map<std::string, std::unique_ptr<Terminal>> shells;
 Terminal *shell = nullptr;
+unsigned next_id = 1;
+
+Terminal *
+session (unsigned id)
+{
+  for (const auto &entry : shells)
+    if (entry.second->id == id)
+      return entry.second.get ();
+  return nullptr;
+}
 
 // Only emit escape sequences constructed here. Filter control scalars even
 // if a malformed child stream is recovered into a printable VT cell.
@@ -205,9 +216,14 @@ glyph (std::string &out, unsigned c)
 }
 
 void
-style (std::string &s, unsigned attr)
+style (std::string &s, unsigned attr, const char *paper)
 {
-  s += "\033[0";
+  // Restore the editor's default ink and paper for any channels the
+  // application did not specify. Explicit ANSI colors still win.
+  s += "\033[0m";
+  s += paper;
+  if (!attr) return;
+  s += "\033[22";
   if (attr & 65536) s += ";1";
   if (attr & 131072) s += ";4";
   if (attr & 262144) s += ";7";
@@ -219,7 +235,7 @@ style (std::string &s, unsigned attr)
 }
 
 extern "C" {
-int
+unsigned
 cf_term_start (const char *dir, int w, int h, const char *argv, size_t size) noexcept
 try
   {
@@ -231,15 +247,28 @@ try
         if (!it->second->resize (w, h))
           return 0;
         shell = it->second.get ();
-        return 1;
+        return shell->id;
       }
     auto t = std::make_unique<Terminal> ();
-    if (!t->start (dir, w, h, argv, size))
+    if (!next_id || !t->start (dir, w, h, argv, size))
       return 0;
+    t->id = next_id++;
     shell = shells.emplace (key, std::move (t)).first->second.get ();
-    return 1;
+    return shell->id;
   }
 catch (...) { return 0; }
+
+// A stale buffer-list row must never start a new process or select a
+// different shell, even if the same project has already been reopened.
+int cf_term_exists (unsigned id) { return session (id) != nullptr; }
+int cf_term_resume (unsigned id, int w, int h)
+{
+  auto *t = session (id);
+  if (!t || !t->resize (w, h))
+    return 0;
+  shell = t;
+  return 1;
+}
 
 int cf_term_size (int w, int h) { return shell && shell->resize (w, h); }
 int cf_term_live () { return !shells.empty (); }
@@ -286,7 +315,7 @@ try
 catch (...) { return -1; }
 
 int
-cf_term_draw (int full) noexcept
+cf_term_draw (int full, const char *paper) noexcept
 try
   {
     emacs_vt *vt = cf_term_grid ();
@@ -297,6 +326,7 @@ try
     // viewport, including the transition back to the current screen.
     full = full || state.offset || shell->painted_offset != state.offset;
     std::string s = "\033[?25l\033[0m";
+    s += paper;
     s += state.paste ? "\033[?2004h" : "\033[?2004l";
     for (int y = 0; y < state.rows; ++y)
       if (auto row = emacs_vt_row (vt, y - state.offset, !full && !state.scroll))
@@ -310,12 +340,12 @@ try
             {
               const auto &cell = row[x];
               if (!cell.width) continue;
-              if (cell.style != attr) style (s, attr = cell.style);
+              if (cell.style != attr) style (s, attr = cell.style, paper);
               if (!cell.count) s += ' ';
               for (int j = 0; j < cell.count; ++j)
                 glyph (s, cell.text[j]);
             }
-          if (attr) s += "\033[0m";
+          if (attr) style (s, 0, paper);
         }
     if (full)
       {

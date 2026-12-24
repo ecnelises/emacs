@@ -112,7 +112,7 @@
     (define cache '())
     (lambda (i)
       (let ((mode (mode-name (workspace 'mode i))))
-        (and (code-mode? mode) (buffer-value 'syntax-highlighting)
+        (and (or (code-mode? mode) (eq? mode 'markdown)) (buffer-value 'syntax-highlighting)
              (<= (view 'size) 65536)
              (let* ((key (list (workspace 'id i) (view 'stamp i) (view 'scope) mode))
                     (hit (assoc key cache)))

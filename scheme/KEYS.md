@@ -13,6 +13,9 @@ Use `M-X` for mode-specific commands. Pause after a prefix such as
 | Offline manuals / editor manual | C-h i / C-h r | C-h i / C-h r |
 | Contextual Org manual | C-c C-x I | C-c C-x I |
 | Switch or create by name | C-x b | C-x b or ⌘B |
+| Toggle macOS full screen | | ⌃⌘F or Globe-F |
+| Show or hide project terminal | C-c t / C-] | ⌘4 |
+| Select and copy terminal output | Host terminal selection | Drag, then ⌘C |
 | Switch or create in another window | C-x 4 b | C-x 4 b |
 | Clone an indirect buffer in another window | C-x 4 c | C-x 4 c |
 | Revert from disk | C-x x g | C-x x g |

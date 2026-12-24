@@ -986,6 +986,7 @@ create_window (BOOL testing)
                                                 styleMask:style
                                                   backing:NSBackingStoreBuffered defer:NO];
   host.window = window;
+  window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
   window.titlebarAppearsTransparent = YES;
   if (@available(macOS 11.0, *)) window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
   window.releasedWhenClosed = NO;
@@ -1177,6 +1178,8 @@ cf_gui_terminal (struct emacs_vt *grid)
       if (!host.terminal)
         {
           host.terminal = [[CFGridView alloc] initWithFrame:host.split.frame];
+          CFCodeView *code = (CFCodeView *)host.view;
+          [host.terminal applyTheme:code accents:code.orgColors];
           host.terminal.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
           [host.window.contentView addSubview:host.terminal];
           [host.window makeFirstResponder:host.terminal];
@@ -1207,7 +1210,16 @@ cf_gui_command (const char *group, const char *title, const char *key, int tag)
       NSString *name = [NSString stringWithUTF8String:group];
       NSMenu *menu = [name isEqualToString:@"Scheme"] ? host.commands : host.groups[name];
       if (!menu)
-        host.groups[name] = menu = submenu (name);
+        {
+          host.groups[name] = menu = submenu (name);
+          if ([name isEqualToString:@"View"])
+            {
+              NSMenuItem *fullScreen = [menu addItemWithTitle:@"Enter Full Screen"
+                action:@selector(toggleFullScreen:) keyEquivalent:@"f"];
+              fullScreen.keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagCommand;
+              [menu addItem:NSMenuItem.separatorItem];
+            }
+        }
       command (menu, [NSString stringWithUTF8String:title],
                [NSString stringWithUTF8String:key], tag);
     }
@@ -1390,6 +1402,8 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
             rgb (0xf297ce), rgb (0x91d080), rgb (0x9aaaff), rgb (0xff887f)]
         : @[v.textColor, rgb (0x175baf), rgb (0x006d69), rgb (0x7041aa), rgb (0x935310),
             rgb (0xa12a71), rgb (0x337230), rgb (0x4843ae), rgb (0xb53330)];
+      if (v == host.view && host.terminal)
+        [host.terminal applyTheme:code accents:code.orgColors];
       CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
       if (![ruler isKindOfClass:CFLineRuler.class])
         {
@@ -2206,6 +2220,18 @@ cf_gui_next (unsigned char *result)
         // with Shift held. Dispatch history and reload explicitly.
         NSString *key = event.type == NSEventTypeKeyDown
           ? event.charactersIgnoringModifiers.lowercaseString : nil;
+        // Globe-F can arrive as an ordinary function-modified F. Catch
+        // it before the terminal or an editor prefix consumes the key.
+        NSEventModifierFlags mods = event.modifierFlags
+          & (NSEventModifierFlagControl | NSEventModifierFlagCommand | NSEventModifierFlagShift
+             | NSEventModifierFlagOption | NSEventModifierFlagFunction);
+        if ([key isEqualToString:@"f"] && event.window == host.window
+            && (mods == NSEventModifierFlagFunction
+                || mods == (NSEventModifierFlagControl | NSEventModifierFlagCommand)))
+          {
+            if (!event.isARepeat) [host.window toggleFullScreen:nil];
+            continue;
+          }
         // A pending editor prefix must never consume the application shortcut.
         if ([key isEqualToString:@"q"]
             && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
@@ -2218,6 +2244,11 @@ cf_gui_next (unsigned char *result)
         if (host.terminal && key && event.window == host.window)
           {
             BOOL cmd = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
+            if (mods == NSEventModifierFlagCommand && [key isEqualToString:@"a"])
+              { [host.terminal selectAll:nil]; continue; }
+            if (mods == NSEventModifierFlagCommand && [key isEqualToString:@"c"])
+              { [host.terminal copy:nil]; continue; }
+            if (mods == NSEventModifierFlagCommand && [key isEqualToString:@"b"]) return 16;
             if ((cmd && ([key isEqualToString:@"4"] || [key isEqualToString:@"w"]))
                 || [event.characters isEqualToString:@"\035"])
               return 39;

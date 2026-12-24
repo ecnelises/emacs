@@ -4,7 +4,7 @@
 ;; recovery, syntax analysis and LSP, even when a document is dirty.
 (library (cf pages)
   (export make-pages)
-  (import (chezscheme) (cf hooks) (cf files) (cf navigator) (cf orderless) (cf minibuffer)
+  (import (chezscheme) (cf hooks) (cf files) (cf navigator) (cf orderless) (cf minibuffer) (cf terminal-buffers)
           (cf actions) (cf directory-edit) (cf buffer-regexp) (cf kmacro) (cf workbench-history) (cf interactive) (cf special)
           (only (cf runtime) runtime-ref runtime-set!) (cf org-agenda-edit) (only (cf org-agenda-export) write-agenda!) (only (cf org-date-picker) open-calendar!) (only (cf recovery) content-id))
 
@@ -22,7 +22,7 @@
 
   ;; Retain a recipe and selection, never a live context or a callback
   ;; attached to a row. Resolve the command name again at activation.
-  (define-record-type special (fields name render keys hint (mutable selected)))
+  (define-record-type special (fields name render keys hint directory (mutable selected)))
 
   (define (make-pages workspace view focused navigate project pick read-path! handlers invoke)
     (define page #f)
@@ -107,7 +107,10 @@
                                  "org-timer-pause-or-continue" "org-timer-stop" "org-timer-show-remaining-time"
                                  "org-store-agenda-views" "org-save-all-org-buffers" "org-edit-agenda-file-list")) name)
                  (else #f))))
-    (define (base) (or (project-override) (dir) (workspace 'directory (focused))))
+    (define (base)
+      (or (project-override) (dir)
+          (and (current-special) (special-directory (current-special)))
+          (workspace 'directory (focused))))
     (define (read! label directory?) (read-path! label (base) directory?))
     (define (read-visit! label directory?)
       (parameterize ((remote-path-completer (lambda (uri) (project 'complete-remote uri))))
@@ -178,17 +181,18 @@
                          "org-agenda-overview" "org-agenda-list-stuck-projects"
                          "org-agenda-unscheduled" "org-agenda-done" "org-agenda-todo-keyword" "org-tags-view-todo"
                          "bookmark-jump" "bookmark-bmenu-list" "list-bookmarks" "jump-to-register"
+                         "magit-status" "magit-dispatch" "workbench-git-status" "project-vc-dir"
                          "renderer-status" "metal-mode"))
           (and (eq? (active) 'home) (workspace 'untitled? (focused))
                (let ((h (command name)))
                  (and h (> (vector-length (car h)) 4) (equal? (vector-ref (car h) 4) "Modes"))))
           (and (eq? (active) 'home)
-               (member name '("workbench-search" "workbench-project-terminal" "workbench-git-status"
-                              "ielm" "magit-status" "magit-dispatch" "dired-sidebar-toggle-sidebar" "workbench-sidebar"
+               (member name '("workbench-search" "workbench-project-terminal"
+                              "ielm" "dired-sidebar-toggle-sidebar" "workbench-sidebar"
                               "org-capture" "org-capture-today" "workbench-github-dispatch" "workbench-freshrss"
                               "workbench-project-search" "workbench-project-compile"
                               "project-switch-project" "projectile-switch-project" "project-find-dir" "project-find-regexp" "project-shell"
-                              "project-vc-dir" "project-compile"
+                              "project-compile"
                               "workbench-project-test")))))
     (define (invoke-visible entry count)
       (define name (vector-ref (car entry) 0))
@@ -211,6 +215,9 @@
          (leave-on-success (lambda () (project 'sidebar (dir)))))
         ((and (dir) (equal? name "org-attach-dired-to-subtree"))
          (leave-on-success (lambda () (invoke entry count))))
+        ((and page (member name '("magit-status" "magit-dispatch" "workbench-git-status" "project-vc-dir")))
+         (parameterize ((project-override (base)))
+           (leave-on-success (lambda () (invoke entry count)))))
         ((agenda-command name) =>
          (lambda (command)
            (cond ((member command '("org-edit-agenda-file-list" "org-agenda-execute"))
@@ -226,8 +233,9 @@
          (leave-on-success
            (lambda ()
              (let-values (((root found?) (project-root (base))))
-               (if found? (project 'file root)
-                   (open! (read-visit! "Find file" #f)))))))
+               (cond (found? (project 'file root))
+                     ((dir) (parameterize ((project-override root)) (project 'file)))
+                     (else (open! (read-visit! "Find file" #f))))))))
         ((or (current-special) (and page (help? name))) (run-action! entry count))
         (else (leave-on-success (lambda () (invoke entry count))))))
     (define (call name)
@@ -395,10 +403,12 @@
     (define (run-action! entry count)
       (unless (session-action? (cdr entry))
         (error 'page "Text command unavailable in a read-only page"))
-      (let ((answer
-             (invoke (session-command (vector-ref (car entry) 0) "" '#()
-                       (lambda (ctx)
-                         ((session-action-proc (cdr entry)) (restricted ctx #t)))) count)))
+      (let* ((s (current-special))
+             (answer
+               (parameterize ((project-override (or (and s (special-directory s)) (project-override))))
+                 (invoke (session-command (vector-ref (car entry) 0) "" '#()
+                           (lambda (ctx)
+                             ((session-action-proc (cdr entry)) (restricted ctx #t)))) count))))
         (cond ((agenda-control? answer) (agenda-control! answer))
               ((agenda-visit? answer) (record-agenda! (lambda () (agenda-action! answer))))
               ((agenda-batch? answer)
@@ -413,12 +423,14 @@
                  (render! s)
                  message))
               ((string? answer) answer)
+              ((terminal-buffer? answer) (close!) answer)
               ((and (eq? answer 'reload) (equal? (vector-ref (car entry) 0) "reload-profile")) answer)
               (else ""))))
     (define (render! s)
-      (present! s
-        (invoke (session-command "render-page" "" '#()
-                  (lambda (ctx) ((special-render s) (restricted ctx #f)))) 1)))
+      (parameterize ((project-override (or (special-directory s) (project-override))))
+        (present! s
+          (invoke (session-command "render-page" "" '#()
+                    (lambda (ctx) ((special-render s) (restricted ctx #f)))) 1))))
     (define (present! s rows)
       (define name (special-name s))
       (unless (list? rows) (error 'page "Renderer must return a list of rows"))
@@ -449,7 +461,7 @@
                         (error 'page "Expected unique page keys. g, q and b are reserved"))
                       (require-action (cdr binding))
                       (loop (cdr rest) (cons (cons (car binding) (string-copy (cdr binding))) seen))))))
-             (s (make-special (string-copy name) render bindings (string-copy hint)
+             (s (make-special (string-copy name) render bindings (string-copy hint) (project-override)
                               (and old (special-selected old)))))
         (render! s)
         (set! specials (cons s (remq old specials)))

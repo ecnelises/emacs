@@ -41,7 +41,7 @@
 
     (editor-mode! 'css '(".css") #f 2)
     (editor-mode! 'html '(".html" ".htm") #f 2)
-    (editor-mode! 'markdown '(".md" ".markdown") #f 2)
+    (editor-mode! 'markdown '(".md" ".markdown" ".mdown" ".mkd" ".mkdn") #f 2)
 
     ;; Nothing runs on visit. C-c l f formats stdin. C-c l s starts a server.
     (editor-formatter! 'python "ruff" "format" "--stdin-filename" "%f" "-")

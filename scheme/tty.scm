@@ -10,7 +10,7 @@
   (load (path-build root "editor.fasl")))
 (import (cf inline) (cf org-inline) (cf org-table-guide) (cf org-layout) (cf mode-line) (cf runtime) (cf decorations) (cf pages) (cf minibuffer) (only (cf tools) clipboard-transfer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf cells) (cf daily) (cf peer) (cf editor))
 
-(import (only (cf org-speed) org-speed-entry) (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
+(import (cf terminal-buffers) (only (cf org-speed) org-speed-entry) (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
         (only (cf navigator) sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-index sidebar-row-label sidebar-row-path)
         (only (cf coding) electric-key? electric-char?))
 (define-values (base-handlers startup-warning) (startup-editor-profile root))
@@ -831,9 +831,9 @@
                           (update (car v) (cdr v)))))
                 (else (loop i (not (= dimensions (tty-size))))))))))))
   (define (choose-buffer)
-    (navigate 'select
-      (choose "Buffers" (list->vector (map (lambda (i) (panes 'label i))
-                                          (iota (workspace 'count)))) slot)))
+    (let* ((labels (map (lambda (i) (panes 'label i)) (iota (workspace 'count))))
+           (target (choose-live-buffer choose "Buffers" labels slot)))
+      (if (terminal-buffer? target) (terminal! target) (navigate 'select target))))
   (define project
     (make-project workspace view text selection (lambda () slot) navigate
                   (lambda (title) (ask (string-append title ": "))) choose pick))
@@ -841,7 +841,8 @@
     (define shell-key (make-tty-shell-reader))
     (define (width) (max 2 (- (modulo dimensions 65536) 1)))
     (define (height) (max 1 (- (quotient dimensions 65536) 1)))
-    (terminal-open! (or (project 'remote-root) (project 'root)) (width) (height) kind)
+    (terminal-open! (or (and (terminal-buffer? kind) (terminal-buffer-directory kind))
+                        (project 'remote-root) (project 'root)) (width) (height) kind)
     (dynamic-wind
       (lambda () (tty-mouse! #f))
       (lambda ()
@@ -855,7 +856,7 @@
                    (terminal-close!)
                    (set! message "Shell exited"))
                   (else
-                   (when (or full? status) (terminal-draw! full?))
+                   (when (or full? status) (terminal-draw! full? paper))
                    (let ((key (shell-key)))
                      (workspace (if (eq? key 'idle) 'idle 'tick))
                      (let ((done (project 'poll-build))) (when done (set! message done)))
@@ -940,7 +941,8 @@
         ((save save-as) (set! message (life 'save (eq? result 'save-as) (lambda () (pages 'destination)))))
         ((buffers) (choose-buffer)) ((next-buffer) (navigate 'next))
         ((reload) (set! message (life 'reload)))
-        (else (set! message (if (string? result) result ""))))))
+        (else (if (terminal-buffer? result) (terminal! result)
+                  (set! message (if (string? result) result "")))))))
   (define roots '())
   (define (sync-commands!)
     (let* ((id (workspace 'id slot)) (mode (mode-name (workspace 'mode slot)))

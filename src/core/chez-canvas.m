@@ -8,6 +8,28 @@
 @property (readonly) NSColor *backgroundColor;
 @end
 
+void
+cf_draw_cursor (CFTextFrame *packet, NSRect r, NSColor *ink, NSInteger style, CGFloat scale)
+{
+  CGFloat width = MAX (1, 2 / MAX (scale, 1));
+  NSRect parts[4];
+  int n = 0;
+  if (style != 2)
+    parts[n++] = NSMakeRect (r.origin.x, r.origin.y, width, r.size.height);
+  if (style == 1)
+    {
+      parts[n++] = NSMakeRect (NSMaxX (r) - width, r.origin.y, width, r.size.height);
+      parts[n++] = NSMakeRect (r.origin.x, r.origin.y, r.size.width, width);
+    }
+  if (style == 2) width = 2;
+  if (style)
+    parts[n++] = NSMakeRect (r.origin.x, NSMaxY (r) - width, r.size.width, width);
+  if (!packet) [ink setFill];
+  for (int i = 0; i < n; ++i)
+    if (packet) [packet fill:parts[i] color:ink above:YES];
+    else NSRectFill (parts[i]);
+}
+
 // These arrays are populated on the main thread. No AppKit colors,
 // ranges, text, layout managers or references to the view cross queues.
 struct TextRun

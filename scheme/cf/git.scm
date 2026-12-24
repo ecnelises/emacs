@@ -291,8 +291,13 @@
                 (lambda (x) (and (not (unmerged? x)) (not (memv (change-tree x) '(#\? #\space))))) #f)
               (section "Staged changes" (lambda (x) (and (not (unmerged? x)) (can-unstage? x))) #t)))
     (define (status ctx)
-      (show-page! ctx "*Magit*" render keys
-        "s stage   u unstage   d diff   c commit   RET visit   g refresh   q return"))
+      ;; Pin the repository for refresh, buffer switching and all actions,
+      ;; even when the document underneath Dired belongs to another tree.
+      (let ((dir (or (git-root (ctx 'default-directory))
+                     (ctx 'read-directory "Git repository"))))
+        (parameterize ((project-override dir))
+          (show-page! ctx "*Magit*" render keys
+            "s stage   u unstage   d diff   c commit   RET visit   g refresh   q return"))))
     (define (act ctx op)
       (define key (ctx 'page-value))
       (define root (git-here ctx))

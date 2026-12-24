@@ -32,7 +32,7 @@
       (do ((i 0 (+ i 1))) ((= i (string-length label)) label)
         (when (eq? 'Cc (char-general-category (string-ref label i))) (string-set! label i #\space)))))
 
-  ;; File queries prefer an exact basename, a basename prefix, and a
+  ;; After an exact path, prefer an exact basename, a basename prefix and a
   ;; contiguous path fragment, in that order. Fall back to an ordered
   ;; subsequence per term. Exclusions are always literal.
   (define (path-term w)
@@ -52,17 +52,26 @@
                                                   (+ k 1) k)))))))))))
 
   (define (path-rank query)
-    (let ((tests (map path-term (components (string-foldcase query)))))
+    ;; Accept a pasted ./path and keep an exact relative path ahead of
+    ;; hundreds of other matches with the same basename.
+    (let* ((q (string-normalize-nfc (string-foldcase query)))
+           (q (if (and (>= (string-length q) 2) (string=? (substring q 0 2) "./"))
+                  (substring q 2 (string-length q)) q))
+           (tests (map path-term (components q))))
       (lambda (s)
         (let ((base (let loop ((i (string-length s)))
                       (if (or (zero? i) (char=? (string-ref s (- i 1)) #\/))
                           i (loop (- i 1))))))
-          (let loop ((rest tests) (rank 0))
-            (if (null? rest) rank
-                (let ((k ((car rest) s base)))
-                  (and k (loop (cdr rest) (max rank k))))))))))
+          (if (string=? s q) 0
+              (let loop ((rest tests) (rank 0))
+                (if (null? rest) (+ rank 1)
+                    (let ((k ((car rest) s base)))
+                      (and k (loop (cdr rest) (max rank k)))))))))))
 
-  (define (path-filter rows) (make-filter rows path-rank 4 car 200))
+  (define (path-filter rows)
+    ;; Project traversal is already bounded. Let the user scroll to every
+    ;; matching path, including the last of many identical basenames.
+    (make-filter rows path-rank 5 (lambda (row) (string-normalize-nfc (car row))) #f))
   (define orderless-filter
     (case-lambda
       ((rows) (orderless-filter rows car))
@@ -95,13 +104,16 @@
           (values labels targets count)))))
 
   ;; Each row pairs a label with an opaque value. Two identical labels
-  ;; can refer to different lines or buffers. Return a bounded display
-  ;; window while matching against all rows and the full, unclipped text.
+  ;; can refer to different lines or buffers. Always match the full text.
+  ;; For unlimited pickers, prepare display labels once per picker.
   ;; A caller may include additional searchable fields such as message
   ;; text without displaying that text in a summary row.
-  (define (make-filter rows compile ranks search-key limit)
+  (define (make-filter rows compile ranks search-key window)
     (define entries
-      (list->vector (map (lambda (r) (cons (string-foldcase (search-key r)) r)) rows)))
+      (list->vector
+        (map (lambda (r) (cons (string-foldcase (search-key r))
+                               (if window r (cons (display-label (car r)) (cdr r))))) rows)))
+    (define limit (or window (vector-length entries)))
     (lambda (query)
       (define score (compile query))
       (define hits 0)
@@ -125,7 +137,7 @@
             (for-each
               (lambda (row)
                 (when (< i n)
-                  (vector-set! labels i (display-label (car row)))
+                  (vector-set! labels i (if window (display-label (car row)) (car row)))
                   (vector-set! targets i (cdr row))
                   (set! i (+ i 1))))
               (reverse bucket))) buckets)

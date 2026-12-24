@@ -72,6 +72,20 @@
   (check (equal? (map cdr (syntax-definitions data)) '("package" "a.\"b]c\"")))
   (check (= 1 (length (filter (lambda (row) (= (vector-ref row 2) 3))
                               (vector->list (syntax-styles data)))))))
+(let* ((text (string-append "# 标题 😀\r\nOne\n===\n- [x] **bold** _em_ ~~old~~ [text](url) "
+                            "\x60;*code*\x60;\n~~~md\n# no heading\n~~~\n\\*escaped* a_b_c\n"))
+       (data (analyze-source 'markdown text))
+       (runs (vector->list (syntax-styles data))))
+  (check (and (not (code-mode? 'markdown)) (not (syntax-issue data))))
+  (check (equal? (map cdr (syntax-definitions data)) '("标题 😀" "One")))
+  (let loop ((rest runs) (end 0))
+    (unless (null? rest)
+      (let ((r (car rest)))
+        (check (<= end (vector-ref r 0) (vector-ref r 1) (string-length text)) r)
+        (loop (cdr rest) (vector-ref r 1)))))
+  (check (equal? (map (lambda (r) (substring text (vector-ref r 0) (vector-ref r 1))) runs)
+                 '("#" "标题 😀" "One" "===" "-" "[x]" "**bold**" "_em_" "~~old~~"
+                   "[text](url)" "\x60;*code*\x60;" "~~~" "md" "# no heading" "~~~")) runs))
 (let ((dir (path-build (caddr (command-line)) "cf")))
   (for-each
     (lambda (file)
@@ -130,11 +144,20 @@
               (append (map (lambda (n) (cons (format "misc/a-b-c-~a" n) n)) (iota 250))
                       '(("abc/notes.scm" . fragment) ("lib/abc.scm" . prefix) ("xyz/ABC" . exact))))))
   (let-values (((labels targets total) (pick "aBc")))
-    (check (and (= total 253) (= (vector-length labels) 200)
+    (check (and (= total 253 (vector-length labels)) (= (vector-ref targets 252) 249)
                 (equal? (vector-ref targets 0) 'exact) (equal? (vector-ref targets 1) 'prefix)
                 (equal? (vector-ref targets 2) 'fragment))))
   (let-values (((labels targets total) (pick "abc !misc !lib")))
     (check (and (= total 2) (equal? targets '#(exact fragment))))))
+(let ((pick (path-filter '(("other/src/café.md" . suffix) ("src/cafe\x301;.md" . exact)))))
+  (let-values (((labels targets total) (pick "./src/café.md")))
+    (check (equal? targets '#(exact suffix)) targets)))
+(let ((pick (path-filter (map (lambda (i) (cons (format "src/~a/file.txt" i) i)) (iota 225)))))
+  (for-each
+    (lambda (query)
+      (let-values (((labels targets total) (pick query)))
+        (check (and (= 225 total (vector-length labels)) (= 224 (vector-ref targets 224))))))
+    '("" "file.txt")))
 ;; Count characters fetched for a jump into a large, nested-looking
 ;; example. Folds, other buffers and restrictions can interleave requests.
 (let ()

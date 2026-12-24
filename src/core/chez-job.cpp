@@ -43,6 +43,23 @@ struct Job {
 } git;
 std::map<std::string, Job, std::less<>> builds;
 
+// A GUI process need not inherit all three standard descriptors. Keep
+// both pipe ends clear of the numbers replaced by the spawn actions.
+bool
+above_stdio (int (&pair)[2])
+{
+  for (int &fd : pair)
+    if (fd <= STDERR_FILENO)
+      {
+        int next = fcntl (fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+        if (next < 0)
+          return false;
+        close (fd);
+        fd = next;
+      }
+  return true;
+}
+
 int
 launch (Job &job, const char *program, const char *const *args, bool merge_errors,
         int input = -1, const char *directory = nullptr)
@@ -64,7 +81,7 @@ launch (Job &job, const char *program, const char *const *args, bool merge_error
   constexpr short flags = POSIX_SPAWN_SETPGROUP;
 #endif
   pid_t pid;
-  bool ok = init && attr && fds[0] > STDERR_FILENO
+  bool ok = init && attr && above_stdio (fds)
     && fcntl (fds[0], F_SETFL, O_NONBLOCK) == 0
     && fcntl (fds[0], F_SETFD, FD_CLOEXEC) == 0
 #if defined __APPLE__ && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ >= 260000
@@ -200,7 +217,7 @@ try
     int enabled = 1;
     setsockopt (fd[0], SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof enabled);
 #endif
-    bool ok = fd[0] > 2 && !fcntl (fd[0], F_SETFD, FD_CLOEXEC)
+    bool ok = above_stdio (fd) && !fcntl (fd[0], F_SETFD, FD_CLOEXEC)
       && !fcntl (fd[1], F_SETFD, FD_CLOEXEC)
       && !fcntl (fd[0], F_SETFL, O_NONBLOCK)
       && launch (tool, argv.front (), argv.data (), false, fd[1], dir);
@@ -243,9 +260,9 @@ cf_tool_read (unsigned channel, unsigned char *bytes, int n)
 // Fixed read-only operations. Keep project paths out of the shell, use
 // literal pathspecs and keep diagnostics out of the NUL-delimited stream.
 extern "C" int
-cf_git_start (const char *dir, int mode, const char *file)
+cf_git_start (const char *program, const char *dir, int mode, const char *file)
 {
-  const char *args[24] = {"git", "--no-pager", "--no-optional-locks",
+  const char *args[24] = {program, "--no-pager", "--no-optional-locks",
                           "--literal-pathspecs", "-C", dir, "-c", "core.fsmonitor=false",
                           "--git-dir=.git", "--work-tree=."};
   auto append = args;
@@ -259,7 +276,7 @@ cf_git_start (const char *dir, int mode, const char *file)
       *append++ = "--exclude-standard";
       *append++ = "-z";
       *append = nullptr;
-      return launch (git, "git", args, false);
+      return launch (git, program, args, false);
     }
   if (mode == 0)
     {
@@ -286,7 +303,7 @@ cf_git_start (const char *dir, int mode, const char *file)
   if (mode)
     *append++ = file;
   *append = nullptr;
-  return launch (git, "git", args, false);
+  return launch (git, program, args, false);
 }
 
 extern "C" int cf_git_poll (unsigned char *bytes, int n) { return read_output (git, bytes, n); }

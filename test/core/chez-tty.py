@@ -349,7 +349,7 @@ with tempfile.TemporaryDirectory() as tmp:
     os.mkfifo(source_dir / "pipe")
     with editor(home) as tty:
         tty.send(b"\x03f")
-        tty.expect(b"Files 1/211")
+        tty.expect(b"Files 1/213")
         tty.send("蓝wdgt !foo".encode())
         tty.expect(b"Files 1/1")
         tty.send(b"\r")
@@ -1548,7 +1548,7 @@ with tempfile.TemporaryDirectory() as tmp:
             tty.expect(b"\x1b[?25h")
             start = time.perf_counter_ns()
             tty.send(b"\x03f")
-            tty.expect(b"Files 1/4096")
+            tty.expect(b"Files 1/4097")
             tty.expect(b"\x1b[?25h")
             initial = (time.perf_counter_ns() - start) / 1e6
             times = []
@@ -1559,7 +1559,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 tty.expect(b"\x1b[?25h")
                 times.append((time.perf_counter_ns() - start) / 1e6)
                 tty.send(b"\x15")
-                tty.expect(b"Files 1/4096")
+                tty.expect(b"Files 1/4097")
                 tty.expect(b"\x1b[?25h")
             warm = sorted(times[1:])
             print(f"Workbench 4096 files, first {initial:.2f} ms,"

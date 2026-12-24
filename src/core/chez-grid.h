@@ -8,10 +8,17 @@
 #include "vt.h"
 
 @interface CFGridView : NSView
-@property struct emacs_vt *grid;
+@property (nonatomic) struct emacs_vt *grid;
 @property CGFloat wheelRemainder;
 @property (nonatomic) NSFont *font;
-@property (readonly) NSColor *backgroundColor;
+@property NSColor *textColor, *backgroundColor, *cursorColor, *selectionColor;
+@property NSInteger cursorStyle;
+@property (copy) NSArray<NSColor *> *ansiColors;
+@property (readonly) NSString *selectedText;
+- (void)applyTheme:(CFMetalTextView *)view accents:(NSArray<NSColor *> *)accents;
+- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board;
+- (void)copy:(id)sender;
+- (void)selectAll:(id)sender;
 @property (readonly) NSDictionary *metalMetrics;
 @property (readonly) NSData *metalReadback;
 + (unsigned)packedSize:(NSSize)size font:(NSFont *)font;
@@ -30,8 +37,10 @@ grid_cell_size (NSFont *font)
   CGFloat advance = CTFontGetGlyphsForCharacters (face, &zero, &glyph, 1)
     ? CTFontGetAdvancesForGlyphs (face, kCTFontOrientationHorizontal, &glyph, NULL, 1)
     : font.pointSize * .6;
-  return NSMakeSize (ceil (MAX (advance, font.pointSize * .5)),
-                     ceil (font.ascender - font.descender + MAX (font.leading, 0) + 2));
+  // Keep the font's fractional advance. Rounding every column up adds
+  // almost a whole point of tracking at common editor font sizes.
+  return NSMakeSize (advance > 0 ? advance : font.pointSize * .6,
+                     ceil (font.ascender - font.descender + MAX (font.leading, 0)));
 }
 
 @implementation CFGridView
@@ -42,6 +51,8 @@ grid_cell_size (NSFont *font)
   NSCache *clusters[2];
   CFMetalCanvas *canvas;
   BOOL failed;
+  NSRange selection, anchor;
+  struct emacs_vt_info previous;
 }
 
 + (unsigned)packedSize:(NSSize)size font:(NSFont *)font
@@ -57,6 +68,9 @@ grid_cell_size (NSFont *font)
   if ((self = [super initWithFrame:frame]))
     {
       self.wantsLayer = YES;
+      _textColor = _cursorColor = NSColor.textColor;
+      _backgroundColor = NSColor.textBackgroundColor;
+      _selectionColor = NSColor.selectedTextBackgroundColor;
       self.font = [NSFont monospacedSystemFontOfSize:14 weight:NSFontWeightRegular];
     }
   return self;
@@ -81,7 +95,6 @@ grid_cell_size (NSFont *font)
 
 - (NSDictionary *)metalMetrics { return canvas.metrics; }
 - (NSData *)metalReadback { return canvas.readback; }
-- (NSColor *)backgroundColor { return [NSColor colorWithWhite:0.10 alpha:1]; }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)isAccessibilityElement { return YES; }
@@ -125,20 +138,133 @@ cell_string (const struct emacs_vt_cell *c)
   return text;
 }
 
-static NSColor *
-ansi_color (unsigned color, NSColor *fallback)
+- (void)applyTheme:(CFMetalTextView *)view accents:(NSArray<NSColor *> *)colors
 {
-  if (!color || color > 16) return fallback;
-  static const unsigned colors[] = {
-    0x24292e, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xabb2bf,
-    0x5c6370, 0xff858b, 0xb6e890, 0xffda90, 0x82c7ff, 0xe399fa, 0x79d8e3, 0xffffff
-  };
-  unsigned rgb = colors[color - 1];
-  static NSColor *palette[16];
-  if (!palette[color - 1])
-    palette[color - 1] = [NSColor colorWithSRGBRed:(rgb >> 16) / 255.0
-      green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
-  return palette[color - 1];
+  self.textColor = view.textColor ?: NSColor.textColor;
+  self.backgroundColor = view.backgroundColor ?: NSColor.textBackgroundColor;
+  self.cursorColor = view.insertionPointColor ?: _textColor;
+  self.cursorStyle = view.cursorStyle;
+  self.selectionColor = view.selectedTextAttributes[NSBackgroundColorAttributeName]
+    ?: NSColor.selectedTextBackgroundColor;
+  // The editor's extended palette supplies red, green, yellow, blue,
+  // magenta and cyan in both light and dark appearances.
+  NSArray *normal = colors.count >= 9
+    ? @[NSColor.blackColor, colors[8], colors[6], colors[4],
+        colors[1], colors[5], colors[2], NSColor.lightGrayColor]
+    : @[NSColor.blackColor, NSColor.systemRedColor, NSColor.systemGreenColor,
+        NSColor.systemYellowColor, NSColor.systemBlueColor, NSColor.systemPurpleColor,
+        NSColor.systemTealColor, NSColor.lightGrayColor];
+  NSMutableArray *ansi = [normal mutableCopy];
+  [ansi addObject:NSColor.grayColor];
+  for (NSUInteger i = 1; i <= 6; ++i)
+    [ansi addObject:[normal[i] blendedColorWithFraction:0.24 ofColor:_textColor] ?: normal[i]];
+  [ansi addObject:NSColor.whiteColor];
+  self.ansiColors = ansi;
+  self.needsDisplay = YES;
+}
+
+- (void)setGrid:(struct emacs_vt *)grid
+{
+  struct emacs_vt_info next = grid ? emacs_vt_state (grid) : (struct emacs_vt_info){0};
+  if (_grid != grid || previous.cols != next.cols || previous.rows != next.rows
+      || previous.alternate != next.alternate || previous.history > next.history)
+    selection = anchor = NSMakeRange (0, 0);
+  else if (next.discarded != previous.discarded)
+    {
+      NSUInteger lost = (next.discarded - previous.discarded) * next.cols;
+      if (selection.location >= lost) selection.location -= lost;
+      else selection = NSMakeRange (0, 0);
+      if (anchor.location >= lost) anchor.location -= lost;
+      else anchor = NSMakeRange (0, 0);
+    }
+  previous = next;
+  _grid = grid;
+}
+
+// Selection coordinates start at the oldest history row. Scrolling the
+// viewport does not retarget the selection to different text.
+- (NSRange)cellForEvent:(NSEvent *)event
+{
+  struct emacs_vt_info s = emacs_vt_state (_grid);
+  NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+  int x = MIN (s.cols - 1, MAX (0, (int)floor ((p.x - gridInset) / cell.width)));
+  int y = MIN (s.rows - 1, MAX (0, (int)floor ((p.y - gridInset) / cell.height))) - s.offset;
+  const struct emacs_vt_cell *row = emacs_vt_row (_grid, y, false);
+  if (x && !row[x].width) --x;
+  return NSMakeRange ((s.history + y) * s.cols + x, MAX (1, row[x].width));
+}
+
+- (void)mouseDown:(NSEvent *)event
+{
+  if (!_grid) return;
+  [self.window makeFirstResponder:self];
+  anchor = [self cellForEvent:event];
+  selection = NSMakeRange (0, 0);
+  if (event.clickCount >= 2)
+    {
+      struct emacs_vt_info s = emacs_vt_state (_grid);
+      int y = (int)(anchor.location / s.cols);
+      const struct emacs_vt_cell *row = emacs_vt_row (_grid, y - s.history, false);
+      int a = anchor.location % s.cols, b = a + (int)anchor.length;
+      if (event.clickCount >= 3) { a = 0; b = s.cols; }
+      else
+        {
+          while (a && (!row[a-1].width || (row[a-1].count && row[a-1].text[0] != ' '))) --a;
+          while (b < s.cols && (!row[b].width || (row[b].count && row[b].text[0] != ' '))) ++b;
+        }
+      selection = anchor = NSMakeRange (y * s.cols + a, b - a);
+    }
+  self.needsDisplay = YES;
+}
+
+- (void)mouseDragged:(NSEvent *)event
+{
+  if (!_grid || !anchor.length) return;
+  selection = NSUnionRange (anchor, [self cellForEvent:event]);
+  self.needsDisplay = YES;
+}
+
+- (void)selectAll:(id)sender
+{
+  if (!_grid) return;
+  struct emacs_vt_info s = emacs_vt_state (_grid);
+  int rows = s.rows;
+  while (rows)
+    {
+      const struct emacs_vt_cell *row = emacs_vt_row (_grid, rows - 1, false);
+      int x = 0;
+      while (x < s.cols && !row[x].count) ++x;
+      if (x < s.cols) break;
+      --rows;
+    }
+  selection = NSMakeRange (0, (s.history + rows) * s.cols);
+  self.needsDisplay = YES;
+}
+
+- (NSString *)selectedText
+{
+  if (!_grid || !selection.length) return @"";
+  int a = (int)selection.location, b = (int)NSMaxRange (selection);
+  size_t n = emacs_vt_copy (_grid, a, b, NULL, 0);
+  if (!n) return @"";
+  NSMutableData *text = [NSMutableData dataWithLength:n * sizeof (uint32_t)];
+  emacs_vt_copy (_grid, a, b, text.mutableBytes, n);
+  return [[NSString alloc] initWithData:text encoding:NSUTF32LittleEndianStringEncoding] ?: @"";
+}
+
+- (NSString *)accessibilitySelectedText { return self.selectedText; }
+
+- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board
+{
+  NSString *text = self.selectedText;
+  if (!text.length) return NO;
+  [board clearContents];
+  return [board setString:text forType:NSPasteboardTypeString];
+}
+
+- (void)copy:(id)sender
+{
+  [self writeSelectionToPasteboard:NSPasteboard.generalPasteboard];
 }
 
 // Contiguous runs share an encoder call. Positions stay tied to the VT
@@ -231,17 +357,18 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
         {
           const struct emacs_vt_cell *c = row + x;
           unsigned a = c->style;
-          BOOL cursor = s.visible && s.x == x && s.y == y;
-          if (!cursor && (!c->width || (!a && !c->count))) continue;
+          BOOL selected = NSLocationInRange ((s.history + y - s.offset) * s.cols + x, selection);
+          if (!c->width || (!selected && !a && !c->count)) continue;
           NSRect rect = NSMakeRect (gridInset + x * cell.width, gridInset + y * cell.height,
                                     cell.width * MAX (1, c->width), cell.height);
           if (!NSIntersectsRect (rect, dirty)) continue;
-          NSColor *fg = ansi_color (a & 255, NSColor.whiteColor);
-          NSColor *bg = ansi_color ((a >> 8) & 255, base);
+          unsigned f = a & 255, b = (a >> 8) & 255;
+          NSColor *fg = f && f <= _ansiColors.count ? _ansiColors[f - 1] : _textColor;
+          NSColor *bg = b && b <= _ansiColors.count ? _ansiColors[b - 1] : base;
           if ((a & 262144) != 0)
             { NSColor *old = fg; fg = bg; bg = old; }
-          if (cursor)
-            { fg = base; bg = NSColor.whiteColor; }
+          if (selected)
+            { fg = _textColor; bg = _selectionColor; }
           if (bg != base)
             {
               if (frame) [frame fill:rect color:bg above:NO];
@@ -272,6 +399,14 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
         }
     }
   grid_flush (frame, &batch);
+  if (s.visible && !selection.length)
+    {
+      const struct emacs_vt_cell *row = emacs_vt_row (_grid, s.y, false);
+      int x = s.x && !row[s.x].width ? s.x - 1 : s.x;
+      NSRect rect = NSMakeRect (gridInset + x * cell.width, gridInset + s.y * cell.height,
+                                cell.width * MAX (1, row[x].width), cell.height);
+      cf_draw_cursor (frame, rect, _cursorColor, _cursorStyle, self.window.backingScaleFactor);
+    }
 }
 
 - (void)viewWillMoveToWindow:(NSWindow *)window
@@ -334,8 +469,14 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
 - (NSString *)inputForKey:(NSEvent *)event
 {
   struct emacs_vt_info s = emacs_vt_state (_grid);
+  if (selection.length)
+    {
+      selection = anchor = NSMakeRange (0, 0);
+      self.needsDisplay = YES;
+    }
   if (event.modifierFlags & NSEventModifierFlagCommand)
     {
+      if (![event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"v"]) return nil;
       NSString *paste = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
       if (!paste) return nil;
       return s.paste ? [NSString stringWithFormat:@"\033[200~%@\033[201~", paste] : paste;

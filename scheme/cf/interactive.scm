@@ -2,7 +2,7 @@
 (library (cf interactive)
   (export read-command switch-buffer make-invoker session-command counted-command session-action? session-action-proc binding command-error)
   (import (chezscheme) (cf command-reader) (cf runtime) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring)
-          (cf arguments) (only (cf recovery) content-id))
+          (cf arguments) (cf terminal-buffers) (only (cf recovery) content-id))
 
   ;; Session actions can ask questions and prepare edits. Publish a local
   ;; change or a two-buffer transfer as one command transaction.
@@ -555,10 +555,13 @@
                       name (ctx 'buffer-mode i)
                       (if (equal? name path) "" (string-append "  " path))) i)))
     (define buffers (map entry order))
-    (define rows (append buffers (or extras '())))
-    (define search (orderless-filter rows car (max 200 (length buffers))))
+    (define terminals
+      (map (lambda (s) (cons (terminal-buffer-label s) s)) (terminal-buffers)))
+    (define rows (append buffers terminals (or extras '())))
+    (define search (orderless-filter rows car (max 200 (+ (length buffers) (length terminals)))))
     (define (exact-name query)
-      (find (lambda (row) (string=? query (ctx 'buffer-name (cdr row)))) buffers))
+      (or (find (lambda (row) (string=? query (ctx 'buffer-name (cdr row)))) buffers)
+          (find (lambda (row) (string=? query (terminal-buffer-name (cdr row)))) terminals)))
     (define (literal query)
       (cond ((exact-name query) => cdr)
             (else (cons 'new query))))
@@ -582,14 +585,15 @@
              ;; Consult keeps its first match as the default. Put creation
              ;; next to it, even when there are hundreds of other matches.
              (let ((out (vector-append (vector candidate) v)))
-               (when (and extras (positive? hits))
+               (when (and (positive? hits) (or extras (terminal-buffer? (vector-ref targets 0))))
                  (vector-set! out 0 (vector-ref v 0))
                  (vector-set! out 1 candidate))
                out))
            (values (add labels (display-label (format "Create buffer “~a”   C-j" query)))
                    (add targets (cons 'new query)) (+ hits 1))))))
     (let ((target (ctx 'pick title candidates 'literal literal)))
-      (cond ((pair? other) (ctx 'other-buffer target))
+      (cond ((terminal-buffer? target) target)
+            ((pair? other) (ctx 'other-buffer target))
             ((integer? target) (ctx 'jump target #f) (ctx 'buffer-name target))
             ((string? target) (ctx 'open-recent target) title)
             ((eq? (car target) 'page) (ctx 'page 'visit (cdr target)))

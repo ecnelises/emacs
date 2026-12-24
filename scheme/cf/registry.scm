@@ -280,7 +280,7 @@
              ("quit-editor" "Quit after checking for unsaved changes." "C-x C-c" quit-editor)
              ("narrow-to-region" "Restrict the buffer to the selection." "C-x n n" narrow)
              ("widen" "Make all buffer text accessible." "C-x n w" widen)
-             ("choose-buffer" "Choose an open document." "C-c w l" buffers)))))
+             ("choose-buffer" "Choose a document or live terminal." "C-c w l" buffers)))))
 
   (define display-commands
     '(("workbench-switch-theme" "Select Theme" theme "C-c ; t" "C-; t")

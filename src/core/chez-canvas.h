@@ -11,6 +11,10 @@
 - (void)fill:(NSRect)rect color:(NSColor *)color above:(BOOL)above;
 @end
 
+// A nil packet draws directly into the current AppKit context.
+void cf_draw_cursor (CFTextFrame *packet, NSRect rect, NSColor *ink,
+                     NSInteger style, CGFloat scale);
+
 @interface CFMetalCanvas : NSObject
 - (instancetype)initWithView:(NSView *)view visible:(NSRect)visible scale:(CGFloat)scale;
 - (BOOL)matches:(NSView *)view visible:(NSRect)visible scale:(CGFloat)scale;

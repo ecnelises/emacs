@@ -121,6 +121,7 @@ struct emacs_vt
   Grid primary, alternate;
   std::vector<Row> history;
   int head = 0, used = 0, offset = 0;
+  uint64_t discarded = 0;
   bool alt = false, application = false, paste = false,
        visible = true, autowrap = true;
   enum
@@ -180,7 +181,10 @@ struct emacs_vt
 	      {
 		std::swap (g.at (0), history[head]);
 		head = (head + 1) % history.size ();
-		used = std::min (used + 1, int (history.size ()));
+		if (used == int (history.size ()))
+		  ++discarded;
+		else
+		  ++used;
 		// Pin the first visible line until the ring evicts it.
 		if (offset)
 		  offset = std::min (used, offset + 1);
@@ -459,7 +463,10 @@ struct emacs_vt
       case 'J':
       case 'K':
 	if (final == 'J' && args[0] == 3 && !alt)
-	  head = used = offset = 0;
+	  {
+	    discarded += used;
+	    head = used = offset = 0;
+	  }
 	if (args[0] > 2)
 	  return;
 	erase (c.y, args[0] == 0 ? c.x : 0,
@@ -598,6 +605,7 @@ struct emacs_vt
 	    mouse = 0;
 	    alt = paste = application = sgr_mouse = false;
 	    visible = autowrap = true;
+	    discarded += used + h;
 	    head = used = offset = 0;
 	    break;
 	  }
@@ -839,7 +847,8 @@ emacs_vt_state (const emacs_vt *v)
 	   offset ? 0 : (v->alt ? v->alternate : v->primary).shift,
 	   v->mouse,
 	   v->sgr_mouse,
-	   offset };
+	   offset,
+	   v->discarded };
 }
 int
 emacs_vt_scroll_view (emacs_vt *v, int lines)
@@ -865,6 +874,41 @@ emacs_vt_wrap (const emacs_vt *v, int y)
   if (y < -(v->alt ? 0 : v->used) || y >= v->h)
     return 0;
   return v->row (y).wrap;
+}
+size_t
+emacs_vt_copy (const emacs_vt *v, int first, int end, uint32_t *out, size_t capacity)
+{
+  int history = v->alt ? 0 : v->used;
+  if (first < 0 || first >= end || end > (history + v->h) * v->w)
+    return 0;
+  size_t count = 0;
+  auto put = [&] (unsigned c) {
+    if (out && count < capacity)
+      out[count] = c;
+    ++count;
+  };
+  for (int line = first / v->w; line <= (end - 1) / v->w; ++line)
+    {
+      const auto &row = v->row (line - history);
+      int a = std::max (0, first - line * v->w);
+      int b = std::min (end - line * v->w, row.wrap ? row.wrap : v->w);
+      if (a && !row.cells[a].width)
+        --a;
+      // Trim empty grid padding, retaining spaces emitted by the child.
+      while (b > a && row.cells[b - 1].width && !row.cells[b - 1].count)
+        --b;
+      for (int x = a; x < b; ++x)
+        {
+          const auto &c = row.cells[x];
+          if (!c.width) continue;
+          if (!c.count) put (' ');
+          for (int k = 0; k < c.count; ++k)
+            put (c.text[k]);
+        }
+      if (!row.wrap && (line + 1) * v->w < end)
+        put ('\n');
+    }
+  return count;
 }
 void
 emacs_vt_ack (emacs_vt *v)

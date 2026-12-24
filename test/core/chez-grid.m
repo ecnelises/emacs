@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Feed VT bytes directly. Never open a shell or access the pasteboard.
+// Feed VT bytes directly. Use a private pasteboard, never the user's clipboard.
 #import "chez-grid.h"
 
 #define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "Grid failure at %d: %s\n", __LINE__, #expr); return 1; } } while (0)
@@ -8,6 +8,7 @@ static void
 feed (CFGridView *view, const char *text)
 {
   emacs_vt_feed (view.grid, (const unsigned char *)text, strlen (text));
+  view.grid = view.grid;
   view.needsDisplay = YES;
 }
 
@@ -32,14 +33,30 @@ wait_for_grid (CFGridView *view, NSData *old)
 }
 
 static const uint8_t *
-center (CFGridView *view, int column)
+sample (CFGridView *view, CGFloat column, CGFloat row)
 {
   CGFloat scale = view.window.backingScaleFactor;
   NSSize cell = grid_cell_size (view.font);
   NSUInteger width = [view.metalMetrics[@"width"] unsignedIntegerValue];
-  NSUInteger x = (gridInset + cell.width * (column + .5)) * scale;
-  NSUInteger y = (gridInset + cell.height * .5) * scale;
+  NSUInteger x = (gridInset + cell.width * column) * scale;
+  NSUInteger y = (gridInset + cell.height * row) * scale;
   return (const uint8_t *)view.metalReadback.bytes + (y * width + x) * 4;
+}
+
+static const uint8_t *
+center (CFGridView *view, int column)
+{
+  return sample (view, column + .5, .5);
+}
+
+static NSEvent *
+mouse (CFGridView *view, NSEventType type, int column, int clicks)
+{
+  NSSize cell = grid_cell_size (view.font);
+  NSPoint p = NSMakePoint (gridInset + cell.width * (column + .5), gridInset + cell.height * .5);
+  return [NSEvent mouseEventWithType:type location:[view convertPoint:p toView:nil]
+                       modifierFlags:0 timestamp:0 windowNumber:view.window.windowNumber
+                             context:nil eventNumber:1 clickCount:clicks pressure:1];
 }
 
 int
@@ -58,6 +75,16 @@ main (void)
       window.releasedWhenClosed = NO;
       CFGridView *view = [[CFGridView alloc] initWithFrame:frame];
       window.contentView = view;
+      CFMetalTextView *editor = [[CFMetalTextView alloc] initWithFrame:frame];
+      editor.textColor = NSColor.whiteColor;
+      editor.backgroundColor = NSColor.blackColor;
+      editor.insertionPointColor = NSColor.whiteColor;
+      editor.cursorStyle = 0;
+      editor.selectedTextAttributes = @{ NSBackgroundColorAttributeName:NSColor.blueColor };
+      NSArray *accents = @[NSColor.whiteColor, NSColor.blueColor, NSColor.cyanColor,
+                           NSColor.purpleColor, NSColor.yellowColor, NSColor.magentaColor,
+                           NSColor.greenColor, NSColor.blueColor, NSColor.redColor];
+      [view applyTheme:editor accents:accents];
       view.font = [NSFont fontWithName:@"Menlo" size:17];
       unsigned size = [CFGridView packedSize:frame.size font:view.font];
       struct emacs_vt *grid = emacs_vt_new (size & 65535, size >> 16);
@@ -89,21 +116,46 @@ main (void)
             else emoji += abs (p[2] - p[0]) > 30;
           }
       CHECK (red > 8 && chinese > 12 && accent > 6 && emoji > 15);
-      const uint8_t *green = center (view, 6), *blue = center (view, 7), *cursor = center (view, 8);
+      const uint8_t *green = center (view, 6), *blue = center (view, 7);
       CHECK (green[1] > green[2] && green[1] > green[0]);
       CHECK (blue[0] > blue[2] && blue[0] > blue[1]);
-      CHECK (cursor[0] == 255 && cursor[1] == 255 && cursor[2] == 255);
+      CHECK (center (view, 8)[0] < 64 && sample (view, 8 + .5 / step.width, .5)[0] > 200);
+      NSData *old = view.metalReadback;
+      [view mouseDown:mouse (view, NSEventTypeLeftMouseDown, 2, 1)];
+      [view mouseDragged:mouse (view, NSEventTypeLeftMouseDragged, 5, 1)];
+      CHECK ([view.selectedText isEqual:@"中e\u0301👩🏽‍💻"]);
+      NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+      CHECK ([view writeSelectionToPasteboard:board]);
+      CHECK ([[board stringForType:NSPasteboardTypeString] isEqual:view.selectedText]);
+      [board releaseGlobally];
+      CHECK (wait_for_grid (view, old));
+      CHECK (sample (view, 1.5, .05)[0] > 200);
+      [view mouseDown:mouse (view, NSEventTypeLeftMouseDown, 3, 2)];
+      CHECK ([view.selectedText isEqual:@"A中e\u0301👩🏽‍💻"]);
+      [view selectAll:nil];
+      CHECK ([view.selectedText isEqual:@"A中e\u0301👩🏽‍💻  "]);
       NSEvent *left = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
                                   modifierFlags:0 timestamp:0 windowNumber:window.windowNumber
                                         context:nil characters:@"" charactersIgnoringModifiers:@""
                                       isARepeat:NO keyCode:123];
       CHECK ([[view inputForKey:left] isEqual:@"\033[D"]);
-      NSData *old = view.metalReadback;
+      CHECK (!view.selectedText.length);
+      old = view.metalReadback;
+      editor.cursorStyle = 2;
+      editor.insertionPointColor = NSColor.redColor;
+      [view applyTheme:editor accents:accents];
+      CHECK (wait_for_grid (view, old));
+      CHECK (sample (view, 8.5, .96)[2] > 200 && center (view, 8)[2] < 64);
+      old = view.metalReadback;
       feed (view, "\033[?1h\033[?25l");
       CHECK ([[view inputForKey:left] isEqual:@"\033OD"]);
       CHECK (wait_for_grid (view, old));
       CHECK (center (view, 8)[0] < 64);
       old = view.metalReadback;
+      editor.cursorStyle = 1;
+      editor.backgroundColor = NSColor.whiteColor;
+      editor.textColor = NSColor.blackColor;
+      [view applyTheme:editor accents:accents];
       view.font = [NSFont fontWithName:@"Menlo" size:25];
       unsigned changed = [CFGridView packedSize:frame.size font:view.font];
       CHECK ((changed >> 16) < (size >> 16) && (changed & 65535) < (size & 65535));
@@ -111,6 +163,7 @@ main (void)
       feed (view, "\033[H\033[2J\033[?25h😀");
       CHECK (wait_for_grid (view, old));
       CHECK (center (view, 2)[0] == 255);
+      CHECK (sample (view, 2.5, .02)[0] < 64);
       for (unsigned i = 0; i < (changed >> 16); ++i) feed (view, "\r\nrow");
       CHECK (emacs_vt_scroll_view (grid, 1) == 1);
       CHECK ([view.accessibilityValue hasPrefix:@"😀"]);

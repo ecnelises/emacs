@@ -105,6 +105,39 @@ with TemporaryDirectory() as tmp:
     with editor(file, "one") as (send, check):
         send(project + b"i", b"index  1")
         send(mx("syntax-info"), b"Scheme python")
+        config = first / ".github" / "workflows"
+        config.mkdir(parents=True)
+        (config / "ci.yml").write_text("name: example\n")
+        send(project + b"f./.github/workflows/ci.yml\r", b"Opened ci.yml")
+        (first / "README.md").write_text("# Header\n**bold** _emphasis_\n")
+        painted = send(project + b"fREADME.md\r", b"Opened README.md")
+        assert b"\x1b[1m**bold**" in painted and b"\x1b[3m_emphasis_" in painted
+        # Resuming through any buffer picker must keep the PTY, including
+        # when the document underneath belongs to a different project.
+        terminal = b"Terminal   C-] editor"
+        send(b"\x03t", terminal)
+        send(b"v=kept; printf 'pty-%s\\n' ready\r", b"pty-ready")
+        send(b"\x1d", b"Terminal hidden")
+        send(project + b"b*terminal\r", terminal)
+        send(b"\x1d", b"Terminal hidden")
+        send(project + b"\x02", b"*terminal: one*")
+        send(b"\x1b[F\r", terminal)
+        send(b"\x1d", b"Terminal hidden")
+        send(find + bytes(other) + b"\r", b"Opened file")
+        send(switch + b"*terminal\r", terminal)
+        send(b'printf "resumed-%s\\n" "$v"\r', b"resumed-kept")
+        send(b"\x1d", b"Terminal hidden")
+        send(b"\x03wl", b"*terminal: one*")
+        send(b"\x0e\r", terminal)
+        send(b"\x1d", b"Terminal hidden")
+        send(b"\x18\x02", b"*terminal: one*")
+        send(b"%terminal\r\r", terminal)
+        send(b"\x1d", b"Terminal hidden")
+        send(b"\x03b*terminal\r", terminal)
+        send(b"exit\r", b"Shell exited")
+        send(b"\x18\x02%terminal\r", b"No matching buffers")
+        send(b"q", b"other.txt")
+        check(b"", "two", other)
     if shutil.which("git"):
         subprocess.run(["git", "init", "-q", first], check=True,
                        env=dict(os.environ, HOME=str(root), GIT_CONFIG_NOSYSTEM="1"))
@@ -112,9 +145,22 @@ with TemporaryDirectory() as tmp:
         (first / "keep.skip").write_text("tracked")
         (first / "omit.skip").write_text("ignored")
         (first / ".hidden").write_text("dotfile")
+        # A tracked directory replaced with a link must not expose
+        # equally named files from outside the project.
+        renamed = first / "renamed"
+        renamed.mkdir()
+        (renamed / "other.txt").write_text("old file")
+        subprocess.run(["git", "-C", first, "add", "renamed"], check=True,
+                       env=dict(os.environ, HOME=str(root), GIT_CONFIG_NOSYSTEM="1"))
+        (renamed / "other.txt").unlink()
+        renamed.rmdir()
+        renamed.symlink_to(second, target_is_directory=True)
         subprocess.run(["git", "-C", first, "add", "-f", "keep.skip"], check=True,
                        env=dict(os.environ, HOME=str(root), GIT_CONFIG_NOSYSTEM="1"))
         with editor(file, "text") as (send, check):
+            send(project + b"frenamed/other", b"Files 0/0")
+            send(cancel + project + b"fci.yml\r", b"Opened ci.yml")
+            send(switch + b"main.txt\r", b"main.txt")
             send(project + b"fomit", b"Files 0/0")
             send(cancel + project + b"fkeep\r", b"Opened keep.skip")
             send(project + b"f.hidden\r", b"Opened .hidden")
@@ -123,6 +169,21 @@ with TemporaryDirectory() as tmp:
             send(project + b"fomit", b"Files 0/0")
             send(cancel + project + b"gignored\r", b"regexp  0")
             send(project + b"rignored\rbad\r", b"Replaced 0 in 0 files")
+        (second / ".git").mkdir()  # Empty marker, no repository here.
+        with editor(other, "second project") as (send, check):
+            send(mx("magit-status"), b"Git repository")
+            send(bytes(first) + b"/\r", b"*Magit*")
+            send(b"q", b"Cancelled")
+            send(find + bytes(sub) + b"/\r", b"Dired")
+            send(mx("magit-status"), b"*Magit*")
+            send(b"", b"Staged changes")
+            (first / "refresh-me.txt").write_text("new")
+            send(b"g", b"refresh-me.txt")
+            send(b"q", b"Cancelled")
+            send(find + bytes(first) + b"/\r", b"Dired")
+            send(b"\x18g", b"*Magit*")
+            send(b"q", b"Cancelled")
+            check(b"", "second project", other)
         with editor(file, "text", PATH=str(root)) as (send, check):
             send(project + b"f", b"Files (Git unavailable)")
             send(cancel + project + b"rtext\rbad\r", b"Git")

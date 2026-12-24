@@ -239,7 +239,7 @@ Closing the document releases its local map.
 | ns-option-modifier | `'meta` (default) or `'none` for native Option text input |
 | mode-line-format | `'auto` or a list of field names and literal strings |
 | variable-pitch-font | Cocoa interface family, follows the main font unless explicitly set |
-| cursor-type | `'bar`, `'box` or `'hbar` in the direct Metal editor |
+| cursor-type | `'bar`, `'box` or `'hbar` in the direct Metal editor and embedded Cocoa terminal |
 | cocoa-renderer | Window-wide default of `'auto`, `'metal`, `'appkit` or `'verify` |
 | A declared minor mode | #t or #f, also controlled with set-mode! |
 

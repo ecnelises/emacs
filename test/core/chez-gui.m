@@ -273,6 +273,13 @@ cf_gui_test (const char *scratch)
           {
           case 0:
             CHECK ([v.string isEqualToString:@"😀中"]);
+            CHECK (w.collectionBehavior & NSWindowCollectionBehaviorFullScreenPrimary);
+            {
+              NSMenu *menu = [NSApp.mainMenu itemWithTitle:@"View"].submenu;
+              NSMenuItem *full = [menu itemWithTitle:@"Enter Full Screen"];
+              CHECK (full.action == @selector(toggleFullScreen:) && [full.keyEquivalent isEqual:@"f"]);
+              CHECK (full.keyEquivalentModifierMask == (NSEventModifierFlagControl | NSEventModifierFlagCommand));
+            }
             v.selectedRange = NSMakeRange (2, 0);
             break;
           case 1: key (w, @"x", 7, 0); break;

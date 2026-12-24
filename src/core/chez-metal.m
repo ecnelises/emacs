@@ -552,12 +552,10 @@ static int requested = -1;
       || self.selectedRange.length) return;
   NSRect r = [self firstRectForCharacterRange:self.selectedRange actualRange:NULL];
   r = [self convertRect:[self.window convertRectFromScreen:r] fromView:nil];
-  CGFloat width = MAX (1, 2 / self.window.backingScaleFactor);
   NSColor *ink = self.insertionPointColor;
   if (!self.cursorStyle || self.hasMarkedText)
     {
-      r.size.width = width;
-      [packet fill:r color:ink above:YES];
+      cf_draw_cursor (packet, r, ink, 0, self.window.backingScaleFactor);
       return;
     }
   NSUInteger at = self.selectedRange.location;
@@ -570,14 +568,7 @@ static int requested = -1;
       if (glyph.size.width > 0 && glyph.size.width < 3 * r.size.height)
         r = [self convertRect:[self.window convertRectFromScreen:glyph] fromView:nil];
     }
-  if (self.cursorStyle == 1)
-    {
-      [packet fill:NSMakeRect (r.origin.x, r.origin.y, width, r.size.height) color:ink above:YES];
-      [packet fill:NSMakeRect (NSMaxX (r) - width, r.origin.y, width, r.size.height) color:ink above:YES];
-      [packet fill:NSMakeRect (r.origin.x, r.origin.y, r.size.width, width) color:ink above:YES];
-    }
-  else width = 2;
-  [packet fill:NSMakeRect (r.origin.x, NSMaxY (r) - width, r.size.width, width) color:ink above:YES];
+  cf_draw_cursor (packet, r, ink, self.cursorStyle, self.window.backingScaleFactor);
 }
 
 - (void)drawDirect:(NSRect)visible scale:(CGFloat)scale

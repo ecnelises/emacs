@@ -25,6 +25,8 @@ struct emacs_vt_info
   bool sgr_mouse;
   /* Rows behind the live screen. Draw display row Y from Y - offset. */
   int offset;
+  /* Rows no longer addressable, for anchoring selections during output. */
+  uint64_t discarded;
 };
 struct emacs_vt;
 int emacs_vt_scalar_width (unsigned);
@@ -40,6 +42,9 @@ int emacs_vt_scroll_view (struct emacs_vt *, int);
 /* Borrow until next mutation.  Negative indexes select history.  */
 const struct emacs_vt_cell *emacs_vt_row (const struct emacs_vt *, int, bool);
 int emacs_vt_wrap (const struct emacs_vt *, int);
+/* Copy a half-open cell range counted from the oldest history row.
+   Return the required number of Unicode scalars, even with no output. */
+size_t emacs_vt_copy (const struct emacs_vt *, int, int, uint32_t *, size_t);
 void emacs_vt_ack (struct emacs_vt *);
 #ifdef __cplusplus
 }

@@ -252,7 +252,8 @@ limited to local and scratch buffers. Desktop restore omits clones.
 
 `C-x C-+`, `C-x C--` and `C-x C-0` adjust or reset the Cocoa type size.
 `M-x text-scale-adjust` accepts a signed point count, with zero for reset.
-The size is shared across the editor. A terminal controls its own fonts.
+The size is shared across the Cocoa editor and its embedded terminal.
+When running with `-nw`, set the font in your terminal application.
 
 Type part of a command name to filter as you go. An exact name ranks
 first. Press Return on an empty prompt to browse commands or enter
@@ -281,6 +282,17 @@ Shift-PageDown browse bounded history. The Cocoa terminal also accepts
 the scroll wheel. Typing returns to the live viewport. Alternate-screen
 programs receive the shifted page keys directly. Use the separate [build commands](#compile-test-and-run-without-compileel)
 for retained logs and jumping to errors.
+
+Live shells, REPLs and debuggers appear in `C-x b`, `C-c b`, Ibuffer
+(`C-x C-b`) and the project's buffer lists. Select a terminal and press
+Return to resume its process, even from another project. Bulk save and
+close commands apply to documents. Use `exit` to end a shell.
+
+In Cocoa, drag to select terminal output, double-click a word or
+triple-click a row. ⌘A selects the screen and scrollback, ⌘C copies,
+and ⌘V pastes. Control-C still interrupts the running program. ⌘B
+opens the buffer picker. The terminal uses the focused editor's theme
+and cursor shape. With `-nw`, use the host terminal's mouse selection.
 
 ## Offline manuals
 
@@ -402,6 +414,11 @@ current buffer without changing its text or file name. `normal-mode`
 or `set-auto-mode` restores automatic selection. A profile reload keeps an
 explicit mode while its declaration exists. Save As applies the new
 path's rules. See [custom modes](EXTENSIONS.md#major-modes).
+
+Markdown files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`) use
+`markdown-mode`. The built-in highlighter recognizes headings, lists,
+checkboxes, links, emphasis and inline or fenced code. Automatic
+highlighting applies to buffers of up to 65,536 characters.
 
 On visit, a recognized `#!` interpreter takes precedence over the file
 name. This works with direct paths, versioned Python names and forms
@@ -858,9 +875,9 @@ In the next picker try `ctlgscm !test` for a path like `src/catalog.scm`.
 Each positive term
 can match a subsequence. An exact basename ranks ahead of a basename
 prefix, a path fragment and a scattered match. Exclusions stay literal.
-The picker scans up to 100,000 project paths with a soft 1.5 second
-budget. The first 200 displayed rows are chosen after filtering. A
-partial listing is labelled. Reopening the picker reads the tree again.
+The picker scans up to 250,000 project paths with a soft three-second
+budget after Git enumeration. You can scroll through all matches.
+Partial listings are labelled. Reopening the picker reads the tree again.
 
 Workbench and Dired are read-only pages over the current document.
 `C-g` cancels an inner prompt first. On the page, `q` or `C-g` returns
@@ -916,7 +933,9 @@ choose upper, lower or base, or `q` to return without editing.
 ### Reviewing Git changes
 
 `C-x g` (`magit-status`) opens a read-only status page for the local
-repository. Use `n` and `p` to move between changes, `d` to inspect the
+repository. In Dired it follows the displayed directory. Outside a
+repository it prompts for a directory. Refresh and file actions stay
+with the chosen repository. Use `n` and `p` to move between changes, `d` to inspect the
 selected diff, Return to visit a file, `s` to stage, `u` to unstage, and
 `c` to review the index and commit. `g` refreshes the snapshot and `q`
 returns to the document. For partially staged files choose the row in
@@ -927,8 +946,10 @@ fetch, pull and push commands. Use `magit-stage-hunk` or
 `magit-unstage-hunk` in a file to start a hunk review. These Scheme
 commands share the existing Git checks and confirmations.
 
-`C-c g` runs the optional `git` executable on PATH in the nearest local
-worktree. Use this on trusted repositories. It reports the branch and
+`C-c g` runs Git in the nearest local worktree. The picker and Git
+commands share executable lookup. On macOS, when Finder supplies only
+the system Git shim, the editor also checks the standard Homebrew paths.
+Use this on trusted repositories. It reports the branch and
 the two Git status columns. Filter by a path, `modified`, `renamed`,
 `deleted`, `index`, `worktree` or `untracked`. Select a file to open it,
 inspect a diff or refresh. The index diff is for inspection. In the
@@ -938,8 +959,10 @@ line to visit it. Use M-, or ⌘Y to go back.
 Git sees the saved copy. A jump checks the working file, buffer and line
 against the diff. Changed or divergent content blocks the jump. Deleted
 files, removed lines, headers, binary files and sources over 2 MiB are
-preview-only in diffs. Submodule changes are skipped. Each query has a
-two-second, 2 MiB and 50,000-row limit. Queries run independently of a
+preview-only in diffs. Submodule changes are skipped. Diffs have a
+two-second, 2 MiB limit. Status and file listing queries have five
+seconds and 8 MiB or 16 MiB respectively. Status and diff views accept
+up to 50,000 rows. Queries run independently of a
 build and request no optional Git locks. Use [Git actions](WORKBENCH.md#files-and-git)
 to stage or unstage paths and commit the reviewed index. Git hooks,
 filters and signing settings still apply.
@@ -1335,10 +1358,14 @@ The built-in commands run in Scheme. The nearest `.chez-project`,
 `.projectile` or version-control marker sets the project root. In their
 absence, a package manifest such as `pyproject.toml`, `Cargo.toml`,
 `go.mod`, `package.json` or `CMakeLists.txt` can establish the root.
-Without a root marker, file search defaults to the current directory.
+Without a root marker, the picker searches below the current directory.
+At an unmarked home or filesystem root it lists only the top level.
+Paste a relative path with or without `./` to rank it first.
 In a Git repository `git ls-files` includes tracked files and non-ignored
-untracked files. Other projects skip hidden entries and common build
-directories. Disk traversal skips symbolic links and nested Git
+untracked files. Elsewhere the file picker includes dotfiles and hidden
+directories such as `.github`, skipping VCS metadata, `.cache` and common
+build directories. Non-Git content searches and replacements still skip
+hidden entries. Disk traversal skips symbolic links and nested Git
 repositories. Content scans skip files over 2 MiB, NUL bytes and invalid
 UTF-8. The same membership check applies to open files, which supply
 their live, unsaved text. An ignored file can still be visited with
@@ -1456,6 +1483,7 @@ it or press Escape to cancel. Confirmations still use dialogs.
 | Key | Action |
 | --- | --- |
 | ⌘O or C-x C-f | Complete a path, visit a new file or open Dired |
+| ⌃⌘F or Globe-F | Toggle macOS full screen, including in the project terminal |
 | ⌘2 / ⌘⇧E / ⌘1 | Split above and below / focus the other pane / keep only this pane |
 | ⌘B | Switch buffers or create one by typing a new name |
 | ⌘] | Cycle through open buffers |
