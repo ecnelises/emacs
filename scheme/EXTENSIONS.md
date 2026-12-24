@@ -505,6 +505,7 @@ For changes to subtree and table command names, see [Org](ORG.md).
 | start-process with a sentinel | run-process! and a completion procedure |
 | GUD source debugging setup | [editor-debug-adapter! per major mode](DAILY.md#debugging-a-local-executable) |
 | eval-expression / load-file | M-: / C-c z L with trusted Scheme |
+| Multi-file patch review | `M-x review-proposal-file` (JSON) or `(review-proposal! title file-specs)` opens `*Proposal*` (`SPC`/`t` toggle hunk, `a`/`u` all/none, `n`/`p` move, `C-c C-c` atomic apply with one undo step, `q` cancel) |
 
 `M-x` lists registered interactive commands, including those added
 with `define-interactive`. Use `M-X` to narrow the list to a buffer's

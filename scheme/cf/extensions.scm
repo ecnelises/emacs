@@ -13,6 +13,7 @@
           show-page! page-heading page-text page-action page-link workbench-action!
           eval-budget eval-budget!
           define-extension! unload-extension! loaded-extensions on-unload!
+          review-proposal!
           define-editor-command
           document? document-id document-name document-path document-mode
           document-dirty? document-untitled?
@@ -26,6 +27,7 @@
           transaction-select! transaction-commit!
           extension-commands)
   (import (chezscheme) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
+          (only (cf proposal) open-proposal!)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks))
 
@@ -203,6 +205,7 @@
   (define (define-extension! name thunk) (with-scope name thunk))
   (define (unload-extension! name) (unload-scope! name))
   (define (loaded-extensions) (loaded-scopes))
+  (define (review-proposal! title file-specs) (open-proposal! (context) title file-specs))
   (define (on-unload! proc)
     (unless (and (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 0))
       (error 'on-unload! "Expected a zero-argument procedure"))
