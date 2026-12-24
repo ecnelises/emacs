@@ -133,5 +133,5 @@ peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：
 | 1 | engine 预算（已完成 `(cf budget)`） | `(let loop () (loop))` 经 `M-:` 或交互命令超时终止并回滚，不冻结 UI |
 | 2 | 作用域（`define-extension!`）+ 类型化接口（`(cf model)`） | 已完成：D 项扩展启停/重载 100 次无残留、失败回滚；`document`/`view`/`selection`/`transaction` + `define-editor-command` |
 | 3 | MCP 服务端 + 交互式多文件 hunk 审阅 | 已完成：`revemacs --mcp`（stdio JSON-RPC 读/搜/符号/修订守卫多文件编辑/一步撤销/沙箱 Scheme 求值）+ `*Proposal*`（`M-x review-proposal-file`、`review-proposal!`，逐 hunk `SPC` 切换、`C-c C-c` 原子提交一步撤销） |
-| 4 | 统一协议 + 无界面内核 | TTY 前端经 socket 附着到 Cocoa 进程 |
+| 4 | 统一协议 + 无界面内核 | 里程碑 1 已完成：`rev-emacs/1` JSON-RPC 2.0（本地 Unix socket，与 emacsclient 共存，支持 `--rpc` / `--rpc-stdio` 瘦客户端及修订守卫多文件原子编辑与单步撤销）；下一步：TTY 前端经 socket 附着到 Cocoa/headless 内核 |
 | 5 | 远端工作区服务 | 150 ms RTT 下输入与滚动不等网络 |

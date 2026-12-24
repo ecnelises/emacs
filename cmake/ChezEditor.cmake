@@ -170,6 +170,8 @@ if(BUILD_TESTING)
     chez_workflow(term-buffer term-buffer --embedded)
     add_test(NAME core.mcp COMMAND "${CHEZ_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/test/core/mcp-workflow.py" "$<TARGET_FILE:emacs>")
+    add_test(NAME core.protocol COMMAND "${CHEZ_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/test/core/protocol-workflow.py" "$<TARGET_FILE:emacs>")
     chez_workflow(special special --embedded)
     chez_workflow(extensions extensions --embedded)
     chez_workflow(proposal proposal --embedded)

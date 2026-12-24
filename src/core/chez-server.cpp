@@ -26,6 +26,7 @@ struct client
   unsigned id = 0;
   fd channel, terminal;
   std::string request;
+  std::string pending;
   bool dispatched = false;
   clock_type::time_point deadline;
   void finish (const char *message)
@@ -48,10 +49,21 @@ struct client
     terminal.reset ();
     id = 0;
     request.clear ();
+    pending.clear ();
     dispatched = false;
   }
   bool read_more ()
   {
+    if (auto end = pending.find ('\n'); end != std::string::npos)
+      {
+        request = pending.substr (0, end);
+        pending.erase (0, end + 1);
+        if (request.empty ())
+          { finish ("Invalid request"); return false; }
+        if (request[0] != '{' && !pending.empty ())
+          { finish ("One command per connection"); return false; }
+        return true;
+      }
     char data[8192];
     iovec iov {data, sizeof data};
     alignas (cmsghdr) char control[CMSG_SPACE (sizeof (int))] {};
@@ -61,6 +73,7 @@ struct client
     msg.msg_control = control;
     msg.msg_controllen = sizeof control;
     ssize_t n = recvmsg (channel.value, &msg, 0);
+    if (n == 0) { finish (""); return false; }
     if (n < 0 && (errno == EAGAIN || errno == EINTR || errno == EWOULDBLOCK)) return false;
     bool valid = n > 0 && !(msg.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
     if (n >= 0)
@@ -76,14 +89,17 @@ struct client
               else
                 { close (tty); valid = false; }
             }
-    if (!valid || request.size () + n > 256 * 1024 || std::memchr (data, 0, n))
+    if (!valid || pending.size () + n > 256 * 1024 || std::memchr (data, 0, n))
       { finish ("Invalid request"); return false; }
-    request.append (data, n);
-    auto end = request.find ('\n');
+    pending.append (data, n);
+    auto end = pending.find ('\n');
     if (end == std::string::npos) return false;
-    if (end + 1 != request.size () || !end)
+    request = pending.substr (0, end);
+    pending.erase (0, end + 1);
+    if (request.empty ())
+      { finish ("Invalid request"); return false; }
+    if (request[0] != '{' && !pending.empty ())
       { finish ("One command per connection"); return false; }
-    request.pop_back ();
     return true;
   }
 };
@@ -248,5 +264,53 @@ void
 cf_server_finish (unsigned id, const char *error)
 {
   for (auto &c : clients) if (id && c.id == id) c.finish (error);
+}
+
+void
+cf_server_reply_raw (unsigned id, const char *data, int keep_open)
+{
+  for (auto &c : clients)
+    if (id && c.id == id)
+      {
+        std::string payload = std::string (data) + "\n";
+        size_t sent = 0;
+        auto deadline = clock_type::now () + std::chrono::seconds (2);
+        bool ok = true;
+        while (sent < payload.size ())
+          {
+            ssize_t n = send (c.channel.value, payload.data () + sent,
+                              payload.size () - sent, MSG_NOSIGNAL);
+            if (n > 0)
+              {
+                sent += static_cast<size_t> (n);
+                continue;
+              }
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+              {
+                if (clock_type::now () >= deadline) { ok = false; break; }
+                pollfd p {c.channel.value, POLLOUT, 0};
+                poll (&p, 1, 50);
+                continue;
+              }
+            ok = false;
+            break;
+          }
+        if (ok && keep_open)
+          {
+            c.dispatched = false;
+            c.deadline = clock_type::now () + std::chrono::seconds (30);
+          }
+        else
+          {
+            c.channel.reset ();
+            c.terminal.reset ();
+            c.id = 0;
+            c.request.clear ();
+            c.pending.clear ();
+            c.dispatched = false;
+          }
+        return;
+      }
 }
 }

@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <cerrno>
+#include "chez-socket.h"
 #ifdef __APPLE__
 # include <mach-o/dyld.h>
 extern "C" void cf_gui_terminate (void);
@@ -75,16 +76,131 @@ executable (const char *argv0)
   return fs::canonical (argv0);
 }
 
+static int
+connect_rpc_socket (const std::string &socket_name)
+{
+  const auto addr = rev::endpoint (socket_name, false);
+  rev::fd sock (socket (AF_UNIX, SOCK_STREAM, 0));
+  if (sock.value < 0)
+    throw std::runtime_error ("Cannot create local RPC socket");
+  if (connect (sock.value, reinterpret_cast<const sockaddr *> (&addr), sizeof addr) < 0)
+    throw std::runtime_error (std::string ("Cannot connect to editor socket: ") + std::strerror (errno));
+  if (!rev::same_user (sock.value))
+    throw std::runtime_error ("Editor socket belongs to another user");
+  int raw = sock.value;
+  sock.value = -1;
+  return raw;
+}
+
+static bool
+write_all (int fd, const char *data, size_t len)
+{
+  size_t off = 0;
+  while (off < len)
+    {
+      ssize_t n = write (fd, data + off, len - off);
+      if (n > 0) { off += static_cast<size_t> (n); continue; }
+      if (n < 0 && errno == EINTR) continue;
+      return false;
+    }
+  return true;
+}
+
+static int
+run_rpc_oneshot (const std::string &socket_name, const std::string &method,
+                 const std::string &params)
+{
+  rev::fd sock (connect_rpc_socket (socket_name));
+  std::string req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method
+                    + "\",\"params\":" + params + "}\n";
+  if (!write_all (sock.value, req.data (), req.size ()))
+    throw std::runtime_error ("Failed to write RPC request");
+  std::string reply;
+  char buf[4096];
+  for (;;)
+    {
+      ssize_t n = read (sock.value, buf, sizeof buf);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) break;
+      reply.append (buf, static_cast<size_t> (n));
+      if (auto nl = reply.find ('\n'); nl != std::string::npos)
+        {
+          reply.resize (nl + 1);
+          break;
+        }
+    }
+  if (reply.empty ())
+    throw std::runtime_error ("Editor closed RPC connection without replying");
+  if (!write_all (STDOUT_FILENO, reply.data (), reply.size ()))
+    return 1;
+  return reply.find ("\"error\":") != std::string::npos ? 1 : 0;
+}
+
+static int
+run_rpc_stdio (const std::string &socket_name)
+{
+  rev::fd sock (connect_rpc_socket (socket_name));
+  pollfd fds[2] {
+    {STDIN_FILENO, POLLIN, 0},
+    {sock.value, POLLIN, 0},
+  };
+  bool stdin_open = true;
+  char buf[8192];
+  for (;;)
+    {
+      fds[0].fd = stdin_open ? STDIN_FILENO : -1;
+      int rc = poll (fds, 2, -1);
+      if (rc < 0)
+        {
+          if (errno == EINTR) continue;
+          return 1;
+        }
+      if (stdin_open && (fds[0].revents & (POLLIN | POLLHUP | POLLERR)))
+        {
+          ssize_t n = read (STDIN_FILENO, buf, sizeof buf);
+          if (n > 0)
+            {
+              if (!write_all (sock.value, buf, static_cast<size_t> (n)))
+                return 1;
+            }
+          else if (n == 0)
+            {
+              stdin_open = false;
+              shutdown (sock.value, SHUT_WR);
+            }
+          else if (errno != EINTR)
+            return 1;
+        }
+      if (fds[1].revents & (POLLIN | POLLHUP | POLLERR))
+        {
+          ssize_t n = read (sock.value, buf, sizeof buf);
+          if (n > 0)
+            {
+              if (!write_all (STDOUT_FILENO, buf, static_cast<size_t> (n)))
+                return 1;
+            }
+          else if (n == 0)
+            return 0;
+          else if (errno != EINTR)
+            return 1;
+        }
+    }
+}
+
 static void
 usage (std::ostream &out)
 {
   out << "Usage: revemacs [-nw | --gui | --batch] [-Q | --scheme-init=FILE] [--recover] [--] [FILE ...]\n"
          "       revemacs [-nw | --gui] [--server[=NAME] | --daemon[=NAME] | --fg-daemon[=NAME]]\n"
+         "       revemacs --rpc [--socket=NAME] METHOD [JSON-PARAMS]\n"
+         "       revemacs --rpc-stdio [--socket=NAME]\n"
          "       revemacs --script FILE [ARG ...]\n"
          "  -nw, --tty   edit in the current terminal\n"
          "  --gui        open the Cocoa editor on macOS\n"
          "  --batch      read line-oriented Scheme editor commands from stdin\n"
          "  --mcp        run the MCP JSON-RPC 2.0 server on stdio\n"
+         "  --rpc        send one JSON-RPC 2.0 request to a running editor\n"
+         "  --rpc-stdio  bridge JSON-RPC 2.0 lines between stdio and a running editor\n"
          "  -Q           use the bundled profile only\n"
          "  --recover    reopen matching drafts\n";
 }
@@ -106,8 +222,14 @@ try
 #endif
     const char *profile = nullptr;
     bool recover = false, server = false, daemon = false;
+    bool rpc_oneshot = false, rpc_stdio = false;
     int background_index = 0, notify = -1;
     std::string server_name = "server";
+    std::string socket_name;
+    if (const char *env_sock = std::getenv ("REV_EMACS_SOCKET_NAME"))
+      socket_name = env_sock;
+    else
+      socket_name = "server";
     std::vector<const char *> args {argv[0]};
     fs::path script;
     int i = 1;
@@ -129,6 +251,10 @@ try
         else if (opt == "--gui") mode = "gui";
         else if (opt == "--batch") mode = "native";
         else if (opt == "--mcp") mode = "mcp";
+        else if (opt == "--rpc") { rpc_oneshot = true; ++i; break; }
+        else if (opt == "--rpc-stdio") rpc_stdio = true;
+        else if (opt.starts_with ("--socket=") && opt.size () > 9)
+          socket_name = opt.substr (9);
         else if (opt == "--recover") recover = true;
         else if (i == 1 && opt.starts_with ("--daemon-notify="))
           notify = std::stoi (argv[i] + 16);
@@ -156,6 +282,21 @@ try
             usage (std::cerr);
             return 2;
           }
+      }
+    if (rpc_stdio)
+      return run_rpc_stdio (socket_name);
+    if (rpc_oneshot)
+      {
+        if (i < argc && std::string_view (argv[i]).starts_with ("--socket="))
+          {
+            socket_name = argv[i] + 9;
+            ++i;
+          }
+        if (i >= argc)
+          throw std::runtime_error ("--rpc requires a method name");
+        std::string method = argv[i++];
+        std::string params = i < argc ? argv[i] : "{}";
+        return run_rpc_oneshot (socket_name, method, params);
       }
     if (server && (mode == "native" || mode == "mcp" || !script.empty ()))
       throw std::runtime_error ("Server needs an interactive editor");
