@@ -165,7 +165,7 @@
                  (json-object
                    "protocol" "rev-emacs/1"
                    "version" 1
-                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "shutdown")
+                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "shutdown")
                    "mode" (or daemon "interactive")))
                #t #f))
 
@@ -339,6 +339,51 @@
                                             "line" (line-of text (car d))))
                                         defs))))
                    #t #f))))
+
+            ((string=? method "buffer/save")
+             (let ((has-target? (or (field params "id") (field params "path")))
+                   (no-async (lambda args (error 'save "Async save formatters unsupported over RPC"))))
+               (let ((msg (if has-target?
+                              (let ((slot (resolve-target-slot workspace params)))
+                                (workspace 'save slot no-async))
+                              (workspace 'save-all no-async))))
+                 (values (ok-response req-id (json-object "ok" #t "message" (if (str? msg) msg "Saved")))
+                         #t #f))))
+
+            ((string=? method "proposal/open")
+             (let ((title (let ((t (field params "title")))
+                            (cond ((not t) "Proposal")
+                                  ((and (str? t) (positive? (string-length t))) t)
+                                  (else (bad-params "title must be a nonempty string")))))
+                   (raw-files (field params "files")))
+               (unless (and (vector? raw-files) (<= 1 (vector-length raw-files) 128))
+                 (bad-params "files must be an array of 1 to 128 file edit specs"))
+               (let ((specs
+                       (map (lambda (entry)
+                              (unless (list? entry) (bad-params "Each file entry must be an object"))
+                              (let ((path (validate-local-path (field entry "path")))
+                                    (rev (field entry "expected_revision"))
+                                    (edits (field entry "edits")))
+                                (unless (or (not rev) (eq? rev 'null) (str? rev))
+                                  (bad-params "expected_revision must be a string or null"))
+                                (unless (and (vector? edits) (<= 1 (vector-length edits) 4096))
+                                  (bad-params "edits must be a non-empty array"))
+                                (list path
+                                      (and (str? rev) rev)
+                                      (map (lambda (e)
+                                             (unless (list? e) (bad-params "Each edit must be an object"))
+                                             (let ((a (field e "start"))
+                                                   (b (field e "end"))
+                                                   (txt (field e "text")))
+                                               (unless (and (int? a) (int? b) (<= 0 a b) (str? txt)
+                                                            (not (memv #\nul (string->list txt))))
+                                                 (bad-params "Invalid edit range or text"))
+                                               (vector a b txt)))
+                                           (vector->list edits)))))
+                            (vector->list raw-files))))
+                 (values (ok-response req-id
+                           (json-object "ok" #t "title" title "files" (length specs)))
+                         #t (cons 'proposal-open (cons title specs))))))
 
             ((string=? method "server/shutdown")
              (unless daemon (fail "Only a daemon accepts server/shutdown"))

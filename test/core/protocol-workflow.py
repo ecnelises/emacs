@@ -3,9 +3,14 @@
 import json
 import os
 from pathlib import Path
+import fcntl
+import pty
+import select
+import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import termios
 import time
 
 exe = Path(sys.argv[1]).resolve()
@@ -174,5 +179,109 @@ with TemporaryDirectory() as tmp:
             if not sock_path.exists():
                 break
             time.sleep(0.05)
+
+    # 3. Live proposal/open + interactive hunk review + buffer/save inside TTY editor.
+    a_path.write_text(a_orig, encoding="utf-8")
+    b_path.write_text(b_orig, encoding="utf-8")
+    sock2 = f"proto-live-{os.getpid()}"
+    env2 = dict(env, REV_EMACS_SOCKET_NAME=sock2, TERM="xterm-256color", LC_ALL="en_US.UTF-8")
+    master, slave = pty.openpty()
+    pending = b""
+
+    def wait_for(marker, timeout=8):
+        global pending
+        end = time.monotonic() + timeout
+        while marker not in pending:
+            if not select.select([master], [], [], max(0, end - time.monotonic()))[0]:
+                raise AssertionError((marker, pending[-800:]))
+            chunk = os.read(master, 65536)
+            assert chunk, pending[-800:]
+            pending += chunk
+        got, pending = pending.split(marker, 1)
+        return got
+
+    def send_keys(data, marker, timeout=8):
+        while data:
+            data = data[os.write(master, data):]
+        return wait_for(marker, timeout)
+
+    try:
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+        with subprocess.Popen([exe, "-nw", f"--server={sock2}", "-Q", str(a_path)],
+                              stdin=slave, stdout=slave, stderr=slave,
+                              cwd=root, env=env2) as child:
+            try:
+                wait_for(b"Server listening")
+                live_sock = Path(f"/tmp/rev-emacs-{os.getuid()}/{sock2}")
+                for _ in range(30):
+                    if live_sock.exists():
+                        break
+                    time.sleep(0.05)
+                assert live_sock.exists(), "Live server socket did not appear"
+
+                proposal_params = json.dumps({
+                    "title": "Live RPC proposal",
+                    "files": [
+                        {
+                            "path": str(a_path),
+                            "expected_revision": None,
+                            "edits": [
+                                {"start": 0, "end": 5, "text": "HELLO"},
+                                {"start": 13, "end": 18, "text": "WORLD"},
+                            ],
+                        },
+                        {
+                            "path": str(b_path),
+                            "expected_revision": None,
+                            "edits": [
+                                {"start": 0, "end": 3, "text": "FOO"},
+                            ],
+                        },
+                    ],
+                })
+                pop = subprocess.run(
+                    [exe, "--rpc", f"--socket={sock2}", "proposal/open", proposal_params],
+                    env=env2,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                )
+                assert pop.returncode == 0, (pop.stdout, pop.stderr)
+                screen = wait_for(b"Review proposal   3/3 hunks")
+                assert b"Live RPC proposal" in screen, screen[-800:]
+
+                # Reject Hunk 2 and apply Hunks 1 & 3.
+                send_keys(b"n", b"Proposed change")
+                send_keys(b" ", b"Hunk 2 rejected")
+                send_keys(b"\x03\x03", b"Applied 2/3 hunks in 2 files")
+
+                # Verify buffers over RPC, then save all over RPC and check disk.
+                ra = subprocess.run(
+                    [exe, "--rpc", f"--socket={sock2}", "buffer/read", json.dumps({"path": str(a_path)})],
+                    env=env2, capture_output=True, text=True, timeout=5,
+                )
+                rb = subprocess.run(
+                    [exe, "--rpc", f"--socket={sock2}", "buffer/read", json.dumps({"path": str(b_path)})],
+                    env=env2, capture_output=True, text=True, timeout=5,
+                )
+                assert json.loads(ra.stdout)["result"]["text"] == "HELLO\nmiddle\nworld\n", ra.stdout
+                assert json.loads(rb.stdout)["result"]["text"] == "FOO\nbar\n", rb.stdout
+
+                saved = subprocess.run(
+                    [exe, "--rpc", f"--socket={sock2}", "buffer/save"],
+                    env=env2, capture_output=True, text=True, timeout=5,
+                )
+                assert saved.returncode == 0, (saved.stdout, saved.stderr)
+                assert a_path.read_text(encoding="utf-8") == "HELLO\nmiddle\nworld\n"
+                assert b_path.read_text(encoding="utf-8") == "FOO\nbar\n"
+
+                send_keys(b"\x18\x03", b"\x1b[?1049l")
+                assert child.wait(timeout=3) == 0
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(master)
+        os.close(slave)
 
 print("Unified rev-emacs/1 JSON-RPC protocol workflow passed")

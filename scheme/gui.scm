@@ -15,7 +15,7 @@
 
 (import (only (cf org-speed) org-speed-entry) (only (cf org-typing) org-input-line?) (only (cf text-flow) writing-mode?) (cf kmacro) (cf isearch) (cf arguments) (cf rectangle))
 (import (only (cf navigator) sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-row-label sidebar-row-path))
-(import (cf terminal-buffers) (cf term))
+(import (cf terminal-buffers) (cf term) (only (cf proposal) open-proposal!))
 (define term-mode (foreign-procedure "cf_gui_term_mode" (int) void))
 (define pane-term-size (foreign-procedure "cf_gui_pane_term_size" (int) unsigned))
 (define installed-fonts (foreign-procedure "cf_gui_font_families" () string))
@@ -982,6 +982,15 @@
                         (cond ((eq? done 'server-shutdown) (life 'discard) #f)
                               ((eq? done 'client-open)
                                (dismiss!) (show) (present-gui 1) (report (project 'editor-server 'message)) #t)
+                              ((eq? done 'proposal-open)
+                               (dismiss!)
+                               (let ((p (project 'editor-server 'take-proposal)))
+                                 (when p
+                                   (let ((msg (pages 'invoke
+                                                (session-command "proposal-open" "" '#()
+                                                  (lambda (ctx) (open-proposal! ctx (car p) (cdr p)))) 1)))
+                                     (show) (present-gui 1) (report msg))))
+                               #t)
                               ((eq? done 'redisplay) (show) #t)
                               (else (when done (dismiss!) (show) (report done)) #t))))))
         (loop))))
