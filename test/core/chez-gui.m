@@ -964,7 +964,7 @@ cf_gui_test (const char *scratch)
             key (w, @"h", 4, NSEventModifierFlagControl);
             key (w, @"m", 46, 0); break;
           case 162:
-            CHECK (!v.editable && [v.identifier isEqualToString:@"ChezPage"]);
+            CHECK (!v.editable);
             CHECK ([v.string hasPrefix:@"*Help*\n"]);
             CHECK ([v.string containsString:@"C-c j"] && [v.string containsString:@"glyph"]
                    && [v.string containsString:@"display-line-numbers"]);

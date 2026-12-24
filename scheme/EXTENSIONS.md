@@ -185,9 +185,10 @@ to `#f` to disable detection.
   escape handling and minibuffer input follow host-specific rules.
   C-g and M-x are reserved. Some terminals send Backspace for C-h.
   Use M-x describe-key or an explicit CSI-u Control-h on those terminals.
-- Help covers the registered editor command maps. A native widget shortcut
-  or a private page key can be absent from that list. C-h f describes
-  registered commands, not arbitrary Scheme procedures.
+- Help (`C-h k`, `C-h f`, `C-h v`, `C-h m`, `C-h w`, `C-h a`) now opens a real
+  read-only `*Help*` buffer (`special` major mode) with `g` to refresh against
+  the inspected buffer and `q` to return, so `C-s`, `C-x 2`, `C-x b` and `M-w`
+  work natively. C-h f describes registered commands, not arbitrary Scheme procedures.
 - Use (point), (mark), (buffer-substring a b), (region-string),
   (insert! text ...) and (replace-region! text) during interactive calls.
   Positions count Unicode scalars from zero relative to accessible text.

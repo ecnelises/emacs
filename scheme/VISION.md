@@ -108,7 +108,8 @@ peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：
 - **Dired 已改为 buffer（含内联 Wdired）**：`cf/dired.scm`，每个目录一个只读 auxiliary buffer，`dired` major mode，
   buffer-local 键位，就地 `refresh-output`。`C-s`、`C-x 2`、`C-x b`、`M-w` 直接可用；
   `W` / `C-x C-q` 直接在同一 Dired buffer 内切换可写（不再创建 `*Wdired*`），`C-c C-c` / `C-c C-k` 原地恢复只读。
-  Workbench 与 `*Special*` 仍是页面，后续同样迁移。
+- **`*Help*` 已改为真正只读 buffer**：`cf/extensions.scm`，`special` major mode，复用同一 `*Help*` buffer 就地刷新（`g`），
+  `q` 返回原 buffer；`C-s`、`C-x 2`、`C-x b`、`M-w` 直接可用。Workbench 与部分 `*Special*` 页面待后续迁移。
 - **终端已支持 buffer 模式**（`M-x term` / `ansi-term` / `vterm`）：`cf/term.scm` + `chez-terminal.cpp`
   按 ID 管理的 PTY，`term` major mode，char mode 直接转发按键（保留 `C-x`/`C-c`/`M-x`），
   `C-c C-j` 切只读 line mode（支持 `C-s` 搜索、`M-w` 复制），`C-c C-k` 切回 char mode，
@@ -133,5 +134,5 @@ peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：
 | 1 | engine 预算（已完成 `(cf budget)`） | `(let loop () (loop))` 经 `M-:` 或交互命令超时终止并回滚，不冻结 UI |
 | 2 | 作用域（`define-extension!`）+ 类型化接口（`(cf model)`） | 已完成：D 项扩展启停/重载 100 次无残留、失败回滚；`document`/`view`/`selection`/`transaction` + `define-editor-command` |
 | 3 | MCP 服务端 + 交互式多文件 hunk 审阅 | 已完成：`revemacs --mcp`（stdio JSON-RPC 读/搜/符号/修订守卫多文件编辑/一步撤销/沙箱 Scheme 求值）+ `*Proposal*`（`M-x review-proposal-file`、`review-proposal!`，逐 hunk `SPC` 切换、`C-c C-c` 原子提交一步撤销） |
-| 4 | 统一协议 + 无界面内核 | 里程碑 1–2 已完成：`rev-emacs/1` JSON-RPC 2.0（本地 Unix socket，与 emacsclient 共存，支持 `--rpc` / `--rpc-stdio` 瘦客户端、修订守卫多文件原子编辑、单步撤销、`buffer/save` 及 `proposal/open` 在运行中 GUI/TTY 编辑器弹出 `*Proposal*` 审阅）；下一步：TTY 前端经 socket 附着到 Cocoa/headless 内核 |
+| 4 | 统一协议 + 无界面内核 | 已完成：`rev-emacs/1` JSON-RPC 2.0（本地 Unix socket，与 emacsclient 共存，`--rpc` / `--rpc-stdio` 瘦客户端、`buffer/save`、`proposal/open`）+ `revemacs --attach` 协议驱动 TTY 瘦客户端（编辑/保存/撤销/外部修改自动刷新/`C-x C-c` 仅断开客户端） |
 | 5 | 远端工作区服务 | 150 ms RTT 下输入与滚动不等网络 |
