@@ -404,6 +404,39 @@ still match at delivery. Otherwise the editor drops the result.
 recent pending local tool. A successful profile reload stops pending
 tasks. Undo and cancellation cannot reverse external side effects.
 
+## Typed model API
+
+New extensions should prefer the typed records exported from `(cf extensions)`
+(backed by `(cf model)`): `document`, `selection`, immutable `view`, and
+`transaction`. Use `define-editor-command` to receive a snapshot `v` and an
+uncommitted transaction `tx` (automatically protected by the engine budget and
+`define-extension!` scope cleanup):
+
+~~~scheme
+(define-editor-command (wrap-brackets v tx) "Wrap selection in []"
+  (let ((sel (view-selection v)))
+    (when (selection-empty? sel) (error 'wrap "Select text first"))
+    (let ((a (selection-start sel)) (b (selection-end sel)))
+      (transaction-insert! tx b "]")
+      (transaction-insert! tx a "[")
+      (transaction-select! tx (+ b 2))
+      (transaction-commit! tx)
+      "Wrapped")))
+~~~
+
+| Legacy `ctx` dispatch | Typed API |
+| --- | --- |
+| `(ctx 'view 'read a b)` | `(view-read v a b)` |
+| `(ctx 'view 'visible)` | `(view-string v)` |
+| `(ctx 'view 'size)` | `(view-size v)` |
+| `(ctx 'view 'line-at p)` | `(view-line-at v p)` |
+| `(ctx 'view 'line-range n)` | `(view-line-range v n)` |
+| `(ctx 'selection)` | `(view-selection v)` / `(current-selection)` |
+| `(ctx 'apply ...)` | `(transaction-replace! tx a b s)` + `(transaction-commit! tx)` |
+
+`transaction-commit!` checks the base snapshot's `stamp` and `scope`, rejects
+overlapping edits, sorts edits descending, and applies them as one undo step.
+
 ## Scoped extensions and unloading
 
 Wrap commands, minor modes, keys, hooks, faces, overlays and Workbench

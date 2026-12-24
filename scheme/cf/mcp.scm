@@ -272,7 +272,7 @@
                        (current (view 'visible slot))
                        (actual-rev (content-id current))
                        (size (string-length current))
-                       (edits (list-sort (lambda (x y) (> (cadr x) (cadr y)))
+                       (edits (list-sort (lambda (x y) (< (cadr x) (cadr y)))
                                          (hashtable-ref groups path '()))))
                   ;; Check every edit's expected_revision and bounds.
                   (for-each
@@ -284,10 +284,10 @@
                         (fail (format "Edit range [~a, ~a) exceeds size ~a in ~a"
                                       (cadr e) (caddr e) size (relative-path root path)))))
                     edits)
-                  ;; Reject overlapping ranges within the same file.
+                  ;; Reject overlapping ranges within the same file (edits sorted ascending).
                   (let check ((xs edits))
                     (when (and (pair? xs) (pair? (cdr xs)))
-                      (when (< (cadr (car xs)) (caddr (cadr xs)))
+                      (when (< (cadr (cadr xs)) (caddr (car xs)))
                         (fail (format "Overlapping edits in ~a" (relative-path root path))))
                       (check (cdr xs))))
                   (set! slots (cons slot slots))

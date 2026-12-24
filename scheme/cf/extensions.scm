@@ -13,8 +13,19 @@
           show-page! page-heading page-text page-action page-link workbench-action!
           eval-budget eval-budget!
           define-extension! unload-extension! loaded-extensions on-unload!
+          define-editor-command
+          document? document-id document-name document-path document-mode
+          document-dirty? document-untitled?
+          current-document document-list document-find-by-name document-find-by-path
+          selection? make-selection selection-point selection-mark
+          selection-empty? selection-start selection-end current-selection
+          view? view-document view-stamp view-revision view-size view-scope view-selection
+          current-view view-read view-string view-selection-text view-line-at view-line-range
+          transaction? transaction-base transaction-committed? transaction-edits
+          make-transaction transaction-replace! transaction-insert! transaction-delete!
+          transaction-select! transaction-commit!
           extension-commands)
-  (import (chezscheme) (cf budget) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
+  (import (chezscheme) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks))
 
@@ -108,7 +119,8 @@
   (define (extension-call ctx thunk)
     (with-runtime
       (lambda ()
-        (parameterize ((current-context ctx) (pending '()) (pending-process #f) (pending-command #f)
+        (parameterize ((current-context ctx) (current-model-context ctx)
+                       (pending '()) (pending-process #f) (pending-command #f)
                        (exit-handler (lambda args (error 'eval "Cannot exit from an editor command"))))
           (let ((answer (run-with-budget thunk)))
             (validate-bindings!)
@@ -160,6 +172,14 @@
     (syntax-rules ()
       ((_ (name ctx) title body ...)
        (editor-command! 'name title (lambda (ctx) body ...)))))
+  (define-syntax define-editor-command
+    (syntax-rules ()
+      ((_ (name v tx) title body ...)
+       (editor-command! 'name title
+         (lambda (ctx)
+           (let* ((v (current-view))
+                  (tx (make-transaction v)))
+             body ...))))))
   (define (define-minor-mode! name title default)
     (unless (and (symbol? name) (boolean? default)
                  (not (memq name '(display-line-numbers display-line-numbers-width syntax-highlighting))))

@@ -131,7 +131,7 @@ peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：
 | --- | --- | --- |
 | 0 | Dired、终端成为真正 buffer | 可 `C-x b` 切换、多实例并存、窗口分屏各自独立 |
 | 1 | engine 预算（已完成 `(cf budget)`） | `(let loop () (loop))` 经 `M-:` 或交互命令超时终止并回滚，不冻结 UI |
-| 2 | 作用域（已完成 `define-extension!`）+ 类型化接口 | D 项扩展启停/重载 100 次无残留、失败重载回滚；类型化接口待推进 |
+| 2 | 作用域（`define-extension!`）+ 类型化接口（`(cf model)`） | 已完成：D 项扩展启停/重载 100 次无残留、失败回滚；`document`/`view`/`selection`/`transaction` + `define-editor-command` |
 | 3 | MCP 服务端（已完成 `revemacs --mcp`）+ 多文件审阅 | 外部 agent 经 stdio JSON-RPC 读/搜/符号/修订守卫多文件编辑/一步撤销/沙箱 Scheme 求值；交互式 hunk 审阅待推进 |
 | 4 | 统一协议 + 无界面内核 | TTY 前端经 socket 附着到 Cocoa 进程 |
 | 5 | 远端工作区服务 | 150 ms RTT 下输入与滚动不等网络 |

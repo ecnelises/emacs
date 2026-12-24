@@ -75,18 +75,20 @@ with TemporaryDirectory() as tmp:
         err, rsrch = call_tool("search_project", {"query": "line [a-z]+", "regexp": True})
         assert not err and len(rsrch["matches"]) == 2, rsrch
 
-        # Atomic multi-file edit with save: true.
+        # Atomic multi-file edit (including two disjoint edits in b.txt) with save: true.
         err, applied = call_tool("apply_edits", {
             "save": True,
             "edits": [
                 {"path": "a.scm", "expected_revision": ra["revision"],
                  "start": orig_a.index("hello"), "end": orig_a.index("hello") + 5, "text": "hi"},
                 {"path": "b.txt", "expected_revision": rb["revision"],
+                 "start": orig_b.index("three"), "end": orig_b.index("three") + 5, "text": "THREE"},
+                {"path": "b.txt", "expected_revision": rb["revision"],
                  "start": orig_b.index("needle"), "end": orig_b.index("needle") + 6, "text": "FOUND"},
             ],
         })
-        assert not err and applied["applied"] == 2 and applied["saved"] is True, applied
-        assert "hi " in a.read_text() and "FOUND here" in b.read_text()
+        assert not err and applied["applied"] == 3 and applied["saved"] is True, applied
+        assert "hi " in a.read_text() and "FOUND here" in b.read_text() and "THREE" in b.read_text()
 
         # Stale revision on second file rejects ENTIRE transaction.
         new_rev_a = next(f["revision"] for f in applied["files"] if f["path"] == "a.scm")

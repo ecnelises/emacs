@@ -1,0 +1,188 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Typed editing model: document, selection, immutable view snapshot, and
+;; revision-guarded multi-edit transaction.
+(library (cf model)
+  (export current-model-context
+          document? document-id document-name document-path document-mode
+          document-dirty? document-untitled?
+          current-document document-list document-find-by-name document-find-by-path
+          selection? make-selection selection-point selection-mark
+          selection-empty? selection-start selection-end current-selection
+          view? view-document view-stamp view-revision view-size view-scope view-selection
+          current-view view-read view-string view-selection-text view-line-at view-line-range
+          transaction? transaction-base transaction-committed? transaction-edits
+          make-transaction transaction-replace! transaction-insert! transaction-delete!
+          transaction-select! transaction-commit!)
+  (import (chezscheme) (only (cf recovery) content-id))
+
+  (define current-model-context (make-parameter #f))
+  (define (ctx!)
+    (or (current-model-context)
+        (error 'model "No active editor command context")))
+
+  (define-record-type document
+    (fields id name path mode dirty? untitled?))
+
+  (define (slot->document c i)
+    (let ((untitled? (c 'untitled? i)))
+      (make-document (c 'buffer-id i)
+                     (string->immutable-string (c 'buffer-name i))
+                     (if untitled? "" (string->immutable-string (c 'buffer-path i)))
+                     (c 'buffer-mode i)
+                     (c 'dirty? i)
+                     untitled?)))
+
+  (define (current-document)
+    (let ((c (ctx!))) (slot->document c (c 'slot))))
+
+  (define (document-list)
+    (let ((c (ctx!)))
+      (let ((n (c 'count)))
+        (let loop ((i 0) (out '()))
+          (if (= i n)
+              (reverse out)
+              (loop (+ i 1)
+                    (if (c 'auxiliary i) out (cons (slot->document c i) out))))))))
+
+  (define (document-find-by-name name)
+    (find (lambda (d) (equal? name (document-name d))) (document-list)))
+
+  (define (document-find-by-path path)
+    (find (lambda (d) (equal? path (document-path d))) (document-list)))
+
+  (define-record-type selection
+    (fields point mark))
+
+  (define (current-selection)
+    (let-values (((p m) ((ctx!) 'selection)))
+      (make-selection p m)))
+
+  (define (selection-empty? s)
+    (unless (selection? s) (error 'selection "Expected a selection"))
+    (or (not (selection-mark s)) (= (selection-point s) (selection-mark s))))
+
+  (define (selection-start s)
+    (unless (selection? s) (error 'selection "Expected a selection"))
+    (min (selection-point s) (or (selection-mark s) (selection-point s))))
+
+  (define (selection-end s)
+    (unless (selection? s) (error 'selection "Expected a selection"))
+    (max (selection-point s) (or (selection-mark s) (selection-point s))))
+
+  (define-record-type view
+    (fields document stamp lazy-revision size scope selection ctx))
+
+  (define (current-view)
+    (let* ((c (ctx!))
+           (doc (slot->document c (c 'slot)))
+           (stamp (c 'stamp))
+           (size (c 'view 'size))
+           (scope (c 'view 'scope))
+           (sel (let-values (((p m) (c 'selection))) (make-selection p m))))
+      (make-view doc stamp (delay (content-id (c 'view 'visible))) size scope sel c)))
+
+  (define (view-revision v)
+    (unless (view? v) (error 'view "Expected a view"))
+    (force (view-lazy-revision v)))
+
+  (define (view-read v from to)
+    (unless (view? v) (error 'view "Expected a view"))
+    (unless (and (fixnum? from) (fixnum? to) (<= 0 from to (view-size v)))
+      (error 'view "Invalid range" from to))
+    ((view-ctx v) 'view 'read from to))
+
+  (define (view-string v)
+    (unless (view? v) (error 'view "Expected a view"))
+    ((view-ctx v) 'view 'visible))
+
+  (define (view-selection-text v)
+    (unless (view? v) (error 'view "Expected a view"))
+    (let ((sel (view-selection v)))
+      (if (selection-empty? sel) ""
+          (view-read v (selection-start sel) (selection-end sel)))))
+
+  (define (view-line-at v offset)
+    (unless (view? v) (error 'view "Expected a view"))
+    (unless (and (fixnum? offset) (<= 0 offset (view-size v)))
+      (error 'view "Invalid offset" offset))
+    ((view-ctx v) 'view 'line-at offset))
+
+  (define (view-line-range v line)
+    (unless (view? v) (error 'view "Expected a view"))
+    (unless (and (fixnum? line) (>= line 0))
+      (error 'view "Invalid line number" line))
+    ((view-ctx v) 'view 'line-range line))
+
+  (define-record-type (transaction new-transaction transaction?)
+    (fields base (mutable edits) (mutable next-point) (mutable next-mark)
+            (mutable has-selection?) (mutable committed?)))
+
+  (define (make-transaction v)
+    (unless (view? v) (error 'transaction "Expected a view"))
+    (new-transaction v '() #f #f #f #f))
+
+  (define (check-open-tx! tx)
+    (unless (transaction? tx) (error 'transaction "Expected a transaction"))
+    (when (transaction-committed? tx) (error 'transaction "Transaction already committed")))
+
+  (define (transaction-replace! tx from to text)
+    (check-open-tx! tx)
+    (let ((size (view-size (transaction-base tx))))
+      (unless (and (fixnum? from) (fixnum? to) (<= 0 from to size))
+        (error 'transaction "Invalid edit range" from to))
+      (unless (and (string? text) (not (memv #\nul (string->list text))))
+        (error 'transaction "Expected text without NUL bytes"))
+      (for-each
+        (lambda (e)
+          (let ((a (vector-ref e 0)) (b (vector-ref e 1)))
+            (when (or (and (< from b) (< a to))
+                      (and (= from to) (= a b) (= from a)))
+              (error 'transaction "Overlapping edit" from to a b))))
+        (transaction-edits tx))
+      (transaction-edits-set! tx
+        (cons (vector from to (string->immutable-string text))
+              (transaction-edits tx)))
+      tx))
+
+  (define (transaction-insert! tx at text)
+    (transaction-replace! tx at at text))
+
+  (define (transaction-delete! tx from to)
+    (transaction-replace! tx from to ""))
+
+  (define (transaction-select! tx point . mark)
+    (check-open-tx! tx)
+    (unless (and (fixnum? point) (>= point 0))
+      (error 'transaction "Expected a non-negative point"))
+    (let ((m (and (pair? mark) (car mark))))
+      (when (and m (not (and (fixnum? m) (>= m 0))))
+        (error 'transaction "Expected a non-negative mark or #f"))
+      (transaction-next-point-set! tx point)
+      (transaction-next-mark-set! tx m)
+      (transaction-has-selection?-set! tx #t)
+      tx))
+
+  (define (transaction-commit! tx)
+    (check-open-tx! tx)
+    (let* ((v (transaction-base tx))
+           (c (view-ctx v)))
+      (unless (and (= (c 'stamp) (view-stamp v))
+                   (= (c 'view 'scope) (view-scope v)))
+        (error 'transaction "Stale view: document changed since snapshot"))
+      (let* ((sorted (list-sort (lambda (x y) (< (vector-ref x 0) (vector-ref y 0)))
+                                (transaction-edits tx)))
+             (new-size (fold-left
+                         (lambda (acc e)
+                           (+ acc (- (string-length (vector-ref e 2))
+                                     (- (vector-ref e 1) (vector-ref e 0)))))
+                         (view-size v) sorted))
+             (clamp (lambda (p) (max 0 (min new-size p))))
+             (pt (if (transaction-has-selection? tx)
+                     (clamp (transaction-next-point tx))
+                     (clamp (selection-point (view-selection v)))))
+             (mk (and (transaction-has-selection? tx)
+                      (transaction-next-mark tx)
+                      (clamp (transaction-next-mark tx)))))
+        (transaction-committed?-set! tx #t)
+        (c 'apply (list->vector sorted) pt mk)
+        (length sorted)))))

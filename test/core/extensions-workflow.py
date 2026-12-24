@@ -326,6 +326,32 @@ with TemporaryDirectory() as tmp:
         evaluate("(loaded-extensions)", b"=> ()")
         evaluate("(commandp 'demo-stamp)", b"=> #f")
         send(b"\x03k", b"Unbound key C-c k")
+
+        # Typed model API: document, selection, view snapshot and multi-edit transaction.
+        evaluate("(document-name (current-document))", b'=> "source.scm"')
+        evaluate("(document-mode (current-document))", b"=> scheme")
+        evaluate("(positive? (length (document-list)))", b"=> #t")
+        evaluate("(string-length (view-revision (current-view)))", b"=> 64")
+        evaluate("""(define-editor-command (wrap-brackets v tx) "Wrap selection in []"
+                      (let ((sel (view-selection v)))
+                        (when (selection-empty? sel) (error 'wrap "Select text first"))
+                        (let ((a (selection-start sel)) (b (selection-end sel)))
+                          (transaction-insert! tx b "]")
+                          (transaction-insert! tx a "[")
+                          (transaction-select! tx (+ b 2))
+                          (transaction-commit! tx)
+                          "Wrapped")))""", b"=> wrap-brackets")
+        # Select "!seed" (5 chars at beginning) and wrap with two disjoint edits in one undo step.
+        send(b"\x01\x00\x06\x06\x06\x06\x06" + b"\x1bxwrap-brackets\r", b"Wrapped")
+        check(b"", "[!seed]🌱")
+        check(undo, "!seed🌱")
+        # Reject overlapping edits and double commit.
+        evaluate("""(let* ((v (current-view)) (tx (make-transaction v)))
+                      (transaction-replace! tx 0 2 "a")
+                      (transaction-replace! tx 1 3 "b"))""", b"Overlapping edit")
+        evaluate("""(let* ((v (current-view)) (tx (make-transaction v)))
+                      (transaction-commit! tx)
+                      (transaction-commit! tx))""", b"Transaction already committed")
     print("Extension processes, cancellation, revision guards and callback rollback passed")
 
     # Exercise the exact extension shipped in the bundle with no private imports.
