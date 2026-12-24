@@ -6,7 +6,9 @@
 #include <array>
 #include <chrono>
 #include <map>
+#include <signal.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 #include <poll.h>
 
 extern "C" int cf_tty_begin ();
@@ -317,6 +319,43 @@ cf_server_reply_raw (unsigned id, const char *data, int keep_open)
 
 namespace {
 std::map<int, std::string> rpc_buffers;
+std::map<int, pid_t> rpc_children;
+}
+
+int
+cf_rpc_connect_cmd (const char *cmd)
+{
+  if (!cmd || !*cmd) return -1;
+  int pair[2];
+  if (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) < 0) return -1;
+  pid_t pid = fork ();
+  if (pid < 0)
+    {
+      close (pair[0]);
+      close (pair[1]);
+      return -1;
+    }
+  if (pid == 0)
+    {
+      close (pair[0]);
+      if (dup2 (pair[1], STDIN_FILENO) < 0 || dup2 (pair[1], STDOUT_FILENO) < 0)
+        _exit (127);
+      if (pair[1] > STDERR_FILENO) close (pair[1]);
+      execl ("/bin/sh", "sh", "-c", cmd, static_cast<char *> (nullptr));
+      _exit (127);
+    }
+  close (pair[1]);
+  if (fcntl (pair[0], F_SETFD, FD_CLOEXEC) < 0)
+    {
+      close (pair[0]);
+      kill (pid, SIGTERM);
+      int status = 0;
+      waitpid (pid, &status, 0);
+      return -1;
+    }
+  rpc_buffers[pair[0]].clear ();
+  rpc_children[pair[0]] = pid;
+  return pair[0];
 }
 
 int
@@ -402,6 +441,29 @@ cf_rpc_close (int sock)
     {
       rpc_buffers.erase (sock);
       close (sock);
+      auto it = rpc_children.find (sock);
+      if (it != rpc_children.end ())
+        {
+          pid_t pid = it->second;
+          rpc_children.erase (it);
+          int status = 0;
+          pid_t r = waitpid (pid, &status, WNOHANG);
+          if (r == 0)
+            {
+              kill (pid, SIGTERM);
+              for (int k = 0; k < 20; ++k)
+                {
+                  r = waitpid (pid, &status, WNOHANG);
+                  if (r != 0) break;
+                  poll (nullptr, 0, 25);
+                }
+              if (r == 0)
+                {
+                  kill (pid, SIGKILL);
+                  waitpid (pid, &status, 0);
+                }
+            }
+        }
     }
 }
 }

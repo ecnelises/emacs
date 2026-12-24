@@ -5,7 +5,7 @@
 (library (cf protocol)
   (export protocol-handle!)
   (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax)
-          (cf hooks) (cf cells) (only (cf source) find-string))
+          (cf buffer-regexp) (cf hooks) (cf cells) (only (cf source) find-string))
 
   (define (str? x) (string? x))
   (define (int? x) (and (integer? x) (exact? x)))
@@ -140,6 +140,7 @@
 
   (define (protocol-handle! workspace view focused navigate daemon request-text)
     (define req-id #f)
+    (define (cur-focused) (view 'slot))
     (guard (c
             ((rpc-error? c)
              (values (error-response req-id (vector-ref c 1) (vector-ref c 2)) #t #f))
@@ -165,7 +166,7 @@
                  (json-object
                    "protocol" "rev-emacs/1"
                    "version" 1
-                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "attach" "shutdown")
+                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "attach" "styles" "search" "transport" "predict" "shutdown")
                    "mode" (or daemon "interactive")))
                #t #f))
 
@@ -173,7 +174,7 @@
              (let ((items '()))
                (do ((i 0 (+ i 1))) ((= i (workspace 'count)))
                  (unless (workspace 'auxiliary i)
-                   (set! items (cons (buffer-info workspace focused i) items))))
+                   (set! items (cons (buffer-info workspace cur-focused i) items))))
                (values
                  (ok-response req-id (json-object "buffers" (list->vector (reverse items))))
                  #t #f)))
@@ -182,7 +183,8 @@
              (let* ((path (validate-local-path (field params "path")))
                     (line (let ((v (field params "line"))) (and (int? v) v)))
                     (col (let ((v (field params "column"))) (and (int? v) v)))
-                    (focus? (not (eq? (field params "focus") #f)))
+                    (focus? (let ((entry (assoc "focus" params)))
+                              (or (not entry) (not (eq? #f (cdr entry))))))
                     (slot (or (find-slot-by-path workspace path) (workspace 'open path))))
                (when focus?
                  (navigate 'select slot)
@@ -341,7 +343,7 @@
                    #t #f))))
 
             ((string=? method "session/state")
-             (let* ((i (focused))
+             (let* ((i (cur-focused))
                     (text (workspace 'buffer-text i))
                     (size (string-length text))
                     (rev (content-id text))
@@ -360,7 +362,19 @@
                           (line-count (vector-ref info 1))
                           (range (view 'line-range line0))
                           (col (max 0 (- pt (vector-ref range 0))))
-                          (untitled? (workspace 'untitled? i)))
+                          (untitled? (workspace 'untitled? i))
+                          (mode (mode-name (workspace 'mode i)))
+                          (styles (if (and (eq? #t (field params "include_styles"))
+                                           (<= size 131072)
+                                           (code-mode? mode))
+                                      (let* ((raw (syntax-styles (analyze-source mode text)))
+                                             (n (vector-length raw)))
+                                        (if (> n 4096)
+                                            (let ((clipped (make-vector 4096)))
+                                              (do ((k 0 (+ k 1))) ((= k 4096) clipped)
+                                                (vector-set! clipped k (vector-ref raw k))))
+                                            raw))
+                                      '#())))
                      (values
                        (ok-response req-id
                          (json-object
@@ -368,7 +382,7 @@
                            "id" (doc-id->string (workspace 'id i))
                            "name" (workspace 'name i)
                            "path" (if untitled? "" (workspace 'path i))
-                           "mode" (symbol->string (mode-name (workspace 'mode i)))
+                           "mode" (symbol->string mode)
                            "dirty" (workspace 'dirty? i)
                            "read_only" (and (workspace 'auxiliary i) #t)
                            "revision" rev
@@ -378,12 +392,67 @@
                            "column" col
                            "line_count" line-count
                            "buffer_count" buf-count
+                           "styles" styles
                            "text" text))
                        #t #f)))))
 
+            ((string=? method "buffer/new")
+             (let* ((name (field params "name"))
+                    (slot (cond ((and (str? name) (positive? (string-length name)))
+                                 (workspace 'generate name))
+                                (else (workspace 'new)))))
+               (navigate 'select slot)
+               (values (ok-response req-id (buffer-info workspace cur-focused slot)) #t 'client-open)))
+
+            ((string=? method "buffer/search")
+             (let* ((query (field params "query"))
+                    (re? (eq? #t (field params "regexp")))
+                    (back? (eq? #t (field params "backward")))
+                    (i (cur-focused))
+                    (text (workspace 'buffer-text i))
+                    (size (string-length text))
+                    (from (let ((v (field params "from")))
+                            (max 0 (min size (if (int? v) v (view 'point i)))))))
+               (unless (and (str? query) (positive? (string-length query)))
+                 (bad-params "query must be a nonempty string"))
+               (let ((find-fwd
+                       (lambda (start)
+                         (if re?
+                             (regexp-find query text start size #f)
+                             (let ((at (find-string text query start)))
+                               (and at (cons at (+ at (string-length query))))))))
+                     (find-bwd
+                       (lambda (limit)
+                         (let ((qlen (string-length query)))
+                           (let loop ((pos (min limit (- size qlen))))
+                             (cond ((< pos 0) #f)
+                                   ((string=? query (substring text pos (+ pos qlen)))
+                                    (cons pos (+ pos qlen)))
+                                   (else (loop (- pos 1)))))))))
+                 (let-values (((hit wrapped?)
+                               (if back?
+                                   (let ((r (if re? #f (find-bwd (max 0 (- from 1))))))
+                                     (if r (values r #f)
+                                         (if re? (values #f #f) (values (find-bwd size) #t))))
+                                   (let ((r (find-fwd from)))
+                                     (if r (values r #f) (values (find-fwd 0) #t))))))
+                   (if hit
+                       (begin
+                         (view 'seek (car hit) #f)
+                         (values
+                           (ok-response req-id
+                             (json-object
+                               "found" #t
+                               "start" (car hit)
+                               "end" (cdr hit)
+                               "line" (line-of text (car hit))
+                               "wrapped" wrapped?))
+                           #t 'client-open))
+                       (values (ok-response req-id (json-object "found" #f)) #t #f))))))
+
             ((string=? method "buffer/switch")
              (let* ((n (workspace 'count))
-                    (cur (focused))
+                    (cur (cur-focused))
                     (id (field params "id"))
                     (name (field params "name"))
                     (dir (or (field params "direction") "next"))
@@ -397,7 +466,7 @@
                         (else (modulo (+ cur 1) n)))))
                (unless target (fail "Buffer not found"))
                (navigate 'select target)
-               (values (ok-response req-id (buffer-info workspace focused target)) #t 'client-open)))
+               (values (ok-response req-id (buffer-info workspace cur-focused target)) #t 'client-open)))
 
             ((string=? method "buffer/seek")
              (let* ((pt (field params "point"))
@@ -408,7 +477,7 @@
                  (values (ok-response req-id (json-object "point" pos)) #t 'client-open))))
 
             ((string=? method "buffer/insert")
-             (let* ((i (focused))
+             (let* ((i (cur-focused))
                     (txt (field params "text"))
                     (expected-rev (field params "expected_revision")))
                (when (workspace 'auxiliary i) (fail "Buffer is read-only"))
@@ -429,7 +498,7 @@
                            #t 'client-open)))))
 
             ((string=? method "buffer/delete")
-             (let* ((i (focused))
+             (let* ((i (cur-focused))
                     (count (field params "count"))
                     (expected-rev (field params "expected_revision")))
                (when (workspace 'auxiliary i) (fail "Buffer is read-only"))

@@ -1,7 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-;; Thin full-screen TTY client attached to a running Rev Emacs instance
-;; over the rev-emacs/1 JSON-RPC 2.0 Unix socket protocol.
-;; C-x C-c detaches without closing the server.
+;; Thin full-screen TTY client attached to a local or remote Rev Emacs
+;; instance over the rev-emacs/1 JSON-RPC 2.0 protocol.
+;; Supports Unix socket (--socket=NAME) and pipe/SSH transport (--transport=CMD),
+;; predictive local echo, 256-color syntax highlighting, C-s/C-r search,
+;; client-side horizontal splits (C-x 2 / C-x 1 / C-x o), and C-x C-c detach.
 (import (chezscheme))
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (define root (path-parent (car (command-line))))
@@ -12,15 +14,26 @@
   (load (path-build root "editor.fasl")))
 (import (cf json) (cf tty) (cf cells))
 
-(define socket-name (if (pair? (cddr (command-line))) (caddr (command-line)) "server"))
+(define cli-args (cddr (command-line)))
+(define socket-name (if (pair? cli-args) (car cli-args) "server"))
+(define transport-cmd
+  (let loop ((xs (if (pair? cli-args) (cdr cli-args) '())))
+    (cond ((or (null? xs) (null? (cdr xs))) #f)
+          ((equal? (car xs) "--transport") (cadr xs))
+          (else (loop (cdr xs))))))
+(define endpoint-tag (if transport-cmd "[remote]" (format "[attached:~a]" socket-name)))
+
 (define rpc-connect (foreign-procedure "cf_rpc_connect" (string) int))
+(define rpc-connect-cmd (foreign-procedure "cf_rpc_connect_cmd" (string) int))
 (define rpc-send (foreign-procedure "cf_rpc_send" (int string) int))
 (define rpc-recv (foreign-procedure "cf_rpc_recv" (int u8* size_t int) int))
 (define rpc-close (foreign-procedure "cf_rpc_close" (int) void))
 
-(define sock (rpc-connect socket-name))
+(define sock (if transport-cmd (rpc-connect-cmd transport-cmd) (rpc-connect socket-name)))
 (when (< sock 0)
-  (display (format "revemacs --attach: cannot connect to socket ~a\n" socket-name) (current-error-port))
+  (display (format "revemacs --attach: cannot connect to ~a\n"
+                   (or transport-cmd socket-name))
+           (current-error-port))
   (exit 1))
 
 (define recv-buf (make-bytevector (* 4 1024 1024)))
@@ -70,6 +83,13 @@
 
 (define (clamp lo hi x) (max lo (min hi x)))
 
+(define (pos->line-col starts pt)
+  (let ((n (vector-length starts)))
+    (let loop ((i 0) (best 0))
+      (cond ((= i n) (values (+ best 1) (max 0 (- pt (vector-ref starts best)))))
+            ((<= (vector-ref starts i) pt) (loop (+ i 1) i))
+            (else (values (+ best 1) (max 0 (- pt (vector-ref starts best)))))))))
+
 (define (clip-to-width s width)
   (let ((n (string-length s)))
     (let loop ((i 0) (col 0))
@@ -79,6 +99,51 @@
                (if (> (+ col w) width)
                    (substring s 0 i)
                    (loop next (+ col w)))))))))
+
+(define (style-sgr kind)
+  (case kind
+    ((1) "\x1b;[1;38;5;33m")
+    ((2) "\x1b;[38;5;244m")
+    ((3) "\x1b;[38;5;71m")
+    ((4) "\x1b;[38;5;178m")
+    ((5 #x120) "\x1b;[38;5;37m")
+    ((6) "\x1b;[1;38;5;196m")
+    (else #f)))
+
+;; Render one line starting at absolute char offset BASE with ANSI colors
+;; derived from SPANS (sorted vector of #(start end kind)), clipped to WIDTH
+;; display columns so escape codes never affect wrapping.
+(define (render-styled-line line base spans width)
+  (let ((n (string-length line))
+        (ns (vector-length spans)))
+    (if (zero? ns)
+        (clip-to-width line width)
+        (let ((out (open-output-string)))
+          (define (kind-at pos idx)
+            (let loop ((k idx))
+              (cond ((>= k ns) (values 0 k))
+                    (else
+                     (let* ((sp (vector-ref spans k))
+                            (a (vector-ref sp 0))
+                            (b (vector-ref sp 1)))
+                       (cond ((<= b pos) (loop (+ k 1)))
+                             ((<= a pos) (values (vector-ref sp 2) k))
+                             (else (values 0 k))))))))
+          (let loop ((i 0) (col 0) (sp-idx 0) (active 0))
+            (cond ((or (>= i n) (>= col width))
+                   (when (not (zero? active)) (display "\x1b;[0m" out))
+                   (get-output-string out))
+                  (else
+                   (let-values (((w g next) (cell line i col)))
+                     (if (> (+ col w) width)
+                         (begin
+                           (when (not (zero? active)) (display "\x1b;[0m" out))
+                           (get-output-string out))
+                         (let-values (((k next-idx) (kind-at (+ base i) sp-idx)))
+                           (unless (= k active)
+                             (display (or (style-sgr k) "\x1b;[0m") out))
+                           (display (substring line i next) out)
+                           (loop next (+ col w) next-idx k)))))))))))
 
 (define (prompt-line label)
   (let* ((dims (tty-size))
@@ -102,84 +167,190 @@
               (else (loop)))))))
 
 (define (run-attached)
-  (define state #f)
-  (define rev #f)
-  (define pt 0)
+  (define local-text "")
+  (define local-rev #f)
+  (define local-pt 0)
+  (define local-styles '#())
+  (define local-name "*scratch*")
+  (define local-mode "fundamental")
+  (define local-dirty? #f)
+  (define local-ro? #f)
+  (define local-buf-count 1)
   (define scroll-top 0)
-  (define message (format "Attached to ~a   C-x C-s save   C-x u undo   C-x b switch   C-x C-c detach" socket-name))
+  (define scroll-top-2 0)
+  (define split? #f)
+  (define active-pane 0)
+  (define message (format "~a  C-s search  C-x 2 split  C-x C-s save  C-x u undo  C-x C-c detach"
+                          (if transport-cmd "Remote" (string-append "Attached " socket-name))))
   (define running #t)
+
+  (define (apply-snapshot! res)
+    (set! local-text (or (field res "text") ""))
+    (set! local-rev (field res "revision"))
+    (set! local-pt (clamp 0 (string-length local-text) (or (field res "point") 0)))
+    (set! local-styles (let ((s (field res "styles"))) (if (vector? s) s '#())))
+    (set! local-name (or (field res "name") "*scratch*"))
+    (set! local-mode (or (field res "mode") "fundamental"))
+    (set! local-dirty? (eq? #t (field res "dirty")))
+    (set! local-ro? (eq? #t (field res "read_only")))
+    (set! local-buf-count (or (field res "buffer_count") 1)))
+
   (define (sync! force?)
     (let ((res (rpc-call "session/state"
-                         (if (and (not force?) rev)
-                             (json-object "since_revision" rev "since_point" pt)
-                             '()))))
+                         (if (and (not force?) local-rev)
+                             (json-object "since_revision" local-rev
+                                          "since_point" local-pt
+                                          "include_styles" #t)
+                             (json-object "include_styles" #t)))))
       (if (eq? #t (field res "unchanged"))
           #f
-          (begin
-            (set! state res)
-            (set! rev (field res "revision"))
-            (set! pt (or (field res "point") 0))
-            #t))))
-  (define (move-to! target)
-    (let* ((size (or (field state "size") 0))
-           (pos (clamp 0 size target)))
-      (rpc-call "buffer/seek" (json-object "point" pos))
-      (sync! #t)))
-  (define (move-line! delta)
-    (let* ((text (or (field state "text") ""))
-           (starts (line-offsets text))
-           (nlines (vector-length starts))
-           (row (clamp 0 (- nlines 1) (- (or (field state "line") 1) 1)))
-           (col (or (field state "column") 0))
-           (next-row (clamp 0 (- nlines 1) (+ row delta)))
-           (a (vector-ref starts next-row))
-           (b (if (= (+ next-row 1) nlines) (string-length text) (- (vector-ref starts (+ next-row 1)) 1))))
-      (move-to! (min b (+ a col)))))
+          (begin (apply-snapshot! res) #t))))
+
+  (define (shift-styles-after pos delta)
+    (let* ((n (vector-length local-styles))
+           (out (make-vector n)))
+      (do ((i 0 (+ i 1))) ((= i n) out)
+        (let* ((sp (vector-ref local-styles i))
+               (a (vector-ref sp 0))
+               (b (vector-ref sp 1))
+               (k (vector-ref sp 2)))
+          (vector-set! out i
+            (cond ((>= a pos) (vector (max 0 (+ a delta)) (max 0 (+ b delta)) k))
+                  ((>= b pos) (vector a (max a (+ b delta)) k))
+                  (else sp)))))))
+
+  (define (draw-pane! top-row view-h cols lines starts nlines line1 col0 row0 cur-scroll active-mark)
+    (let* ((gutter 5)
+           (text-w (max 10 (- cols gutter))))
+      (when (< row0 cur-scroll) (set! cur-scroll row0))
+      (when (>= row0 (+ cur-scroll view-h)) (set! cur-scroll (- row0 view-h -1)))
+      (do ((r 0 (+ r 1))) ((= r view-h))
+        (let ((idx (+ cur-scroll r)))
+          (display (format "\x1b;[~a;1H\x1b;[2K" (+ top-row r)))
+          (if (< idx nlines)
+              (begin
+                (display (format "\x1b;[2m~4d \x1b;[0m" (+ idx 1)))
+                (display (render-styled-line (vector-ref lines idx)
+                                             (vector-ref starts idx)
+                                             local-styles text-w)))
+              (display "\x1b;[2m~\x1b;[0m"))))
+      ;; Mode line.
+      (let* ((flag (cond (local-ro? "RO") (local-dirty? "*") (else "-")))
+             (bar (clip-to-width
+                    (format " ~a~a ~a ~a  ~a:~a  ~a  (~a buffers)"
+                            endpoint-tag active-mark flag local-name line1 (+ col0 1) local-mode local-buf-count)
+                    cols))
+             (pad (make-string (max 0 (- cols (columns bar))) #\space)))
+        (display (format "\x1b;[~a;1H\x1b;[2K\x1b;[7m~a~a\x1b;[0m" (+ top-row view-h) bar pad)))
+      (values cur-scroll (+ top-row (- row0 cur-scroll)) (+ gutter 1 (min col0 (- text-w 1))))))
+
   (define (draw!)
-    (when state
-      (let* ((dims (tty-size))
-             (rows (max 4 (quotient dims 65536)))
-             (cols (max 20 (modulo dims 65536)))
-             (view-h (- rows 2))
-             (gutter 5)
-             (text-w (max 10 (- cols gutter)))
-             (text (or (field state "text") ""))
-             (lines (list->vector (split-lines text)))
-             (nlines (vector-length lines))
-             (line1 (or (field state "line") 1))
-             (col0 (or (field state "column") 0))
-             (row0 (clamp 0 (- nlines 1) (- line1 1)))
-             (name (or (field state "name") "*scratch*"))
-             (mode (or (field state "mode") "fundamental"))
-             (dirty? (eq? #t (field state "dirty")))
-             (ro? (eq? #t (field state "read_only")))
-             (buf-count (or (field state "buffer_count") 1)))
-        (when (< row0 scroll-top) (set! scroll-top row0))
-        (when (>= row0 (+ scroll-top view-h)) (set! scroll-top (- row0 view-h -1)))
-        (display "\x1b;[?25l\x1b;[H")
-        (do ((r 0 (+ r 1))) ((= r view-h))
-          (let ((idx (+ scroll-top r)))
-            (display (format "\x1b;[~a;1H\x1b;[2K" (+ r 1)))
-            (if (< idx nlines)
-                (begin
-                  (display (format "\x1b;[2m~4d \x1b;[0m" (+ idx 1)))
-                  (display (clip-to-width (vector-ref lines idx) text-w)))
-                (display "\x1b;[2m~\x1b;[0m"))))
-        ;; Mode line.
-        (let* ((flag (cond (ro? "RO") (dirty? "*") (else "-")))
-               (bar (clip-to-width
-                      (format " [attached:~a] ~a ~a  ~a:~a  ~a  (~a buffers)"
-                              socket-name flag name line1 (+ col0 1) mode buf-count)
-                      cols))
-               (pad (make-string (max 0 (- cols (columns bar))) #\space)))
-          (display (format "\x1b;[~a;1H\x1b;[2K\x1b;[7m~a~a\x1b;[0m" (+ view-h 1) bar pad)))
-        ;; Message line.
-        (display (format "\x1b;[~a;1H\x1b;[2K~a" rows (clip-to-width message cols)))
-        ;; Hardware cursor.
-        (let ((cy (+ 1 (- row0 scroll-top)))
-              (cx (+ gutter 1 (min col0 (- text-w 1)))))
-          (display (format "\x1b;[~a;~aH\x1b;[?25h" cy cx)))
-        (flush-output-port (current-output-port)))))
+    (let* ((dims (tty-size))
+           (rows (max 6 (quotient dims 65536)))
+           (cols (max 20 (modulo dims 65536)))
+           (lines (list->vector (split-lines local-text)))
+           (starts (line-offsets local-text))
+           (nlines (vector-length lines)))
+      (let-values (((line1 col0) (pos->line-col starts local-pt)))
+        (let ((row0 (clamp 0 (- nlines 1) (- line1 1))))
+          (display "\x1b;[?25l\x1b;[H")
+          (let-values (((cy cx)
+                        (if split?
+                            (let* ((usable (- rows 3))
+                                   (h1 (max 2 (quotient usable 2)))
+                                   (h2 (max 2 (- usable h1))))
+                              (let-values (((s1 y1 x1) (draw-pane! 1 h1 cols lines starts nlines line1 col0 row0
+                                                                   scroll-top (if (= active-pane 0) "*" " ")))
+                                           ((s2 y2 x2) (draw-pane! (+ h1 2) h2 cols lines starts nlines line1 col0 row0
+                                                                   scroll-top-2 (if (= active-pane 1) "*" " "))))
+                                (set! scroll-top s1)
+                                (set! scroll-top-2 s2)
+                                (if (= active-pane 0) (values y1 x1) (values y2 x2))))
+                            (let-values (((s1 y1 x1) (draw-pane! 1 (- rows 2) cols lines starts nlines line1 col0 row0
+                                                                 scroll-top "")))
+                              (set! scroll-top s1)
+                              (values y1 x1)))))
+            (display (format "\x1b;[~a;1H\x1b;[2K~a" rows (clip-to-width message cols)))
+            (display (format "\x1b;[~a;~aH\x1b;[?25h" cy cx))
+            (flush-output-port (current-output-port)))))))
+
+  ;; Predictive local echo for motion, insert and delete.
+  (define (predict-move! target)
+    (let ((pos (clamp 0 (string-length local-text) target)))
+      (set! local-pt pos)
+      (draw!)
+      (guard (c (else (sync! #t)))
+        (rpc-call "buffer/seek" (json-object "point" pos)))))
+
+  (define (predict-line! delta)
+    (let* ((starts (line-offsets local-text))
+           (nlines (vector-length starts)))
+      (let-values (((line1 col0) (pos->line-col starts local-pt)))
+        (let* ((next-row (clamp 0 (- nlines 1) (+ (- line1 1) delta)))
+               (a (vector-ref starts next-row))
+               (b (if (= (+ next-row 1) nlines)
+                      (string-length local-text)
+                      (- (vector-ref starts (+ next-row 1)) 1))))
+          (predict-move! (min b (+ a col0)))))))
+
+  (define (predict-insert! s)
+    (if local-ro?
+        (set! message "Buffer is read-only")
+        (let ((prev-rev local-rev)
+              (at local-pt)
+              (len (string-length s)))
+          (set! local-text (string-append (substring local-text 0 at)
+                                          s
+                                          (substring local-text at (string-length local-text))))
+          (set! local-pt (+ at len))
+          (set! local-styles (shift-styles-after at len))
+          (set! local-dirty? #t)
+          (draw!)
+          (guard (c (else
+                     (set! message (if (message-condition? c) (condition-message c) "Insert failed"))
+                     (sync! #t)))
+            (let ((res (rpc-call "buffer/insert"
+                                 (json-object "text" s "expected_revision" (or prev-rev 'null)))))
+              (set! local-rev (field res "revision"))
+              (set! local-pt (or (field res "point") local-pt)))))))
+
+  (define (predict-delete! count)
+    (if local-ro?
+        (set! message "Buffer is read-only")
+        (let* ((prev-rev local-rev)
+               (size (string-length local-text))
+               (a (clamp 0 size (if (negative? count) (+ local-pt count) local-pt)))
+               (b (clamp 0 size (if (negative? count) local-pt (+ local-pt count)))))
+          (when (< a b)
+            (set! local-text (string-append (substring local-text 0 a)
+                                            (substring local-text b size)))
+            (set! local-pt a)
+            (set! local-styles (shift-styles-after a (- a b)))
+            (set! local-dirty? #t)
+            (draw!))
+          (guard (c (else
+                     (set! message (if (message-condition? c) (condition-message c) "Delete failed"))
+                     (sync! #t)))
+            (let ((res (rpc-call "buffer/delete"
+                                 (json-object "count" count "expected_revision" (or prev-rev 'null)))))
+              (set! local-rev (field res "revision"))
+              (set! local-pt (or (field res "point") local-pt)))))))
+
+  (define (do-search! backward?)
+    (let ((query (prompt-line (if backward? "Search backward: " "Search: "))))
+      (when (and query (positive? (string-length query)))
+        (let ((res (rpc-call "buffer/search"
+                             (json-object "query" query
+                                          "from" (if backward? local-pt (min (string-length local-text) (+ local-pt 1)))
+                                          "backward" backward?))))
+          (if (eq? #t (field res "found"))
+              (begin
+                (sync! #t)
+                (set! message (format "Match at line ~a~a"
+                                      (field res "line")
+                                      (if (eq? #t (field res "wrapped")) " (wrapped)" ""))))
+              (set! message "Not found"))))))
+
   (define (handle-key key)
     (guard (c (else
                (set! message (if (message-condition? c) (condition-message c) "Error"))))
@@ -187,6 +358,21 @@
         ((eqv? key 24) ; C-x prefix
          (let ((k2 (tty-key 5000)))
            (cond ((eqv? k2 3) (set! running #f)) ; C-x C-c detach
+                 ((equal? k2 "2")
+                  (set! split? #t)
+                  (set! scroll-top-2 scroll-top)
+                  (set! message "Split window"))
+                 ((equal? k2 "1")
+                  (set! split? #f)
+                  (set! active-pane 0)
+                  (set! message "Single window"))
+                 ((equal? k2 "o")
+                  (when split? (set! active-pane (- 1 active-pane))))
+                 ((equal? k2 "n")
+                  (rpc-call "buffer/new" '())
+                  (sync! #t)
+                  (set! scroll-top 0)
+                  (set! message "New buffer"))
                  ((eqv? k2 19) ; C-x C-s save
                   (rpc-call "buffer/save" '())
                   (set! message "Saved")
@@ -212,39 +398,32 @@
                       (set! scroll-top 0)
                       (set! message (string-append "Opened " path)))))
                  (else (set! message "Unknown C-x command")))))
-        ((or (eqv? key 6) (eq? key 'right)) (move-to! (+ pt 1)))
-        ((or (eqv? key 2) (eq? key 'left)) (move-to! (- pt 1)))
-        ((or (eqv? key 14) (eq? key 'down)) (move-line! 1))
-        ((or (eqv? key 16) (eq? key 'up)) (move-line! -1))
+        ((eqv? key 19) (do-search! #f)) ; C-s
+        ((eqv? key 18) (do-search! #t)) ; C-r
+        ((or (eqv? key 6) (eq? key 'right)) (predict-move! (+ local-pt 1)))
+        ((or (eqv? key 2) (eq? key 'left)) (predict-move! (- local-pt 1)))
+        ((or (eqv? key 14) (eq? key 'down)) (predict-line! 1))
+        ((or (eqv? key 16) (eq? key 'up)) (predict-line! -1))
         ((or (eqv? key 1) (eq? key 'home))
-         (let* ((text (or (field state "text") ""))
-                (starts (line-offsets text))
-                (row (clamp 0 (- (vector-length starts) 1) (- (or (field state "line") 1) 1))))
-           (move-to! (vector-ref starts row))))
+         (let ((starts (line-offsets local-text)))
+           (let-values (((line1 col0) (pos->line-col starts local-pt)))
+             (predict-move! (vector-ref starts (- line1 1))))))
         ((or (eqv? key 5) (eq? key 'end))
-         (let* ((text (or (field state "text") ""))
-                (starts (line-offsets text))
-                (nlines (vector-length starts))
-                (row (clamp 0 (- nlines 1) (- (or (field state "line") 1) 1)))
-                (b (if (= (+ row 1) nlines) (string-length text) (- (vector-ref starts (+ row 1)) 1))))
-           (move-to! b)))
-        ((eq? key 'M-<) (move-to! 0))
-        ((eq? key 'M->) (move-to! (or (field state "size") 0)))
-        ((eqv? key 127) ; DEL
-         (rpc-call "buffer/delete" (json-object "count" -1 "expected_revision" rev))
-         (sync! #t))
-        ((eqv? key 4) ; C-d
-         (rpc-call "buffer/delete" (json-object "count" 1 "expected_revision" rev))
-         (sync! #t))
-        ((eqv? key 13) ; RET
-         (rpc-call "buffer/insert" (json-object "text" "\n" "expected_revision" rev))
-         (sync! #t))
-        ((string? key)
-         (rpc-call "buffer/insert" (json-object "text" key "expected_revision" rev))
-         (sync! #t))
-        ((and (pair? key) (eq? (car key) 'paste))
-         (rpc-call "buffer/insert" (json-object "text" (cdr key) "expected_revision" rev))
-         (sync! #t)))))
+         (let* ((starts (line-offsets local-text))
+                (nlines (vector-length starts)))
+           (let-values (((line1 col0) (pos->line-col starts local-pt)))
+             (let ((row (- line1 1)))
+               (predict-move! (if (= (+ row 1) nlines)
+                                  (string-length local-text)
+                                  (- (vector-ref starts (+ row 1)) 1)))))))
+        ((eq? key 'M-<) (predict-move! 0))
+        ((eq? key 'M->) (predict-move! (string-length local-text)))
+        ((eqv? key 127) (predict-delete! -1))
+        ((eqv? key 4) (predict-delete! 1))
+        ((eqv? key 13) (predict-insert! "\n"))
+        ((string? key) (predict-insert! key))
+        ((and (pair? key) (eq? (car key) 'paste)) (predict-insert! (cdr key))))))
+
   (dynamic-wind
     (lambda ()
       (display "\x1b;[?1049h\x1b;[2J")

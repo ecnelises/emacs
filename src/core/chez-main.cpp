@@ -192,7 +192,7 @@ usage (std::ostream &out)
 {
   out << "Usage: revemacs [-nw | --gui | --batch] [-Q | --scheme-init=FILE] [--recover] [--] [FILE ...]\n"
          "       revemacs [-nw | --gui] [--server[=NAME] | --daemon[=NAME] | --fg-daemon[=NAME]]\n"
-         "       revemacs --attach [--socket=NAME]\n"
+         "       revemacs --attach [--socket=NAME | --transport=CMD]\n"
          "       revemacs --rpc [--socket=NAME] METHOD [JSON-PARAMS]\n"
          "       revemacs --rpc-stdio [--socket=NAME]\n"
          "       revemacs --script FILE [ARG ...]\n"
@@ -227,6 +227,7 @@ try
     bool rpc_oneshot = false, rpc_stdio = false;
     int background_index = 0, notify = -1;
     std::string server_name = "server";
+    std::string transport_cmd;
     std::string socket_name;
     if (const char *env_sock = std::getenv ("REV_EMACS_SOCKET_NAME"))
       socket_name = env_sock;
@@ -258,6 +259,8 @@ try
         else if (opt == "--rpc-stdio") rpc_stdio = true;
         else if (opt.starts_with ("--socket=") && opt.size () > 9)
           socket_name = opt.substr (9);
+        else if (opt.starts_with ("--transport=") && opt.size () > 12)
+          transport_cmd = opt.substr (12);
         else if (opt == "--recover") recover = true;
         else if (i == 1 && opt.starts_with ("--daemon-notify="))
           notify = std::stoi (argv[i] + 16);
@@ -337,7 +340,15 @@ try
         setenv ("EMACS_CHEZ", exe.c_str (), 1);
         script = root / (mode + ".scm");
         args.push_back ("@embedded");
-        if (mode == "attach") args.push_back (socket_name.c_str ());
+        if (mode == "attach")
+          {
+            args.push_back (socket_name.c_str ());
+            if (!transport_cmd.empty ())
+              {
+                args.push_back ("--transport");
+                args.push_back (transport_cmd.c_str ());
+              }
+          }
         if (recover) args.push_back ("--recover");
         if (mode != "native" && mode != "mcp" && mode != "attach") args.push_back ("--");
       }

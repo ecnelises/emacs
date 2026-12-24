@@ -116,6 +116,64 @@ with TemporaryDirectory() as tmp:
         # Daemon must still respond after client detached.
         hello = rpc(env, sock, "protocol/hello")
         assert "attach" in hello["capabilities"], hello
+        assert "styles" in hello["capabilities"] and "transport" in hello["capabilities"], hello
+
+        # 2. Remote --transport pipe (SSH-compatible), 256-color syntax, C-s search, C-x 2 split.
+        scm_path = root / "demo.scm"
+        scm_path.write_text('(define (hello x)\n  "world")\n', encoding="utf-8")
+        transport_cmd = f"{exe} --rpc-stdio --socket={sock}"
+        master2, slave2 = pty.openpty()
+        buf2 = b""
+
+        def wait2(marker, timeout=8):
+            global buf2
+            end = time.monotonic() + timeout
+            while marker not in buf2:
+                if not select.select([master2], [], [], max(0, end - time.monotonic()))[0]:
+                    raise AssertionError((marker, buf2[-1000:]))
+                chunk = os.read(master2, 65536)
+                assert chunk, buf2[-1000:]
+                buf2 += chunk
+            got, buf2 = buf2.split(marker, 1)
+            return got
+
+        def send2(data, marker, timeout=8):
+            while data:
+                data = data[os.write(master2, data):]
+            return wait2(marker, timeout)
+
+        try:
+            fcntl.ioctl(master2, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+            with subprocess.Popen([exe, "--attach", f"--transport={transport_cmd}"],
+                                  stdin=slave2, stdout=slave2, stderr=slave2,
+                                  cwd=root, env=env) as rclient:
+                try:
+                    wait2(b"[remote]")
+                    # Open demo.scm and verify ANSI syntax colors are emitted.
+                    send2(b"\x18\x06", b"Open file:")
+                    screen = send2(f"{scm_path}\r".encode(), b"Opened ")
+                    assert (b"\x1b[38;5;71m" in screen or b"\x1b[1;38;5;33m" in screen), screen[-1000:]
+
+                    # C-s search jumps to line 2.
+                    send2(b"\x13", b"Search:")
+                    send2(b"world\r", b"Match at line 2")
+
+                    # C-x 2 splits into two panes showing [remote]; C-x 1 collapses.
+                    split_out = send2(b"\x182", b"Split window")
+                    assert split_out.count(b"[remote]") >= 2, split_out[-1200:]
+                    send2(b"\x181", b"Single window")
+
+                    # Detach cleanly; daemon stays alive.
+                    send2(b"\x18\x03", b"\x1b[?1049l")
+                    assert rclient.wait(timeout=5) == 0
+                finally:
+                    if rclient.poll() is None:
+                        rclient.kill()
+        finally:
+            os.close(master2)
+            os.close(slave2)
+
+        assert rpc(env, sock, "protocol/hello")["protocol"] == "rev-emacs/1"
     finally:
         # Re-save? No dirty edits left after undo reverted to saved state.
         subprocess.run([exe, "--rpc", f"--socket={sock}", "server/shutdown"],
