@@ -99,7 +99,7 @@
             ((self-insert)
              (submit!) (parameterize ((self-inserting? #t)) (run "insert-text" (car args))) "")
             ((read-key)
-             (let ((s (quoted-key (car args))))
+             (let ((s (apply quoted-key args)))
                (unless (and (string? s) (= (string-length s) 1)
                             (not (memv (string-ref s 0) '(#\alarm #\esc))))
                  (error 'read-key "Cancelled"))

@@ -45,6 +45,7 @@
 (define fold-view (foreign-procedure "cf_gui_folds" (int u8* int) void))
 (define scrolled? (foreign-procedure "cf_gui_scrolled" () int))
 (define table-guides (foreign-procedure "cf_gui_table_guides" (int string string) void))
+(define reveal-caret (foreign-procedure "cf_gui_reveal_caret" (int) void))
 (define viewport (foreign-procedure "cf_gui_viewport" (int u8*) void))
 (define vertical (foreign-procedure "cf_gui_vertical" (int size_t int double u8*) int))
 (define read-only (foreign-procedure "cf_gui_read_only" (int int) void))
@@ -71,7 +72,6 @@
 (define page-show (foreign-procedure "cf_gui_page_show" (int) void))
 (define page-select (foreign-procedure "cf_gui_page_select" (int) void))
 (define page-close (foreign-procedure "cf_gui_page_close" () void))
-(define confirm (foreign-procedure "cf_gui_confirm" (string) int))
 (define copy-payload (foreign-procedure "cf_gui_payload" (u8* size_t) int))
 
 (define-values (base-handlers startup-warning) (startup-editor-profile root))
@@ -141,6 +141,8 @@
       (let loop ((s ""))
         (let-values (((action input) (exchange title s '#() -1 0)))
           (if (memq action '(return literal)) input (loop input)))))))
+
+(define confirm (make-confirmation read-prompt))
 
 (define (read-path! title base directory?)
   (with-minibuffer title (lambda (exchange) (mini-path) (read-path title base directory? exchange))))
@@ -365,6 +367,8 @@
               (= id (panes 'focused)) (modulo (hint-size) 65536)))
           '()))
     (define state (list config rev folds index inline active guides))
+    (define guides-changed?
+      (not (and previous (equal? guides (list-ref (car previous) 6)) (equal? config (caar previous)))))
     ;; Set up the layout before asking which rows are on screen. A fold
     ;; can expose headings many thousands of physical lines further down.
     (define (layout!)
@@ -375,7 +379,7 @@
                     (buffer-value 'variable-pitch-font)
                     (font-weight-code weight) (font-weight-code han-weight)
                     (case cursor ((box) 1) ((hbar) 2) (else 0)) (theme-rgb)))
-      (unless (and previous (equal? guides (list-ref (car previous) 6)) (equal? config (caar previous)))
+      (when guides-changed?
         (table-guides id (if (pair? guides) (car guides) "")
                          (if (and (pair? guides) (pair? (cdr guides))) (cadr guides) "")))
       ;; Only rebuild inline displays on an affected row transition.
@@ -446,7 +450,11 @@
     (if (zero? style) (line-numbers id 0 1 1 1)
         (let*-values (((p m) (view 'pane-selection id)) ((info) (view 'line-at p)))
           (line-numbers id style (buffer-value 'display-line-numbers-width)
-                        (+ 1 (vector-ref info 0)) (vector-ref info 1)))))
+                        (+ 1 (vector-ref info 0)) (vector-ref info 1))))
+    ;; The capture header reduces the viewport after the initial text
+    ;; update. Reveal once after layout, without chasing later scrolling.
+    (when (and guides-changed? (= id (panes 'focused)) (buffer-value 'org-capture-mode #f))
+      (reveal-caret id)))
   (define sidebar-items #f)
   (define geometry #f)
   (define native-ids '(1))
@@ -727,7 +735,7 @@
              ((panes 'multiple-tabs?) (panes 'close-tab) (show) (report "Tab closed"))
              (else
        (when (or (not (dirty? slot))
-                 (zero? (confirm "Discard changes in this buffer?")))
+                 (confirm "Discard this buffer?"))
          (panes 'close)
          (show)
          (report "Buffer closed")))))
@@ -785,7 +793,7 @@
            ((redo) (dispatch 5))
            ((save) (dispatch 2)) ((save-as) (dispatch 35)) ((save-all) (dispatch 36))
            ((kill-buffer)
-            (when (or (not (dirty? slot)) (zero? (confirm "Discard changes in this buffer?")))
+            (when (or (not (dirty? slot)) (confirm "Discard this buffer?"))
               (panes 'close) (show) (report "Buffer closed")))
            ((quit-editor) (set! quit-requested? #t))
            ((narrow) (dispatch 17)) ((widen) (dispatch 18))
@@ -822,8 +830,15 @@
                                    (or (caddr args) -1.0) result))
               (cons (view 'from-utf16 (bytevector-u64-native-ref result 0))
                     (bytevector-ieee-double-native-ref result 8)))))))
-  (define (quoted-key title)
-    (macro-input 'key (lambda () (read-quoted-key title))))
+  (define (quoted-key title . menu)
+    (macro-input 'key
+      (lambda ()
+        (if (null? menu) (read-quoted-key title)
+            (with-minibuffer title
+              (lambda (exchange)
+                (read-key-menu
+                  (lambda args (mini-keys 6) (apply exchange args))
+                  title (car menu))))))))
   (define (read-quoted-key title)
     (define size (hint-size))
     (define width (max 1 (div (* 4 (modulo size 65536)) 5)))
@@ -838,7 +853,7 @@
           text))))
   (define-values (invoke search ring)
     (make-invoker run workspace view selection (lambda () slot) prompt
-                  (lambda (title) (zero? (confirm title))) choose pick project
+                  confirm choose pick project
                   (lambda () base-handlers) pages pane-geometry quoted-key))
   (define life (make-lifecycle root workspace view (lambda () slot) project pages ring edit
                                (lambda (next) (set! base-handlers next) (sync-commands!))))
@@ -935,7 +950,7 @@
                  (set! prefix #f)
                  (argument 'clear)
                  (if (and (exists dirty? (iota (workspace 'count)))
-                          (not (zero? (confirm "Quit Rev Emacs and discard all unsaved edits?"))))
+                          (not (confirm "Discard unsaved edits?")))
                      #t
                      (begin (life 'discard) #f)))
                 ((= action 58)

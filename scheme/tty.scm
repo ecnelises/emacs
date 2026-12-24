@@ -889,8 +889,13 @@
       ;; The bottom line remains visible as extra context above the mode line.
       (values (hashtable-ref tops id 0) (max 1 (- (list-ref rect 4) 2))
               (lambda (top) (hashtable-set! tops id top)))))
-  (define (quoted-key title)
-    (macro-input 'key (lambda () (read-quoted-key title))))
+  (define (quoted-key title . menu)
+    (macro-input 'key
+      (lambda ()
+        (read-quoted-key
+          (if (null? menu) title
+              (apply string-append title
+                (map (lambda (e) (format " [~a]~a" (car e) (cdr e))) (car menu))))))))
   (define (read-quoted-key title)
     (resize!)
     (if (< (columns title) (modulo dimensions 65536))
@@ -901,9 +906,10 @@
             ((and (integer? key) (<= 0 key 127)) (string (integer->char key)))
             ((pair? key) (cdr key))
             (else (error 'quoted-insert "Cancelled")))))
+  (define confirm (make-confirmation read-prompt))
   (define-values (dispatch search ring)
     (make-invoker run workspace view selection (lambda () slot) ask
-      (lambda (title) (equal? "yes" (read-prompt (string-append title " Type yes: ")))) choose pick project
+      confirm choose pick project
       (lambda () base-handlers) pages
       (lambda (op . args)
         (case op
@@ -933,7 +939,7 @@
         ((undo) (view 'undo-buffer)) ((redo) (view 'redo-buffer))
         ((quit-editor) (quit!))
         ((kill-buffer)
-         (when (or (not (dirty? slot)) (equal? (read-prompt "Discard this buffer? Type yes: ") "yes"))
+         (when (or (not (dirty? slot)) (confirm "Discard this buffer?"))
            (panes 'close) (set! message "Buffer closed")))
         ((narrow) (view 'narrow 'keep-region) (set! message "C-x n w to widen   C-g to clear selection"))
         ((widen) (view 'widen) (set! message "Widened"))
@@ -997,7 +1003,7 @@
   (define (quit!)
     (if (project 'editor-server 'attached?)
         (begin (project 'editor-server 'detach) (workspace 'flush))
-        (when (or (not (any-dirty?)) (equal? (read-prompt "Discard unsaved edits? Type yes: ") "yes"))
+        (when (or (not (any-dirty?)) (confirm "Discard unsaved edits?"))
           (life 'discard)
           (set! running #f))))
   (define (page-key key)

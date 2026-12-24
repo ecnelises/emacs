@@ -443,6 +443,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
       else if (!editor.hasMarkedText)
         {
           if (event.keyCode == 53) self.action = -1;
+          else if (self.capture == 6 && event.keyCode == 51) self.action = 8;
           else if (self.capture == 5 && flags == NSEventModifierFlagOption
                    && [key isEqualToString:@"p"]) self.action = 14;
           else if (self.capture == 5 && flags == NSEventModifierFlagOption

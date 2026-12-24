@@ -1203,6 +1203,9 @@ buffers and configured files again, so edits appear before saving.
 ## Capture and refile
 
 `C-c c` or `M-x org-capture` opens built-in [templates](WORKBENCH.md).
+In Cocoa, each template appears on its own minibuffer row. Type its
+key, click the row or select with the arrow keys and Return. Backspace
+returns to the parent group. C-g cancels selection.
 Use `t` for Task, `s` for Today, `d` for Deadline, `e` for Event, `n` for
 Note, `j` for Journal or `l` for Link. For an event, enter a date and time
 such as `+2 16:15` or just a time for today. Task templates use the first

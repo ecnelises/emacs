@@ -9,6 +9,30 @@
 
 (define (check condition . details)
   (unless condition (apply error 'minibuffer "unexpected completion" details)))
+(for-each
+  (lambda (answer)
+    (let ((confirm (make-confirmation
+                     (lambda (label)
+                       (check (equal? label "Discard unsaved edits? Type yes: "))
+                       answer))))
+      (check (eq? (equal? answer "yes") (confirm "Discard unsaved edits?")))))
+  '("" "y" "no" "yes " "yes"))
+(define (menu . events)
+  (read-key-menu
+    (lambda (title input rows selected total)
+      (check (and (equal? title "Org capture") (equal? input "")
+                  (equal? rows '#("[t] Task" "[n] 笔记")) (= total 2)))
+      (let ((event (car events)))
+        (set! events (cdr events))
+        (check (= selected (car event)))
+        (apply values (cdr event))))
+    "Org capture" '(("t" . "Task") ("n" . "笔记"))))
+(check (equal? (menu '(0 edit "t")) "t"))
+(check (equal? (menu '(0 1 "")) "n"))
+(check (equal? (menu '(0 next "") '(1 return "")) "n"))
+(check (equal? (menu '(0 prev "") '(1 tab "") '(0 return "")) "t"))
+(check (equal? (menu '(0 delete-component "")) (string #\backspace)))
+
 (define directory
   (path-build (or (getenv "TMPDIR") "/tmp")
     (format "mini-~a-~a" (get-process-id) (time-nanosecond (current-time)))))

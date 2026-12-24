@@ -2,8 +2,28 @@
 ;; Terminal and AppKit supply text input and render one window of matches.
 ;; Keep paths separate from display labels, including on mouse selection.
 (library (cf minibuffer)
-  (export read-path remote-path-completer)
+  (export read-path remote-path-completer make-confirmation read-key-menu)
   (import (chezscheme))
+
+  ;; Destructive commands must ask for fresh input, even during macro playback.
+  (define (make-confirmation read)
+    (lambda (title) (equal? "yes" (read (string-append title " Type yes: ")))))
+
+  ;; A one-key menu has real rows. Navigation and mouse clicks select the
+  ;; same keys as direct input, including in a nested capture group.
+  (define (read-key-menu exchange title entries)
+    (define keys (list->vector (map car entries)))
+    (define rows (list->vector (map (lambda (e) (format "[~a] ~a" (car e) (cdr e))) entries)))
+    (define n (vector-length keys))
+    (let loop ((i 0))
+      (let-values (((action text) (exchange title "" rows i n)))
+        (cond ((integer? action) (vector-ref keys action))
+              ((memq action '(next tab)) (loop (modulo (+ i 1) n)))
+              ((memq action '(prev backtab)) (loop (modulo (- i 1) n)))
+              ((memq action '(return literal)) (vector-ref keys i))
+              ((eq? action 'delete-component) (string #\backspace))
+              ((positive? (string-length text)) text)
+              (else (loop i))))))
 
   ;; Only explicit file visitors may offer native remote listings. Keep
   ;; Save As and prompts for local executables independent of transport.

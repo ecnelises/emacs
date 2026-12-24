@@ -67,19 +67,6 @@ cf_gui_test (const char *scratch)
           [@"quit" writeToFile:[path stringByAppendingString:@".quit"] atomically:YES
                      encoding:NSUTF8StringEncoding error:NULL];
         }];
-      NSTimer *modal = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
-        NSWindow *panel = NSApp.modalWindow;
-        if (!panel)
-          return;
-        // Only confirmations may be modal.
-        // Approve replacement, cancel closing a dirty buffer, then discard it.
-        // At the end, cancel Quit once and then choose Continue.
-        if ((prompts < 4 || prompts > 6) && prompts != 11 && prompts != 12) exit (5);
-        BOOL cancel = prompts == 5 || prompts == 11;
-        ++prompts;
-        [NSApp stopModalWithCode:cancel ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn];
-      }];
-      [NSRunLoop.mainRunLoop addTimer:modal forMode:NSModalPanelRunLoopMode];
       [NSTimer scheduledTimerWithTimeInterval:0.16 repeats:YES block:^(NSTimer *timer) {
         static int step, attempts;
         static NSTextView *first, *second;
@@ -117,6 +104,28 @@ cf_gui_test (const char *scratch)
             NSString *title = field.accessibilityLabel;
             CHECK (bar && field && count && field.currentEditor == v && !NSApp.modalWindow);
             CHECK (NSMinY (bar.frame) == 0 && NSHeight (bar.frame) < NSHeight (w.contentView.bounds));
+            if (prompts == 4 || prompts == 5 || prompts == 6 ||
+                (prompts >= 11 && [title hasPrefix:@"Discard unsaved edits?"]))
+              {
+                CHECK ([title hasSuffix:@"Type yes: "] && !v.string.length);
+                if (prompts == 5 || prompts == 6) CHECK ([title hasPrefix:@"Discard this buffer?"]);
+                int current = prompts++;
+                if (current == 5) key (w, @"\033", 53, 0);
+                else
+                  {
+                    [v insertText:current == 11 ? @"no" : @"yes" replacementRange:v.selectedRange];
+                    key (w, @"\r", 36, 0);
+                  }
+                return;
+              }
+            if ([title isEqualToString:@"Org capture"])
+              {
+                NSButton *task = child (bar, @"ChezCandidate");
+                CHECK (task && !task.hidden && NSIntersectsRect (task.frame, bar.bounds));
+                CHECK ([task.attributedTitle.string isEqualToString:@"[t] Task"]);
+                [task performClick:nil];
+                return;
+              }
             if ([title isEqualToString:@"Switch buffer"])
               {
                 CHECK ([count.stringValue isEqualToString:@"2"]);
@@ -1048,14 +1057,28 @@ cf_gui_test (const char *scratch)
             key (w, @"x", 7, NSEventModifierFlagOption); break;
           case 185:
             CHECK (filtering == 31 && v.editable && !w.documentEdited && !v.selectedRange.location);
-            [v insertText:@"unsaved" replacementRange:v.selectedRange];
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @"c", 8, 0); break;
+          case 186:
+            CHECK (v.editable && [v.string containsString:@"* TODO "]);
+            [v insertText:@"输入示例" replacementRange:v.selectedRange];
+            break;
+          case 187:
+            CHECK ([v.string containsString:@"* TODO 输入示例"]);
+            CHECK (NSIntersectsRect (v.visibleRect, NSInsetRect ([v convertRect:
+              [w convertRectFromScreen:[v firstRectForCharacterRange:v.selectedRange actualRange:NULL]]
+              fromView:nil], -1, 0)));
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @"c", 8, NSEventModifierFlagControl); break;
+          case 188:
+            CHECK (w.documentEdited && [v.string containsString:@"* TODO 输入示例"]);
             key (w, @"x", 7, NSEventModifierFlagControl);
             key (w, @"q", 12, cmd); break;
-          case 186:
-            CHECK (prompts == 12 && w.documentEdited && [v.string hasPrefix:@"unsaved"]);
+          case 189:
+            CHECK (prompts == 12 && w.documentEdited && [v.string containsString:@"* TODO 输入示例"]);
             key (w, @"q", 12, cmd); break;
-          case 187:
-            NSLog (@"Continue returned to the editor instead of quitting");
+          case 190:
+            NSLog (@"Confirmed quit returned to the editor");
             exit (18);
           }
       }];

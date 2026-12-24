@@ -1478,7 +1478,10 @@ The editor uses one AppKit window, a tree of scrolling plain-text views
 and a status line. It loads the Scheme Workbench commands.
 Open additional files from the File menu or with ⌘O. Prompts and
 filtered lists use the bottom minibuffer. Click a candidate to accept
-it or press Escape to cancel. Confirmations still use dialogs.
+it or press Escape to cancel. Both front ends use the minibuffer for
+confirmations. When asked to discard unsaved changes, type `yes` and
+press Return to discard. Empty input, any other answer or C-g keeps
+the edits.
 
 | Key | Action |
 | --- | --- |

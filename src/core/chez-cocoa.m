@@ -579,6 +579,19 @@ cf_gui_vertical (int pane, size_t index, int delta, double goal, unsigned char *
     }
 }
 
+void cf_gui_reveal_caret (int pane)
+{
+  @autoreleasepool
+    {
+      NSScrollView *scroll = host.panes[@(pane)];
+      CFCodeView *view = (CFCodeView *)scroll.documentView;
+      if (!view || view.hasMarkedText) return;
+      [scroll layoutSubtreeIfNeeded];
+      [view scrollRangeToVisible:NSMakeRange (view.activeEnd, 0)];
+      view.needsDisplay = YES;
+    }
+}
+
 void cf_gui_scroll_to (int pane, size_t index)
 {
   @autoreleasepool
@@ -2511,23 +2524,4 @@ cf_gui_payload (unsigned char *out, size_t len)
   if (len)
     memcpy (out, host.payload.bytes, len);
   return 1;
-}
-
-// Only explicit confirmations are modal. All navigation, command
-// arguments and filtered choices use the inline minibuffer.
-int
-cf_gui_confirm (const char *title)
-{
-  @autoreleasepool
-    {
-      NSAlert *alert = [NSAlert new];
-      alert.messageText = [NSString stringWithUTF8String:title];
-      [alert addButtonWithTitle:@"Cancel"];
-      [alert addButtonWithTitle:@"Continue"];
-      NSModalResponse answer = [alert runModal];
-      [alert.window orderOut:nil];
-      [host.window makeKeyAndOrderFront:nil];
-      [host.window makeFirstResponder:page ?: host.view];
-      return answer == NSAlertSecondButtonReturn ? 0 : -1;
-    }
 }
