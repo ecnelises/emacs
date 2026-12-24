@@ -23,6 +23,7 @@
 @property (readonly) NSData *metalReadback;
 + (unsigned)packedSize:(NSSize)size font:(NSFont *)font;
 - (NSString *)inputForKey:(NSEvent *)event;
++ (NSString *)vtInputForKey:(NSEvent *)event application:(BOOL)application paste:(BOOL)paste;
 @end
 
 // Fixed cell origins keep wide fallback glyphs and combining characters
@@ -466,6 +467,31 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
   if (!canvas) [self paint:dirty frame:nil];
 }
 
++ (NSString *)vtInputForKey:(NSEvent *)event application:(BOOL)application paste:(BOOL)paste
+{
+  if (event.modifierFlags & NSEventModifierFlagCommand)
+    {
+      if (![event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"v"]) return nil;
+      NSString *pasteText = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+      if (!pasteText) return nil;
+      return paste ? [NSString stringWithFormat:@"\033[200~%@\033[201~", pasteText] : pasteText;
+    }
+  switch (event.keyCode)
+    {
+    case 123: return application ? @"\033OD" : @"\033[D";
+    case 124: return application ? @"\033OC" : @"\033[C";
+    case 125: return application ? @"\033OB" : @"\033[B";
+    case 126: return application ? @"\033OA" : @"\033[A";
+    case 115: return @"\033[H";
+    case 119: return @"\033[F";
+    case 117: return @"\033[3~";
+    case 116: return @"\033[5~";
+    case 121: return @"\033[6~";
+    case 51: return @"\177";
+    case 48: return (event.modifierFlags & NSEventModifierFlagShift) ? @"\033[Z" : @"\t";
+    default: return event.characters;
+    }
+}
 - (NSString *)inputForKey:(NSEvent *)event
 {
   struct emacs_vt_info s = emacs_vt_state (_grid);
@@ -474,26 +500,6 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
       selection = anchor = NSMakeRange (0, 0);
       self.needsDisplay = YES;
     }
-  if (event.modifierFlags & NSEventModifierFlagCommand)
-    {
-      if (![event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"v"]) return nil;
-      NSString *paste = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-      if (!paste) return nil;
-      return s.paste ? [NSString stringWithFormat:@"\033[200~%@\033[201~", paste] : paste;
-    }
-  switch (event.keyCode)
-    {
-    case 123: return s.application ? @"\033OD" : @"\033[D";
-    case 124: return s.application ? @"\033OC" : @"\033[C";
-    case 125: return s.application ? @"\033OB" : @"\033[B";
-    case 126: return s.application ? @"\033OA" : @"\033[A";
-    case 115: return @"\033[H";
-    case 119: return @"\033[F";
-    case 117: return @"\033[3~";
-    case 116: return @"\033[5~";
-    case 121: return @"\033[6~";
-    case 51: return @"\177";
-    default: return event.characters;
-    }
+  return [CFGridView vtInputForKey:event application:s.application paste:s.paste];
 }
 @end

@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf recovery)
-  (export open-workspace content-id milliseconds expand-path)
+  (export open-workspace content-id milliseconds expand-path register-auxiliary-close!)
   (import (chezscheme) (cf runtime) (cf files) (cf hooks) (cf recentf)
           (only (cf display-state) initialize-org-display!)
           (only (cf tools) milliseconds save-formatter format-edit format-point))
@@ -8,6 +8,10 @@
   (define lock (foreign-procedure "cf_draft_lock" (string string) int))
   (define unlock (foreign-procedure "cf_draft_unlock" (int) void))
   (define digest (foreign-procedure "cf_draft_digest" (u8* size_t u8*) void))
+
+  (define auxiliary-close-hooks '())
+  (define (register-auxiliary-close! proc)
+    (set! auxiliary-close-hooks (cons proc auxiliary-close-hooks)))
 
   (define (hex fill!)
     (let ((out (make-bytevector 65)))
@@ -668,6 +672,8 @@
           ((close)
            (let* ((i (car args)) (d (doc i)) (last? (= (length indices) 1)))
              (before-close i)
+             (let ((aux (auxiliary i)))
+               (when aux (for-each (lambda (fn) (fn aux)) auxiliary-close-hooks)))
              ;; The native view always needs a live document. Allocate its
              ;; replacement before releasing the last buffer and draft lock.
              (when last? (scratch! view #f))

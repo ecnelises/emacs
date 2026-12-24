@@ -109,9 +109,11 @@ peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：
   buffer-local 键位，就地 `refresh-output`。`C-s`、`C-x 2`、`C-x b`、`M-w` 直接可用。
   Workbench 与 `*Special*` 仍是页面，后续同样迁移。Wdired 仍在独立 `*Wdired*` buffer 中编辑文件名，
   下一步应直接在 Dired buffer 内切换可写。
-- **终端还不是 buffer**：`cf/terminal.scm` + `chez-terminal.cpp` 只有一个“当前 shell”。TTY 前端在
-  `terminal!` 里进入独占循环并整屏绘制（`C-]` 退出），Cocoa 用覆盖层网格（⌘4 返回）。不能和文件分屏、
-  不能 `C-x o`、不能用 `C-s` 搜历史。缓冲列表里的终端只是会话记录，不是文档。
+- **终端已支持 buffer 模式**（`M-x term` / `ansi-term` / `vterm`）：`cf/term.scm` + `chez-terminal.cpp`
+  按 ID 管理的 PTY，`term` major mode，char mode 直接转发按键（保留 `C-x`/`C-c`/`M-x`），
+  `C-c C-j` 切只读 line mode（支持 `C-s` 搜索、`M-w` 复制），`C-c C-k` 切回 char mode，
+  `C-u M-x term` 同目录多开，非焦点 `replace-output-slot` 实时更新。
+  旧全屏终端（`C-x p s` / `⌘4`）暂保留。下一步：把 ANSI 颜色区间同步到 decorations。
 
 终端 buffer 化计划（类似 eat/vterm）：
 

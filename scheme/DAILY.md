@@ -1555,6 +1555,15 @@ real input sources before relying on this for extended composition work.
 
 ### Full-screen terminal
 
+For a terminal that behaves like an ordinary buffer (split panes, `C-x o`,
+`C-x b`, `C-s` scrollback search), run `M-x term` (`ansi-term` or `vterm`).
+Use `C-u M-x term` for a second terminal in the same directory. In char mode
+ordinary keys go straight to the PTY while `C-x`, `C-c` and `M-x` stay with
+the editor. Use `C-c C-j` for read-only line mode, `C-c C-k` to resume char
+mode, `C-c C-c` to send Ctrl-C, `C-c C-x` for Ctrl-X, `C-c C-d` for EOF,
+`C-c C-y` to paste, and `C-x k` to close the buffer and kill its process.
+The legacy full-screen terminal (`C-x p s` / `⌘4`) remains available.
+
 `out/daily/revemacs -nw` starts the editor on a POSIX terminal.
 Give UTF-8 paths for any initial buffers, including new files.
 

@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <map>
 #include <memory>
@@ -27,6 +28,8 @@ struct Terminal {
   std::string pending;
   int painted_offset = 0;
   bool redraw = false;
+  bool managed = false;
+  bool dead = false;
 
   int scroll_view (int lines)
   {
@@ -306,13 +309,189 @@ int cf_term_pump () noexcept
 try
   {
     for (auto it = shells.begin (); it != shells.end (); )
-      if (it->second.get () != shell && it->second->pump () < 0)
+      if (it->second.get () != shell && !it->second->managed && it->second->pump () < 0)
         it = shells.erase (it);
       else
         ++it;
     return shell ? shell->pump () : 0;
   }
 catch (...) { return -1; }
+
+unsigned
+cf_term_start_id (const char *dir, int w, int h, const char *argv, size_t size, int unique) noexcept
+try
+  {
+    if (!dir || !argv || !size || size > 65536)
+      return 0;
+    std::string key = std::string (dir) + '\0' + std::string (argv, size);
+    if (!unique)
+      {
+        if (auto it = shells.find (key); it != shells.end () && !it->second->dead)
+          {
+            if (!it->second->resize (w, h))
+              return 0;
+            return it->second->id;
+          }
+      }
+    else
+      {
+        key += '\0';
+        key += std::to_string (next_id);
+      }
+    auto t = std::make_unique<Terminal> ();
+    if (!next_id || !t->start (dir, w, h, argv, size))
+      return 0;
+    t->id = next_id++;
+    t->managed = true;
+    unsigned id = t->id;
+    shells.emplace (std::move (key), std::move (t));
+    return id;
+  }
+catch (...) { return 0; }
+
+int cf_term_resize_id (unsigned id, int w, int h)
+{
+  auto *t = session (id);
+  return t && !t->dead && t->resize (w, h);
+}
+
+int cf_term_send_id (unsigned id, const char *p, size_t n) noexcept
+try
+  {
+    auto *t = session (id);
+    if (!t || t->dead || !t->enqueue (p, n))
+      return 0;
+    if (n)
+      t->scroll_view (0);
+    return 1;
+  }
+catch (...) { return 0; }
+
+int cf_term_close_id (unsigned id)
+{
+  for (auto it = shells.begin (); it != shells.end (); ++it)
+    if (it->second->id == id)
+      {
+        if (shell == it->second.get ())
+          shell = nullptr;
+        shells.erase (it);
+        return 1;
+      }
+  return 0;
+}
+
+int cf_term_paste_mode_id (unsigned id)
+{
+  auto *t = session (id);
+  if (!t || !t->grid)
+    return 0;
+  return emacs_vt_state (t->grid.get ()).paste ? 1 : 0;
+}
+
+int
+cf_term_pump_all (unsigned *changed, size_t cap, unsigned *exited, size_t exit_cap,
+                  size_t *out_changed, size_t *out_exited) noexcept
+try
+  {
+    size_t nc = 0, ne = 0;
+    for (auto &entry : shells)
+      {
+        Terminal *t = entry.second.get ();
+        if (!t->managed || t->dead)
+          continue;
+        int rc = t->pump ();
+        if (rc > 0 && nc < cap)
+          changed[nc++] = t->id;
+        else if (rc < 0)
+          {
+            t->dead = true;
+            if (ne < exit_cap)
+              exited[ne++] = t->id;
+          }
+      }
+    if (out_changed) *out_changed = nc;
+    if (out_exited) *out_exited = ne;
+    return 1;
+  }
+catch (...) { return 0; }
+
+size_t
+cf_term_snapshot (unsigned id, char *out, size_t cap, int *cursor_out) noexcept
+try
+  {
+    auto *t = session (id);
+    if (!t || !t->grid)
+      {
+        if (cursor_out) *cursor_out = 0;
+        return 0;
+      }
+    const auto s = emacs_vt_state (t->grid.get ());
+    const int first = s.alternate ? 0 : -s.history;
+    std::string text;
+    text.reserve (size_t (s.rows - first) * size_t (s.cols + 1));
+    size_t scalars = 0;
+    size_t cursor = 0;
+    for (int r = first; r < s.rows; ++r)
+      {
+        if (r > first)
+          {
+            text += '\n';
+            ++scalars;
+          }
+        auto row = emacs_vt_row (t->grid.get (), r, false);
+        int end = s.cols;
+        while (end > 0 && (!row || (!row[end - 1].count && !row[end - 1].style)))
+          --end;
+        const bool is_cursor_row = (r == s.y);
+        const int target_x = std::clamp (s.x, 0, s.cols);
+        if (is_cursor_row && target_x > end)
+          end = target_x;
+        bool placed = false;
+        for (int x = 0; x < end; ++x)
+          {
+            if (is_cursor_row && !placed && x >= target_x)
+              {
+                cursor = scalars;
+                placed = true;
+              }
+            if (!row)
+              {
+                text += ' ';
+                ++scalars;
+                continue;
+              }
+            const auto &cell = row[x];
+            if (!cell.width)
+              continue;
+            if (!cell.count)
+              {
+                text += ' ';
+                ++scalars;
+              }
+            else
+              {
+                for (int j = 0; j < cell.count; ++j)
+                  {
+                    unsigned c = cell.text[j];
+                    if (c < 32 || (c >= 127 && c <= 159))
+                      c = ' ';
+                    glyph (text, c);
+                    ++scalars;
+                  }
+              }
+          }
+        if (is_cursor_row && !placed)
+          cursor = scalars;
+      }
+    if (cursor_out) *cursor_out = int (cursor);
+    if (out && cap > 0)
+      {
+        size_t n = std::min (cap, text.size ());
+        memcpy (out, text.data (), n);
+      }
+    return text.size ();
+  }
+catch (...) { return 0; }
 
 int
 cf_term_draw (int full, const char *paper) noexcept

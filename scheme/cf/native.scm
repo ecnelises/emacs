@@ -438,6 +438,27 @@
                    (set! typing #f)
                    (release d))
                  (lambda () (when copy (release copy))))))
+            ;; Update a transcript buffer (e.g. a live terminal) without
+            ;; stealing focus from the pane the user is typing in.
+            ((replace-output-slot)
+             (let ((slot (car args)) (text (cadr args)) (pt (caddr args)))
+               (unless (and (fixnum? slot) (<= 0 slot) (< slot count))
+                 (error 'output "Invalid slot"))
+               (let ((old (vector-ref (car current) slot)))
+                 (when (or (positive? (scope old)) (history-live? history slot))
+                   (error 'output "Output has edits or a restriction"))
+                 (let ((copy (check (branch old))))
+                   (dynamic-wind
+                     void
+                     (lambda ()
+                       (edits! copy (vector (vector 0 (size old) text)))
+                       (check (move copy (max 0 (min (size copy) pt))))
+                       (vector-set! (car current) slot copy)
+                       (vector-set! (cdr current) slot #f)
+                       (set! copy #f)
+                       (when (= slot focus) (set! typing #f))
+                       (release old))
+                     (lambda () (when copy (release copy))))))))
             ((undo-boundary)
              (when (pair? (runtime-ref 'org-table-target)) (runtime-set! 'org-table-target '()))
              (set! typing #f))

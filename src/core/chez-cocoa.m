@@ -35,7 +35,7 @@
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
 @property int action;
-@property BOOL syncing, pendingKey, suggestion, numericArgument, recordingMacro, writingMode;
+@property BOOL syncing, pendingKey, suggestion, numericArgument, recordingMacro, writingMode, termCharMode;
 @property BOOL scrolled;
 @property CFTimeInterval lastScrollPaint;
 @property NSUInteger prefix, suffix, baseLength;
@@ -1176,6 +1176,23 @@ cf_gui_terminal_size (void)
 }
 
 void
+cf_gui_term_mode (int flag)
+{
+  if (host) host.termCharMode = flag != 0;
+}
+
+unsigned
+cf_gui_pane_term_size (int pane_id)
+{
+  @autoreleasepool
+    {
+      NSScrollView *scroll = host.panes[@(pane_id)];
+      if (!scroll) return 0;
+      return [CFGridView packedSize:scroll.contentSize font:editor_font (NO, 0, NO)];
+    }
+}
+
+void
 cf_gui_terminal (struct emacs_vt *grid)
 {
   @autoreleasepool
@@ -2301,6 +2318,19 @@ cf_gui_next (unsigned char *result)
             // combinations still go to AppKit, including dead keys.
             NSSet *roots = option && (event.modifierFlags & NX_DEVICERALTKEYMASK)
               ? host.rightKeyRoots : host.keyRoots;
+            if (host.termCharMode && !host.pendingKey && !command && host.window.firstResponder == v
+                && !(ctrl && ([key isEqualToString:@"x"] || [key isEqualToString:@"c"]))
+                && !(option && !ctrl && !shift && [key isEqualToString:@"x"]))
+              {
+                NSString *input = [CFGridView vtInputForKey:event application:NO paste:NO];
+                if (input.length)
+                  {
+                    host.payload = [input dataUsingEncoding:NSUTF8StringEncoding];
+                    uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
+                    memcpy (result, fields, sizeof fields);
+                    return 40;
+                  }
+              }
             if (!host.pendingKey && !command)
               {
                 if (!ctrl && !option && !v.editable && host.window.firstResponder == v)

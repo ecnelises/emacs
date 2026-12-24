@@ -379,6 +379,7 @@
         ((next-tab previous-tab) (tab! (if (eq? op 'next-tab) 1 -1) #f))
         ((close-tab) (tab! -1 #t))
         ((ids) (map car (all)))
+        ((slot-of) (let ((node (assv (car args) (all)))) (and node (slot node))))
         ((tree) (preorder tree))
         ((rectangles)
          (or (apply rectangles tree 0 0 args)

@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise live terminal buffers (M-x term): splits, line/char mode, search, SIGINT, save guard, close."""
+import os
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from editor_pty import cancel, editor, save
+from org_upstream import mx
+
+with TemporaryDirectory() as tmp:
+    os.environ["SHELL"] = "/bin/sh"
+    root = Path(tmp).resolve()
+    doc = root / "note.txt"
+    with editor(doc, "hello") as (send, check):
+        # M-x term opens *term: <dir>* in 'term major mode (char mode by default).
+        send(mx("term"), b"Term char mode")
+        send(b"printf 'buf-%s\\n' ok\r", b"buf-ok")
+        # C-x C-s refuses to save a terminal buffer.
+        send(save, b"Terminal buffers cannot be saved")
+        # Split with the file buffer, switch to it, edit & save while term stays visible.
+        send(b"\x182\x18o\x18bnote.txt\r", b"hello")
+        check(b"!", "!hello", doc)
+        # From note.txt (leaving the first terminal visible above), open a
+        # second independent terminal with C-u M-x term.
+        send(b"\x15" + mx("term"), b"Term char mode")
+        both = send(b"printf 'second-%s\\n' pty\r", b"second-pty")
+        assert b"term  " in both or b"*term:" in both
+        # Line mode: C-c C-j switches to read-only browsing, C-s searches scrollback, C-c C-k resumes char mode.
+        send(b"\x03\x0a", b"Term line mode")
+        send(b"\x13second-pty\r\r", b"second-pty")
+        send(b"\x03\x0b", b"Term char mode")
+        # Interrupt a running foreground command with C-c C-c.
+        send(b"sleep 30\r", b"sleep 30")
+        time.sleep(0.1)
+        send(b"\x03\x03", b"^C")
+        send(b"printf 'after-%s\\n' sigint\r", b"after-sigint")
+        # Killing the second terminal buffer cleans up its PTY.
+        send(b"\x18k", b"Buffer closed")
+        # Clean up the first terminal buffer too.
+        send(f"\x18b*term: {root.name}*\r".encode(), b"term  *term:")
+        send(b"\x18k", b"Buffer closed")
+        send(b"\x181", b"One pane")
+        check(b"", "!hello", doc)
+
+print("Terminal buffer workflow passed")
