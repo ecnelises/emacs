@@ -105,11 +105,11 @@ peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：
 
 ### 阶段 0 现状（2026-12-24）
 
-- **Dired 已改为 buffer（含内联 Wdired）**：`cf/dired.scm`，每个目录一个只读 auxiliary buffer，`dired` major mode，
-  buffer-local 键位，就地 `refresh-output`。`C-s`、`C-x 2`、`C-x b`、`M-w` 直接可用；
-  `W` / `C-x C-q` 直接在同一 Dired buffer 内切换可写（不再创建 `*Wdired*`），`C-c C-c` / `C-c C-k` 原地恢复只读。
-- **`*Help*` 已改为真正只读 buffer**：`cf/extensions.scm`，`special` major mode，复用同一 `*Help*` buffer 就地刷新（`g`），
-  `q` 返回原 buffer；`C-s`、`C-x 2`、`C-x b`、`M-w` 直接可用。Workbench 与部分 `*Special*` 页面待后续迁移。
+- **全部可见视图已 buffer 化（`ChezPage` 覆盖层已彻底移除）**：
+  - Dired（`cf/dired.scm`，含原地内联 Wdired）、交互式终端（`cf/term.scm`）、`*Help*`（`cf/extensions.scm`）、
+    `*Proposal*`（`cf/proposal.scm`）、`*Workbench*` / `*Magit*` / `*Org Agenda*` 及所有 `*Special*` 页面（`cf/pages.scm`）
+    全部为真正的只读 buffer（`special` / `dired` / `term` / `diff` major mode）；`src/core/chez-page.h` 已删除。
+    `C-s`、`C-x 2`、`C-x b`、`M-w` 在所有视图中原生可用。
 - **终端已支持 buffer 模式**（`M-x term` / `ansi-term` / `vterm`）：`cf/term.scm` + `chez-terminal.cpp`
   按 ID 管理的 PTY，`term` major mode，char mode 直接转发按键（保留 `C-x`/`C-c`/`M-x`），
   `C-c C-j` 切只读 line mode（支持 `C-s` 搜索、`M-w` 复制），`C-c C-k` 切回 char mode，

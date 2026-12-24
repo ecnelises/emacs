@@ -642,7 +642,7 @@ cf_gui_test (const char *scratch)
             CHECK (!w.documentEdited && [v.string containsString:@"[1/1]\n- [X]"]);
             key (w, @"W", 13, cmd | NSEventModifierFlagShift); break;
           case 97:
-            CHECK ([v.identifier isEqualToString:@"ChezPage"] && !v.editable && !NSApp.modalWindow);
+            CHECK (!v.editable && !NSApp.modalWindow);
             CHECK ([v.string hasPrefix:@"Workbench\n"] && [v.string containsString:@"Actions\n"]
                    && [v.string containsString:@"Recent Files\n"] && [v.string containsString:@"Projects\n"]);
             key (w, @"/", 44, 0); break;
@@ -658,11 +658,11 @@ cf_gui_test (const char *scratch)
             CHECK (filtering == 10 && [v.string hasPrefix:@"(define (answer"]);
             key (w, @"J", 38, cmd | NSEventModifierFlagShift); break;
           case 100:
-            CHECK (!v.editable && ![v.identifier isEqualToString:@"ChezPage"] && [v.string containsString:@"../"]);
+            CHECK (!v.editable && [v.string containsString:@"../"]);
             CHECK ([v.string containsString:@"two.org"] && [v.string containsString:@"lib.scm"]);
             key (w, @"/", 44, 0); break;
           case 101:
-            CHECK (filtering == 12 && !v.editable && ![v.identifier isEqualToString:@"ChezPage"]);
+            CHECK (filtering == 12 && !v.editable);
             CHECK (v.selectedRange.location == [v.string rangeOfString:@"two.org"].location);
             key (w, @"\r", 36, 0); break;
           case 102:

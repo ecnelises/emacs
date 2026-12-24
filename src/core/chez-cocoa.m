@@ -35,7 +35,7 @@
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
 @property int action;
-@property BOOL syncing, pendingKey, suggestion, numericArgument, recordingMacro, writingMode, termCharMode;
+@property BOOL syncing, pendingKey, suggestion, numericArgument, recordingMacro, writingMode, termCharMode, pageMode;
 @property BOOL scrolled;
 @property CFTimeInterval lastScrollPaint;
 @property NSUInteger prefix, suffix, baseLength;
@@ -207,7 +207,6 @@ viewport_background (NSScrollView *scroll, NSColor *paper)
 }
 
 #import "chez-minibuffer.h"
-#import "chez-page.h"
 
 // Match the rope's LF rank. TextKit also breaks at bare CR and Unicode
 // paragraph separators, but those fragments still belong to the same row.
@@ -727,6 +726,12 @@ void cf_gui_scroll_to (int pane, size_t index)
                                                    inTextContainer:self.textContainer]))
     return;
   NSUInteger i = [layout characterIndexForGlyphAtIndex:glyph];
+  if (!self.editable && host.pageMode)
+    {
+      host.clickOffset = i;
+      host.action = 54;
+      return;
+    }
   NSString *s = self.string;
   for (NSUInteger a = i > 1 ? i - 2 : 0; a <= i && a + 2 < s.length; ++a)
     if ([s characterAtIndex:a] == '[' && [s characterAtIndex:a + 2] == ']')
@@ -1181,6 +1186,12 @@ cf_gui_term_mode (int flag)
   if (host) host.termCharMode = flag != 0;
 }
 
+void
+cf_gui_page_mode (int flag)
+{
+  if (host) host.pageMode = flag != 0;
+}
+
 unsigned
 cf_gui_pane_term_size (int pane_id)
 {
@@ -1262,7 +1273,6 @@ cf_gui_close (void)
 {
   @autoreleasepool
     {
-      cf_gui_page_close ();
       for (CFEditingWindow *frame in frames.allValues) close_frame (frame);
       NSApp.delegate = nil;
       frames = nil;
@@ -2215,7 +2225,7 @@ cf_gui_next (unsigned char *result)
               }
             // Continuous trackpad events must not starve fontification.
             // Return a viewport notification, never a false idle tick.
-            if (host.scrolled && !page && !host.terminal
+            if (host.scrolled && !host.terminal
                 && CACurrentMediaTime () - host.lastScrollPaint >= 1.0 / 60)
               return 58;
           }
@@ -2302,7 +2312,7 @@ cf_gui_next (unsigned char *result)
                                        | NSEventModifierFlagOption)) == NSEventModifierFlagCommand;
         // Capture only explicit prefixes and active suggestions. AppKit
         // still owns composition, ordinary Tab, and unmodified editing.
-        if (key && event.window == host.window && (host.window.firstResponder == v || cf_page_focused ())
+        if (key && event.window == host.window && host.window.firstResponder == v
             && !v.hasMarkedText && !host.terminal)
           {
             BOOL ctrl = (event.modifierFlags & NSEventModifierFlagControl) != 0;
@@ -2348,7 +2358,7 @@ cf_gui_next (unsigned char *result)
                   }
                 // In documents M-x follows the effective Scheme keymap,
                 // including local replacements, just like other Meta keys.
-                if (cf_page_focused () && option && !ctrl && !shift && [key isEqualToString:@"x"]
+                if (host.pageMode && option && !ctrl && !shift && [key isEqualToString:@"x"]
                     && [roots containsObject:@"M-x"]) return 37;
                 if (!option && !ctrl && !shift && host.window.firstResponder == v
                     && event.keyCode == 51 && [host.keyRoots containsObject:@"DEL"])
@@ -2393,8 +2403,10 @@ cf_gui_next (unsigned char *result)
                 if (ctrl && !option && [key isEqualToString:@"s"]) return 56;
                 if (ctrl && !option && [key isEqualToString:@"r"]) return publish_key (@"C-r", result, 45);
               }
-            if (cf_page_focused () && !command && !host.pendingKey
-                && !(ctrl && ([@[@";", @"x", @"c", @"h"] containsObject:key])))
+            if (host.pageMode && !command && !host.pendingKey
+                && host.window.firstResponder == v
+                && !(option && ([@[@"x", @"w"] containsObject:key]))
+                && !(ctrl && ([@[@";", @"x", @"c", @"h", @"s", @"r"] containsObject:key])))
               {
                 NSString *token = nil;
                 switch (event.keyCode)
@@ -2414,6 +2426,8 @@ cf_gui_next (unsigned char *result)
                     if (ctrl)
                       token = [key isEqualToString:@"n"] ? @"down"
                         : [key isEqualToString:@"p"] ? @"up"
+                        : [key isEqualToString:@"a"] ? @"home"
+                        : [key isEqualToString:@"e"] ? @"end"
                         : [key isEqualToString:@"k"] ? @"kill-line"
                         : (event.keyCode == 27 || event.keyCode == 44) ? @"undo" : @"unknown";
                     else
@@ -2482,7 +2496,6 @@ cf_gui_metal (int mode)
                   scroll.verticalRulerView.needsDisplay = YES;
                 }
             }
-          [page applyRendererMode];
         }
       return CFMetalTextView.rendererMode;
     }

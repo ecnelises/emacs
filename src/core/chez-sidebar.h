@@ -59,7 +59,6 @@ cf_sidebar_layout (void)
     {
       host.split.frame = area;
       [host.split adjustSubviews];
-      if (page.window == host.window) page.enclosingScrollView.frame = area;
       if (host.terminal) host.terminal.frame = area;
     }
 }

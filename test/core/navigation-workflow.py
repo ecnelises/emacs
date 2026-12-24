@@ -30,7 +30,8 @@ with TemporaryDirectory() as tmp:
         send(b"kept " + home, b"Workbench")
         send(b"", b"Actions")
         send(b"", b"Recent Files")
-        send(b"", b"Projects")
+        send(b"\x05", b"Projects")
+        send(b"\x01", b"Workbench")
         before = send(b"f", b"Find file: ~/")
         assert b"\x1b[20;1H" in before  # Last row of the 20-line editor_pty terminal.
         send(cancel, b"Cancelled")

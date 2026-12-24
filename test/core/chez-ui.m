@@ -356,7 +356,7 @@ checkOrgEditingUI (void)
         key (w, @"t", 17, 0);
         break;
       case 9:
-        if (![v.identifier isEqual:@"ChezPage"] || ![v.string containsString:@"Open tasks"]) return;
+        if (v.editable || ![v.string containsString:@"Open tasks"]) return;
         REQUIRE ([v.string containsString:@"1 matches"] && [v.string containsString:@"TODO 第二项"]);
         key (w, @" ", 49, 0);
         break;
@@ -376,7 +376,7 @@ checkOrgEditingUI (void)
         key (w, @"q", 12, 0);
         break;
       case 13:
-        if ([v.identifier isEqual:@"ChezPage"]) return;
+        if (!v.editable) return;
         REQUIRE ([v.string containsString:@"** TODO 第二项"]);
         v.selectedRange = NSMakeRange (item.location, 0);
         key (w, @"c", 8, ctrl);
@@ -994,50 +994,16 @@ cf_ui_test (void)
       }
     else if (step == 17)
       {
-        if (![v.identifier isEqual:@"ChezPage"] || !ready (v)) return;
-        REQUIRE ([v.string hasPrefix:@"Workbench\n"]);
-        NSFont *title = [v.textStorage attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
-        REQUIRE ([title.familyName isEqual:[[pane valueForKey:@"variableFace"] familyName]]);
-        NSArray<NSValue *> *links = [v valueForKey:@"links"];
-        NSUInteger shortcuts = [[v valueForKey:@"shortcuts"] unsignedIntegerValue];
-        REQUIRE (shortcuts > 4);
-        CGFloat inset = 0;
-        for (NSUInteger i = 0; i < shortcuts; ++i)
-          {
-            NSRange link = links[i].rangeValue;
-            NSRange tab = [v.string rangeOfString:@"\t" options:0 range:link];
-            REQUIRE (tab.length);
-            NSFont *label = [v.textStorage attribute:NSFontAttributeName atIndex:NSMaxRange (tab) effectiveRange:NULL];
-            REQUIRE ([label.familyName isEqual:fixed.familyName]);
-            CGFloat dx = glyphPosition (v, NSMaxRange (tab)).x - glyphPosition (v, link.location).x;
-            if (!i) inset = dx;
-            REQUIRE (dx > 0 && fabs (dx - inset) < 1);
-          }
-        NSRange selected = [[v valueForKey:@"highlight"] rangeValue];
-        NSRange other = links[NSEqualRanges (links[0].rangeValue, selected) ? 1 : 0].rangeValue;
-        NSPoint pos = glyphPosition (v, other.location);
-        pos.x += v.textContainerOrigin.x + 3;
-        pos.y += v.textContainerOrigin.y + 12;
-        static NSUInteger hoverFrame;
-        NSUInteger frames = [[v valueForKey:@"metalMetrics"][@"readbacks"] unsignedIntegerValue];
-        if (hoverFrame && frames <= hoverFrame) return;
-        if (hoverFrame) capture (v, @"workbench-hover.png");
-        BOOL hover = !hoverFrame;
-        {
-            NSPoint location = [v convertPoint:hover ? pos : NSZeroPoint toView:nil];
-            [v mouseMoved:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:location
-                  modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber
-                  context:nil eventNumber:0 clickCount:0 pressure:0]];
-            REQUIRE (!![v.layoutManager temporaryAttribute:NSBackgroundColorAttributeName
-                        atCharacterIndex:other.location effectiveRange:NULL] == hover);
-            REQUIRE ([v.layoutManager temporaryAttribute:NSBackgroundColorAttributeName
-                        atCharacterIndex:selected.location effectiveRange:NULL]);
-          }
-        if (hover) { hoverFrame = frames; capture (v, @"workbench.png"); return; }
+        if (v.editable || ![v.string hasPrefix:@"Workbench\n"]) return;
+        REQUIRE ([v.string containsString:@"Actions\n"]
+                 && [v.string containsString:@"Recent Files\n"]
+                 && [v.string containsString:@"Projects\n"]);
+        capture (v, @"workbench.png");
         key (w, @"q", 12, 0);
       }
     else if (step == 18)
       {
+        if (!v.editable) return;
         REQUIRE (v == pane && !w.documentEdited && NSEqualRanges (v.selectedRange, NSMakeRange (2, 2)));
         v.selectedRange = NSMakeRange ([v.string rangeOfString:@"😀"].location, 0);
         key (w, @"x", 7, NSEventModifierFlagControl);
