@@ -93,7 +93,10 @@ C-x C-e requires a readable sequence of complete top-level forms up to
 point. Select a region for a nested form. Live source input is limited to
 262,144 characters. File, last-form, region and buffer execution require
 confirmation. Use only trusted code. Live evaluation runs synchronously
-with the editor's permissions. A long loop can block the UI. The separate
+with the editor's permissions, bounded by a Chez engine tick budget
+(`eval-budget` / `eval-budget!`, default 5,000,000 ticks) so a runaway
+loop aborts with `"Evaluation exceeded time budget"` and rolls back
+mutable top-level values instead of freezing the UI. The separate
 process also has your account's permissions.
 
 In `M-x ielm`, type `(define (greeting) "hello")` and press `C-j`.

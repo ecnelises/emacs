@@ -11,8 +11,9 @@
           default-directory project-current project-root project-name project-files project-buffers
           project-known-project-roots
           show-page! page-heading page-text page-action page-link workbench-action!
+          eval-budget eval-budget!
           extension-commands)
-  (import (chezscheme) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
+  (import (chezscheme) (cf budget) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks))
 
@@ -108,7 +109,7 @@
       (lambda ()
         (parameterize ((current-context ctx) (pending '()) (pending-process #f) (pending-command #f)
                        (exit-handler (lambda args (error 'eval "Cannot exit from an editor command"))))
-          (let ((answer (thunk)))
+          (let ((answer (run-with-budget thunk)))
             (validate-bindings!)
             (cond
               ((pending-command)

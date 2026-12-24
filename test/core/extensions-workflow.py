@@ -277,6 +277,18 @@ with TemporaryDirectory() as tmp:
                  b"Literal argument")
         check(b"", "$HOME;*seed🌱")
         check(undo, "seed🌱")
+
+        # Chez engine budget stops runaway loops without freezing the UI and
+        # rolls back mutable top-level state.
+        evaluate("(let loop () (loop))", b"Evaluation exceeded time budget")
+        evaluate("(define budget-test-var 'ok)", b"Evaluated Scheme")
+        evaluate("(begin (set! budget-test-var 'dirty) (let loop () (loop)))",
+                 b"Evaluation exceeded time budget")
+        evaluate("budget-test-var", b"=> ok")
+        evaluate('''(define-interactive (hang-cmd ctx) "Infinite loop" (let loop () (loop)))''',
+                 b"=> hang-cmd")
+        send(b"\x1bxhang-cmd\r", b"Evaluation exceeded time budget")
+        check(b"!", "!seed🌱")
     print("Extension processes, cancellation, revision guards and callback rollback passed")
 
     # Exercise the exact extension shipped in the bundle with no private imports.

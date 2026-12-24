@@ -113,7 +113,7 @@ peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：
   按 ID 管理的 PTY，`term` major mode，char mode 直接转发按键（保留 `C-x`/`C-c`/`M-x`），
   `C-c C-j` 切只读 line mode（支持 `C-s` 搜索、`M-w` 复制），`C-c C-k` 切回 char mode，
   `C-u M-x term` 同目录多开，非焦点 `replace-output-slot` 实时更新。
-  旧全屏终端（`C-x p s` / `⌘4`）暂保留。下一步：把 ANSI 颜色区间同步到 decorations。
+  旧全屏终端（`C-x p s` / `⌘4`）暂保留。已把 ANSI 颜色与粗体/下划线/反显属性同步到 decorations。
 
 终端 buffer 化计划（类似 eat/vterm）：
 
@@ -130,7 +130,7 @@ peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
 | 0 | Dired、终端成为真正 buffer | 可 `C-x b` 切换、多实例并存、窗口分屏各自独立 |
-| 1 | engine 预算 | `(let loop () (loop))` 经 `M-:` 不冻结 UI，`C-g` 可恢复 |
+| 1 | engine 预算（已完成 `(cf budget)`） | `(let loop () (loop))` 经 `M-:` 或交互命令超时终止并回滚，不冻结 UI |
 | 2 | 类型化接口 + scope | D 项扩展启停 100 次无残留 |
 | 3 | MCP 服务端 + 多文件审阅 | 外部 agent 改三个文件，冲突一项、接受两项、一次撤销 |
 | 4 | 统一协议 + 无界面内核 | TTY 前端经 socket 附着到 Cocoa 进程 |

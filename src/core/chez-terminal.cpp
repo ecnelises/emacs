@@ -493,6 +493,101 @@ try
   }
 catch (...) { return 0; }
 
+namespace {
+unsigned
+term_style_to_face (unsigned attr)
+{
+  if (!attr) return 0;
+  unsigned fg = attr & 255;
+  unsigned bg = (attr >> 8) & 255;
+  bool bold = (attr & 65536) != 0;
+  bool underline = (attr & 131072) != 0;
+  bool inverse = (attr & 262144) != 0;
+  unsigned face = 0;
+  if (fg > 0)
+    {
+      static const unsigned map[8] = {3, 0x800, 0x600, 0x400, 0x100, 0x500, 0x200, 0};
+      face = map[(fg - 1) % 8];
+    }
+  if (bold || fg > 8) face |= 32;
+  if (underline) face |= 8;
+  if (inverse || bg != 0) face |= 16;
+  return face;
+}
+}
+
+size_t
+cf_term_snapshot_spans (unsigned id, uint32_t *spans, size_t cap) noexcept
+try
+  {
+    auto *t = session (id);
+    if (!t || !t->grid) return 0;
+    const auto s = emacs_vt_state (t->grid.get ());
+    const int first = s.alternate ? 0 : -s.history;
+    std::vector<uint32_t> all;
+    size_t scalars = 0;
+    size_t cur_start = 0;
+    unsigned cur_face = 0;
+    auto flush = [&] () {
+      if (cur_face && scalars > cur_start)
+        {
+          all.push_back (uint32_t (cur_start));
+          all.push_back (uint32_t (scalars));
+          all.push_back (cur_face);
+        }
+      cur_face = 0;
+    };
+    for (int r = first; r < s.rows; ++r)
+      {
+        if (r > first)
+          {
+            flush ();
+            ++scalars;
+          }
+        auto row = emacs_vt_row (t->grid.get (), r, false);
+        int end = s.cols;
+        while (end > 0 && (!row || (!row[end - 1].count && !row[end - 1].style)))
+          --end;
+        const bool is_cursor_row = (r == s.y);
+        const int target_x = std::clamp (s.x, 0, s.cols);
+        if (is_cursor_row && target_x > end)
+          end = target_x;
+        for (int x = 0; x < end; ++x)
+          {
+            unsigned face = 0;
+            size_t adv = 1;
+            if (row)
+              {
+                const auto &cell = row[x];
+                if (!cell.width) continue;
+                face = term_style_to_face (cell.style);
+                adv = cell.count ? size_t (cell.count) : 1;
+              }
+            if (face != cur_face)
+              {
+                flush ();
+                if (face)
+                  {
+                    cur_start = scalars;
+                    cur_face = face;
+                  }
+              }
+            scalars += adv;
+          }
+        flush ();
+      }
+    size_t total = all.size () / 3;
+    if (!total) return 0;
+    size_t count = cap > 0 ? std::min (total, cap) : total;
+    if (spans && cap > 0)
+      {
+        size_t offset = (total - count) * 3;
+        memcpy (spans, all.data () + offset, count * 3 * sizeof (uint32_t));
+      }
+    return count;
+  }
+catch (...) { return 0; }
+
 int
 cf_term_draw (int full, const char *paper) noexcept
 try

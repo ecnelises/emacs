@@ -16,6 +16,9 @@ with TemporaryDirectory() as tmp:
         # M-x term opens *term: <dir>* in 'term major mode (char mode by default).
         send(mx("term"), b"Term char mode")
         send(b"printf 'buf-%s\\n' ok\r", b"buf-ok")
+        # ANSI color/style sequences flow through VT into buffer decorations.
+        colored = send(b"printf '\\033[31;1mRED-%s\\033[0m\\n' ANSI\r", b"RED-ANSI")
+        assert b"\x1b[1m" in colored or b"\x1b[38;" in colored, colored[-400:]
         # C-x C-s refuses to save a terminal buffer.
         send(save, b"Terminal buffers cannot be saved")
         # Split with the file buffer, switch to it, edit & save while term stays visible.
