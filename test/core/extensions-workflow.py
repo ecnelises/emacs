@@ -289,6 +289,43 @@ with TemporaryDirectory() as tmp:
                  b"=> hang-cmd")
         send(b"\x1bxhang-cmd\r", b"Evaluation exceeded time budget")
         check(b"!", "!seed🌱")
+
+        # Scoped extensions (custodians): 100 reload cycles leave no residue,
+        # failed reload rolls back, and unload removes every resource.
+        evaluate("(define unload-count 0)", b"Evaluated Scheme")
+        evaluate("""(define (load-demo!)
+                      (define-extension! 'demo-ext
+                        (lambda ()
+                          (define-interactive (demo-stamp ctx) "Demo stamp" (insert! "DEMO"))
+                          (define-minor-mode! 'demo-minor-mode "Toggle demo" #f)
+                          (minor-mode-set-key! 'demo-minor-mode "C-c j" 'demo-stamp)
+                          (global-set-key! "C-c k" 'demo-stamp)
+                          (mode-hook! 'text (lambda (p) (void)))
+                          (define-face! 'demo-face 'warning 'underline)
+                          (workbench-action! #\\u "Demo" 'demo-stamp)
+                          (on-unload! (lambda () (set! unload-count (+ unload-count 1)))))))""",
+                 b"Evaluated Scheme")
+        evaluate("(load-demo!)", b"=> demo-ext")
+        evaluate("(loaded-extensions)", b"=> (demo-ext)")
+        send(b"\x03k", b"DEMO")
+        check(undo, "!seed🌱")
+        for _ in range(10):
+            evaluate("(do ((i 0 (+ i 1))) ((= i 10)) (load-demo!))", b"Evaluated Scheme")
+        evaluate("unload-count", b"=> 100")
+        evaluate("(loaded-extensions)", b"=> (demo-ext)")
+        evaluate("""(define-extension! 'demo-ext
+                      (lambda ()
+                        (define-interactive (demo-broken ctx) "Broken" (insert! "BAD"))
+                        (error 'boom "broken reload")))""", b"broken reload")
+        evaluate("(commandp 'demo-stamp)", b"=> #t")
+        evaluate("(commandp 'demo-broken)", b"=> #f")
+        send(b"\x03k", b"DEMO")
+        check(undo, "!seed🌱")
+        evaluate("(unload-extension! 'demo-ext)", b"=> demo-ext")
+        evaluate("unload-count", b"=> 101")
+        evaluate("(loaded-extensions)", b"=> ()")
+        evaluate("(commandp 'demo-stamp)", b"=> #f")
+        send(b"\x03k", b"Unbound key C-c k")
     print("Extension processes, cancellation, revision guards and callback rollback passed")
 
     # Exercise the exact extension shipped in the bundle with no private imports.

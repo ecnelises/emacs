@@ -20,7 +20,7 @@
   (export show-page! page-heading page-text page-link page-action workbench-action!
           page-row? page-row-kind page-row-label page-row-detail
           page-row-command page-row-value)
-  (import (chezscheme) (only (cf runtime) runtime-ref runtime-set!))
+  (import (chezscheme) (only (cf runtime) runtime-ref runtime-set! scope-track!))
 
   ;; Keep names in profile state. Commands may be declared later or
   ;; redefined live. Removing an override reveals the original shortcut.
@@ -32,12 +32,16 @@
                      (and (string? label) (positive? (string-length label))
                           (string? name) (positive? (string-length name)))))
       (error 'workbench-action! "Expected a key, label and command. g, q, b and / are reserved"))
-    (let ((others (remp (lambda (row) (char=? (car row) key)) (runtime-ref 'workbench))))
+    (let* ((old (assv key (runtime-ref 'workbench)))
+           (others (remp (lambda (row) (char=? (car row) key)) (runtime-ref 'workbench))))
       (runtime-set! 'workbench
         (if name
             (append others (list (list key (string->immutable-string label)
                                        (string->immutable-string name))))
-            others))))
+            others))
+      (scope-track! (lambda ()
+                      (let ((rest (remp (lambda (row) (char=? (car row) key)) (runtime-ref 'workbench))))
+                        (runtime-set! 'workbench (if old (append rest (list old)) rest)))))))
 
   (define (show-page! ctx name renderer . options)
     (apply ctx 'page 'show name renderer options))

@@ -404,6 +404,28 @@ still match at delivery. Otherwise the editor drops the result.
 recent pending local tool. A successful profile reload stops pending
 tasks. Undo and cancellation cannot reverse external side effects.
 
+## Scoped extensions and unloading
+
+Wrap commands, minor modes, keys, hooks, faces, overlays and Workbench
+actions in `define-extension!` so they share one lifecycle scope. Reloading
+with the same name unloads the previous version inside the same transaction;
+if the new body raises, the previous working extension stays active.
+
+~~~scheme
+(define-extension! 'my-review
+  (lambda ()
+    (define-interactive (review-stamp ctx) "Insert marker" (insert! "[R]"))
+    (define-minor-mode! 'my-review-mode "Toggle review" #f)
+    (minor-mode-set-key! 'my-review-mode "C-c j" 'review-stamp)
+    (define-face! 'my-review-face 'warning 'underline)
+    (on-unload! (lambda () (void)))))
+~~~
+
+Use `loaded-extensions`, `unload-extension!`, `M-x list-extensions` or
+`M-x unload-extension` to inspect and cleanly remove scoped extensions.
+`on-unload!` registers a zero-argument cleanup thunk run in LIFO order on
+reload or unload.
+
 ## Porting a personal setup
 
 Import `(cf extensions)` in your trusted `init.scm` and put the overrides
