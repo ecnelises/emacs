@@ -53,7 +53,7 @@ with TemporaryDirectory() as temp:
         send(attach + b"O", b"Opened attachment")
         check(b"", "!Hello attachment\n", directory / "sample.txt")
     with editor(doc, "* Item\n" + prop, options) as (send, check):
-        send(attach + b"F", b"Dired   ~/notes")
+        send(attach + b"F", b"  ~/notes:")
         send(b"q" + attach + b"nreadme.txt\r", b"Attached 1 file")
         check("中文\r".encode(), "中文\n", directory / "readme.txt")
         send(b"\x15\x18s", b"Saved 1 buffer")
@@ -124,7 +124,6 @@ with TemporaryDirectory() as temp:
         send(b"\x18ditems\r*", b"4 visible marked")
         send(mx("org-attach-dired-to-subtree"), b"already exists")
         assert not (directory / "charlie").exists() and not (directory / "delta").exists()
-        send(b"q", b"Item")
     print("Changed, read-only, symlink, traversal, partial and duplicate writes refused")
     if "ORG_SOURCE" in os.environ:
         for n, value in enumerate(("* TODO Alpha :tag:\nBody\n",

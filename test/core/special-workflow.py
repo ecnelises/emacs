@@ -83,7 +83,7 @@ with TemporaryDirectory() as tmp:
         send(b"\x18bLive Report\r", b"Report version 4")
         send(b"\r", b"Selected row 2")
         send(b"d", b"Dired")
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
         send(b"\x18bLive Report\r", b"Report version 5")
         send(b"\x18k\x03Z", b"Report gone")
         send(b"\x03Q", b"Report version 6")

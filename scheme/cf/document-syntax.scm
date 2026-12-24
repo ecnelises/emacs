@@ -21,6 +21,23 @@
           ((or (starts? s "index ") (starts? s "\\ ") (starts? s "rename ")) 3)
           (else #f)))
 
+  ;; Header, flagged and marked rows, then directory names after the
+  ;; fixed mark and detail columns.
+  (define (dired-line s start emit)
+    (define n (string-length s))
+    (define (name-start)
+      (let loop ((i (- n 1)))
+        (cond ((< i 2) 2)
+              ((and (char=? #\space (string-ref s i)) (char=? #\space (string-ref s (- i 1)))) (+ i 1))
+              (else (loop (- i 1))))))
+    (cond ((< n 3) (void))
+          ((and (memv (string-ref s 2) '(#\~ #\/)) (memv (string-ref s (- n 1)) '(#\: #\])))
+           (emit (+ start 2) (+ start n) 5))
+          ((char=? #\D (string-ref s 0)) (emit start (+ start n) 38))
+          ((char=? #\* (string-ref s 0)) (emit start (+ start n) 2))
+          ((char=? #\/ (string-ref s (- n 1)))
+           (emit (+ start (name-start)) (+ start n) 1))))
+
   (define (tex-line s start emit)
     (define n (string-length s))
     (let loop ((i 0))
@@ -157,6 +174,7 @@
           (define (face k) (when (and k (< a b)) (emit a b k)))
           (case mode
             ((diff) (face (diff-face line)))
+            ((dired) (dired-line line a emit))
             ((latex plain-tex) (tex-line line a emit))
             ((outline)
              (let scan ((i 0))

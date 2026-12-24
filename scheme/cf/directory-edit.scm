@@ -2,26 +2,13 @@
 ;; Wdired uses the ordinary text store. Never interpret typed filenames
 ;; as paths or shell input. The row identity is the original file stamp.
 (library (cf directory-edit)
-  (export directory-edit-commands directory-key directory-edit-action)
+  (export directory-edit-commands directory-edit-action)
   (import (chezscheme) (cf interactive) (cf files) (cf actions) (cf navigator) (cf text-flow))
 
   (define-record-type listing (fields root entries origin))
   (define history '())
   (define publish (foreign-procedure "cf_file_action" (int string string u8*) int))
   (define set-mode (foreign-procedure "cf_file_chmod" (string int u8*) int))
-  (define keys
-    '(("wdired-change-to-wdired-mode" . #\W) ("dired-toggle-read-only" . #\W)
-      ("dired-do-delete" . #\D) ("dired-flag-file-deletion" . #\d) ("dired-do-flagged-delete" . #\x)
-      ("dired-do-chmod" . #\M) ("dired-do-compress" . #\Z) ("dired-undo" . #\z)
-      ("dired-find-file" . #\f) ("dired-up-directory" . #\^) ("dired-mark" . #\m)
-      ("dired-unmark" . #\u) ("dired-unmark-all-marks" . #\U) ("dired-toggle-marks" . #\t)
-      ("dired-mark-files-regexp" . #\%) ("dired-do-copy" . #\C) ("dired-do-rename" . #\R)
-      ("dired-create-directory" . #\+) ("dired-revert" . #\g)))
-  (define (directory-key name)
-    (cond ((equal? name "read-only-mode") #\W)
-          ((equal? name "revert-buffer") #\g)
-          ((assoc name keys) => cdr)
-          (else #f)))
   (define (valid-name? name)
     (and (not (member name '("" "." "..")))
          (not (string-ci=? name ".git"))
@@ -228,10 +215,6 @@
           ((trash) (trash! ctx root files))
           ((compress chmod) (change! ctx root files (eq? op 'chmod)))))))
   (define (directory-edit-commands)
-    (append
-      (map (lambda (entry)
-             (session-command (car entry) "Run this action in Dired." '#()
-               (lambda (ctx) (ctx 'page 'directory-key (cdr entry))))) keys)
-      (list
-        (session-command "wdired-finish-edit" "Commit edited directory names." '#() (finish #t))
-        (session-command "wdired-abort-changes" "Discard edited directory names." '#() (finish #f))))))
+    (list
+      (session-command "wdired-finish-edit" "Commit edited directory names." '#() (finish #t))
+      (session-command "wdired-abort-changes" "Discard edited directory names." '#() (finish #f)))))

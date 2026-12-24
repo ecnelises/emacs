@@ -119,7 +119,7 @@ with tempfile.TemporaryDirectory() as tmp:
         send(b"\x07", b"Cancelled")
         send(b"U+new folder\ryes\r", b"Created directory")
         assert (repo / "new folder").is_dir()
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
     print("Selection menu, copy, rename, directory and conflict protection passed")
 
     if shutil.which("git"):

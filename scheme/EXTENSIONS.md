@@ -310,6 +310,30 @@ and a shortcut together. Pass #f instead of the command to restore the
 default. Workbench reserves g, q, b and /. Failed reload preserves old
 renderers. Successful reload drops them.
 
+For a listing that should behave like a real buffer, with motion, search
+and split panes, use an auxiliary buffer as [Dired](cf/dired.scm) and
+Ibuffer do: `(ctx 'make-auxiliary name text state keys #t point 'mode)`
+creates it, `(ctx 'auxiliary)` returns `state` in later commands and
+`(ctx 'refresh-output state text point)` replaces its text in place.
+Parameterize `auxiliary-directory` from `(cf interactive)` to choose
+its default directory.
+
+### Migrating Dired extensions
+
+Dired is no longer a page. Its buffer has the `dired` major mode and
+buffer-local keys, so `C-x b`, `C-x 2`, `C-s` and `M-w` work in it.
+
+- `(ctx 'page 'directory-key #\m)` is gone. Call the command instead,
+  for example `(ctx 'call "dired-mark")`. `directory-key` is no longer
+  exported from `(cf directory-edit)`.
+- `(ctx 'directory-selection)` returns the marked files, or the file at
+  point, of the focused Dired buffer as `(path . stamp)` pairs.
+- Pages no longer list Dired directories. `(ctx 'page-list)` has only
+  `*Workbench*` and `*Special*` pages. Find Dired buffers with
+  `(ctx 'count)` and `(ctx 'buffer-mode i)`, which returns `dired`.
+- `q` in Dired runs `quit-window` and keeps the buffer. Close it with
+  `C-x k`. `C-x C-s` reports that nothing needs saving.
+
 ## Faces and overlays
 
 In a document, evaluate the following with M-: as one line. Select text

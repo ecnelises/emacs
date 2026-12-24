@@ -3,7 +3,7 @@
 ;; policy. Native widgets and terminal prompts stay at the edges.
 (library (cf lifecycle)
   (export make-lifecycle)
-  (import (chezscheme) (cf native) (only (cf org-clock) make-clock-poller) (only (cf org-timer-state) make-timer-poller) (cf files) (cf hooks) (only (cf runtime) explicit-buffer-modes))
+  (import (chezscheme) (cf native) (only (cf org-clock) make-clock-poller) (only (cf org-timer-state) make-timer-poller) (cf files) (cf hooks) (only (cf runtime) explicit-buffer-modes) (only (cf dired) dired-state?))
   (define (make-lifecycle root workspace view focused project pages ring edit install!)
     (define clock-poll (make-clock-poller workspace view))
     (define timer-poll (make-timer-poller))
@@ -12,7 +12,8 @@
       (let ((i (view 'base-buffer (focused))))
         (when (and as? (not (= i (focused))))
           (error 'save "Use Save As in the base buffer"))
-        (cond ((workspace 'auxiliary i) (error 'save "Use C-c C-c to finish or C-c C-k to cancel"))
+        (cond ((dired-state? (workspace 'auxiliary i)) (error 'save "(No changes need to be saved)"))
+              ((workspace 'auxiliary i) (error 'save "Use C-c C-c to finish or C-c C-k to cancel"))
               ((or as? (workspace 'untitled? i))
                (workspace 'save-as i (prompt) submit!))
               ((workspace 'remote? i) (project 'save-ssh))

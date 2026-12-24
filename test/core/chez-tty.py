@@ -361,7 +361,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x18\x0a(")
         tty.expect(b" B  ")
         tty.send(b"slargest\r")
-        tty.expect(b"s largest")
+        tty.expect(b"Dired   ")
         tty.send(b"./.hidden")
         tty.expect(b"0/0")
         tty.send(b"\x07./.hidden\r\r")

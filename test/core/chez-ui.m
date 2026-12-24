@@ -637,7 +637,6 @@ cf_ui_test (void)
     static NSWindow *original, *second;
     static NSUInteger anchor;
     static NSFont *fixed;
-    static CGFloat column;
     static NSRect promptFrame;
     const NSEventModifierFlags ctrl = NSEventModifierFlagControl;
     const NSEventModifierFlags meta = NSEventModifierFlagOption;
@@ -875,18 +874,15 @@ cf_ui_test (void)
       }
     else if (step == 6)
       {
-        if (![v.identifier isEqual:@"ChezPage"] || !ready (v)) return;
-        REQUIRE ([v.string containsString:@"daily.org"] && [v.string containsString:@"folder"]);
-        REQUIRE ([[v valueForKey:@"dired"] boolValue]);
+        if (v != pane || v.editable || ![v.string containsString:@"daily.org"] || !ready (v)) return;
+        REQUIRE ([v.string containsString:@"folder"] && [v.string containsString:@"项目讨论材料"]);
         capture (v, @"dired.png");
-        column = [[v valueForKey:@"detailColumn"] doubleValue];
         [w setContentSize:NSMakeSize (498, 468)];
       }
     else if (step == 7)
       {
         if (!ready (v)) return;
-        REQUIRE ([[v valueForKey:@"detailColumn"] doubleValue] < column - 150);
-        REQUIRE ([v.string containsString:@"项目讨论材料"]);
+        REQUIRE ([v.string containsString:@"项目讨论材料"] && !v.editable);
         capture (v, @"compact.png");
         key (w, @"q", 12, 0);
       }
@@ -1127,7 +1123,15 @@ cf_ui_test (void)
         else if (step == 31)
           {
             static int visit;
-            if (visit == 1)
+            if (visit == 1 || visit == 3)
+              {
+                REQUIRE (!v.editable && [bar.string containsString:@"dired"]);
+                ++visit;
+                key (w, @"x", 7, NSEventModifierFlagControl);
+                key (w, visit == 2 ? @"\uf703" : @"\uf702", visit == 2 ? 124 : 123, NSEventModifierFlagFunction);
+                return;
+              }
+            if (visit == 2)
               {
                 REQUIRE ([w.title isEqual:@"计划 draft.org"] && [bar.string containsString:@"cpp"]);
                 ++visit;
@@ -1188,6 +1192,7 @@ cf_ui_test (void)
     else if (step == 38 || step == 46)
       {
         if (!v.isFieldEditor) return;
+        if (step == 38) [v insertText:@"计划 draft.org" replacementRange:v.selectedRange];
         key (w, @"\r", 36, 0);
       }
     else if (step == 39)

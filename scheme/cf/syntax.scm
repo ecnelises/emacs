@@ -337,7 +337,7 @@
       (unless native?
         (case mode
           ((markdown) (markdown-styles s emit))
-          ((diff outline rst latex plain-tex) (document-styles mode s emit))
+          ((diff dired outline rst latex plain-tex) (document-styles mode s emit))
           (else (set! issue (lex (grammar mode) s emit)))))
       (when (eq? mode 'scheme)
         (let-values (((names refs problem) (scheme-index s #f)))

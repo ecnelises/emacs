@@ -1,12 +1,16 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf interactive)
-  (export read-command switch-buffer make-invoker session-command counted-command session-action? session-action-proc binding command-error)
+  (export read-command switch-buffer make-invoker session-command counted-command session-action? session-action-proc binding command-error
+          auxiliary-directory)
   (import (chezscheme) (cf command-reader) (cf runtime) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring)
           (cf arguments) (cf terminal-buffers) (only (cf recovery) content-id))
 
   ;; Session actions can ask questions and prepare edits. Publish a local
   ;; change or a two-buffer transfer as one command transaction.
   (define-record-type session-action (fields proc))
+  ;; The default directory of the next auxiliary buffer, e.g. a Dired root.
+  ;; #f inherits the directory of the focused buffer.
+  (define auxiliary-directory (make-parameter #f))
   (define (session-command name doc keys proc)
     (unless (and (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 1))
       (error 'session-command "Expected one session argument" name))
@@ -201,7 +205,7 @@
              (when (memq op '(refresh-auxiliary edit-and-refresh)) (project 'window 'close))
              (apply
                (lambda (label text request keys read-only? start . major)
-                 (let* ((j (workspace 'make-auxiliary label text request))
+                 (let* ((j (workspace 'make-auxiliary label text request (auxiliary-directory)))
                         (mode (and (pair? major) (assq (car major) (registered-modes)))))
                    (when mode (workspace 'change-mode j (cdr mode)))
                    (with-buffer (workspace 'id j) (if mode (car mode) 'fundamental)

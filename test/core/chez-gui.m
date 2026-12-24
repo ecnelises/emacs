@@ -104,8 +104,9 @@ cf_gui_test (const char *scratch)
             NSString *title = field.accessibilityLabel;
             CHECK (bar && field && count && field.currentEditor == v && !NSApp.modalWindow);
             CHECK (NSMinY (bar.frame) == 0 && NSHeight (bar.frame) < NSHeight (w.contentView.bounds));
-            if (prompts == 4 || prompts == 5 || prompts == 6 ||
-                (prompts >= 11 && [title hasPrefix:@"Discard unsaved edits?"]))
+            if (prompts == 4
+                || ((prompts == 5 || prompts == 6) && [title hasPrefix:@"Discard this buffer?"])
+                || (prompts >= 11 && [title hasPrefix:@"Discard unsaved edits?"]))
               {
                 CHECK ([title hasSuffix:@"Type yes: "] && !v.string.length);
                 if (prompts == 5 || prompts == 6) CHECK ([title hasPrefix:@"Discard this buffer?"]);
@@ -193,7 +194,7 @@ cf_gui_test (const char *scratch)
                 [v insertText:@"lbsc" replacementRange:v.selectedRange];
                 break;
               case 10:
-                CHECK ([title hasPrefix:@"Directory"]);
+                CHECK ([title hasPrefix:@"Go to file"]);
                 [v insertText:@"two.org" replacementRange:v.selectedRange];
                 break;
               case 12:
@@ -657,20 +658,27 @@ cf_gui_test (const char *scratch)
             CHECK (filtering == 10 && [v.string hasPrefix:@"(define (answer"]);
             key (w, @"J", 38, cmd | NSEventModifierFlagShift); break;
           case 100:
-            CHECK ([v.identifier isEqualToString:@"ChezPage"] && !v.editable && [v.string hasPrefix:@"Dired"]);
+            CHECK (!v.editable && ![v.identifier isEqualToString:@"ChezPage"] && [v.string containsString:@"../"]);
             CHECK ([v.string containsString:@"two.org"] && [v.string containsString:@"lib.scm"]);
             key (w, @"/", 44, 0); break;
           case 101:
-            CHECK (filtering == 12 && [v.string hasPrefix:@"Dired"] && !v.editable);
-            CHECK ([v.layoutManager temporaryAttribute:NSBackgroundColorAttributeName
-                                       atCharacterIndex:[v.string rangeOfString:@"two.org"].location
-                                         effectiveRange:NULL]);
+            CHECK (filtering == 12 && !v.editable && ![v.identifier isEqualToString:@"ChezPage"]);
+            CHECK (v.selectedRange.location == [v.string rangeOfString:@"two.org"].location);
             key (w, @"\r", 36, 0); break;
           case 102:
             CHECK (filtering == 12 && [v.string hasPrefix:@"* DONE"]);
             key (w, @"y", 16, cmd); break;
           case 103:
             {
+              static BOOL fromDired;
+              if (!fromDired)
+                {
+                  CHECK (!v.editable && [v.string containsString:@"../"]);
+                  fromDired = YES;
+                  step = 103;
+                  key (w, @"y", 16, cmd);
+                  break;
+                }
               CHECK ([v.string hasPrefix:@"(define (answer"]);
               // Exercise AppKit's actual text transfer without touching
               // the user's general pasteboard.
@@ -880,7 +888,7 @@ cf_gui_test (const char *scratch)
             key (w, @"x", 7, NSEventModifierFlagControl);
             key (w, @"f", 3, NSEventModifierFlagControl); break;
           case 148:
-            CHECK (filtering == 18 && !v.editable && [v.string hasPrefix:@"Dired"]);
+            CHECK (filtering == 18 && !v.editable && [v.string containsString:@"../"]);
             CHECK ([v.string containsString:@"one.scm"] && [v.string containsString:@"two.org"]);
             key (w, @"q", 12, 0); break;
           case 149:

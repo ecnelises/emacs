@@ -879,11 +879,12 @@ The picker scans up to 250,000 project paths with a soft three-second
 budget after Git enumeration. You can scroll through all matches.
 Partial listings are labelled. Reopening the picker reads the tree again.
 
-Workbench and Dired are read-only pages over the current document.
+Workbench is a read-only page over the current document. Dired is an
+ordinary buffer (see [Dired](WORKBENCH.md#files-and-git)).
 `C-g` cancels an inner prompt first. On the page, `q` or `C-g` returns
 to the document with its selection intact. Save All, multi-buffer
 replacement and recovery operate on documents. Use `C-c b` to revisit
-`*Workbench*` or a remembered Dired directory. See [page keys](KEYS.md#navigation-pages).
+`*Workbench*` or a Dired buffer by its directory name. See [page keys](KEYS.md#navigation-pages).
 
 These workflows use Scheme and the editor's local file primitives.
 No `fzf`, `rg`, `ls`, Dired extensions or Transient installation is needed.
@@ -1628,7 +1629,8 @@ The terminal supplies one copy for duplicate and prompts for a missing comment p
 
 Save writes a temporary sibling. New paths use exclusive creation. For
 existing paths the writer requires an owned, owner-writable regular file
-with one link. It checks the previously loaded bytes and path identity
+with one link. A file deleted on disk since it was loaded is written back with exclusive
+creation. It checks the previously loaded bytes and path identity
 before renaming, preserves permissions and copies ACLs and extended
 attributes on macOS. Linux rejects extended attributes. Concurrent writers
 can still race between the final check and rename. Keep a separate backup

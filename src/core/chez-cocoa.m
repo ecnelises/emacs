@@ -2303,9 +2303,14 @@ cf_gui_next (unsigned char *result)
               ? host.rightKeyRoots : host.keyRoots;
             if (!host.pendingKey && !command)
               {
-                if (!ctrl && !option && !v.editable && host.window.firstResponder == v
-                    && [host.keyRoots containsObject:event.charactersIgnoringModifiers])
-                  return publish_key (event.charactersIgnoringModifiers, result, 45);
+                if (!ctrl && !option && !v.editable && host.window.firstResponder == v)
+                  {
+                    NSString *token = (event.keyCode == 36 || event.keyCode == 76) ? (shift ? @"S-RET" : @"RET")
+                      : event.keyCode == 49 ? @"SPC"
+                      : event.charactersIgnoringModifiers;
+                    if ([host.keyRoots containsObject:token])
+                      return publish_key (token, result, 45);
+                  }
                 if (!option && !ctrl && event.keyCode == 48 && host.window.firstResponder == v)
                   {
                     NSString *token = shift ? @"S-TAB" : @"TAB";

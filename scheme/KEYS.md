@@ -126,7 +126,7 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 | Locate the current file in Dired | C-x C-j | ⌘⇧J |
 | Find a document, page or recent file | C-c b | ⌘⇧B |
 
-On either page use ↑/↓ or `C-p`/`C-n` to move, Return to open, `b` to
+On the Workbench page use ↑/↓ or `C-p`/`C-n` to move, Return to open, `b` to
 switch buffers, `g` to refresh and `q` or `C-g` to return to the document.
 In a prompt `C-g` cancels just that prompt.
 
@@ -135,13 +135,16 @@ In a prompt `C-g` cancels just that prompt.
   a project), `s` to reuse or create an untitled buffer, `t` for the
   terminal or `m` for Git. Use `a` for agenda, `c` for capture and `n`
   for configured notes. `/` searches actions, buffers, projects and history.
-- **Dired** accepts `n`/`p` for next/previous, `^` for parent and Tab
-  to expand a local directory. `/` jumps to a match, `l` limits the listing
+- **Dired** is a read-only buffer per directory. Ordinary motion and
+  search work. `n`/`p` move between names, `^` lists the parent, Return
+  or `f` opens, `o` opens in the other pane and Tab
+  expands a local directory. `/` jumps to a match, `l` limits the listing
   and `L` clears that filter. Use `s` to sort and `(` to see permissions.
   Use `m`/`u` to mark/unmark files, `*` to mark all visible files, `t`
   to invert marks, `U` to clear. `C` copies and `R` moves. `C-x C-q` edits
   names, `M` changes permissions, `Z` handles gzip. Use `d` then `x` to
-  trash files, `z` to undo a rename batch or trash. `?` lists
+  trash files, `z` to undo a rename batch or trash. `q` shows the previous
+  buffer. `?` lists
   [directory actions](WORKBENCH.md#files-and-git).
 
 - Terminal mouse reporting is on by default. Click to position, drag

@@ -106,6 +106,8 @@
     (manual 'lisp-interaction ";;" 2)
     (manual 'special #f 0)
     (mode-default! 'special 'buffer-read-only #t)
+    (manual 'dired #f 0)
+    (mode-default! 'dired 'buffer-read-only #t)
     (manual 'js-json #f 4)
     (manual 'conf-space "#" 0)
     (manual 'makefile-gmake "#" 0)

@@ -97,7 +97,7 @@ with TemporaryDirectory() as tmp:
         send(b"\x07b", b"Buffers")
         send(b"old note\r", b"* Plan")
         send(b"\x03W\x1bxdired-jump\r", b"Dired   ~")
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
     assert original == (history.read_bytes(), projects.read_bytes())
 
     # The user's Workbench startup should allow activating a major mode

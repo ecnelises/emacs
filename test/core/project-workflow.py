@@ -55,9 +55,11 @@ with TemporaryDirectory() as tmp:
         send(project + b"O", b"background")
         send(cancel, b"Cancelled")
         send(project + b"D", b"Dired   " + bytes(first))
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
         send(project + b"dsrc\r", b"Dired   ~")
-        send(b"q", b"Cancelled")
+        # Dired listings are ordinary buffers. Close both before counting.
+        send(b"\x18k", b"main.txt")
+        send(b"\x18bone\r\x18k", b"main.txt")
         send(project + b"olook", b"Filter: look")
         send(cancel, b"Cancelled")
         send(project + b"ofind-file\r", b"Find file: " + bytes(first) + b"/")
@@ -183,6 +185,8 @@ with TemporaryDirectory() as tmp:
             send(find + bytes(first) + b"/\r", b"Dired")
             send(b"\x18g", b"*Magit*")
             send(b"q", b"Cancelled")
+            send(b"\x18\x13", b"No changes need to be saved")
+            send(b"\x18b" + other.name.encode() + b"\r", other.name.encode())
             check(b"", "second project", other)
         with editor(file, "text", PATH=str(root)) as (send, check):
             send(project + b"f", b"Files (Git unavailable)")

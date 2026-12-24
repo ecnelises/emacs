@@ -709,11 +709,13 @@
              (document-saved-set! (doc j) (view 'stamp j))))
           ((make-auxiliary)
            (apply
-             (lambda (label contents request)
+             (lambda (label contents request . directory)
                (check-label label)
                (let* ((name (unique-label label #f))
                       (d (make-document (gensym) name name (cons 'aux request) #f #f #t
-                           (default-directory (doc (view 'slot))) contents #f #f 0 0))
+                           (or (and (pair? directory) (car directory))
+                               (default-directory (doc (view 'slot))))
+                           contents #f #f 0 0))
                       (j (append! d view (cdr (assq 'fundamental (registered-modes))))))
                  (document-saved-set! d (view 'stamp j))
                  j))

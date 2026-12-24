@@ -573,18 +573,24 @@ never extracted or opened.
 
 ## Files and Git
 
-In local Dired use `n`/`p` to move and Return or `f` to visit a file
-or enter a directory. `^` or the `../` row goes up. Tab expands or
-collapses a subdirectory inline. Use `?` for actions.
+Dired is an ordinary read-only buffer named after its directory, with the
+`dired` major mode. Its text is the listing, so `C-s`, `C-x 2`, `C-x b`,
+`M-w` and mouse clicks work as in any buffer, and each directory keeps its
+own buffer. In local Dired use `n`/`p` to move to the next file name and
+Return or `f` to visit a file or open a directory in another Dired buffer.
+`o` uses the other pane, `a` replaces this listing instead. `^` or the
+`../` row goes up. Tab expands or collapses a subdirectory inline. `q`
+shows the previous buffer and keeps the listing. `C-x k` closes it.
+Use `?` for actions.
 
 | Key | Action |
 | --- | --- |
-| `/` | Jump to a visible path by terms. Return selects it, then Return opens it. |
+| `/` | Move point to a listed path chosen by terms. Return then opens it. |
 | `l` / `L` | Limit this listing to matching paths / clear the filter. Use `.cpp !test` to exclude test files. |
 | `.` | Toggle dotfiles, initially visible. |
 | `(` | Switch between compact size and exact bytes with Unix permissions. Both views show local modification time. |
 | `s` | Sort by name, time or size in either direction, or by extension. Directories come first. |
-| `g` | Refresh from disk. A changed mark displays `* !`. Check the change, unmark and mark again. |
+| `g` | Refresh from disk. A changed mark displays `*!`. Check the change, unmark and mark again. |
 | `m` / `u` | Toggle a file mark / remove it, then advance. |
 | `*` / `t` | Mark all visible regular files / invert their marks. |
 | `%` | Mark filenames matching a regular expression. |
@@ -598,7 +604,7 @@ collapses a subdirectory inline. Use `?` for actions.
 | `C` / `R` | Copy / rename a single file, or copy / move several marked files into an existing directory. |
 | `+` | Create a directory. |
 
-Filters and marks persist for each visited directory during the session.
+Filters and marks belong to each Dired buffer and last until you close it.
 Operations use visible marks. If all marks are hidden, reveal or clear
 them first. With no marks, `C` and `R` use the current file. The target
 path is relative to the Dired root even on an expanded row. Symlinks

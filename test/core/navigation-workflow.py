@@ -39,12 +39,13 @@ with TemporaryDirectory() as tmp:
         send(b"\r", directory)
         send(find, prompt)
         send(cancel, b"Cancelled")
+        # Dired is an ordinary read-only buffer named after the directory.
         send(b"(", b" B  ")
-        send(b".", b"visible")
         send(b".", b".hidden")
+        send(b".", directory)
         send(b"s", b"Sort by")
-        send(b"largest\r", b"s largest")
-        send(b"/subfolder\r", b"RET open   q return")
+        send(b"largest\r", directory)
+        send(b"/subfolder\r", b"At subfolder")
         send(b"\t", b"nested-file")
         send(b"\r", directory + b"/subfolder")
         send(b"^", directory)
@@ -57,7 +58,7 @@ with TemporaryDirectory() as tmp:
         send(b"\r", "Opened 目标 file.txt".encode())
         send(dired, "Dired: ~/docs 中文/".encode())
         send(b"\x1b[B\r", directory + b"/subfolder")
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
         assert source.read_text() == "start"
         check(buffers + b"origin.txt\r", "kept start")
 
@@ -72,13 +73,13 @@ with TemporaryDirectory() as tmp:
         check("你好".encode(), "你好", folder / "new note.txt")
         assert not (root / "new note.txt").exists()
 
-    with editor(source, "source", initial=folder, greeting=directory) as (send, check):
+    with editor(source, "source", initial=folder, greeting="~/docs 中文:".encode()) as (send, check):
         send(find + b"sub\t", b"subfolder/")
         send(b"\x7f", prompt)
         send("目".encode() + b"\t\r", b"Opened file")
         check(b"", "second first original", target)
-        send(b"\x03bDired\r", directory)
-        send(b"q", b"Cancelled")
+        send("\x03bdocs 中文\r".encode(), b"dired  docs")
+        send(b"q", b"Previous buffer")
 
 print("Workbench, file completion, Dired navigation and unsaved buffer round trip passed")
 
@@ -103,12 +104,11 @@ with TemporaryDirectory() as tmp:
     into = b"copies\r"
     marks = b"l.bin !skip\r*"
     with editor(source, "origin", CHEZ_EDITOR_STATE=str(root / "state")) as (send, check):
-        send(dired + b"batch\r", b"Dired   ~/batch")
-        listing = send(b"", b"linked@   link")
-        assert b"a.bin   2B   " in listing
+        listing = send(dired + b"batch\r", b"Dired   ~/batch")
+        assert b"linked@" in listing and b"2B   " in listing and b"a.bin" in listing
         send(b"(", b"-rwx------  2 B")
-        send(b"soldest\r", b"s oldest")
-        send(b"ssmallest\r", b"s smallest")
+        send(b"soldest\r", b"Dired   ~/batch")
+        send(b"ssmallest\r", b"Dired   ~/batch")
         send(b"/linked\r\r", b"Symbolic link")
         send(marks, b"2 visible marked, 0 hidden")
         send(b"lskip\r", b"0 visible marked, 2 hidden")
@@ -129,7 +129,7 @@ with TemporaryDirectory() as tmp:
         send(b"yes\r", b"Source file changed")
         assert not list(copies.iterdir())
         # Refresh does not silently transfer the old mark to a new version.
-        send(b"g", b"* ! b ")
+        send(b"g", b"*!")
         send(b"C" + into, b"Source file changed")
         send(b"U*", b"2 visible marked")
         send(b"C" + into + b"yes\r", b"Copied 2 files")
@@ -143,7 +143,7 @@ with TemporaryDirectory() as tmp:
         assert not a.exists() and not b.exists() and link.is_symlink()
         assert skipped.read_bytes() == b"unchanged"
         send(b"L", b"skip.bin")
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
         check(b"", "origin")
     # Expanded directories can contribute the same basename. The flattened
     # destination must be unique even before asking for confirmation.
@@ -153,19 +153,29 @@ with TemporaryDirectory() as tmp:
         send(b"la.bin\r*", b"2 visible marked")
         send(b"C..\r", b"Duplicate destination name")
         assert not (root / "a.bin").exists()
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
     (root / "another-link").hardlink_to(copies / b.name)
     with editor(source, "origin") as (send, check):
         send(dired + b"batch/copies\r*", b"2 visible marked")
         send(b"R..\r", b"Rename requires an owned file with one link")
         assert (copies / a.name).is_file() and not a.exists()
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
     # Moving an open source would break the workspace's file identity.
     with editor(moves / a.name, "open") as (send, check):
         send(jump + b"*", b"2 visible marked")
         send(b"R..\r", b"already open")
         assert (moves / a.name).read_bytes() == b"open" and not a.exists()
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
+    # Dired is a buffer: isearch moves point, C-x C-j reuses the listing,
+    # and two panes can show two directories at once.
+    with editor(source, "origin") as (send, check):
+        send(dired + b"batch\r", b"Dired   ~/batch")
+        send(b"\x13skip\r\r", b"Opened skip.bin")
+        send(jump, b"Dired   ~/batch")
+        both = send(b"\x182\x18dcopies\r", b"Dired   ~/batch/copies")
+        assert b"~/batch/copies:" in both and b"dired  batch" in both, both
+        send(b"\x18\x13", b"No changes need to be saved")
+        send(b"\x1bxdired-mark\r", b"1 visible marked")
 print("Dired metadata, persistent filters, marks, batch copy and guarded move passed")
 
 with TemporaryDirectory() as tmp:
@@ -203,6 +213,6 @@ with TemporaryDirectory() as tmp:
         send(b"zyes\r",b"Restored original names")
         assert b.read_text()=="outside"
         send(b"/alpha.gz\rZ",b"Destination already exists")
-        send(b"q", b"Cancelled")
+        send(b"q", b"Previous buffer")
         check(b"!", "!keep")
     assert not list(folder.glob(".rev-rename*"))

@@ -8,7 +8,8 @@
           (only (cf org-links) org-store-link! org-web-host)
           (only (cf org-id) org-index-id! org-new-id) (only (cf org-planning) org-local-tags)
           (only (cf runtime) buffer-value) (only (cf arguments) current-prefix-argument)
-          (only (cf tools) format-edit format-point))
+          (only (cf tools) format-edit format-point)
+          (only (cf dired) dired-state? dired-state-origin dired-buffer-selection directory-selection-override))
 
   (define commands
     '((#\a "org-attach-attach" "Attach a file using org-attach-method." default)
@@ -210,6 +211,20 @@
             (when (null? parents) (error 'org-attach "Select an Org heading"))
             (let ((action (or op (select-action ctx))))
               (if (eq? action 'abort) "Cancelled" (run ctx rows (car parents) action)))))))
+    ;; Run from a Dired buffer: attach its marked files to the heading at
+    ;; point in the buffer Dired was opened from.
+    (define (from-dired op)
+      (lambda (ctx)
+        (let ((s (ctx 'auxiliary)))
+          (if (and (eq? op 'marked) (dired-state? s))
+              (let ((files (dired-buffer-selection ctx s))
+                    (org (ctx 'lookup-id (dired-state-origin s))))
+                (unless org (error 'org-attach "Open Dired from the Org heading first"))
+                (ctx 'call-in-buffer org
+                     (session-command "org-attach-dired-to-subtree" "" '#()
+                       (lambda (fresh)
+                         (parameterize ((directory-selection-override files)) ((command op) fresh))))))
+              ((command op) ctx)))))
     (cons (counted-command "org-attach" "Manage this heading's attachments." '#() (command #f))
-          (map (lambda (entry) (counted-command (cadr entry) (caddr entry) '#() (command (cadddr entry)))) commands)))
+          (map (lambda (entry) (counted-command (cadr entry) (caddr entry) '#() (from-dired (cadddr entry)))) commands)))
 )

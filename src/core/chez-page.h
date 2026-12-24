@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Workbench and Dired share a read-only page. Display text and link
+// Workbench and *Special* share a read-only page. Display text and link
 // indices belong to one Scheme snapshot, separate from editable panes.
 @interface CFPageView : CFMetalTextView
 @property NSMutableArray<NSValue *> *links;
@@ -9,7 +9,6 @@
 @property NSColor *ink, *muted, *accent;
 @property NSRange highlight;
 @property BOOL inlineLinks;
-@property BOOL dired;
 @property NSFont *titleFont, *sectionFont;
 @property NSUInteger firstEntry;
 @property CGFloat detailColumn;
@@ -96,7 +95,7 @@
   // One paragraph attribute for all entries. Resizing must not rebuild
   // the directory snapshot or move the selected link.
   if (self.content || !self.firstEntry || self.firstEntry >= self.textStorage.length) return;
-  if (!self.dired && !self.workbench) return;
+  if (!self.workbench) return;
   CGFloat column = floor (NSWidth (self.bounds) - 2 * (self.textContainerInset.width
                              + self.textContainer.lineFragmentPadding) - 4);
   if (column < 1 || self.detailColumn == column) return;
@@ -157,17 +156,12 @@
       [self paintHover];
       return;
     }
-  p.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:column options:@{}]];
-  p.lineBreakMode = NSLineBreakByTruncatingMiddle;
-  p.minimumLineHeight = ceil (self.normal.pointSize * 1.55);
-  [self.textStorage addAttribute:NSParagraphStyleAttributeName value:p
-                          range:NSMakeRange (self.firstEntry, self.textStorage.length - self.firstEntry)];
 }
 
 - (void)setFrameSize:(NSSize)size
 {
   [super setFrameSize:size];
-  if (!self.inLiveResize || !self.dired) [self alignDetails];
+  [self alignDetails];
 }
 
 - (void)viewDidEndLiveResize
@@ -239,7 +233,6 @@ cf_gui_page_open (const char *title, const char *subtitle)
       page.identifier = @"ChezPage";
       page.workbench = !strcmp (title, "Workbench");
       if (page.workbench) page.fileRows = [NSMutableArray array];
-      page.dired = !strncmp (title, "Dired   ", 8);
       page.editable = NO;
       page.selectable = YES;
       page.allowsUndo = NO;
@@ -250,7 +243,7 @@ cf_gui_page_open (const char *title, const char *subtitle)
       page.maxSize = NSMakeSize (CGFLOAT_MAX, CGFLOAT_MAX);
       page.textContainer.containerSize = NSMakeSize (scroll.contentSize.width, CGFLOAT_MAX);
       page.textContainer.widthTracksTextView = YES;
-      page.textContainerInset = page.dired ? NSMakeSize (14, 12) : NSMakeSize (22, 16);
+      page.textContainerInset = NSMakeSize (22, 16);
       page.backgroundColor = scroll.backgroundColor;
       page.linkTextAttributes = @{NSCursorAttributeName:NSCursor.pointingHandCursor};
       page.links = [NSMutableArray array];
@@ -264,27 +257,13 @@ cf_gui_page_open (const char *title, const char *subtitle)
       page.small = editor_font (page.workbench, -2, NO);
       page.sectionFont = editor_font (YES, 1, YES);
       page.actionFont = editor_font (YES, 0, NO);
-      page.titleFont = editor_font (YES, page.dired ? 3 : 6, YES);
+      page.titleFont = editor_font (YES, 6, YES);
       scroll.documentView = page;
       [host.window.contentView addSubview:scroll];
 
       NSString *heading = [NSString stringWithUTF8String:title];
-      if (page.dired)
-        {
-          NSString *path = [heading substringFromIndex:8];
-          if (path.isAbsolutePath) path = path.stringByAbbreviatingWithTildeInPath;
-          [page append:@"Dired   " font:page.titleFont color:page.ink];
-          [page append:[path stringByAppendingString:@"\n"] font:page.normal color:page.ink];
-          NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
-          p.lineBreakMode = NSLineBreakByTruncatingMiddle;
-          p.paragraphSpacing = 4;
-          [page.content addAttribute:NSParagraphStyleAttributeName value:p range:NSMakeRange (0, page.content.length)];
-        }
-      else
-        {
-          [page append:[heading stringByAppendingString:@"\n"] font:page.titleFont color:page.ink];
-          [page spaceFrom:0 before:0 after:5];
-        }
+      [page append:[heading stringByAppendingString:@"\n"] font:page.titleFont color:page.ink];
+      [page spaceFrom:0 before:0 after:5];
       if (*subtitle)
         {
           NSUInteger start = page.content.length;
@@ -332,13 +311,11 @@ cf_gui_page_row (int kind, int index, const char *label, const char *detail)
           [page spaceFrom:start before:kind == 0 ? 13 : 0 after:kind == 0 ? 5 : 2];
           return;
         }
-      if (!page.inlineLinks && !page.dired && !page.workbench)
+      if (!page.inlineLinks && !page.workbench)
         [page append:@"- " font:page.normal color:page.muted];
       NSRange range = NSMakeRange (page.content.length, name.length);
-      BOOL marked = page.dired && [name hasPrefix:@"* "];
-      NSColor *color = marked ? host.syntaxColors[4] :
-        page.dired && kind == 2 ? page.ink : page.accent;
-      NSFont *font = page.workbench ? page.actionFont : (kind == 2 && !marked ? page.normal : page.bold);
+      NSColor *color = page.accent;
+      NSFont *font = page.workbench ? page.actionFont : (kind == 2 ? page.normal : page.bold);
       [page append:name font:font color:color];
       if (index >= 0 && (NSUInteger)index == page.links.count)
         {
@@ -347,7 +324,7 @@ cf_gui_page_row (int kind, int index, const char *label, const char *detail)
         }
       if (*detail)
         {
-          NSString *gap = page.dired ? @"\t\u00a0\u00a0" : page.workbench ? @"\t" : @"  ";
+          NSString *gap = page.workbench ? @"\t" : @"  ";
           [page append:[gap stringByAppendingString:[NSString stringWithUTF8String:detail]]
                  font:page.small color:page.muted];
         }
@@ -359,7 +336,7 @@ cf_gui_page_row (int kind, int index, const char *label, const char *detail)
               if (*detail) page.fileWidth = MAX (page.fileWidth, ceil ([name sizeWithAttributes:@{NSFontAttributeName:font}].width));
               [page.fileRows addObject:[NSValue valueWithRange:NSMakeRange (start, page.content.length - start)]];
             }
-          else if (!page.dired) [page spaceFrom:start before:0 after:2];
+          else [page spaceFrom:start before:0 after:2];
         }
     }
 }
@@ -388,7 +365,6 @@ cf_gui_page_select (int selected)
         }
       if (selected < 0 || (NSUInteger)selected >= page.links.count) return;
       NSRange range = page.links[selected].rangeValue;
-      if (page.dired) range = [page.string lineRangeForRange:range];
       page.highlight = range;
       [page paintSelection];
       [page scrollRangeToVisible:range];
