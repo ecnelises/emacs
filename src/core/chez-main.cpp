@@ -84,6 +84,7 @@ usage (std::ostream &out)
          "  -nw, --tty   edit in the current terminal\n"
          "  --gui        open the Cocoa editor on macOS\n"
          "  --batch      read line-oriented Scheme editor commands from stdin\n"
+         "  --mcp        run the MCP JSON-RPC 2.0 server on stdio\n"
          "  -Q           use the bundled profile only\n"
          "  --recover    reopen matching drafts\n";
 }
@@ -127,6 +128,7 @@ try
         if (opt == "-nw" || opt == "--tty") mode = "tty";
         else if (opt == "--gui") mode = "gui";
         else if (opt == "--batch") mode = "native";
+        else if (opt == "--mcp") mode = "mcp";
         else if (opt == "--recover") recover = true;
         else if (i == 1 && opt.starts_with ("--daemon-notify="))
           notify = std::stoi (argv[i] + 16);
@@ -155,7 +157,7 @@ try
             return 2;
           }
       }
-    if (server && (mode == "native" || !script.empty ()))
+    if (server && (mode == "native" || mode == "mcp" || !script.empty ()))
       throw std::runtime_error ("Server needs an interactive editor");
     if (background_index) return background (exe, argc, argv, background_index);
     if (notify >= 0)
@@ -180,7 +182,7 @@ try
         if (mode == "gui")
           { std::cerr << "Cocoa requires macOS\n"; return 2; }
 #endif
-        if (recover && mode == "native")
+        if (recover && (mode == "native" || mode == "mcp"))
           { std::cerr << "Recovery requires an interactive editor\n"; return 2; }
         if (profile)
           setenv ("CHEZ_EDITOR_PROFILE", *profile ? profile : (root / "init.scm").c_str (), 1);
@@ -192,7 +194,7 @@ try
         script = root / (mode + ".scm");
         args.push_back ("@embedded");
         if (recover) args.push_back ("--recover");
-        if (mode != "native") args.push_back ("--");
+        if (mode != "native" && mode != "mcp") args.push_back ("--");
       }
     args.insert (args.end (), argv + i, argv + argc);
     const auto petite = root / "petite.boot", boot = root / "chez.boot";

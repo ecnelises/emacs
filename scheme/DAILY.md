@@ -317,6 +317,12 @@ one expanded manual. It displays files as text and never evaluates them.
 
 ## Local clients
 
+For external AI agents, `out/daily/revemacs --mcp [WORKSPACE_ROOT]` starts an
+MCP JSON-RPC 2.0 server over stdio with revision-checked reads, symbol listing,
+project search, atomic multi-file edits (`apply_edits`), one-step workspace undo
+(`undo_transaction`), and budgeted read-only Scheme evaluation (`eval_scheme`).
+All paths are confined to `WORKSPACE_ROOT` and `.git` metadata is refused.
+
 Start a service with `M-x server-start` or an interactive launch such as
 `revemacs --gui --server=work`. The bundle includes its client beside the
 editor in `Contents/MacOS`. The installed prefix includes both in `bin`.

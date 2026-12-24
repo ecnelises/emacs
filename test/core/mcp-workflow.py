@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""End-to-end test for `revemacs --mcp [WORKSPACE_ROOT]` over stdio JSON-RPC 2.0."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+exe = Path(sys.argv[1]).resolve()
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    a = root / "a.scm"
+    b = root / "b.txt"
+    orig_a = '(define (greet name)\n  (string-append "hello " name))\n'
+    orig_b = "line one\nneedle here\nline three\n"
+    a.write_text(orig_a)
+    b.write_text(orig_b)
+    (root / ".git").mkdir()
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+
+    env = dict(os.environ, HOME=str(root), CHEZ_EDITOR_STATE="off",
+               XDG_CONFIG_HOME=str(root), PATH="/usr/bin:/bin")
+    proc = subprocess.Popen(
+        [str(exe), "-Q", "--mcp", str(root)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, env=env,
+    )
+    next_id = 1
+
+    def rpc(method, params=None):
+        global next_id
+        rid = next_id
+        next_id += 1
+        msg = {"jsonrpc": "2.0", "id": rid, "method": method}
+        if params is not None:
+            msg["params"] = params
+        proc.stdin.write(json.dumps(msg) + "\n")
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+        assert line, f"EOF waiting for {method}; stderr={proc.stderr.read()}"
+        resp = json.loads(line)
+        assert resp["id"] == rid, resp
+        return resp
+
+    def call_tool(name, arguments=None):
+        resp = rpc("tools/call", {"name": name, "arguments": arguments or {}})
+        res = resp["result"]
+        text = res["content"][0]["text"]
+        return res["isError"], (text if res["isError"] else json.loads(text))
+
+    try:
+        init = rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}})
+        assert init["result"]["serverInfo"]["name"] == "rev-emacs"
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        proc.stdin.flush()
+        assert rpc("ping")["result"] == {}
+
+        tools = rpc("tools/list")["result"]["tools"]
+        names = {t["name"] for t in tools}
+        assert {"list_buffers", "read_document", "list_symbols", "search_project",
+                "apply_edits", "undo_transaction", "eval_scheme"} <= names, names
+
+        err, ra = call_tool("read_document", {"path": "a.scm"})
+        assert not err and ra["text"] == orig_a and ra["mode"] == "scheme", ra
+        err, rb = call_tool("read_document", {"path": "b.txt"})
+        assert not err and rb["text"] == orig_b, rb
+
+        err, syms = call_tool("list_symbols", {"path": "a.scm"})
+        assert not err and any(s["name"] == "greet" for s in syms["symbols"]), syms
+
+        err, srch = call_tool("search_project", {"query": "needle"})
+        assert not err and len(srch["matches"]) == 1 and srch["matches"][0]["path"] == "b.txt", srch
+        err, rsrch = call_tool("search_project", {"query": "line [a-z]+", "regexp": True})
+        assert not err and len(rsrch["matches"]) == 2, rsrch
+
+        # Atomic multi-file edit with save: true.
+        err, applied = call_tool("apply_edits", {
+            "save": True,
+            "edits": [
+                {"path": "a.scm", "expected_revision": ra["revision"],
+                 "start": orig_a.index("hello"), "end": orig_a.index("hello") + 5, "text": "hi"},
+                {"path": "b.txt", "expected_revision": rb["revision"],
+                 "start": orig_b.index("needle"), "end": orig_b.index("needle") + 6, "text": "FOUND"},
+            ],
+        })
+        assert not err and applied["applied"] == 2 and applied["saved"] is True, applied
+        assert "hi " in a.read_text() and "FOUND here" in b.read_text()
+
+        # Stale revision on second file rejects ENTIRE transaction.
+        new_rev_a = next(f["revision"] for f in applied["files"] if f["path"] == "a.scm")
+        err, bad = call_tool("apply_edits", {
+            "save": True,
+            "edits": [
+                {"path": "a.scm", "expected_revision": new_rev_a, "start": 0, "end": 0, "text": ";; BAD\n"},
+                {"path": "b.txt", "expected_revision": rb["revision"], "start": 0, "end": 0, "text": "BAD\n"},
+            ],
+        })
+        assert err and "Revision mismatch" in bad, bad
+        assert ";; BAD" not in a.read_text() and "BAD\n" not in b.read_text()
+
+        # Path traversal and .git metadata are refused.
+        for forbidden in ("../escape.txt", ".git/HEAD"):
+            err, msg = call_tool("read_document", {"path": forbidden})
+            assert err, (forbidden, msg)
+
+        # Atomic one-step undo restores both files on disk.
+        err, undone = call_tool("undo_transaction", {"save": True})
+        assert not err and undone["undone"] is True, undone
+        assert a.read_text() == orig_a, a.read_text()
+        assert b.read_text() == orig_b, b.read_text()
+
+        # Sandboxed, budgeted Scheme evaluation.
+        err, ev = call_tool("eval_scheme", {"expression": "(+ 1 2 3)"})
+        assert not err and ev["result"] == "6", ev
+        err, tout = call_tool("eval_scheme", {"expression": "(let loop () (loop))"})
+        assert err and "budget" in tout.lower(), tout
+        err, blocked = call_tool("eval_scheme", {"expression": '(delete-file "a.scm")'})
+        assert err and a.exists(), blocked
+
+        proc.stdin.close()
+        assert proc.wait(timeout=5) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+print("MCP server workflow passed")
