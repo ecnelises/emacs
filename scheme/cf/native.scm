@@ -424,20 +424,22 @@
             ;; A generated transcript has no editable history. Keep the
             ;; same slot and pane IDs when streaming its next revision.
             ((replace-output)
-             (when (or (positive? (scope d)) (history-live? history focus))
-               (error 'output "Output has edits or a restriction"))
-             (let ((copy (check (branch d))))
-               (dynamic-wind
-                 void
-                 (lambda ()
-                   (edits! copy (vector (vector 0 (size d) (car args))))
-                   (check (move copy (cadr args)))
-                   (vector-set! (car current) focus copy)
-                   (vector-set! (cdr current) focus #f)
-                   (set! copy #f)
-                   (set! typing #f)
-                   (release d))
-                 (lambda () (when copy (release copy))))))
+             (let ((force? (and (pair? (cddr args)) (caddr args))))
+               (when (or (positive? (scope d)) (and (not force?) (history-live? history focus)))
+                 (error 'output "Output has edits or a restriction"))
+               (let ((copy (check (branch d))))
+                 (dynamic-wind
+                   void
+                   (lambda ()
+                     (edits! copy (vector (vector 0 (size d) (car args))))
+                     (check (move copy (cadr args)))
+                     (when force? (history-clear-slot! history focus))
+                     (vector-set! (car current) focus copy)
+                     (vector-set! (cdr current) focus #f)
+                     (set! copy #f)
+                     (set! typing #f)
+                     (release d))
+                   (lambda () (when copy (release copy)))))))
             ;; Update a transcript buffer (e.g. a live terminal) without
             ;; stealing focus from the pane the user is typing in.
             ((replace-output-slot)

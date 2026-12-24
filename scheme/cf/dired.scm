@@ -7,13 +7,15 @@
   (export dired-commands dired-visit dired-state? dired-state-root dired-state-origin
           dired-buffer-selection directory-selection-override)
   (import (chezscheme) (cf interactive) (cf files) (cf navigator) (cf orderless)
-          (cf buffer-regexp) (cf actions) (only (cf directory-edit) directory-edit-action))
+          (cf buffer-regexp) (cf actions) (cf text-flow)
+          (only (cf runtime) set-local! local-set-key! with-buffer)
+          (only (cf directory-edit) directory-edit-action wdired-editable-entries wdired-apply-renames!))
 
   (define-record-type dired-state
     (fields (mutable root) (mutable origin)
             (mutable rows) (mutable starts) (mutable columns) (mutable stamps)
             marks flags (mutable filter) (mutable expanded)
-            (mutable hidden?) (mutable details?) (mutable order)))
+            (mutable hidden?) (mutable details?) (mutable order) (mutable wdired)))
 
   ;; New buffers start from the most recently chosen display options.
   (define default-hidden? #t)
@@ -174,6 +176,23 @@
 
   ;; Visit or create the buffer listing PATH. An existing buffer is reused
   ;; and refreshed, as with C-x d in Emacs. PREFERRED selects a row.
+  (define wdired-keys
+    '(("C-c C-c" . wdired-finish-edit) ("C-x C-s" . wdired-finish-edit)
+      ("C-c C-k" . wdired-abort-changes)))
+
+  (define (set-dired-keys! ctx wdired?)
+    (with-buffer (ctx 'buffer-id (ctx 'slot)) 'dired
+      (lambda ()
+        (if wdired?
+            (begin
+              (for-each (lambda (e) (local-set-key! (car e) #f)) keys)
+              (for-each (lambda (e) (local-set-key! (car e) (cdr e))) wdired-keys)
+              (set-local! 'buffer-read-only #f))
+            (begin
+              (for-each (lambda (e) (local-set-key! (car e) #f)) wdired-keys)
+              (for-each (lambda (e) (local-set-key! (car e) (cdr e))) keys)
+              (set-local! 'buffer-read-only #t))))))
+
   (define (dired-visit ctx path preferred . other)
     (define root (canonical path))
     (define other? (and (pair? other) (car other)))
@@ -185,7 +204,7 @@
       (else
        (let* ((s (make-dired-state root (origin-of ctx) '#() '#() '#() #f
                                    (make-hashtable string-hash string=?) (make-hashtable string-hash string=?)
-                                   "" '() default-hidden? default-details? default-order))
+                                   "" '() default-hidden? default-details? default-order #f))
               (text (render s)) (i (row-for s preferred)))
          (parameterize ((auxiliary-directory root))
            (ctx (if other? 'make-auxiliary-other 'make-auxiliary) (buffer-label root) text s keys #t
@@ -314,24 +333,49 @@
                 (refresh! ctx s at)
                 message))))))
 
+  (define (enter-wdired ctx)
+    (let* ((s (state ctx)) (root (dired-state-root s)))
+      (when (dired-state-wdired s)
+        (error 'wdired "Already in Wdired mode"))
+      (let* ((all (dired-state-stamps s))
+             (files (filter values (map (lambda (row)
+                                          (let ((p (row-path row)))
+                                            (and p (hashtable-ref all p #f)
+                                                 (cons p (hashtable-ref all p #f)))))
+                                        (vector->list (dired-state-rows s))))))
+        (let-values (((safe text point) (wdired-editable-entries root files (target ctx s))))
+          (ctx 'refresh-output s text point)
+          (dired-state-wdired-set! s safe)
+          (set-dired-keys! ctx #t)
+          "Wdired. Edit filenames   C-c C-c rename   C-c C-k cancel"))))
+
+  (define (finish-wdired apply?)
+    (lambda (ctx)
+      (let* ((s (state ctx)) (entries (dired-state-wdired s)))
+        (unless entries (error 'wdired "Open Wdired first"))
+        (let* ((root (dired-state-root s))
+               (count (if apply?
+                          (wdired-apply-renames! ctx root entries (split-text-lines (ctx 'visible (ctx 'slot))))
+                          0)))
+          (dired-state-wdired-set! s #f)
+          (set-dired-keys! ctx #f)
+          (let* ((text (render s)) (i (row-for s #f)))
+            (ctx 'refresh-output s text (column s i) #t))
+          (if apply? (format "Renamed ~a files" count) "Directory edits cancelled")))))
+
   (define (operate op)
     (lambda (ctx)
-      (let* ((s (state ctx)) (root (dired-state-root s)) (at (current-row ctx s))
-             (files (case op
-                      ((undo) '())
-                      ((flagged)
-                       (let ((f (selection ctx s (dired-state-flags s) #f)))
-                         (when (null? f) (error 'dired "No files flagged for deletion"))
-                         f))
-                      ((wdired) (let ((all (dired-state-stamps s)))
-                                  (filter values (map (lambda (row)
-                                                        (let ((p (row-path row)))
-                                                          (and p (hashtable-ref all p #f)
-                                                               (cons p (hashtable-ref all p #f)))))
-                                                      (vector->list (dired-state-rows s))))))
-                      (else (dired-buffer-selection ctx s))))
-             (command (directory-edit-action (if (eq? op 'flagged) 'trash op) root files (target ctx s))))
-        (if (eq? op 'wdired) (run ctx command)
+      (if (eq? op 'wdired)
+          (enter-wdired ctx)
+          (let* ((s (state ctx)) (root (dired-state-root s)) (at (current-row ctx s))
+                 (files (case op
+                          ((undo) '())
+                          ((flagged)
+                           (let ((f (selection ctx s (dired-state-flags s) #f)))
+                             (when (null? f) (error 'dired "No files flagged for deletion"))
+                             f))
+                          (else (dired-buffer-selection ctx s))))
+                 (command (directory-edit-action (if (eq? op 'flagged) 'trash op) root files (target ctx s))))
             (let ((message (run ctx command)))
               (forget! s files)
               (refresh! ctx s at)
@@ -407,6 +451,8 @@
       (cmd "dired-do-compress" "Compress or decompress marked or current files." (operate 'compress))
       (cmd "dired-undo" "Undo the last rename batch or trash in this directory." (operate 'undo))
       (cmd "wdired-change-to-wdired-mode" "Edit the names in this directory." (operate 'wdired))
+      (cmd "wdired-finish-edit" "Commit edited directory names." (finish-wdired #t))
+      (cmd "wdired-abort-changes" "Discard edited directory names." (finish-wdired #f))
       (cmd "dired-toggle-read-only" "Edit the names in this directory." (operate 'wdired))
       (cmd "dired-do-copy" "Copy marked or current files." (transfer 'copy))
       (cmd "dired-do-rename" "Move marked files or rename the current file." (transfer 'rename))

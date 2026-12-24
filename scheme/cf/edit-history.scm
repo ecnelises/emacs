@@ -2,7 +2,7 @@
 ;; A change owns the old drafts for exactly the slots it changed.
 ;; Switches, point movement and unrelated edits must not consume history.
 (library (cf edit-history)
-  (export make-history history-record! history-close! history-cleanup! history-token
+  (export make-history history-record! history-close! history-clear-slot! history-cleanup! history-token
           history-step! history-neighbor history-live? history-entry history-change)
   (import (chezscheme))
 
@@ -102,6 +102,16 @@
                         (if lost (remq lost entries) entries))))
         (when lost ((journal-release h) (cadr lost)))
         (and (pair? next) (make-change (change-token g) (remap (change-owner g)) next))))
+    (journal-past-set! h (filter values (map project (journal-past h))))
+    (journal-future-set! h (filter values (map project (journal-future h)))))
+  (define (history-clear-slot! h slot)
+    (define (project g)
+      (let* ((entries (change-entries g)) (lost (assv slot entries))
+             (next (if lost (remq lost entries) entries)))
+        (when lost ((journal-release h) (cadr lost)))
+        (and (pair? next) (make-change (change-token g)
+                                       (and (not (eqv? (change-owner g) slot)) (change-owner g))
+                                       next))))
     (journal-past-set! h (filter values (map project (journal-past h))))
     (journal-future-set! h (filter values (map project (journal-future h)))))
 )

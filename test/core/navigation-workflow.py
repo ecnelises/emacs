@@ -188,7 +188,9 @@ with TemporaryDirectory() as tmp:
     b.write_text("second")
     start,finish,abort=b"\x18\x11",b"\x03\x03",b"\x03\x0b"
     with editor(root/"main.txt","keep", CHEZ_EDITOR_STATE=str(root/"state")) as (send,check):
-        send(dired+b"group\r"+start,b"Wdired. Edit filenames")
+        screen = send(dired+b"group\r"+start,b"Wdired. Edit filenames")
+        assert b"*Wdired*" not in screen, screen[-400:]
+        assert b"group" in screen, screen[-400:]
         send(b"\x18hbravo\ralpha"+finish,b"Rename 2 file")
         send(b"yes\r",b"Renamed 2 files")
         assert a.read_text()=="second" and b.read_text()=="first"
