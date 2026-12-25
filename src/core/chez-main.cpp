@@ -5,12 +5,18 @@
 #include <iostream>
 #include <string_view>
 #include <vector>
+#ifdef _WIN32
+# include "chez-win.h"
+# include <fcntl.h>
+# include <io.h>
+#else
 #include <unistd.h>
 #include <sys/socket.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <cerrno>
 #include "chez-socket.h"
+#endif
 #ifdef __APPLE__
 # include <mach-o/dyld.h>
 extern "C" void cf_gui_terminate (void);
@@ -19,6 +25,33 @@ extern "C" void cf_gui_terminate (void);
 
 namespace fs = std::filesystem;
 
+#ifdef _WIN32
+static void
+bind_console_stream (DWORD stream, int fd, const wchar_t *device, DWORD access)
+{
+  DWORD mode;
+  if (GetConsoleMode (GetStdHandle (stream), &mode)) return;
+  rev::win::Handle console (CreateFileW (device, access, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                        nullptr, OPEN_EXISTING, 0, nullptr));
+  if (!console) throw std::runtime_error ("No Windows console is attached. Use a terminal or --batch.");
+  int replacement = _open_osfhandle (reinterpret_cast<intptr_t> (console.value), _O_BINARY);
+  if (replacement < 0) throw std::runtime_error ("Cannot open the Windows console stream");
+  console.release ();
+  if (replacement != fd)
+    {
+      int result = _dup2 (replacement, fd);
+      _close (replacement);
+      if (result) throw std::runtime_error ("Cannot bind the Windows console stream");
+    }
+  if (!SetStdHandle (stream, reinterpret_cast<HANDLE> (_get_osfhandle (fd))))
+    throw std::runtime_error ("Cannot set the Windows console handle");
+}
+
+static UINT initial_codepage;
+static void restore_codepage () { if (initial_codepage) SetConsoleOutputCP (initial_codepage); }
+#endif
+
+#ifndef _WIN32
 extern "C" void cf_tty_detached (int);
 extern "C" void cf_server_notify_fd (int);
 
@@ -60,11 +93,54 @@ background (const fs::path &exe, int argc, const char **argv, int index)
   std::cout << "Rev Emacs daemon " << pid << " at " << std::string (reply, n) << '\n';
   return 0;
 }
+#endif
+
+static fs::path
+input_path (const char *s)
+{
+#ifdef _WIN32
+  return rev::win::wide (s);
+#else
+  return s;
+#endif
+}
+
+static std::string
+path_string (const fs::path &path)
+{
+#ifdef _WIN32
+  return rev::win::utf8 (path.native ());
+#else
+  return path.native ();
+#endif
+}
+
+static void
+set_env (const char *name, const char *value)
+{
+#ifdef _WIN32
+  auto key = rev::win::wide (name);
+  auto text = value ? rev::win::wide (value) : std::wstring {};
+  if (!SetEnvironmentVariableW (key.c_str (), value ? text.c_str () : nullptr)
+      && (value || GetLastError () != ERROR_ENVVAR_NOT_FOUND))
+    throw std::runtime_error (std::string ("Cannot set ") + name);
+#else
+  if (value) setenv (name, value, 1);
+  else unsetenv (name);
+#endif
+}
 
 static fs::path
 executable (const char *argv0)
 {
-#ifdef __APPLE__
+#ifdef _WIN32
+  std::wstring path (32768, L'\0');
+  auto size = GetModuleFileNameW (nullptr, path.data (), DWORD (path.size ()));
+  if (!size || size == path.size ())
+    throw std::runtime_error ("Cannot locate the Rev Emacs executable");
+  path.resize (size);
+  return fs::canonical (path);
+#elif defined __APPLE__
   uint32_t size = 0;
   _NSGetExecutablePath (nullptr, &size);
   std::vector<char> path (size);
@@ -76,6 +152,7 @@ executable (const char *argv0)
   return fs::canonical (argv0);
 }
 
+#ifndef _WIN32
 static int
 connect_rpc_socket (const std::string &socket_name)
 {
@@ -186,29 +263,39 @@ run_rpc_stdio (const std::string &socket_name)
         }
     }
 }
+#endif
 
 static void
 usage (std::ostream &out)
 {
-  out << "Usage: revemacs [-nw | --gui | --batch] [-Q | --scheme-init=FILE] [--recover] [--] [FILE ...]\n"
+  out <<
+         "Usage: revemacs [-nw | --gui | --batch] [-Q | --scheme-init=FILE] [--recover] [--] [FILE ...]\n"
+#ifndef _WIN32
          "       revemacs [-nw | --gui] [--server[=NAME] | --daemon[=NAME] | --fg-daemon[=NAME]]\n"
          "       revemacs --attach [--socket=NAME | --transport=CMD]\n"
          "       revemacs --rpc [--socket=NAME] METHOD [JSON-PARAMS]\n"
          "       revemacs --rpc-stdio [--socket=NAME]\n"
+#endif
          "       revemacs --script FILE [ARG ...]\n"
          "  -nw, --tty   edit in the current terminal\n"
+#ifdef _WIN32
+         "  --gui        open the native Windows editor\n"
+#else
          "  --gui        open the Cocoa editor on macOS\n"
+#endif
          "  --batch      read line-oriented Scheme editor commands from stdin\n"
          "  --mcp        run the MCP JSON-RPC 2.0 server on stdio\n"
+#ifndef _WIN32
          "  --attach     attach a thin TTY client to a running editor over rev-emacs/1\n"
          "  --rpc        send one JSON-RPC 2.0 request to a running editor\n"
          "  --rpc-stdio  bridge JSON-RPC 2.0 lines between stdio and a running editor\n"
+#endif
          "  -Q           use the bundled profile only\n"
          "  --recover    reopen matching drafts\n";
 }
 
-int
-main (int argc, const char **argv)
+static int
+run_editor (int argc, const char **argv)
 try
   {
     const auto exe = executable (argv[0]);
@@ -249,7 +336,7 @@ try
         if (opt == "-h" || opt == "--help")
           { usage (std::cout); return 0; }
         if (opt == "--script" && i + 1 < argc)
-          { script = fs::absolute (argv[++i]); ++i; break; }
+          { script = fs::absolute (input_path (argv[++i])); ++i; break; }
         if (opt == "-nw" || opt == "--tty") mode = "tty";
         else if (opt == "--gui") mode = "gui";
         else if (opt == "--batch") mode = "native";
@@ -289,6 +376,19 @@ try
             return 2;
           }
       }
+    set_env ("REV_EMACS_START_SERVER", nullptr);
+    set_env ("REV_EMACS_DAEMON", nullptr);
+#ifdef _WIN32
+    if (server || notify >= 0 || rpc_stdio || rpc_oneshot || mode == "attach" || !transport_cmd.empty ())
+      throw std::runtime_error ("Editor sockets, daemon mode and attach are currently unavailable on Windows");
+    if (!GetEnvironmentVariableW (L"HOME", nullptr, 0))
+      {
+        DWORD n = GetEnvironmentVariableW (L"USERPROFILE", nullptr, 0);
+        std::wstring home (n, L'\0');
+        if (n && GetEnvironmentVariableW (L"USERPROFILE", home.data (), n) == n - 1)
+          SetEnvironmentVariableW (L"HOME", home.c_str ());
+      }
+#else
     if (rpc_stdio)
       return run_rpc_stdio (socket_name);
     if (rpc_oneshot)
@@ -312,33 +412,44 @@ try
         if (!daemon || notify < 3) throw std::runtime_error ("Invalid startup channel");
         cf_server_notify_fd (notify);
       }
-    unsetenv ("REV_EMACS_START_SERVER");
-    unsetenv ("REV_EMACS_DAEMON");
-    if (server) setenv ("REV_EMACS_START_SERVER", server_name.c_str (), 1);
+    if (server) set_env ("REV_EMACS_START_SERVER", server_name.c_str ());
     if (daemon)
       {
-        setenv ("REV_EMACS_DAEMON", mode.c_str (), 1);
+        set_env ("REV_EMACS_DAEMON", mode.c_str ());
         if (mode == "tty") cf_tty_detached (1);
       }
+#endif
 #ifdef __APPLE__
     const bool gui_session = script.empty () && mode == "gui";
 #endif
     if (script.empty ())
       {
-#ifndef __APPLE__
+#if !defined __APPLE__ && !defined _WIN32
         if (mode == "gui")
           { std::cerr << "Cocoa requires macOS\n"; return 2; }
 #endif
         if (recover && (mode == "native" || mode == "mcp" || mode == "attach"))
           { std::cerr << "Recovery requires an interactive editor\n"; return 2; }
+#ifdef _WIN32
+        if (mode == "tty")
+          {
+            // A child attached to ConPTY may still inherit redirected
+            // standard handles. Bind its actual console before Chez boots.
+            bind_console_stream (STD_INPUT_HANDLE, 0, L"CONIN$", GENERIC_READ | GENERIC_WRITE);
+            bind_console_stream (STD_OUTPUT_HANDLE, 1, L"CONOUT$", GENERIC_READ | GENERIC_WRITE);
+          }
+#endif
         if (profile)
-          setenv ("CHEZ_EDITOR_PROFILE", *profile ? profile : (root / "init.scm").c_str (), 1);
+          set_env ("CHEZ_EDITOR_PROFILE", *profile ? profile : path_string (root / "init.scm").c_str ());
         // Finder can start an untitled workspace in the filesystem root.
         if (bundle && mode == "gui" && i == argc && fs::current_path () == "/")
           if (const char *home = std::getenv ("HOME"); home && fs::is_directory (home))
             fs::current_path (home);
-        setenv ("EMACS_CHEZ", exe.c_str (), 1);
+        set_env ("EMACS_CHEZ", path_string (exe).c_str ());
         script = root / (mode + ".scm");
+#ifdef _WIN32
+        if (mode == "gui") script = root / "windows-gui.scm";
+#endif
         args.push_back ("@embedded");
         if (mode == "attach")
           {
@@ -360,11 +471,15 @@ try
         std::cerr << "Missing script " << script << " or Chez boot images in " << root << '\n';
         return 1;
       }
+#ifdef _WIN32
+    initial_codepage = GetConsoleOutputCP ();
+    if (initial_codepage) std::atexit (restore_codepage);
+#endif
     Sscheme_init (nullptr);
-    Sregister_boot_file (petite.c_str ());
-    Sregister_boot_file (boot.c_str ());
-    Sbuild_heap (exe.c_str (), nullptr);
-    const int result = Sscheme_script (script.c_str (), args.size (), args.data ());
+    Sregister_boot_file (path_string (petite).c_str ());
+    Sregister_boot_file (path_string (boot).c_str ());
+    Sbuild_heap (path_string (exe).c_str (), nullptr);
+    const int result = Sscheme_script (path_string (script).c_str (), int (args.size ()), args.data ());
     Sscheme_deinit ();
 #ifdef __APPLE__
     if (!result && gui_session) cf_gui_terminate ();
@@ -376,3 +491,29 @@ catch (const std::exception &e)
     std::cerr << "revemacs: " << e.what () << '\n';
     return 1;
   }
+
+#ifdef _WIN32
+int
+wmain (int argc, wchar_t **argv)
+try
+{
+  std::vector<std::string> storage;
+  storage.reserve (argc);
+  for (int i = 0; i < argc; ++i) storage.push_back (rev::win::utf8 (argv[i]));
+  std::vector<const char *> args;
+  args.reserve (argc);
+  for (const auto &arg : storage) args.push_back (arg.c_str ());
+  return run_editor (argc, args.data ());
+}
+catch (const std::exception &e)
+{
+  std::cerr << "revemacs: " << e.what () << '\n';
+  return 1;
+}
+#else
+int
+main (int argc, const char **argv)
+{
+  return run_editor (argc, argv);
+}
+#endif

@@ -21,7 +21,11 @@
     (when (zero? (resize w h)) (error 'terminal "Cannot resize PTY")))
   (define (terminal-open! dir w h kind)
     (define (spawn cwd argv)
-      (let* ((args (string->utf8 (apply string-append (map (lambda (s) (string-append s "\x0;")) argv))))
+      (let* ((program (if (windows-host?) (resolve-program (car argv)) (car argv)))
+             (args (begin
+                     (unless program (error 'terminal "Cannot find executable" (car argv)))
+                     (string->utf8 (apply string-append
+                                     (map (lambda (s) (string-append s "\x0;")) (cons program (cdr argv)))))))
              (id (start cwd w h args (bytevector-length args))))
         (when (zero? id) (error 'terminal "Cannot open project PTY"))
         (register-terminal! id dir kind)))
@@ -44,9 +48,7 @@
                  (spawn dir (list cmd "-nx" "-iex" "set auto-load off" "--args" path))))
                (else (error 'debug "Install LLDB or GDB to debug this project")))))
       (kind (spawn dir (append (worker-command) '("repl"))))
-      (else
-       (let ((shell (getenv "SHELL")))
-         (spawn dir (list (or (and shell (path-absolute? shell) (resolve-program shell)) "/bin/sh") "-i"))))))
+      (else (spawn dir (local-shell-argv)))))
   (define (terminal-close!) (close))
   (define (terminal-input! bytes)
     (when (zero? (send bytes (bytevector-length bytes)))

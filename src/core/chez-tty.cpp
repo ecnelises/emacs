@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // POSIX services for the independent Scheme editor.
-#include "vt.h"
-#include "ttyemoji.h"
 #include "blake3.h"
 #include <sys/file.h>
 #include <cerrno>
@@ -67,12 +65,6 @@ matches (int fd, const char *expected, size_t n)
 }
 
 extern "C" {
-void
-cf_draft_digest (const unsigned char *data, size_t size, char *out)
-{
-  emacs_blake3_hex (data, size, out);
-}
-
 // Resolve directory aliases, retaining the final component because
 // guarded saves deliberately refuse to replace a symbolic link.
 int
@@ -88,8 +80,8 @@ try
     std::string canonical (resolved);
     free (resolved);
     canonical += "/" + name.substr (slash + 1);
-    cf_draft_digest (reinterpret_cast<const unsigned char *> (canonical.data ()),
-                     canonical.size (), key);
+    emacs_blake3_hex (reinterpret_cast<const unsigned char *> (canonical.data ()),
+                      canonical.size (), key);
     return 1;
   }
 catch (...) { return -1; }
@@ -191,16 +183,6 @@ cf_tty_size ()
     return (24u << 16) | 80;
   return (unsigned (w.ws_row) << 16) | w.ws_col;
 }
-
-unsigned cf_tty_cluster (const unsigned char *bytes, unsigned count)
-{
-  unsigned text[EMACS_TTY_EMOJI_MAX];
-  if (!count || count > EMACS_TTY_EMOJI_MAX) return 0;
-  std::memcpy (text, bytes, count * sizeof (unsigned));
-  return emacs_tty_emoji_length (text, count);
-}
-
-int cf_tty_width (unsigned ch) { return emacs_vt_scalar_width (ch); }
 
 // Zero means idle. A hangup must terminate the input loop.
 int

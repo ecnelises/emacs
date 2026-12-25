@@ -98,6 +98,8 @@
     (define subscribers 0)
     (define last-signature #f)
     (define (start! name)
+      (unless (foreign-entry? "cf_server_start")
+        (error 'server "Editor sockets are unavailable on this platform"))
       (when endpoint (error 'server "Server already running"))
       (let ((problem ((force listen) name)))
         (unless (string=? problem "")

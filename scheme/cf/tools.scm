@@ -13,11 +13,13 @@
   (define tool-stop! (foreign-procedure "cf_tool_close" (int) void))
 
   (define (tool-start! channel dir argv)
-    (let ((args (string->utf8
-                  (with-output-to-string
-                    (lambda ()
-                      (for-each (lambda (s) (display s) (write-char #\nul)) argv))))))
-      (when (zero? (start channel dir args (bytevector-length args)))
+    (let* ((program (if (windows-host?) (resolve-program (car argv)) (car argv)))
+           (args (and program (string->utf8
+                               (with-output-to-string
+                                 (lambda ()
+                                   (for-each (lambda (s) (display s) (write-char #\nul))
+                                             (cons program (cdr argv)))))))))
+      (when (or (not args) (zero? (start channel dir args (bytevector-length args))))
         (error 'tool (string-append "Cannot start " (car argv))))))
   (define (tool-wait! deadline)
     (when (> (milliseconds) deadline) (error 'tool "Tool timed out"))

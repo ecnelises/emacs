@@ -1,21 +1,91 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Independent output streams for a build and short Git queries.
+#include <map>
+#include <string>
+#ifdef _WIN32
+# include "chez-win-process.h"
+# include <filesystem>
+#else
 #include <cerrno>
 #include <csignal>
 #include <cstring>
 #include <vector>
 #include <sys/socket.h>
 #include <fcntl.h>
-#include <map>
-#include <string>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
 # include <crt_externs.h>
 #endif
+#endif
 
 namespace {
+#ifdef _WIN32
+using namespace rev::win;
+struct Job {
+  Process child;
+  Handle output;
+
+  void cancel ()
+  {
+    output.reset ();
+    child.stop ();
+  }
+} git;
+std::map<std::string, Job, std::less<>> builds;
+
+int
+launch (Job &job, const std::wstring &program, std::wstring line, bool merge_errors,
+        HANDLE input, const char *directory)
+{
+  if (job.child.process || !std::filesystem::path (program).is_absolute ()) return 0;
+  SECURITY_ATTRIBUTES sa {sizeof sa, nullptr, TRUE};
+  Handle null_file (CreateFileW (L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 &sa, OPEN_EXISTING, 0, nullptr));
+  Handle reader, writer;
+  if (!null_file || !output_pipe (reader, writer)) return 0;
+  HANDLE inherited[] = {writer.value, null_file.value, input};
+  Attributes attributes;
+  if (!attributes.set (PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof (HANDLE) * (input ? 3 : 2)))
+    return 0;
+  STARTUPINFOEXW startup {};
+  startup.lpAttributeList = attributes.list;
+  startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  startup.StartupInfo.hStdInput = input ? input : null_file.value;
+  startup.StartupInfo.hStdOutput = writer.value;
+  startup.StartupInfo.hStdError = merge_errors ? writer.value : null_file.value;
+  if (!job.child.start (program, std::move (line), directory, startup, true, CREATE_NO_WINDOW)) return 0;
+  job.output = std::move (reader);
+  return 1;
+}
+
+int
+launch (Job &job, const char *program, const char *const *args, bool merge_errors,
+        HANDLE input = nullptr, const char *directory = nullptr) noexcept
+try
+{
+  return launch (job, wide (program), command_line (args), merge_errors, input, directory);
+}
+catch (...) { return 0; }
+
+int
+read_output (Job &job, unsigned char *bytes, int capacity)
+{
+  if (!job.child.process || capacity <= 0) return -256;
+  if (job.output)
+    {
+      int n = read_available (job.output.value, bytes, DWORD (capacity));
+      if (n > 0) return n;
+      if (n < 0) job.output.reset ();
+    }
+  if (!job.child.exited ()) return 0;
+  DWORD status;
+  if (!GetExitCodeProcess (job.child.process.value, &status)) status = 255;
+  job.cancel ();
+  return -1 - int (std::min (status, DWORD (255)));
+}
+#else
 struct Job {
   pid_t pid = -1;
   int output = -1;
@@ -143,15 +213,26 @@ read_output (Job &job, unsigned char *bytes, int capacity)
     return -256;
   return -1 - (WIFEXITED (status) ? WEXITSTATUS (status) : 128 + WTERMSIG (status));
 }
+#endif
 }
 
 extern "C" int
 cf_job_start (const char *dir, const char *command) noexcept
 try
 {
+#ifdef _WIN32
+  std::wstring system (MAX_PATH, L'\0');
+  auto n = GetSystemDirectoryW (system.data (), UINT (system.size ()));
+  if (!n || n >= system.size ()) return 0;
+  system.resize (n);
+  system += L"\\cmd.exe";
+  return launch (builds[dir], system, quote_argument (system) + L" /d /s /c \"" + wide (command) + L"\"",
+                 true, nullptr, dir);
+#else
   const char *args[] = {"sh", "-c", "unset CDPATH; cd \"$1\" && exec /bin/sh -c \"$2\"",
                         "chez-editor", dir, command, nullptr};
   return launch (builds[dir], "/bin/sh", args, true);
+#endif
 }
 catch (...) { return 0; }
 
@@ -180,6 +261,10 @@ cf_job_cancel (const char *dir)
 namespace {
 constexpr unsigned tool_count = 33;
 struct Tool : Job {
+#ifdef _WIN32
+  Handle input;
+  void finish_input () { input.reset (); }
+#else
   int input = -1;
   void finish_input ()
   {
@@ -187,6 +272,7 @@ struct Tool : Job {
     input = -1;
   }
   ~Tool () { finish_input (); }
+#endif
 } tools[tool_count];
 }
 
@@ -211,6 +297,13 @@ try
     argv.push_back (nullptr);
     cf_tool_close (channel);
     Tool &tool = tools[channel];
+#ifdef _WIN32
+    Handle reader, writer;
+    if (!input_pipe (reader, writer) || !launch (tool, argv.front (), argv.data (), false, reader.value, dir))
+      return 0;
+    tool.input = std::move (writer);
+    return 1;
+#else
     int fd[2];
     if (socketpair (AF_UNIX, SOCK_STREAM, 0, fd)) return 0;
 #ifdef SO_NOSIGPIPE
@@ -229,18 +322,26 @@ try
       }
     tool.input = fd[0];
     return 1;
+#endif
   }
 catch (...) { return 0; }
 
 extern "C" int
 cf_tool_send (unsigned channel, const char *bytes, size_t offset, size_t n)
 {
+#ifdef _WIN32
+  if (channel >= tool_count || !tools[channel].input) return -1;
+#else
   if (channel >= tool_count || tools[channel].input < 0) return -1;
+#endif
   if (!n)
     {
       tools[channel].finish_input ();
       return 0;
     }
+#ifdef _WIN32
+  return write_available (tools[channel].input.value, bytes + offset, n);
+#else
 #ifdef MSG_NOSIGNAL
   constexpr int flags = MSG_NOSIGNAL;
 #else
@@ -249,6 +350,7 @@ cf_tool_send (unsigned channel, const char *bytes, size_t offset, size_t n)
   auto count = send (tools[channel].input, bytes + offset, n, flags);
   if (count < 0 && (errno == EAGAIN || errno == EINTR)) return 0;
   return count;
+#endif
 }
 
 extern "C" int

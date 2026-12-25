@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.25)
 project(EmacsEvolution LANGUAGES C CXX)
 
+if(MSVC)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
+  if(WIN32 AND EMACS_BUILD_CHEZ)
+    # Match the static Chez kernel and its compression libraries.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+  endif()
+endif()
+
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(FATAL_ERROR "Use an out-of-tree build, e.g. cmake -S . -B out")
 endif()
@@ -26,7 +34,7 @@ target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_B
 if(UNIX)
   find_package(Iconv REQUIRED)
   find_package(ZLIB REQUIRED)
-  set(chez_native_sources src/core/chez-server.cpp src/core/chez-codec.cpp src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-job.cpp
+  set(chez_native_sources src/core/chez-server.cpp src/core/chez-codec.cpp src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-tty-common.cpp src/core/chez-job.cpp
                           src/core/chez-terminal.cpp src/core/chez-syntax.cpp src/core/chez-actions.cpp
                           src/core/chez-regexp.cpp src/core/chez-diff.cpp)
   # Keep standalone packages relocatable. Grammars are loaded only from
@@ -83,6 +91,17 @@ if(UNIX)
   add_executable(emacs-remote lib-src/emacs-remote.cpp)
   target_link_libraries(emacs-remote PRIVATE emacs_core)
   target_compile_definitions(emacs-remote PRIVATE _FILE_OFFSET_BITS=64)
+endif()
+
+if(WIN32 AND EMACS_BUILD_CHEZ)
+  if(NOT MSVC)
+    message(FATAL_ERROR "The native Windows editor requires an MSVC-compatible toolchain.")
+  endif()
+  find_package(pcre2 CONFIG REQUIRED)
+  set(chez_native_sources src/core/chez-codec.cpp src/core/chez-text.cpp src/core/chez-diff.cpp
+    src/core/chez-regexp.cpp src/core/chez-syntax.cpp src/core/chez-win-files.cpp
+    src/core/chez-win-tty.cpp src/core/chez-tty-common.cpp src/core/chez-job.cpp src/core/chez-terminal.cpp)
+  set(chez_has_pcre ON)
 endif()
 
 add_executable(hexl lib-src/hexl.c)

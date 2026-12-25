@@ -2,15 +2,19 @@
 // One PTY and VT per project. Drain hidden grids without evaluating output.
 #include "vt.h"
 #include <algorithm>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <string>
+#ifdef _WIN32
+# include "chez-win-process.h"
+# include <filesystem>
+#else
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
-#include <cstring>
 #include <fcntl.h>
-#include <map>
-#include <memory>
 #include <spawn.h>
-#include <string>
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -18,12 +22,19 @@
 #ifdef __APPLE__
 # include <crt_externs.h>
 #endif
+#endif
 
 namespace {
 struct Terminal {
   unsigned id = 0;
+#ifdef _WIN32
+  HPCON console = nullptr;
+  rev::win::Handle input, output;
+  rev::win::Process child;
+#else
   int master = -1;
   pid_t pid = -1;
+#endif
   std::unique_ptr<emacs_vt, decltype (&emacs_vt_free)> grid {nullptr, emacs_vt_free};
   std::string pending;
   int painted_offset = 0;
@@ -42,6 +53,9 @@ struct Terminal {
 
   ~Terminal ()
   {
+#ifdef _WIN32
+    stop ();
+#else
     if (master >= 0)
       close (master); // Hang up the controlling terminal.
     if (pid > 0)
@@ -50,7 +64,18 @@ struct Terminal {
         while (waitpid (pid, nullptr, 0) < 0 && errno == EINTR)
           {}
       }
+#endif
   }
+
+#ifdef _WIN32
+  void stop ()
+  {
+    child.stop ();
+    input.reset ();
+    output.reset ();
+    if (console) ClosePseudoConsole (std::exchange (console, nullptr));
+  }
+#endif
 
   bool resize (int w, int h)
   {
@@ -70,15 +95,38 @@ struct Terminal {
         if (!grid)
           return false;
       }
+#ifdef _WIN32
+    return SUCCEEDED (ResizePseudoConsole (console, {SHORT (w), SHORT (h)}));
+#else
     winsize size {};
     size.ws_col = w;
     size.ws_row = h;
     return ioctl (master, TIOCSWINSZ, &size) == 0;
+#endif
   }
 
   bool start (const char *dir, int w, int h, const char *argv, size_t size)
   {
-#if defined POSIX_SPAWN_SETSID
+#ifdef _WIN32
+    using namespace rev::win;
+    auto args = parse_argv (argv, size);
+    if (args.empty ()) return false;
+    auto program = wide (args.front ());
+    if (!std::filesystem::path (program).is_absolute ()) return false;
+    Handle reader, writer;
+    if (!input_pipe (reader, input) || !output_pipe (output, writer)) return false;
+    w = std::clamp (w, 2, 512);
+    h = std::clamp (h, 1, 256);
+    if (FAILED (CreatePseudoConsole ({SHORT (w), SHORT (h)}, reader.value, writer.value, 0, &console)))
+      return false;
+    grid.reset (emacs_vt_new (w, h));
+    if (!grid) return false;
+    Attributes attributes;
+    if (!attributes.set (PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, console, sizeof console)) return false;
+    STARTUPINFOEXW startup {};
+    startup.lpAttributeList = attributes.list;
+    return child.start (program, command_line (args.data ()), dir, startup, false, 0);
+#elif defined POSIX_SPAWN_SETSID
     master = posix_openpt (O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (master < 0 || fcntl (master, F_SETFD, FD_CLOEXEC) < 0
         || grantpt (master) || unlockpt (master))
@@ -145,16 +193,26 @@ struct Terminal {
   {
     if (!pending.empty ())
       {
+#ifdef _WIN32
+        int n = rev::win::write_available (input.value, pending.data (), pending.size ());
+        if (n < 0) return -1;
+        pending.erase (0, n);
+#else
         ssize_t n = write (master, pending.data (), pending.size ());
         if (n > 0)
           pending.erase (0, n);
         else if (n < 0 && errno != EAGAIN && errno != EINTR)
           return -1;
+#endif
       }
     int changed = 0;
     for (int i = 0; i < 8; ++i)
       {
         unsigned char bytes[8192];
+#ifdef _WIN32
+        int n = rev::win::read_available (output.value, bytes, sizeof bytes);
+        if (n <= 0) break;
+#else
         ssize_t n = read (master, bytes, sizeof bytes);
         if (n <= 0)
           {
@@ -164,6 +222,7 @@ struct Terminal {
               return -1;
             break;
           }
+#endif
         emacs_vt_feed (grid.get (), bytes, n);
         const char *reply;
         size_t len = emacs_vt_take_replies (grid.get (), &reply);
@@ -171,11 +230,19 @@ struct Terminal {
           return -1;
         changed = 1;
       }
+#ifdef _WIN32
+    if (!changed && child.exited ())
+      {
+        stop ();
+        return -1;
+      }
+#else
     if (!changed && waitpid (pid, nullptr, WNOHANG) == pid)
       {
         pid = -1;
         return -1;
       }
+#endif
     if (redraw)
       {
         redraw = false;
@@ -633,6 +700,9 @@ try
     if (state.visible)
       s += "\033[" + std::to_string (state.y + 1) + ";" + std::to_string (state.x + 1)
            + "H\033[?25h";
+#ifdef _WIN32
+    if (!rev::win::write_all (GetStdHandle (STD_OUTPUT_HANDLE), s.data (), s.size ())) return 0;
+#else
     size_t at = 0;
     while (at < s.size ())
       {
@@ -641,6 +711,7 @@ try
         if (n <= 0) return 0;
         at += n;
       }
+#endif
     shell->painted_offset = state.offset;
     emacs_vt_ack (vt);
     return 1;

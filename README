@@ -31,6 +31,48 @@ On macOS with Python 3 and the Chez distribution notices, the daily
 build also creates "out/daily/Rev Emacs.app" and out/daily/RevEmacs.zip.
 In a fresh checkout, make builds the same daily editor.
 
+Windows
+-------
+
+The Windows preset builds the native x64 editor on Windows 10
+version 1809 or later. Use an x64 Visual Studio developer shell with
+CMake 3.25+ and Ninja. Build Chez Scheme 10.4.1 from the release source
+archive with `build.bat ta6nt /only /exe /MD /keepvs`. Build and install
+the static 8-bit PCRE2 library with Unicode enabled using the same MSVC
+toolchain. Point CMAKE_PREFIX_PATH at the PCRE2 install directory.
+
+    cmake --preset windows -DEMACS_CHEZ_EXECUTABLE=C:/chez/ta6nt/bin/ta6nt/scheme.exe -DCMAKE_PREFIX_PATH=C:/pcre2-install
+    cmake --build --preset windows
+    ctest --preset windows
+    out/windows/revemacs.exe --gui notes.txt
+    out/windows/revemacs.exe -nw notes.txt
+    cmake --install out/windows --prefix out/windows-install
+
+Keep the installed bin and share directories together. The executable
+uses the Microsoft Visual C++ runtime. Open revemacs-gui.exe from
+Explorer or use revemacs.exe --gui for the Win32 editor window. Use
+-nw from a Windows console. Batch and script modes are also
+available. Editor sockets, daemon mode, emacsclient and attach are
+unavailable on Windows. Windows regular expression searches use PCRE2,
+including project searches.
+
+The Windows GUI has one editor pane, native file dialogs, a buffer menu,
+mouse selection, the Windows clipboard and IME composition. Ctrl+O and
+Ctrl+S open and save files, as do C-x C-f and C-x C-s. Ctrl+Tab switches
+open buffers and Alt+X opens the Scheme command picker. The GUI uses
+the profile's theme and primary font settings. DirectWrite supplies font
+fallback when the requested family or a glyph is missing.
+
+The Windows preset uses the same Scheme profiles and commands. When
+HOME is unset the editor uses USERPROFILE. A personal profile belongs
+in %USERPROFILE%/.config/revemacs/init.scm unless XDG_CONFIG_HOME
+points elsewhere. Reuse the existing Scheme profile and adapt any
+POSIX shell commands or executable paths it supplies. Project build
+commands run under cmd.exe. External tools run as .exe or .com files.
+For example, replace a hard-coded /usr/bin/git with "git" so the
+editor can find git.exe on PATH. Follow scheme/WORKBENCH.md to migrate
+an older init.el.
+
 Use C-x b to switch or create a buffer by name.  Press Return with
 an empty name to return to the previous buffer.  Use M-x org-mode,
 c-mode or c++-mode to select a major mode, and M-x normal-mode to

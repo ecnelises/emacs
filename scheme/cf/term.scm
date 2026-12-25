@@ -67,11 +67,6 @@
       (term-state-mode-set! s 'line)
       (close-id (term-state-id s))))
 
-  (define (shell-argv)
-    (let* ((env-shell (getenv "SHELL"))
-           (prog (or (and env-shell (path-absolute? env-shell) (resolve-program env-shell)) "/bin/sh")))
-      (list prog "-i")))
-
   (define (encode-argv argv)
     (string->utf8 (apply string-append (map (lambda (s) (string-append s "\x0;")) argv))))
 
@@ -115,7 +110,7 @@
          "Switched to terminal buffer")
         (else
          (let* ((cols 80) (rows 24)
-                (argv (encode-argv (shell-argv)))
+                (argv (encode-argv (local-shell-argv)))
                 (id (start-id dir cols rows argv (bytevector-length argv) (if unique? 1 0))))
            (when (zero? id) (error 'term "Cannot open terminal PTY"))
            (let ((s (make-term-state id (string->immutable-string dir) 'char #f cols rows)))

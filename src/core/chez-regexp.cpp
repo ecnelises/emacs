@@ -3,8 +3,10 @@
 // text store. Project searches retain POSIX leftmost-longest semantics.
 #include <cstdint>
 #include <cstring>
-#include <locale.h>
-#include <regex.h>
+#ifndef _WIN32
+# include <locale.h>
+# include <regex.h>
+#endif
 #ifdef __APPLE__
 # include <xlocale.h>
 #endif
@@ -14,10 +16,17 @@
 #endif
 
 namespace {
+#ifdef _WIN32
+using regoff_t = int32_t;
+struct regmatch_t { regoff_t rm_so, rm_eo; };
+#endif
+
 struct Pattern
 {
+#ifndef _WIN32
   locale_t locale;
   regex_t compiled;
+#endif
 #ifdef CHEZ_PCRE2
   pcre2_code *code;
   pcre2_match_data *data;
@@ -25,12 +34,14 @@ struct Pattern
 #endif
 };
 
+#ifndef _WIN32
 struct UseLocale
 {
   locale_t previous;
   explicit UseLocale (locale_t locale) : previous (uselocale (locale)) {}
   ~UseLocale () { if (previous) uselocale (previous); }
 };
+#endif
 
 int search (Pattern *p, const char *bytes, size_t cursor, size_t limit, bool eol,
             regmatch_t *matches, int groups)
@@ -53,12 +64,16 @@ int search (Pattern *p, const char *bytes, size_t cursor, size_t limit, bool eol
       return 1;
     }
 #endif
+#ifdef _WIN32
+  return -1;
+#else
   matches[0].rm_so = static_cast<regoff_t> (cursor);
   matches[0].rm_eo = static_cast<regoff_t> (limit);
   int flags = REG_STARTEND | (cursor && bytes[cursor - 1] != '\n' ? REG_NOTBOL : 0)
     | (eol ? 0 : REG_NOTEOL);
   int code = regexec (&p->compiled, bytes, groups, matches, flags);
   return code == REG_NOMATCH ? 0 : (code ? -1 : 1);
+#endif
 }
 }
 
@@ -78,7 +93,9 @@ try
   {
     auto *p = new Pattern {};
 #ifdef CHEZ_PCRE2
+#ifndef _WIN32
     if (flags & 2)
+#endif
       {
         int err;
         PCRE2_SIZE at;
@@ -103,6 +120,7 @@ try
         return nullptr;
       }
 #endif
+#ifndef _WIN32
     p->locale = newlocale (LC_ALL_MASK, "C.UTF-8", nullptr);
     if (!p->locale) p->locale = newlocale (LC_ALL_MASK, "en_US.UTF-8", nullptr);
     if (p->locale)
@@ -115,6 +133,7 @@ try
     if (p->locale) freelocale (p->locale);
     delete p;
     return nullptr;
+#endif
   }
 catch (...) { return nullptr; }
 
@@ -129,12 +148,16 @@ cf_regexp_free (Pattern *p) noexcept
       pcre2_match_data_free (p->data);
       pcre2_code_free (p->code);
     }
+# ifndef _WIN32
   else
+# endif
 #endif
+#ifndef _WIN32
     {
       regfree (&p->compiled);
       freelocale (p->locale);
     }
+#endif
   delete p;
 }
 
@@ -148,8 +171,10 @@ cf_regexp_range (Pattern *p, const char *bytes, size_t length, unsigned char *ou
   if (!p || length > INT32_MAX || capacity < 1 || capacity > 10000 || groups < 1 || groups > 10
       || from < 0 || (to != -1 && to < from))
     return -1;
+#ifndef _WIN32
   UseLocale use (p->locale);
   if (!use.previous) return -1;
+#endif
   if (!length) bytes = "";
   auto boundary = [&] (size_t i) { return i == length || (bytes[i] & 0xc0) != 0x80; };
   auto advance = [&] (size_t a, size_t b, uint32_t pos) {

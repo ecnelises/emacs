@@ -60,8 +60,10 @@
     (reverse out))
   (define (clock-running rows head) (filter (lambda (e) (not (clock-end e))) (org-clocks rows head)))
 
-  (define epoch (make-date 0 0 0 0 1 1 1970 0))
-  (define (clock-minute date) (clock-duration epoch date))
+  ;; Windows mktime can reject the first civil day of 1970 in time
+  ;; zones east of UTC. Anchor one day later and retain the minute count.
+  (define epoch (make-date 0 0 0 0 2 1 1970 0))
+  (define (clock-minute date) (+ 1440 (clock-duration epoch date)))
   (define (clock-at day minutes)
     (let ((d (advance-day day (div minutes 1440))))
       (make-date 0 0 (mod minutes 60) (mod (div minutes 60) 24)

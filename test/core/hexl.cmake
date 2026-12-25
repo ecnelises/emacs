@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/hexl-test")
 file(MAKE_DIRECTORY "${dir}")
-file(WRITE "${dir}/sample" "Hello\n")
+file(CONFIGURE OUTPUT "${dir}/sample" CONTENT "Hello\n" NEWLINE_STYLE UNIX)
 execute_process(COMMAND "${HEXL}" INPUT_FILE "${dir}/sample"
   OUTPUT_VARIABLE dump COMMAND_ERROR_IS_FATAL ANY)
 if(NOT dump STREQUAL "00000000: 4865 6c6c 6f0a                           Hello.\n")
