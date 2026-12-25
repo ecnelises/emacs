@@ -300,10 +300,16 @@ cf_gui_test (const char *scratch)
             break;
           case 3:
             CHECK (v.hasMarkedText);
+            CHECK ([[v.layoutManager temporaryAttributesAtCharacterIndex:v.markedRange.location
+                                                          effectiveRange:NULL][NSUnderlineStyleAttributeName] integerValue]
+                   || [[v.textStorage attribute:NSUnderlineStyleAttributeName atIndex:v.markedRange.location
+                                 effectiveRange:NULL] integerValue]);
             [v insertText:@"你" replacementRange:NSMakeRange (NSNotFound, 0)];
             break;
           case 4:
             CHECK ([v.string isEqualToString:@"😀x你中"] && !v.hasMarkedText);
+            CHECK (![v.layoutManager temporaryAttributesAtCharacterIndex:3
+                                                          effectiveRange:NULL][NSUnderlineStyleAttributeName]);
             key (w, @"z", 6, cmd); break;
           case 5:
             CHECK ([v.string isEqualToString:@"😀x中"] && v.selectedRange.location == 3);

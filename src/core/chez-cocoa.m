@@ -15,6 +15,7 @@
 @property BOOL hasStyledText;
 @property NSArray *orgColors;
 @property NSUInteger anchor;
+@property (copy) NSArray<NSValue *> *preeditRules;
 @end
 
 @interface CFEditingWindow : NSObject
@@ -760,8 +761,24 @@ void cf_gui_scroll_to (int pane, size_t index)
     }
   [super setTypingAttributes:attributes];
 }
+// Keep fallback decoration out of the document, undo and typing attributes.
+// Remove it before AppKit replaces the old UTF-16 range.
+- (void)clearPreeditRules
+{
+  for (NSValue *value in self.preeditRules)
+    if (NSMaxRange (value.rangeValue) <= self.string.length)
+      [self.layoutManager removeTemporaryAttribute:NSUnderlineStyleAttributeName
+                                forCharacterRange:value.rangeValue];
+  self.preeditRules = nil;
+}
+- (void)unmarkText
+{
+  [self clearPreeditRules];
+  [super unmarkText];
+}
 - (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)range
 {
+  [self clearPreeditRules];
   if (self == host.view) host.composed = YES;
   // Keep clause boundaries, underlines and input-method metadata intact.
   if (self.fixedFace && [text isKindOfClass:NSAttributedString.class])
@@ -773,9 +790,32 @@ void cf_gui_scroll_to (int pane, size_t index)
       text = marked;
     }
   [super setMarkedText:text selectedRange:selection replacementRange:range];
+  if (!self.hasMarkedText) return;
+  NSMutableArray *rules = [NSMutableArray array];
+  NSRange marked = self.markedRange;
+  for (NSUInteger i = marked.location; i < NSMaxRange (marked); )
+    {
+      NSRange base, temporary;
+      NSNumber *style = [self.textStorage attribute:NSUnderlineStyleAttributeName atIndex:i
+                                    effectiveRange:&base];
+      NSDictionary *attrs = [self.layoutManager temporaryAttributesAtCharacterIndex:i
+                                                                    effectiveRange:&temporary];
+      NSUInteger end = MIN (NSMaxRange (marked), MIN (NSMaxRange (base), NSMaxRange (temporary)));
+      if (end <= i) break;
+      if (!style.integerValue && !attrs[NSUnderlineStyleAttributeName])
+        {
+          NSRange run = NSMakeRange (i, end - i);
+          [self.layoutManager addTemporaryAttribute:NSUnderlineStyleAttributeName
+                                              value:@(NSUnderlineStyleSingle) forCharacterRange:run];
+          [rules addObject:[NSValue valueWithRange:run]];
+        }
+      i = end;
+    }
+  self.preeditRules = rules;
 }
 - (void)insertText:(id)text replacementRange:(NSRange)range
 {
+  [self clearPreeditRules];
   // Let the input source produce committed text first. Unmarked prefix
   // input goes through Scheme without an intermediate document mutation.
   if (self == host.view && !self.hasMarkedText && !host.composed && !host.syncing

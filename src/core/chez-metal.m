@@ -176,6 +176,7 @@ NSAttributedStringKey const CFInlayHintAttribute = @"CFInlayHint";
 }
 
 - (void)rule:(NSRange)glyphs line:(NSRect)line origin:(NSPoint)origin strike:(BOOL)strike
+       style:(NSUnderlineStyle)style
 {
   if (!glyphs.length || ![self isValidGlyphIndex:glyphs.location]) return;
   NSTextContainer *container = self.textContainers.firstObject;
@@ -190,15 +191,19 @@ NSAttributedStringKey const CFInlayHintAttribute = @"CFInlayHint";
   CGFloat y = NSMinY (line) + origin.y + [self locationForGlyphAtIndex:glyphs.location].y;
   y += strike ? -font.xHeight * 0.5 : MAX (1, -font.underlinePosition);
   NSRect r = [self boundingRectForGlyphRange:glyphs inTextContainer:container];
-  [_frame fill:NSMakeRect (NSMinX (r) + origin.x, y, NSWidth (r), MAX (1, font.underlineThickness))
-          color:ink above:YES];
+  CGFloat thickness = MAX (1, font.underlineThickness);
+  if (style & NSUnderlineStyleThick) thickness *= 2;
+  NSRect rule = NSMakeRect (NSMinX (r) + origin.x, y, NSWidth (r), thickness);
+  [_frame fill:rule color:ink above:YES];
+  if ((style & NSUnderlineStyleDouble) == NSUnderlineStyleDouble)
+    [_frame fill:NSOffsetRect (rule, 0, 2 * thickness) color:ink above:YES];
 }
 
 - (void)drawUnderlineForGlyphRange:(NSRange)r underlineType:(NSUnderlineStyle)kind
                     baselineOffset:(CGFloat)b lineFragmentRect:(NSRect)line
             lineFragmentGlyphRange:(NSRange)range containerOrigin:(NSPoint)origin
 {
-  if (_frame) [self rule:r line:line origin:origin strike:NO];
+  if (_frame) [self rule:r line:line origin:origin strike:NO style:kind];
   else [super drawUnderlineForGlyphRange:r underlineType:kind baselineOffset:b
                         lineFragmentRect:line lineFragmentGlyphRange:range containerOrigin:origin];
 }
@@ -207,7 +212,7 @@ NSAttributedStringKey const CFInlayHintAttribute = @"CFInlayHint";
                         baselineOffset:(CGFloat)b lineFragmentRect:(NSRect)line
                 lineFragmentGlyphRange:(NSRange)range containerOrigin:(NSPoint)origin
 {
-  if (_frame) [self rule:r line:line origin:origin strike:YES];
+  if (_frame) [self rule:r line:line origin:origin strike:YES style:kind];
   else [super drawStrikethroughForGlyphRange:r strikethroughType:kind baselineOffset:b
                              lineFragmentRect:line lineFragmentGlyphRange:range containerOrigin:origin];
 }
