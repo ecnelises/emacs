@@ -1202,14 +1202,23 @@ cf_ui_test (void)
         NSDictionary *attrs = @{NSFontAttributeName:foreign, NSUnderlineStyleAttributeName:@1};
         NSAttributedString *marked = [[NSAttributedString alloc] initWithString:@"xin" attributes:attrs];
         NSRange here = v.selectedRange;
+        CGFloat nextLine = NSMinY (lineAt (v, @"正文内容", NO));
         [v setMarkedText:marked selectedRange:NSMakeRange (3, 0) replacementRange:here];
         REQUIRE (v.hasMarkedText);
         NSFont *preedit = [v.textStorage attribute:NSFontAttributeName atIndex:here.location effectiveRange:NULL];
         REQUIRE ([preedit.fontName isEqual:fixed.fontName]);
+        REQUIRE (NSMinY (lineAt (v, @"正文内容", NO)) == nextLine);
+        NSUInteger glyph = [v.layoutManager glyphIndexForCharacterAtIndex:here.location];
+        CGFloat baseline = [v.layoutManager locationForGlyphAtIndex:glyph].y;
+        [v setMarkedText:@"新增" selectedRange:NSMakeRange (2, 0) replacementRange:v.markedRange];
+        REQUIRE (v.hasMarkedText && NSMinY (lineAt (v, @"正文内容", NO)) == nextLine);
+        REQUIRE ([v.layoutManager locationForGlyphAtIndex:glyph].y == baseline);
         NSAttributedString *commit = [[NSAttributedString alloc] initWithString:@"新增正文 New"
                                                                       attributes:attrs];
         [v insertText:commit replacementRange:v.markedRange];
         REQUIRE (!v.hasMarkedText);
+        REQUIRE (NSMinY (lineAt (v, @"正文内容", NO)) == nextLine);
+        REQUIRE ([v.layoutManager locationForGlyphAtIndex:glyph].y == baseline);
         [v insertText:@" paragraph" replacementRange:v.selectedRange];
       }
     else if (step == 49)

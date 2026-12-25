@@ -11,6 +11,7 @@
 @property (copy) NSDictionary<NSNumber *, NSImage *> *inlinePictures;
 @property BOOL hasOrgLayout, hasInlayHints;
 @property NSFont *fixedFace, *variableFace;
+@property CGFloat documentLineHeight, documentBaseline;
 @property NSArray<NSFont *> *styleFonts;
 @property BOOL hasStyledText;
 @property NSArray *orgColors;
@@ -134,6 +135,27 @@ configured_font (const char *name, CGFloat size, const char *han, BOOL variable,
   NSFontDescriptor *face = [font.fontDescriptor fontDescriptorByAddingAttributes:
     @{NSFontCascadeListAttribute:cascade}];
   return [NSFont fontWithDescriptor:face size:size] ?: font;
+}
+
+// Reserve space for both scripts before typing the first Han character.
+// Use the configured cascade, including a system fallback when no Han
+// family was specified. Measure once per appearance, never per keystroke.
+static void
+measure_document_lines (CFCodeView *view)
+{
+  NSLayoutManager *layout = view.layoutManager;
+  NSString *sample = @"中";
+  NSFont *han = CFBridgingRelease (CTFontCreateForString ((__bridge CTFontRef)view.fixedFace,
+                                                          (__bridge CFStringRef)sample, CFRangeMake (0, 1)));
+  CGFloat above = 0, below = 0;
+  for (NSFont *face in [view.styleFonts arrayByAddingObject:han ?: view.fixedFace])
+    {
+      CGFloat baseline = [layout defaultBaselineOffsetForFont:face];
+      above = MAX (above, baseline);
+      below = MAX (below, [layout defaultLineHeightForFont:face] - baseline);
+    }
+  view.documentBaseline = ceil (above);
+  view.documentLineHeight = view.documentBaseline + ceil (below);
 }
 
 // Let TextKit shape the actual face, including its fallback cascade. A
@@ -683,14 +705,22 @@ void cf_gui_scroll_to (int pane, size_t index)
   lineFragmentUsedRect:(inout NSRectPointer)used baselineOffset:(inout CGFloat *)offset
        inTextContainer:(NSTextContainer *)container forGlyphRange:(NSRange)range
 {
-  if (!self.inlinePictures.count || !range.length) return NO;
+  // A fixed paragraph height alone still lets TextKit move the baseline
+  // as the IME replaces Latin phonetics with glyphs from a fallback font.
+  BOOL fixed = self.editable && self.documentLineHeight > 0;
+  if (fixed)
+    {
+      rect->size.height = used->size.height = self.documentLineHeight;
+      *offset = self.documentBaseline;
+    }
+  if (!self.inlinePictures.count || !range.length) return fixed;
   NSRange chars = [manager characterRangeForGlyphRange:range actualGlyphRange:NULL];
   CGFloat height = 0;
   for (NSNumber *key in self.inlinePictures)
     if (NSLocationInRange (key.unsignedIntegerValue, chars)
         && ![self.hiddenCharacters containsIndex:key.unsignedIntegerValue])
       height = MAX (height, self.inlinePictures[key].size.height);
-  if (height <= *offset) return NO;
+  if (height <= *offset) return fixed;
   CGFloat extra = ceil (height - *offset + 2);
   rect->size.height += extra;
   used->size.height += extra;
@@ -846,6 +876,10 @@ void cf_gui_scroll_to (int pane, size_t index)
       NSMutableAttributedString *marked = [text mutableCopy];
       NSRange all = NSMakeRange (0, marked.length);
       [marked removeAttribute:styledFace range:all];
+      [marked removeAttribute:NSBaselineOffsetAttributeName range:all];
+      NSParagraphStyle *paragraph = self.typingAttributes[NSParagraphStyleAttributeName]
+        ?: self.defaultParagraphStyle;
+      if (paragraph) [marked addAttribute:NSParagraphStyleAttributeName value:paragraph range:all];
       [marked addAttribute:NSFontAttributeName value:self.fixedFace range:all];
       text = marked;
     }
@@ -1572,6 +1606,10 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       code.hasStyledText = NO;
       v.font = code.fixedFace;
       NSMutableParagraphStyle *style = [NSParagraphStyle.defaultParagraphStyle mutableCopy];
+      measure_document_lines (code);
+      // Also cover the empty paragraph after a final newline, which has
+      // no glyphs and may not reach the line fragment delegate.
+      style.minimumLineHeight = style.maximumLineHeight = code.documentLineHeight;
       style.tabStops = @[];
       style.defaultTabInterval = [@"        " sizeWithAttributes:@{NSFontAttributeName:code.fixedFace}].width;
       v.defaultParagraphStyle = style;
