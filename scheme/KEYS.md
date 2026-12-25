@@ -126,8 +126,11 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 | Locate the current file in Dired | C-x C-j | ⌘⇧J |
 | Find a document, page or recent file | C-c b | ⌘⇧B |
 
-On the Workbench page use ↑/↓ or `C-p`/`C-n` to move, Return to open, `b` to
-switch buffers, `g` to refresh and `q` or `C-g` to return to the document.
+The read-only Workbench buffer arranges shortcuts in up to four columns.
+Tab and Shift-Tab move between targets in reading order, as do ↓ and ↑.
+Click a target or press Return to open it. Use `b` to switch buffers and
+`q` or `C-g` to return to the document. After resizing a pane, press `g`
+to refresh the lists and fit the shortcuts to its new width.
 In a prompt `C-g` cancels just that prompt.
 
 - **Workbench** shows the actions enabled in your profile. Press `f`

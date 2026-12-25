@@ -29,9 +29,12 @@ with TemporaryDirectory() as tmp:
     with editor(source, "start", CHEZ_EDITOR_PROFILE=str(profile)) as (send, check):
         send(b"kept " + home, b"Workbench")
         send(b"", b"Actions")
-        send(b"", b"Recent Files")
-        send(b"\x05", b"Projects")
-        send(b"\x01", b"Workbench")
+        grid = send(b"", b"Recent Files")
+        assert b"\x1b[7ma  Agenda" in grid
+        assert b"Open TODOs" in grid.split(b"Agenda", 1)[1].split(b"\x1b[2K", 1)[0]
+        send(b"", b"Projects")
+        send(b"\t", b"\x1b[7mo  Open TODOs")
+        send(b"\x01", b"\x1b[7ma  Agenda")
         before = send(b"f", b"Find file: ~/")
         assert b"\x1b[20;1H" in before  # Last row of the 20-line editor_pty terminal.
         send(cancel, b"Cancelled")

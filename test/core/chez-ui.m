@@ -998,6 +998,13 @@ cf_ui_test (void)
         REQUIRE ([v.string containsString:@"Actions\n"]
                  && [v.string containsString:@"Recent Files\n"]
                  && [v.string containsString:@"Projects\n"]);
+        NSFont *heading = [v.textStorage attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        REQUIRE (heading.pointSize > [(NSFont *)[v valueForKey:@"variableFace"] pointSize]);
+        NSUInteger action = [v.string rangeOfString:@"Agenda"].location;
+        REQUIRE (action != NSNotFound);
+        REQUIRE ([v.textStorage attribute:@"CFWorkbenchLink" atIndex:action effectiveRange:NULL]);
+        REQUIRE ([v.layoutManager temporaryAttributesAtCharacterIndex:action
+                                                       effectiveRange:NULL][NSBackgroundColorAttributeName]);
         capture (v, @"workbench.png");
         key (w, @"q", 12, 0);
       }

@@ -15,6 +15,9 @@
 @property BOOL hasStyledText;
 @property NSArray *orgColors;
 @property NSUInteger anchor;
+@property NSTrackingArea *workbenchTracking;
+@property NSRange workbenchHover, workbenchPoint;
+- (void)highlightWorkbench:(NSRange)hover;
 @property (copy) NSArray<NSValue *> *preeditRules;
 @end
 
@@ -70,15 +73,20 @@ static BOOL quitPending;
 // NSTextView.font can be nil for mixed text, or reflect the fallback
 // face at point. Widgets must always start with the configured family.
 static NSFont *
-editor_font (BOOL proportional, CGFloat delta, BOOL bold)
+pane_font (CFCodeView *v, BOOL proportional, CGFloat delta, BOOL bold)
 {
-  CFCodeView *v = (CFCodeView *)host.view;
   NSFont *face = proportional ? v.variableFace : v.fixedFace;
   face = face ?: v.font ?: [NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightRegular];
   NSFontManager *fonts = NSFontManager.sharedFontManager;
   if (delta) face = [fonts convertFont:face toSize:MAX (11, face.pointSize + delta)] ?: face;
   if (bold) face = [fonts convertFont:face toHaveTrait:NSBoldFontMask] ?: face;
   return face;
+}
+
+static NSFont *
+editor_font (BOOL proportional, CGFloat delta, BOOL bold)
+{
+  return pane_font ((CFCodeView *)host.view, proportional, delta, bold);
 }
 
 // Family matching can return Medium or Text even for a zero weight trait.
@@ -475,6 +483,7 @@ rgb (unsigned value)
 {
   NSRange r = self.selectedRange;
   NSUInteger point = self.activeEnd;
+  if (self.workbenchTracking) [self highlightWorkbench:self.workbenchHover];
   self.anchor = point == r.location ? NSMaxRange (r) : r.location;
   fields[2] = self.anchor;
   fields[3] = point;
@@ -483,6 +492,7 @@ rgb (unsigned value)
 - (void)viewportMoved:(NSNotification *)note
 {
   [super viewportMoved:note];
+  if (self.workbenchHover.length) [self highlightWorkbench:NSMakeRange (0, 0)];
   if ([self.window.delegate isKindOfClass:CFEditingWindow.class])
     ((CFEditingWindow *)self.window.delegate).scrolled = YES;
 }
@@ -705,6 +715,64 @@ void cf_gui_scroll_to (int pane, size_t index)
     host.pasted = YES;
   return ok;
 }
+- (NSUInteger)glyphAtEvent:(NSEvent *)event
+{
+  NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+  point.x -= self.textContainerOrigin.x;
+  point.y -= self.textContainerOrigin.y;
+  NSLayoutManager *layout = self.layoutManager;
+  NSUInteger glyph = [layout glyphIndexForPoint:point inTextContainer:self.textContainer];
+  if (![layout isValidGlyphIndex:glyph]
+      || !NSPointInRect (point, [layout boundingRectForGlyphRange:NSMakeRange (glyph, 1)
+                                                   inTextContainer:self.textContainer]))
+    return NSNotFound;
+  return [layout characterIndexForGlyphAtIndex:glyph];
+}
+
+- (NSRange)workbenchLink:(NSUInteger)index
+{
+  if (index >= self.string.length) return NSMakeRange (0, 0);
+  NSValue *link = [self.textStorage attribute:@"CFWorkbenchLink" atIndex:index effectiveRange:NULL];
+  return link ? link.rangeValue : NSMakeRange (0, 0);
+}
+
+- (void)highlightWorkbench:(NSRange)hover
+{
+  NSLayoutManager *layout = self.layoutManager;
+  for (NSValue *old in @[[NSValue valueWithRange:self.workbenchPoint],
+                         [NSValue valueWithRange:self.workbenchHover]])
+    if (old.rangeValue.length && NSMaxRange (old.rangeValue) <= self.string.length)
+      [layout removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:old.rangeValue];
+  self.workbenchHover = hover;
+  if (hover.length)
+    [layout addTemporaryAttribute:NSBackgroundColorAttributeName
+                            value:[self.insertionPointColor colorWithAlphaComponent:0.15]
+                forCharacterRange:hover];
+  NSRange point = [self workbenchLink:self.selectedRange.location];
+  self.workbenchPoint = point;
+  if (point.length && !self.selectedRange.length)
+    [layout addTemporaryAttribute:NSBackgroundColorAttributeName
+                            value:self.selectedTextAttributes[NSBackgroundColorAttributeName]
+                forCharacterRange:point];
+  self.needsDisplay = YES;
+}
+
+- (void)mouseMoved:(NSEvent *)event
+{
+  [super mouseMoved:event];
+  if (!self.workbenchTracking) return;
+  NSRange hover = [self workbenchLink:[self glyphAtEvent:event]];
+  if (!NSEqualRanges (hover, self.workbenchHover)) [self highlightWorkbench:hover];
+  if (hover.length) [NSCursor.pointingHandCursor set];
+}
+
+- (void)mouseExited:(NSEvent *)event
+{
+  [super mouseExited:event];
+  if (self.workbenchTracking && event.trackingArea == self.workbenchTracking)
+    [self highlightWorkbench:NSMakeRange (0, 0)];
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
   // Let AppKit track drags and composition. Only offer a plain click on
@@ -717,16 +785,8 @@ void cf_gui_scroll_to (int pane, size_t index)
   [super mouseDown:event];
   if (!single || self.hasMarkedText || self.selectedRange.length || host.action)
     return;
-  NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-  point.x -= self.textContainerOrigin.x;
-  point.y -= self.textContainerOrigin.y;
-  NSLayoutManager *layout = self.layoutManager;
-  NSUInteger glyph = [layout glyphIndexForPoint:point inTextContainer:self.textContainer];
-  if (![layout isValidGlyphIndex:glyph]
-      || !NSPointInRect (point, [layout boundingRectForGlyphRange:NSMakeRange (glyph, 1)
-                                                   inTextContainer:self.textContainer]))
-    return;
-  NSUInteger i = [layout characterIndexForGlyphAtIndex:glyph];
+  NSUInteger i = [self glyphAtEvent:event];
+  if (i == NSNotFound || (self.workbenchTracking && ![self workbenchLink:i].length)) return;
   if (!self.editable && host.pageMode)
     {
       host.clickOffset = i;
@@ -1224,6 +1284,70 @@ void
 cf_gui_term_mode (int flag)
 {
   if (host) host.termCharMode = flag != 0;
+}
+
+// Rows are (kind, start, split, end) in UTF-16. Only attributes change.
+// Keep AppKit selection, clipboard and Scheme point on the same string.
+void
+cf_gui_workbench (int pane, int columns, const unsigned char *bytes, int count)
+{
+  @autoreleasepool
+    {
+      CFCodeView *v = host.panes[@(pane)].documentView;
+      if (!v || v.hasMarkedText || columns < 1 || columns > 4) return;
+      NSTextStorage *storage = v.textStorage;
+      NSColor *ink = v.orgColors.firstObject ?: NSColor.textColor;
+      NSColor *muted = [ink colorWithAlphaComponent:0.68];
+      NSColor *accent = host.syntaxColors[1] ?: NSColor.linkColor;
+      NSFont *normal = v.variableFace;
+      NSFont *small = pane_font (v, YES, -2, NO);
+      NSFont *title = pane_font (v, YES, 7, YES);
+      NSFont *section = pane_font (v, YES, 1, YES);
+      CGFloat width = MAX (1, v.textContainer.containerSize.width - 2 * v.textContainer.lineFragmentPadding - 4);
+      [storage beginEditing];
+      for (int i = 0; i < count; ++i)
+        {
+          uint32_t row[4];
+          memcpy (row, bytes + i * sizeof row, sizeof row);
+          unsigned kind = row[0];
+          NSUInteger a = row[1], b = row[2], end = row[3];
+          if (a > b || b > end || end > storage.length || a == end) continue;
+          NSRange range = NSMakeRange (a, end - a);
+          NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+          style.paragraphSpacingBefore = kind == 0 ? 14 : 0;
+          style.paragraphSpacing = kind == 7 || kind == 0 ? 5 : 2;
+          style.minimumLineHeight = ceil (normal.pointSize * 1.45);
+          if (kind == 6 || kind == 2)
+            {
+              style.tabStops = @[];
+              style.defaultTabInterval = MAX (1, floor (width / (kind == 6 ? columns : 2)));
+            }
+          if (kind == 2 || kind == 5) style.lineBreakMode = NSLineBreakByTruncatingMiddle;
+          NSFont *face = kind == 7 ? title : kind == 0 ? section : kind == 4 ? small : normal;
+          NSColor *color = kind == 4 ? muted : kind == 2 || kind == 5 ? accent : ink;
+          [storage addAttributes:@{NSFontAttributeName:face, NSForegroundColorAttributeName:color,
+                                   NSParagraphStyleAttributeName:style} range:range];
+          if (end < storage.length)
+            [storage addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange (end, 1)];
+          if (kind == 6)
+            [storage addAttributes:@{NSFontAttributeName:v.styleFonts[1], NSForegroundColorAttributeName:accent}
+                             range:NSMakeRange (a, b - a)];
+          if (kind == 2 && b < end)
+            [storage addAttributes:@{NSFontAttributeName:small, NSForegroundColorAttributeName:muted}
+                             range:NSMakeRange (b, end - b)];
+          if (kind == 6 || kind == 2 || kind == 5)
+            [storage addAttribute:@"CFWorkbenchLink" value:[NSValue valueWithRange:range] range:range];
+        }
+      [storage endEditing];
+      if (!v.workbenchTracking)
+        {
+          v.workbenchTracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+            options:NSTrackingInVisibleRect | NSTrackingActiveInKeyWindow | NSTrackingMouseMoved
+                    | NSTrackingMouseEnteredAndExited owner:v userInfo:nil];
+          [v addTrackingArea:v.workbenchTracking];
+        }
+      [v highlightWorkbench:v.workbenchHover];
+    }
 }
 
 void
@@ -2015,6 +2139,12 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
           if (full)
             {
               CFCodeView *code = (CFCodeView *)v;
+              if (code.workbenchTracking)
+                {
+                  [code removeTrackingArea:code.workbenchTracking];
+                  code.workbenchTracking = nil;
+                  code.workbenchPoint = code.workbenchHover = NSMakeRange (0, 0);
+                }
               code.hiddenCharacters = nil;
               code.maskedStars = nil;
               code.inlineHidden = code.inlineLabels = nil;
@@ -2048,6 +2178,8 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
           ((CFCodeView *)v).anchor = anchor;
           if (!NSEqualRanges (v.selectedRange, NSMakeRange (a, b - a)))
             v.selectedRange = NSMakeRange (a, b - a);
+          CFCodeView *code = (CFCodeView *)v;
+          if (code.workbenchTracking) [code highlightWorkbench:code.workbenchHover];
           if (!peer || full || reveal)
             [v scrollRangeToVisible:NSMakeRange (point, 0)];
         }
