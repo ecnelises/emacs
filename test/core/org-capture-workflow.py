@@ -15,6 +15,14 @@ with TemporaryDirectory() as tmp:
     root = Path(tmp)
     path = root / "tasks.org"
     now = date.today()
+    with editor(path, "* TODO existing\n") as (send, check):
+        send(b"\x03at", b"Open tasks")
+        send(capture, b"[t]Task")
+        send(cancel, b"Cancelled")
+        send(mx + b"org-capture\r", b"[t]Task")
+        send(b"t", b"C-c C-c finish")
+        send(abort, b"Capture aborted")
+        assert path.read_text() == "* TODO existing\n"
     with editor(path, "* Existing") as (send, check):
         send(capture, b"[t]Task")
         send(b"t", b"C-c C-c finish")

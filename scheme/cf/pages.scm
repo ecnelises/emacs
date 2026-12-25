@@ -285,7 +285,7 @@
                          "server-start" "server-mode" "server-stop" "server-status" "server-edit"
                          "make-frame-command" "make-frame" "other-frame" "delete-frame" "delete-other-frames"
                          "find-file-other-frame" "switch-to-buffer-other-frame"
-                         "consult-recent-file" "workbench-open-notes"
+                         "consult-recent-file" "workbench-open-notes" "org-capture" "org-capture-today"
                          "workbench-project-find-file" "project-find-file" "projectile-find-file" "project-dired" "project-list-buffers"
                          "project-switch-to-buffer" "projectile-switch-to-buffer" "projectile-dired" "consult-org-agenda" "org-agenda-today" "org-agenda-week"
                          "org-agenda" "org-agenda-list" "org-todo-list" "org-tags-view" "org-search-view"
@@ -300,7 +300,7 @@
           (and (eq? (active) 'home)
                (member name '("workbench-search" "workbench-project-terminal"
                               "ielm" "dired-sidebar-toggle-sidebar" "workbench-sidebar"
-                              "org-capture" "org-capture-today" "workbench-github-dispatch" "workbench-freshrss"
+                              "workbench-github-dispatch" "workbench-freshrss"
                               "workbench-project-search" "workbench-project-compile"
                               "project-switch-project" "projectile-switch-project" "project-find-dir" "project-find-regexp" "project-shell"
                               "project-compile"
@@ -341,7 +341,10 @@
              (let-values (((root found?) (project-root (base))))
                (cond (found? (project 'file root))
                      (else (open! (read-visit! "Find file" #f))))))))
-        ((member name '("ibuffer" "list-buffers")) (invoke entry count))
+        ;; Capture chooses its own destination. The restricted renderer
+        ;; context cannot open it or start a draft there.
+        ((member name '("ibuffer" "list-buffers" "org-capture" "org-capture-today"))
+         (invoke entry count))
         ((or (current-special) (and (page-active?) (help? name))) (run-action! entry count))
         (else (leave-on-success (lambda () (invoke entry count))))))
     (define (call name)

@@ -273,6 +273,28 @@ main (void)
       quitPending = NO;
       cf_gui_mini_close ();
       CHECK (!mini && host.window.firstResponder == host.view);
+      // With Metal enabled, the capture menu must be visible on the
+      // first read, even if a template shortcut is already queued.
+      CFMetalTextView.rendererMode = 1;
+      cf_gui_mini_open ("Org capture", "");
+      cf_gui_mini_keys (6);
+      cf_gui_mini_row ("[t] Task");
+      cf_gui_mini_row ("[n] 笔记");
+      // Simulate the previous prompt reclaiming the shared field editor.
+      CHECK ([host.window makeFirstResponder:host.view] && !mini.field.currentEditor);
+      [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+          modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+          windowNumber:host.window.windowNumber context:nil characters:@"t"
+          charactersIgnoringModifiers:@"t" isARepeat:NO keyCode:17] atStart:YES];
+      CHECK (cf_gui_mini_read (2, 0) == 1 && cf_gui_mini_action () == 9);
+      CHECK ([host.payload isEqualToData:[@"t" dataUsingEncoding:NSUTF8StringEncoding]]);
+      CHECK (!mini.direct && !mini.metalMetrics && !mini.rows[0].hidden && !mini.rows[1].hidden);
+      CHECK (NSContainsRect (mini.visibleRect, mini.rows[1].frame));
+      CHECK (NSMinY (mini.prompt.frame) > NSMaxY (mini.rows[0].frame));
+      CHECK (NSMinY (mini.rows[0].frame) >= NSMaxY (mini.rows[1].frame));
+      CHECK (!mini.field.stringValue.length && ![(NSTextView *)mini.field.currentEditor hasMarkedText]);
+      cf_gui_mini_close ();
+      CHECK (host.window.firstResponder == host.view);
       [host.window close];
       puts ("Metal minibuffer labels, candidates, scroll, selection, accessibility and native composition passed");
     }

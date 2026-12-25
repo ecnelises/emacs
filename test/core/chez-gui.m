@@ -103,7 +103,8 @@ cf_gui_test (const char *scratch)
             NSTextField *count = child (bar, @"ChezMinibufferCount");
             NSString *title = field.accessibilityLabel;
             CHECK (bar && field && count && field.currentEditor == v && !NSApp.modalWindow);
-            CHECK (NSMinY (bar.frame) == 0 && NSHeight (bar.frame) < NSHeight (w.contentView.bounds));
+            CHECK (NSHeight (bar.frame) < NSHeight (w.contentView.bounds));
+            if (![title isEqualToString:@"Org capture"]) CHECK (NSMinY (bar.frame) == 0);
             if (prompts == 4
                 || ((prompts == 5 || prompts == 6) && [title hasPrefix:@"Discard this buffer?"])
                 || (prompts >= 11 && [title hasPrefix:@"Discard unsaved edits?"]))
@@ -122,7 +123,10 @@ cf_gui_test (const char *scratch)
             if ([title isEqualToString:@"Org capture"])
               {
                 NSButton *task = child (bar, @"ChezCandidate");
-                CHECK (task && !task.hidden && NSIntersectsRect (task.frame, bar.bounds));
+                CHECK (task && !task.hidden && NSContainsRect (bar.visibleRect, task.frame));
+                CHECK (NSMinY (bar.frame) > 0 && ![[bar valueForKey:@"direct"] boolValue]);
+                NSPoint center = NSMakePoint (NSMidX (task.bounds), NSMidY (task.bounds));
+                CHECK ([w.contentView hitTest:[task convertPoint:center toView:nil]] == task);
                 CHECK ([task.attributedTitle.string isEqualToString:@"[t] Task"]);
                 [task performClick:nil];
                 return;

@@ -18,7 +18,7 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
 @property CGFloat lineHeight;
 @property int action, capture;
 @property NSString *token;
-@property BOOL path;
+@property BOOL path, keyMenu;
 @property BOOL direct;
 @property (readonly) NSDictionary *metalMetrics;
 @property (readonly) NSData *metalReadback;
@@ -167,7 +167,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
       self.field.usesSingleLineMode = YES;
       self.field.delegate = self;
       self.field.font = editor_font (NO, 0, NO);
-      self.field.textColor = host.view.textColor;
+      self.field.textColor = host.syntaxColors.firstObject ?: host.view.textColor ?: NSColor.textColor;
       self.prompt.font = editor_font (NO, 0, YES);
       self.prompt.lineBreakMode = NSLineBreakByTruncatingMiddle;
       self.prompt.textColor = host.syntaxColors[1] ?: NSColor.controlAccentColor;
@@ -228,10 +228,19 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
 {
   NSSize size = self.superview.bounds.size;
   CGFloat w = size.width, h = self.lineHeight;
+  if (self.keyMenu)
+    {
+      w = MIN (w, MAX (440, 32 * self.field.font.pointSize));
+      h = self.lineHeight + 4;
+    }
   NSInteger visible = MIN ((NSInteger)self.used, MAX (1, floor ((size.height * .60 - h - 12) / h)));
   NSInteger top = MAX (0, MIN ((NSInteger)self.used, self.selected + 1) - visible);
   visibleRows = NSMakeRange (top, visible);
-  self.frame = NSMakeRect (0, 0, w, 12 + (visible + 1) * h);
+  CGFloat height = 12 + (visible + 1) * h;
+  if (self.keyMenu)
+    self.frame = NSMakeRect (floor ((size.width - w) / 2),
+                             MAX (0, floor ((size.height - height) / 2)), w, height);
+  else self.frame = NSMakeRect (0, 0, w, height);
   surface.frame = self.bounds;
   CGFloat right = w - 14 - ceil (self.count.intrinsicContentSize.width) - 6;
   // The two text cells both inset their first glyph by two points. Place
@@ -244,7 +253,8 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   CGFloat scale = self.window.backingScaleFactor ?: 1;
   CGFloat x = 14 + round (advance * scale) / scale;
   if (!self.path && ![self.prompt.stringValue hasSuffix:@" "]) x += 8;
-  CGFloat y = floor (6 + (h - self.field.intrinsicContentSize.height) / 2);
+  CGFloat promptY = 6 + (self.keyMenu ? visible * h : 0);
+  CGFloat y = floor (promptY + (h - self.field.intrinsicContentSize.height) / 2);
   self.field.frame = NSMakeRect (x, y, MAX (1, right - x - 6), self.field.intrinsicContentSize.height);
   CGFloat baseline = y + self.field.lastBaselineOffsetFromBottom;
   // Keep the path stationary when the field editor substitutes a taller
@@ -264,14 +274,14 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
     }
   self.prompt.frame = NSMakeRect (14, baseline - self.prompt.lastBaselineOffsetFromBottom,
                                   MIN (limit, ceil (advance) + 1) + 4, self.prompt.intrinsicContentSize.height);
-  self.count.frame = NSMakeRect (right, floor (6 + (h - self.count.intrinsicContentSize.height) / 2),
+  self.count.frame = NSMakeRect (right, floor (promptY + (h - self.count.intrinsicContentSize.height) / 2),
                                  w - 14 - right, self.count.intrinsicContentSize.height);
   for (NSInteger i = 0; i < (NSInteger)self.rows.count; ++i)
     {
       NSButton *row = self.rows[i];
       row.hidden = i < top || i >= top + visible;
       if (!row.hidden)
-        row.frame = NSMakeRect (14, 6 + h * (visible - i + top), MAX (1, w - 28), h);
+        row.frame = NSMakeRect (14, 6 + h * (visible - i + top - (self.keyMenu ? 1 : 0)), MAX (1, w - 28), h);
     }
   surface.needsDisplay = YES;
 }
@@ -301,8 +311,10 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
     {
       [CATransaction begin];
       [CATransaction setDisableActions:YES];
-      BOOL enabled = !surface.inLiveResize && CFMetalTextView.rendererMode == 1 && surface.layer && surface.window
-        && scale > 0 && !NSIsEmptyRect (visible);
+      // A one-key menu can be the only frame drawn before the command
+      // blocks. Keep its prompt and buttons on the native AppKit path.
+      BOOL enabled = !self.keyMenu && !surface.inLiveResize && CFMetalTextView.rendererMode == 1
+        && surface.layer && surface.window && scale > 0 && !NSIsEmptyRect (visible);
       if (canvas.failed) failed = YES;
       if (!enabled) failed = NO;
       if (canvas && (!enabled || failed || ![canvas matches:surface visible:visible scale:scale]))
@@ -328,7 +340,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   if (!packet) mini_fill (nil, visible, surface.backgroundColor);
   mini_fill (packet, NSMakeRect (0, 0, NSWidth (visible), 1), NSColor.separatorColor);
   if (visibleRows.length)
-    mini_fill (packet, NSMakeRect (14, NSHeight (visible) - self.lineHeight - 6,
+    mini_fill (packet, NSMakeRect (14, self.keyMenu ? self.lineHeight + 10 : NSHeight (visible) - self.lineHeight - 6,
                                   MAX (0, NSWidth (visible) - 28), 1),
                [self.field.textColor colorWithAlphaComponent:.13]);
   if (self.selected >= 0 && NSLocationInRange (self.selected, visibleRows))
@@ -443,7 +455,20 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
       else if (!editor.hasMarkedText)
         {
           if (event.keyCode == 53) self.action = -1;
-          else if (self.capture == 6 && event.keyCode == 51) self.action = 8;
+          else if (self.keyMenu && event.keyCode == 51) self.action = 8;
+          else if (self.keyMenu && (event.keyCode == 36 || event.keyCode == 76)) self.action = 1;
+          else if (self.keyMenu && event.keyCode == 125) self.action = 3;
+          else if (self.keyMenu && event.keyCode == 126) self.action = 4;
+          else if (self.keyMenu && event.keyCode == 48)
+            self.action = event.modifierFlags & NSEventModifierFlagShift ? 7 : 2;
+          // Template keys are commands. Let a Latin shortcut work while
+          // Pinyin is selected without starting a composition in the field.
+          else if (self.keyMenu && !flags && event.charactersIgnoringModifiers.length == 1
+                   && [key characterAtIndex:0] >= 0x20 && [key characterAtIndex:0] < 0x7f)
+            {
+              self.token = event.charactersIgnoringModifiers;
+              self.action = 9;
+            }
           else if (self.capture == 5 && flags == NSEventModifierFlagOption
                    && [key isEqualToString:@"p"]) self.action = 14;
           else if (self.capture == 5 && flags == NSEventModifierFlagOption
@@ -558,13 +583,24 @@ cf_gui_mini_read (int total, int selected)
       mini.selected = selected;
       mini.count.stringValue = total > 0 ? [NSString stringWithFormat:@"%d", total] : total < 0 ? @"…" : @"";
       [mini updateLayout];
+      if (mini.keyMenu)
+        {
+          // Commit layout and the first paint before the nested input
+          // loop waits for an event, including after dismissing M-x.
+          [host.window.contentView layoutSubtreeIfNeeded];
+          [host.window displayIfNeeded];
+          [CATransaction flush];
+        }
       [NSApp updateWindows];
       NSTextView *editor = (NSTextView *)mini.field.currentEditor;
-      NSString *before = editor.string.copy;
+      NSString *before = editor.string.copy ?: @"";
       // Pull events only until committed text changes or a key selects an
       // action. Never call back into Scheme or filter a partial IME preedit.
-      while (editor && !quitPending && !host.action && !host.files.count && !mini.action
-             && (editor.hasMarkedText || [before isEqualToString:editor.string]))
+      // M-x and the template chooser can exchange first responder in
+      // the same event. A shortcut menu needs no field editor to run.
+      while (!quitPending && !host.action && !host.files.count && !mini.action
+             && (editor ? (editor.hasMarkedText || [before isEqualToString:editor.string])
+                        : (mini.keyMenu && host.window.visible)))
         @autoreleasepool
           {
             NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
@@ -593,7 +629,21 @@ cf_gui_mini_path (void)
   mini.path = YES;
   mini.prompt.font = mini.field.font;
 }
-void cf_gui_mini_keys (int capture) { mini.capture = capture; }
+void
+cf_gui_mini_keys (int capture)
+{
+  mini.capture = capture;
+  if (capture == 6 && !mini.keyMenu)
+    {
+      mini.keyMenu = YES;
+      mini.layer.zPosition = 1;
+      mini.layer.cornerRadius = 10;
+      mini.layer.masksToBounds = YES;
+      mini.layer.borderWidth = 1;
+      mini.layer.borderColor = [mini.prompt.textColor colorWithAlphaComponent:.65].CGColor;
+      mini.field.placeholderString = @"↑ ↓   Return to select   Esc to cancel";
+    }
+}
 int cf_gui_mini_action (void) { return mini.action; }
 
 void
