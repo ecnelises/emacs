@@ -308,13 +308,14 @@
              (let* ((ids (cadr args)) (origin (workspace 'id i))
                     (slots (map (lambda (id)
                                   (let ((k (workspace 'lookup id)))
-                                    (unless (and k (not (workspace 'auxiliary k)))
+                                    (unless (and k (not (= k i)))
                                       (error 'buffers "Buffer list changed. Refresh first"))
                                     k)) ids)))
                (submit!)
                (let ((message
                       (case (car args)
-                        ((save) (workspace 'save-selected (lambda params (apply project 'submit-task params)) slots))
+                        ((save) (workspace 'save-selected (lambda params (apply project 'submit-task params))
+                                   (remp (lambda (k) (workspace 'auxiliary k)) slots)))
                         ((kill)
                          (when (exists (lambda (k) (workspace 'dirty? k)) slots)
                            (unless (confirm
@@ -571,7 +572,13 @@
       (cond ((exact-name query) => cdr)
             (else (cons 'new query))))
     (define (candidates query)
-      (define exact (exact-name query))
+      ;; Give a live *Name* precedence over creating Name. C-j still uses
+      ;; the literal input and an actual Name always wins.
+      (define exact
+        (or (exact-name query)
+            (and (positive? (string-length query))
+                 (let ((starred (string-append "*" query "*")))
+                   (find (lambda (row) (string-ci=? starred (ctx 'buffer-name (cdr row)))) buffers)))))
       (cond
         ;; Offer scratch without opening it just to populate the picker.
         ((and (string=? query "") (null? (cdr order)) (not (exact-name "*scratch*")))

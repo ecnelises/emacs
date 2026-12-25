@@ -99,24 +99,24 @@ with TemporaryDirectory() as tmp:
     file3.write_text("(a)")
     other.write_text("second")
     with editor(path,"first",CHEZ_EDITOR_STATE=state) as (send,check):
-        send(b"A" + visit+bytes(other)+b"\rB"+visit+bytes(file3)+b"\r;"+buffers,b"Buffers 3 (opened)")
+        send(b"A" + visit+bytes(other)+b"\rB"+visit+bytes(file3)+b"\r;"+buffers,b"Buffers 4 (opened)")
         send(b"*", b"3 marked")
         send(b"G", b"(mode)")
         send(b"%text\r", b"Buffers 2 (mode)  2 marked")
         send(b"Fnotes\r", b"Filter saved")
         send(b"S", b"Saved 2 buffers")
         assert path.read_text()=="Afirst" and other.read_text()=="Bsecond" and file3.read_text()=="(a)"
-        send(b".", b"Buffers 3 (mode)  1 marked")
+        send(b".", b"Buffers 4 (mode)  1 marked")
         send(b"D", b"Discard unsaved edits")
         send(b"no\r",b"Cancelled")
         send(b"S", b"Saved 1 buffer")
         assert file3.read_text()==";(a)"
-        send(b"q",b"Buffer list closed")
+        send(b"q",b"Previous buffer")
     with editor(path,"other",CHEZ_EDITOR_STATE=state) as (send,check):
         send(visit+bytes(file3)+b"\r"+mx("ibuffer")+b"Lnotes\r",b"Buffers 1 (opened)")
         send(b"dx",b"Closed 1 buffer")
-        send(b".",b"Buffers 1 (opened)")
-        send(b"q",b"Buffer list closed")
+        send(b".",b"Buffers 2 (opened)")
+        send(b"q",b"Previous buffer")
         check(b"!", ";!(a)",file3)
 
     frame=b"\x185"

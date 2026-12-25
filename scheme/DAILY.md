@@ -207,11 +207,19 @@ in Fundamental mode. The name belongs to this session. No file is
 visited, even for a name such as `notes.org`. Use `C-x C-s` to choose
 a file on first save. Duplicate file basenames get suffixes such as
 `<2>`. Press `C-x b RET` to go back to the last buffer. Use `C-x C-b`
-for a list of open files and drafts. In profiles binding `consult-buffer`
+for a list of live buffers. In profiles binding `consult-buffer`
 to `C-x b`, `RET` accepts the selected match and `C-j` uses the typed
 name even when there are partial matches.
 
-`C-x C-b` opens Ibuffer in a document. Move with `n` and `p`, visit with
+`C-x C-b` opens or refreshes `*Ibuffer*`. It includes its own buffer,
+`*Workbench*` once opened with `C-c W`, and other auxiliary buffers.
+Both `*Ibuffer*` and `*Workbench*` stay available through `C-x b` after
+`q`. For example, `C-x b workbench RET` selects a live `*Workbench*`
+unless a buffer named `workbench` already exists. Use `C-j` to accept a
+literal name and `C-x k` to kill the current buffer. Batch saves skip auxiliary
+buffers and bulk marking skips Ibuffer itself.
+
+In Ibuffer, move with `n` and `p`, visit with
 `RET` or `o`, or press `q` to return. Use `G` for major mode groups, `s`
 to cycle sort order and `g` to refresh. Filter names with `/`, modes with
 `%`, paths with `M-x ibuffer-filter-by-filename`. Filters use regular

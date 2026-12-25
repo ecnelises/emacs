@@ -742,7 +742,7 @@
          (set! hint (project 'suggest))
          (when hint (report hint))))
       ((15)
-       (cond ((pages 'page) (pages 'close) (show) (report ""))
+       (cond ((pages 'page) (pages 'kill) (show) (report ""))
              ((pair? (cdr (panes 'ids))) (panes 'delete) (show) (report "Pane closed"))
              ((panes 'multiple-tabs?) (panes 'close-tab) (show) (report "Tab closed"))
              (else

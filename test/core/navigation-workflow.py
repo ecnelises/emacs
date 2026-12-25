@@ -66,6 +66,27 @@ with TemporaryDirectory() as tmp:
         assert source.read_text() == "start"
         check(buffers + b"origin.txt\r", "kept start")
 
+    # Use the default C-x b here. Consult also has page launchers, which
+    # could otherwise hide an accidentally killed or recreated dashboard.
+    with editor(source, "start") as (send, check):
+        send(home, b"Actions")
+        selected = b"\x1b[7mo  Open TODOs"
+        send(b"\t", selected)
+        send(b"q", b"Cancelled")
+        send(buffers, b"*Workbench*")
+        send(b"workbench\r", selected)
+        listing = send(b"\x18\x02", b"Buffers 3 (opened)")
+        assert b"\x1b[2K   *Workbench*" in listing and b"\x1b[2K   *Ibuffer*" in listing
+        send(b"q", b"Previous buffer")
+        send(buffers, b"*Ibuffer*")
+        send(b"ibuffer\r/Workbench\r", b"Buffers 1 (opened)")
+        send(b"\r", b"Visited buffer")
+        send(b"\x18k", b"start")
+        # Reuse Ibuffer and its filter. Killing Workbench removes the row.
+        send(b"\x18\x02", b"Buffers 0 (opened)")
+        send(b".", b"Buffers 2 (opened)")
+        send(b"q", b"Previous buffer")
+
     with editor(source, "next") as (send, check):
         # Complete both components, then create a sibling relative to the
         # opened file rather than the process working directory.
