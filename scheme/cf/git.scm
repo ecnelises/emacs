@@ -91,6 +91,31 @@
   (define (can-unstage? item)
     (memv (change-index item) '(#\A #\M #\T #\D #\R #\C)))
 
+  ;; A porcelain row can remain " M" or "MM" through any number of
+  ;; rewrites. Remember the disk file that was offered, plus the staged
+  ;; object IDs. A cached diff alone has no blob IDs for unmerged paths.
+  (define-record-type review (fields root status rows index stamps))
+  (define (index-snapshot root rows)
+    (cons (index-state root)
+          (and (exists (lambda (row) (unmerged? (cdr row))) rows)
+               (git-run root '("ls-files" "--unmerged" "-z" "--") #t))))
+  (define (capture-review root status rows)
+    (define stamps (make-eq-hashtable))
+    (for-each
+      (lambda (row)
+        (let ((item (cdr row)))
+          (when (or (can-stage? item) (unmerged? item))
+            ;; An unsupported path can still be listed, but cannot
+            ;; silently turn into a stageable file during review.
+            (hashtable-set! stamps item
+              (guard (c (else 'invalid)) (regular-file-stamp (repo-path root (change-path item))))))))
+      rows)
+    (make-review root status rows (index-snapshot root rows) stamps))
+  (define (check-review! review root status)
+    (unless (and (equal? root (review-root review)) (equal? status (review-status review))
+                 (equal? (review-index review) (index-snapshot root (review-rows review))))
+      (error 'git "Git state changed. Refresh and review again")))
+
   ;; Even a literal Git pathspec names a whole subtree. Replacing a
   ;; directory with a file (or vice versa) must not stage or reset other
   ;; rows implicitly, including the source of a detected rename.
@@ -125,7 +150,8 @@
       (let*-values (((status) (git-query root 0 ""))
                     ((branch rows) (status-rows status)))
         (if (null? rows) (string-append "Git clean  " branch)
-            (let* ((item (pick (string-append "Git " branch) (orderless-filter rows)))
+            (let* ((review (and ctx (capture-review root status rows)))
+                   (item (pick (string-append "Git " branch) (orderless-filter rows)))
                    (name (change-path item))
                    (actions
                      (append
@@ -152,7 +178,7 @@
                   ((index) (diff name #t))
                   ((stage-hunk unstage-hunk) (git-show-patch ctx root name (eq? action 'unstage-hunk)))
                   ((refresh) (refresh))
-                  (else (git-write ctx action (cons status item))))))))))
+                  (else (git-write ctx action (cons review item))))))))))
 
   (define (parents root)
     (cons (git-lines root '("rev-parse" "--revs-only" "HEAD"))
@@ -198,16 +224,18 @@
     (define-values (branch rows) (status-rows status))
     (define row (find (lambda (r) (string=? (change-path (cdr r)) file)) rows))
     (define item (and row (cdr row)))
+    (define (write! op) (git-write ctx op (cons (capture-review root status rows) item)))
     (cond ((not item) (error 'git "No changes in this file"))
-          ((unmerged? item) (git-write ctx 'resolve (cons status item)))
+          ((unmerged? item) (write! 'resolve))
           ((eq? action 'resolve) (error 'git "No conflict in this file"))
-          ((can-stage? item) (git-write ctx 'stage (cons status item)))
-          ((and (eq? action 'next) (can-unstage? item)) (git-write ctx 'commit))
+          ((can-stage? item) (write! 'stage))
+          ((and (eq? action 'next) (can-unstage? item)) (write! 'commit))
           (else (error 'git "No unstaged changes in this file"))))
 
   (define (git-write ctx op . selected)
     (define root (git-here ctx))
-    (define (index-action rows)
+    (define (index-action review)
+      (define rows (review-rows review))
       (define stage? (memq op '(stage resolve)))
       (define eligible? (cond ((eq? op 'resolve) unmerged?) (stage? can-stage?) (else can-unstage?)))
       (define candidates (filter (lambda (row) (eligible? (cdr row))) rows))
@@ -219,6 +247,8 @@
              (paths (if rename? (list name (change-old item)) (list name)))
              (before (begin (check-scope! rows paths) (and stage? (regular-file-stamp path)))))
         (when stage?
+          (unless (equal? before (hashtable-ref (review-stamps review) item 'invalid))
+            (error 'git "File changed. Refresh Git status"))
           (check-buffer-path! ctx path #f before)
           (when (eq? op 'resolve) (check-resolved! (checked-path root name)))
           (unless (eq? (not before) (eqv? (change-tree item) #\D))
@@ -236,20 +266,19 @@
                   (when (and stage? (not (equal? before (regular-file-stamp path))))
                     (error 'git "File changed. Refresh Git status"))))))
     (git-check! root)
-    (let*-values (((status) (git-query root 0 ""))
-                  ((branch rows) (status-rows status)))
-      (when (and (pair? selected) (not (equal? status (caar selected))))
-        (error 'git "Git state changed. Review again"))
+    (let* ((status (git-query root 0 ""))
+           (review (if (pair? selected) (caar selected)
+                       (let-values (((branch rows) (status-rows status))) (capture-review root status rows))))
+           (rows (review-rows review)))
+      (when (pair? selected) (check-review! review root status))
       (when (and (not (eq? op 'resolve)) (exists (lambda (row) (unmerged? (cdr row))) rows))
         (error 'git "Resolve merge conflicts first"))
-      (let*-values (((snapshot) (index-state root))
-                    ((refs) (and (eq? op 'commit) (parents root)))
+      (let*-values (((refs) (and (eq? op 'commit) (parents root)))
                     ((args recheck!) (if refs
-                                         (values (review-commit ctx root snapshot (cdr refs)) void)
-                                         (index-action rows))))
-        (unless (and (equal? status (git-query root 0 ""))
-                     (or (not refs) (equal? refs (parents root)))
-                     (bytevector=? snapshot (index-state root)))
+                                         (values (review-commit ctx root (car (review-index review)) (cdr refs)) void)
+                                         (index-action review))))
+        (check-review! review root (git-query root 0 ""))
+        (when (and refs (not (equal? refs (parents root))))
           (error 'git "Git state changed. Review again"))
         (recheck!)
         (git-run root args #f)
@@ -282,7 +311,7 @@
                                      ((eqv? code #\?) "new") (else (description code)))
                                (string-append (if index? "+" "-") name))))
                          entries)))))
-      (set! displayed (vector root status rows))
+      (set! displayed (capture-review root status rows))
       (append (list (page-heading (format "Head   ~a   ~a" branch root)))
               (if (null? rows) (list (page-text "Working tree clean")) '())
               (section "Unmerged" unmerged? #f)
@@ -313,12 +342,12 @@
            (else (error 'magit "Select a file in Magit status"))))
         (else
          (unless (and displayed (string? key) (> (string-length key) 1)
-                      (equal? root (vector-ref displayed 0))
-                      (equal? (git-query root 0 "") (vector-ref displayed 1)))
+                      (equal? root (review-root displayed))
+                      (equal? (git-query root 0 "") (review-status displayed)))
            (error 'magit "Git state changed. Refresh with g"))
          (let* ((file (substring key 1 (string-length key)))
                 (index? (char=? (string-ref key 0) #\+))
-                (row (find (lambda (r) (string=? file (change-path (cdr r)))) (vector-ref displayed 2)))
+                (row (find (lambda (r) (string=? file (change-path (cdr r)))) (review-rows displayed)))
                 (item (and row (cdr row))))
            (unless item (error 'magit "Refresh Git status"))
            (case op
@@ -328,12 +357,12 @@
                 (when (null? lines) (error 'magit "No diff for this file"))
                 (ctx 'pick (if index? "Index diff" "Worktree diff") (orderless-filter lines))
                 "Magit status"))
-             ((commit) (write! 'commit))
+             ((commit) (write! 'commit (cons displayed item)))
              (else
               (unless (if (eq? op 'stage) (and (not index?) (can-stage? item))
                           (and index? (can-unstage? item)))
                 (error 'magit "Select a matching change first"))
-              (write! op (cons (vector-ref displayed 1) item))))))))
+              (write! op (cons displayed item))))))))
     (define (action name doc op)
       (session-command name doc '#() (lambda (ctx) (act ctx op))))
     (define aliases

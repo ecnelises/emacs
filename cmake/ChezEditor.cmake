@@ -261,6 +261,7 @@ if(BUILD_TESTING AND UNIX)
     chez_workflow(profile profile)
     chez_workflow(actions action --embedded)
     chez_workflow(git git --embedded)
+    chez_workflow(git-review git-review --embedded)
     chez_workflow(language language --embedded)
     if(APPLE)
       add_custom_target(check-emacs-swift

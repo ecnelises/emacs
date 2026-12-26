@@ -1063,7 +1063,12 @@ with the chosen repository. Use `n` and `p` to move between changes, `d` to insp
 selected diff, Return to visit a file, `s` to stage, `u` to unstage, and
 `c` to review the index and commit. `g` refreshes the snapshot and `q`
 returns to the document. For partially staged files choose the row in
-the relevant section. The editor checks for stale status before writing.
+the relevant section. Before staging, the editor compares the selected
+file's identity and timestamps with the displayed snapshot. It checks
+staged object IDs and unmerged stages before and after confirmation,
+even if both Git status letters stayed the same. Refresh with `g` and
+inspect the new diff after an external change. The `C-c g` picker uses
+the same checks. They do not lock out other Git processes.
 
 `C-x M-g` (`magit-dispatch`) offers log, blame, branch, merge, stash,
 fetch, pull and push commands. Use `magit-stage-hunk` or
