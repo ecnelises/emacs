@@ -2,13 +2,14 @@
 (import (chezscheme))
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons (cadr (command-line)) (library-directories)))
-(import (cf minibuffer))
+(import (cf minibuffer) (only (cf paths) native-path slash-path))
 (load-shared-object #f)
-(define mkfifo (foreign-procedure "mkfifo" (string unsigned) int))
-(define symlink (foreign-procedure "symlink" (string string) int))
+(define win? (char=? (directory-separator) #\\))
 
-(define (check condition . details)
-  (unless condition (apply error 'minibuffer "unexpected completion" details)))
+(define-syntax check
+  (syntax-rules ()
+    ((_ condition details ...)
+     (unless condition (error 'minibuffer "unexpected completion" 'condition details ...)))))
 (for-each
   (lambda (answer)
     (let ((confirm (make-confirmation
@@ -34,15 +35,15 @@
 (check (equal? (menu '(0 delete-component "")) (string #\backspace)))
 
 (define directory
-  (path-build (or (getenv "TMPDIR") "/tmp")
+  (path-build (if win? (current-directory) (or (getenv "TMPDIR") "/tmp"))
     (format "mini-~a-~a" (get-process-id) (time-nanosecond (current-time)))))
 (define root (parameterize ((current-directory (path-parent directory)))
                (path-build (current-directory) (path-last directory))))
-(define (path name) (path-build root name))
+(define (path name) (native-path (path-build root name)))
 (define folders '("books" "books/sub" "图 文" ".config"))
 (define files
-  (append '("a note" "final.txt" "finish.txt" "books/a" "图 文/苹果 🍏.org" ".local"
-            "bad\nname" "café")
+  (append '("a note" "final.txt" "finish.txt" "books/a" "图 文/苹果 🍏.org" ".local" "café")
+          (if win? '() '("bad\nname" "literal\\name"))
           (map (lambda (i) (format "note~a" i)) (iota 10))))
 
 (define (session directories? . events)
@@ -73,9 +74,12 @@
   (lambda ()
     (for-each (lambda (s) (mkdir (path s))) folders)
     (for-each (lambda (s) (call-with-output-file (path s) (lambda (p) (display "data" p)))) files)
-    (check (zero? (mkfifo (path "poison-pipe") #o600)))
-    (check (zero? (symlink "poison-pipe" (path "pipe-link"))))
-    (check (zero? (symlink "final.txt" (path "link current"))))
+    (unless win?
+      (let ((mkfifo (foreign-procedure "mkfifo" (string unsigned) int))
+            (symlink (foreign-procedure "symlink" (string string) int)))
+        (check (zero? (mkfifo (path "poison-pipe") #o600)))
+        (check (zero? (symlink "poison-pipe" (path "pipe-link"))))
+        (check (zero? (symlink "final.txt" (path "link current"))))))
     (putenv "HOME" root)
     (check (equal? root (session #f 'return)))
     (check (equal? root (session #f "~" 'tab 'return)))
@@ -85,7 +89,10 @@
     (check (equal? (path-parent root) (session #f ".." 'tab 'return)))
     (check (equal? (path-parent root) (session #f 'delete-component 'return)))
     (check (equal? root (session #f "books/" 'delete-component (input-is ""))))
-    (check (equal? "/" (session #f "/" 'delete-component (input-is "/"))))
+    (let ((top (let loop ((p root)) (if (equal? (path-parent p) p) p (loop (path-parent p))))))
+      (check (equal? top (session #f top 'delete-component (input-is top))))
+      (when (and win? (= (string-length top) 3))
+        (check (equal? top (session #f (substring top 0 2) 'tab 'return)))))
     (expect "books" "books/a" 'delete-component (input-is "books/"))
     (expect "books" "~/books/sub/" 'delete-component (input-is "~/books/"))
     (expect "books" (path "books/sub/") 'delete-component (input-is (path "books/")))
@@ -100,6 +107,14 @@
     (expect "books/a" "books/" 'next 'next 'return)
     (expect "books/sub" "books/su" 'tab 'return)
     (expect "books/a" (path "books/a") 'return)
+    (expect "books/a" (slash-path (path "books/a")) 'return)
+    (expect "books/a" (lambda args (values 'return (path "books/a"))))
+    (expect "books/sub" (path "books/su") 'tab (input-is (path "books/sub/")))
+    (when win?
+      (expect "books/sub" "books\\su" 'tab (input-is "books\\sub\\"))
+      (expect "books/a" "~\\books\\a" 'return)
+      (expect "图 文/苹果 🍏.org" "图 文\\苹" 'tab 'return)
+      (expect "books" "books\\sub\\" 'delete-component (input-is "books\\")))
     (expect "books/a" "~/books/a" 'return)
     (expect "图 文/苹果 🍏.org" "图" 'tab
       (lambda (title input rows selected total)
@@ -111,14 +126,17 @@
     (expect "note3" "3 ote" 'tab 'return)
     (expect "oTE9" "oTE9" 'return)
     (expect "note" "note" 'return)
-    (expect "link current" "CURR" 'tab 'return)
+    (unless win?
+      (expect "link current" "CURR" 'tab 'return)
+      (expect "literal\\name" "literal\\" 'tab 'return))
     (expect ".local" ".l" 'tab 'return)
     (expect ".config" ".conf" 'tab 'return)
     (check (equal? (path "café") (string-normalize-nfc (session #f "cafe\x301;" 'tab 'return))))
-    (expect "bad\nname" "bad"
-      (lambda (title input rows selected total)
-        (check (equal? rows '#("bad·name")))
-        (values 0 input)))
+    (unless win?
+      (expect "bad\nname" "bad"
+        (lambda (title input rows selected total)
+          (check (equal? rows '#("bad·name")))
+          (values 0 input))))
     (expect "final.txt" "FI" 'tab
       (lambda (title input rows selected total)
         (check (equal? input "fin") input) (values 'tab input))
@@ -154,7 +172,7 @@
                                       (check (zero? total) rows)
                                       (values 'return input))))
                  "Expected a regular file or directory") name))
-      '("poison-pipe" "pipe-link" "/dev/null"))
+      (if win? '() '("poison-pipe" "pipe-link" "/dev/null")))
     (check (fails? (lambda () (session #f 'cancel)) "Cancelled"))
     (check (fails? (lambda () (session #t "a note" 'return)) "Directory unavailable"))
     (check (fails? (lambda () (session #f "missing/" 'return)) "Directory unavailable"))
@@ -162,7 +180,8 @@
     (check (not (file-exists? (path "new"))))
     (display "Minibuffer paths, completion, navigation and literal input passed\n"))
   (lambda ()
-    (for-each (lambda (s) (delete-file (path s) #f)) '("link current" "pipe-link" "poison-pipe"))
+    (unless win?
+      (for-each (lambda (s) (delete-file (path s) #f)) '("link current" "pipe-link" "poison-pipe")))
     (for-each (lambda (s) (when (file-exists? (path s)) (delete-file (path s)))) files)
     (for-each (lambda (s) (when (file-exists? (path s)) (delete-directory (path s)))) (reverse folders))
     (delete-directory root)))

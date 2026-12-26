@@ -226,6 +226,8 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND WIN32)
+  add_test(NAME core.minibuffer COMMAND "$<TARGET_FILE:emacs>" --script
+    "${PROJECT_SOURCE_DIR}/test/core/minibuffer.scm" "${PROJECT_SOURCE_DIR}/scheme")
   # The embedded runtime exports the same entry points as chez_text.
   foreach(probe source grammar changes ranges)
     add_test(NAME core.chez-${probe} COMMAND "$<TARGET_FILE:emacs>" --script
