@@ -423,6 +423,27 @@ and retries just the outstanding file.
   names, undo and a source file that would raise if evaluated.
   Trusted profile side effects remain outside transaction rollback.
 
+## Stage edits by document
+
+[edit-drafts.scm](cf/edit-drafts.scm) owns the private handles for a
+command or history step. Reads borrow the live handle until a write
+creates a branch. Copying from a different buffer always reads its
+original text, even if that source has already been edited in the batch.
+A move needs a private view but does not create text history.
+
+Publish only the staged slots after validation and any precommit callback.
+An exception or nonlocal exit releases their private handles. A review
+that leaves a document unchanged preserves its mark. Commands still
+submit every peer, including those with no edits.
+
+From the checkout root, run the following benchmark with Chez to check
+how unrelated open buffers affect one targeted edit followed by undo.
+The measurement excludes opening files, rendering and saving.
+
+```sh
+chez --script test/core/chez-transaction-bench.scm out/daily/libchez_text.so
+```
+
 ## Keep persistence independent of the visible range
 
 A document owns an immutable rope root. The writer's View tracks an

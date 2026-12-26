@@ -1,0 +1,22 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; From the checkout root, pass libchez_text.so as the first argument.
+(import (chezscheme))
+(library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
+(library-directories (cons "scheme" (library-directories)))
+(load-shared-object (cadr (command-line)))
+(import (cf native))
+(define commands (load-profile "scheme/init.scm"))
+(for-each
+  (lambda (n)
+    (call-with-editor-view commands (make-vector n "abc")
+      (lambda (run text selection undo redo switch view)
+        (define (round-trip)
+          (view 'apply-peers "probe" '((0 . #(#(0 0 "x")))))
+          (undo))
+        (round-trip)
+        (collect)
+        (printf "~a buffers, 1000 single-target edits and undos\n" n)
+        (time (do ((i 0 (+ i 1))) ((= i 1000)) (round-trip)))
+        (unless (and (equal? (text 0) "abc") (equal? (text (- n 1)) "abc"))
+          (error 'bench "unexpected contents")))))
+  '(1 128 1024))
