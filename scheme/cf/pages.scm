@@ -246,16 +246,10 @@
         (set! index 0)
         (set! page-origin #f)
         (when j
-          (if was-here?
-              (begin
-                (navigate 'close)
-                (let ((back (and origin (workspace 'lookup origin))))
-                  (when back (navigate 'select back))))
-              (let ((cur-id (workspace 'id (focused))))
-                (navigate 'select j)
-                (navigate 'close)
-                (let ((restore (workspace 'lookup cur-id)))
-                  (when restore (navigate 'select restore)))))))
+          (navigate 'close j)
+          (when was-here?
+            (let ((back (and origin (workspace 'lookup origin))))
+              (when back (navigate 'select back))))))
       "")
     (define (kill!)
       (let ((s (current-special))) (when s (set! specials (remq s specials))))
@@ -280,6 +274,7 @@
                               (loop (+ i 1)))))))
           (member name '("reload-profile" "find-file" "dired" "dired-jump" "workbench-open-workbench" "workbench-find-file"
                          "workbench-scratch" "consult-buffer" "switch-to-buffer" "new-buffer"
+                         "next-buffer" "previous-buffer"
                          "switch-to-buffer-other-window" "scratch-buffer" "ibuffer" "list-buffers"
                          "desktop-save" "desktop-read" "desktop-remove" "desktop-save-mode"
                          "server-start" "server-mode" "server-stop" "server-status" "server-edit"
@@ -305,6 +300,17 @@
                               "project-switch-project" "projectile-switch-project" "project-find-dir" "project-find-regexp" "project-shell"
                               "project-compile"
                               "workbench-project-test")))))
+    ;; Commands which create a child editor or a return marker need
+    ;; the source document as owner. Restore the page on cancellation.
+    (define (invoke-from-origin entry count)
+      (let ((source (and page-origin (workspace 'lookup page-origin)))
+            (here (workspace 'id (focused))))
+        (if (not source) (invoke entry count)
+            (guard (e (else
+                       (let ((j (workspace 'lookup here))) (when j (navigate 'select j)))
+                       (raise e)))
+              (navigate 'select source)
+              (invoke entry count)))))
     (define (invoke-visible entry count)
       (define name (vector-ref (car entry) 0))
       (unless (allowed? name)
@@ -323,10 +329,12 @@
       (cond
         ((and (page-active?) (member name '("magit-status" "magit-dispatch" "workbench-git-status" "project-vc-dir")))
          (parameterize ((project-override (base)))
-           (leave-on-success (lambda () (invoke entry count)))))
+           (leave-on-success (lambda () (invoke-from-origin entry count)))))
         ((agenda-command name) =>
          (lambda (command)
-           (cond ((member command '("org-edit-agenda-file-list" "org-agenda-execute"))
+           (cond ((equal? command "org-edit-agenda-file-list")
+                  (leave-on-success (lambda () (invoke-from-origin entry count))))
+                 ((equal? command "org-agenda-execute")
                   (leave-on-success (lambda () (invoke (require-action command) 1))))
                  ((member command '("org-save-all-org-buffers" "org-store-agenda-views"))
                   (invoke (require-action command) 1))
@@ -341,6 +349,13 @@
              (let-values (((root found?) (project-root (base))))
                (cond (found? (project 'file root))
                      (else (open! (read-visit! "Find file" #f))))))))
+        ;; A mode command from the startup dashboard targets its
+        ;; untitled document. Keep Workbench itself read-only.
+        ((and (eq? (active) 'home) (> (vector-length (car entry)) 4)
+              (equal? (vector-ref (car entry) 4) "Modes"))
+         (invoke-from-origin entry count))
+        ;; Buffer cycling leaves the current page alive in its slot.
+        ((member name '("next-buffer" "previous-buffer")) (invoke entry count))
         ;; Capture chooses its own destination. The restricted renderer
         ;; context cannot open it or start a draft there.
         ((member name '("ibuffer" "list-buffers" "org-capture" "org-capture-today"))
@@ -534,10 +549,9 @@
          (set! agenda-undo (cdr agenda-undo))
          (render! s) "Undid agenda edit")
         ((calendar)
-         (leave-on-success
-           (lambda ()
-             (invoke (session-command "org-agenda-goto-calendar" "" '#()
-                       (lambda (ctx) (open-calendar! ctx data 'agenda))) 1))))
+         ;; The picker returns to this live agenda by buffer ID.
+         (invoke (session-command "org-agenda-goto-calendar" "" '#()
+                   (lambda (ctx) (open-calendar! ctx data 'agenda))) 1))
         ((capture clock-goto)
          (leave-on-success
            (lambda () (invoke (require-action

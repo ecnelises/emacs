@@ -106,7 +106,7 @@ with TemporaryDirectory() as tmp:
         send(b"\x1bxorg-mode\r", b"Major mode: org")
         send(b"\x1bxcc-mode\rc++-mode\r", b"Major mode: cpp")
         send(b"\x18btest buffer\r", b"New buffer: test buffer")
-        send(b"\x18b\r", b"1/2")
+        send(b"\x18b\r", b"1/3")
 
     # Startup without a file opens the dashboard. Cancel to edit an untitled script.
     new = root / "new.sh"

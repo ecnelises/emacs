@@ -63,6 +63,7 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
   printf '* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n' > "$dir/lists.org"
   awk 'BEGIN {print "#+STARTUP: show2levels"; for(i=0;i<1500;i++) print "* Heading " i "\nBody text in this section."}' >"$dir/capture.org"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+  rm -f "$dir/capture.org"
   if [ -n "${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then exit 0; fi
   "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"
   echo "Default GPU text, Org first draw and folding, M-x, named buffers, file minibuffer and Dired passed"

@@ -22,7 +22,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "lib-src/emacs-remote.cpp", "lib-src/rev-emacsclient.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/RevEmacs.icns",
-                 "scheme/PCRE2-LICENCE.md", "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EXTENSIONS.md", "scheme/review.scm", "scheme/EDITING-NOTES.md", "scheme/org-tex.py", "scheme/org-odf.py", "scheme/ssh-file.py", "scheme/babel-python.py", "scheme/babel-ruby.rb", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm",
+                 "scheme/PCRE2-LICENCE.md", "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EXTENSIONS.md", "scheme/review.scm", "scheme/EDITING-NOTES.md", "scheme/org-tex.py", "scheme/org-odf.py", "scheme/ssh-file.py", "scheme/babel-python.py", "scheme/babel-ruby.rb", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm", "scheme/mcp.scm", "scheme/attach.scm",
                  "scheme/gui.scm", "scheme/tty.scm"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
@@ -76,7 +76,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         binary = bundle / "Contents/MacOS/revemacs"
         expected = {p.name for p in (root / "scheme/cf").glob("*.scm")}
         for location in (bundle / "Contents/Resources", home / "moved prefix/share/chez-emacs"):
-            for name in ("WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "REMOTE.md", "REMOTE-BENCH.md", "ORG.md", "METAL.md", "review.scm", "org-tex.py", "org-odf.py", "ssh-file.py", "babel-python.py", "babel-ruby.rb", "evaluate.scm", "native.scm", "tty.scm", "gui.scm", "init.scm"):
+            for name in ("WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "REMOTE.md", "REMOTE-BENCH.md", "ORG.md", "METAL.md", "review.scm", "org-tex.py", "org-odf.py", "ssh-file.py", "babel-python.py", "babel-ruby.rb", "evaluate.scm", "native.scm", "mcp.scm", "attach.scm", "tty.scm", "gui.scm", "init.scm"):
                 assert (location / name).is_file()
             if with_pcre:
                 assert (location / "PCRE2-LICENCE.md").read_bytes() == (root / "scheme/PCRE2-LICENCE.md").read_bytes()

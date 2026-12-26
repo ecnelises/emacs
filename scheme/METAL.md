@@ -32,6 +32,23 @@ EMACS_COCOA_METAL=1 out/daily/revemacs -Q --gui
 EMACS_COCOA_METAL=verify out/daily/revemacs -Q --gui
 ```
 
+## Pane updates and the caret
+
+The Scheme library `(cf cocoa-display)` tracks each pane's text revision,
+folds, heading layout, inline labels, styles and visible line groups.
+It updates input state independently of the ruler. Changing cursor shape
+does not reinstall fonts or rebuild the Org layout.
+
+During Org capture the insertion bar is two points wide. The theme
+supplies its color. The bar stays visible while the editor retains first
+responder, even as the key window changes. Selecting text or moving focus
+to a prompt hides it. Explicit box and horizontal cursors keep their shape.
+TextKit supplies the insertion rectangle for both Metal and AppKit.
+
+Rebuild the native host and bundled Scheme libraries together. The private
+Cocoa interface now sends editability, cursor style and emphasis through
+`cf_gui_input_state`. Existing Scheme profiles need no changes.
+
 ## Direct drawing
 
 The editor, line numbers, mode line, Workbench, Dired, sidebar, integrated

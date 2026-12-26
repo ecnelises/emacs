@@ -136,6 +136,24 @@ with TemporaryDirectory() as tmp:
         send(frame+b"o",b"Only one frame")
         check(b"!", "?!main")
 
+    # The tab bar hides views, not their selection markers. An edit
+    # before both endpoints must move both even in a hidden split.
+    tab = b"\x18t"
+    with editor(path,"abcdef") as (send,check):
+        send(b"\x06"+tab+b"2", b"New project tab")
+        check(end+b"X"+tab+b"oY", "aYbcdefX")
+        check(tab+b"oZ", "aYbcdefXZ")
+    with editor(path,"abcdef") as (send,check):
+        send(b"\x182\x18o"+end+b"\x02\x00\x02\x02\x18o"+tab+b"2", b"New project tab")
+        check(b"!"+tab+b"o\x18o\x17", "!abcf")
+    with editor(path,"abcdef", CHEZ_EDITOR_STATE=state) as (send,check):
+        # Leave "bc" selected in the hidden tab across a restart.
+        send(b"\x06\x00\x06\x06"+tab+b"2\x07"+end+mx("desktop-save"), b"Desktop saved")
+    with editor(path,"abcdef", CHEZ_EDITOR_STATE=state) as (send,check):
+        send(mx("desktop-read"), b"Desktop restored")
+        check(b"X"+tab+b"o\x17Y", "aYdefX")
+        send(mx("desktop-remove"), b"Saved desktop removed")
+
     # Restore two real documents, mirrored panes and independent point
     # and mark after a complete editor restart. Desktop stores no text.
     with editor(path, "abcdefgh", CHEZ_EDITOR_STATE=state) as (send,check):

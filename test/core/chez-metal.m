@@ -12,6 +12,36 @@
 - (BOOL)isKeyWindow { return self.focus ? self.focus > 0 : super.isKeyWindow; }
 @end
 
+// Exercise the same AppKit backing paint used for live resize, without
+// depending on desktop capture permissions or the display refresh rate.
+@interface CFMetalTextView (BackingProbe)
+- (void)drawBacking:(NSRect)dirty;
+@end
+
+static NSInteger
+backingCursorPixels (CFMetalTextView *view)
+{
+  NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+    pixelsWide:160 pixelsHigh:64 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+    isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:32];
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+  CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
+  CGContextTranslateCTM (ctx, 0, 64);
+  CGContextScaleCTM (ctx, 1, -1);
+  [view drawBacking:NSMakeRect (0, 0, 160, 64)];
+  [NSGraphicsContext restoreGraphicsState];
+  NSInteger count = 0;
+  for (int y = 0; y < 64; ++y)
+    for (int x = 0; x < 160; ++x)
+      {
+        NSUInteger pixel[4];
+        [bitmap getPixel:pixel atX:x y:y];
+        if (pixel[0] > 240 && pixel[1] < 15 && pixel[2] > 240) ++count;
+      }
+  return count;
+}
+
 // Drive live resize without sending mouse events to the user's desktop.
 @interface ProbeTextView : CFMetalTextView
 @property BOOL simulateResize;
@@ -197,6 +227,37 @@ main (void)
       [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidResignKeyNotification object:window];
       drain (window, 0.15);
       CHECK (view.metalReadback.length && cursorPixels (view, NULL) == 0);
+      // Emphasis has its own invalidation path. No font, ruler or
+      // selection update should be needed to show or hide the bar.
+      view.emphasizeCaret = YES;
+      drain (window, 0.15);
+      CHECK (cursorPixels (view, NULL) >= bar);
+      [view setSelectedRange:NSMakeRange (0, 2)];
+      drain (window, 0.15);
+      CHECK (!cursorPixels (view, NULL));
+      [view setSelectedRange:NSMakeRange (3, 0)];
+      CHECK ([window makeFirstResponder:nil]);
+      drain (window, 0.15);
+      CHECK (!cursorPixels (view, NULL));
+      CHECK ([window makeFirstResponder:view]);
+      drain (window, 0.15);
+      CHECK (cursorPixels (view, NULL) >= bar);
+      NSRange point = view.selectedRange;
+      CFMetalTextView.rendererMode = 0;
+      [view applyRendererMode];
+      drain (window, 0.15);
+      CHECK (!view.metalMetrics && view.emphasizeCaret && NSEqualRanges (point, view.selectedRange));
+      CHECK (backingCursorPixels (view) > 10);
+      view.emphasizeCaret = NO;
+      CHECK (!backingCursorPixels (view));
+      view.emphasizeCaret = YES;
+      CFMetalTextView.rendererMode = 1;
+      [view applyRendererMode];
+      drain (window, 0.25);
+      CHECK (cursorPixels (view, NULL) >= bar && layout == view.layoutManager);
+      view.emphasizeCaret = NO;
+      drain (window, 0.15);
+      CHECK (!cursorPixels (view, NULL));
       view.cursorStyle = 1;
       window.focus = 1;
       [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification object:window];

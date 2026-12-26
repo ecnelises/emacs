@@ -429,12 +429,18 @@ with tempfile.TemporaryDirectory() as tmp:
         empty_bin = tree / "empty-bin"
         empty_bin.mkdir()
         (tree / ".git").mkdir()
+        (tree / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
         previous_path = os.environ["PATH"]
         os.environ["PATH"] = str(empty_bin)
         try:
             with editor(home) as tty:
                 tty.send(b"\x03g")
                 tty.expect(b"Cannot start Git")
+                # A failed membership query must not broaden a search.
+                tty.send(b"\x1bsrdistinct\r")
+                tty.expect(b"Cannot start Git")
+                # Exercise native traversal in the .chez-project fixture.
+                (tree / ".git" / "HEAD").unlink()
                 tty.send(b"\x03W/action project file\rntorg\r")
                 tty.expect(b"Opened notes.org")
                 tty.send(b"\x18\x0a/start.txt\r\r")

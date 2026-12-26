@@ -527,13 +527,17 @@ int cf_gui_scrolled (void)
   return moved;
 }
 
-void cf_gui_read_only (int pane, int flag)
+void cf_gui_input_state (int pane, int readOnly, int cursor, int emphasis)
 {
-  NSTextView *v = host.panes[@(pane)].documentView;
-  if (v && !v.hasMarkedText && v.editable != !flag)
+  CFCodeView *v = host.panes[@(pane)].documentView;
+  if (!v) return;
+  v.cursorStyle = cursor;
+  v.emphasizeCaret = emphasis != 0;
+  if (!v.hasMarkedText && v.editable != !readOnly)
     {
-      v.editable = !flag;
+      v.editable = !readOnly;
       v.selectable = YES;
+      v.needsDisplay = YES;
     }
 }
 
@@ -1578,7 +1582,7 @@ font_weight (int weight)
 // Display settings never modify the Scheme document or its undo state.
 void
 cf_gui_appearance (int pane, int theme, int numbers, const char *family, int size, const char *han,
-                   const char *variable, int weight, int han_weight, int cursor,
+                   const char *variable, int weight, int han_weight,
                    const unsigned char *colors)
 {
   @autoreleasepool
@@ -1592,7 +1596,6 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       host.window.appearance = appearance;
       scroll.appearance = appearance;
       CFCodeView *code = (CFCodeView *)v;
-      code.cursorStyle = cursor;
       NSFontWeight faceWeight = font_weight (weight);
       NSFontWeight hanWeight = font_weight (han_weight);
       code.fixedFace = configured_font (family, size, han, NO, faceWeight, hanWeight);
@@ -1672,7 +1675,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
 // Scheme supplies logical, one-based coordinates for this pane. Moving
 // point only repaints the ruler, without touching fonts or syntax spans.
 void
-cf_gui_table_guides (int pane, const char *first, const char *second, int capture)
+cf_gui_table_guides (int pane, const char *first, const char *second)
 {
   @autoreleasepool
     {
@@ -1680,11 +1683,6 @@ cf_gui_table_guides (int pane, const char *first, const char *second, int captur
       CFCodeView *view = (CFCodeView *)scroll.documentView;
       CFLineRuler *vertical = (CFLineRuler *)scroll.verticalRulerView;
       if (!view || ![vertical isKindOfClass:CFLineRuler.class]) return;
-      if (view.captureDraft != (capture != 0))
-        {
-          view.captureDraft = capture != 0;
-          view.needsDisplay = YES;
-        }
       if (!first[0])
         {
           if (!scroll.hasHorizontalRuler) return;

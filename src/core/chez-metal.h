@@ -10,9 +10,11 @@ extern NSAttributedStringKey const CFInlayHintAttribute;
 @interface CFMetalTextView : NSTextView
 @property (class) int rendererMode;
 @property BOOL hasVirtualLabels;
-@property BOOL captureDraft;
+// An emphasized insertion site stays visible while the view retains
+// first responder, including across changes of key window.
+@property (nonatomic) BOOL emphasizeCaret;
 @property (nonatomic) BOOL hasImagePreviews;
-@property NSInteger cursorStyle; // 0 bar, 1 outlined box, 2 horizontal bar
+@property (nonatomic) NSInteger cursorStyle; // 0 bar, 1 outlined box, 2 horizontal bar
 - (void)applyRendererMode;
 - (void)viewportMoved:(NSNotification *)notification;
 @property (readonly) NSDictionary<NSString *, NSNumber *> *metalMetrics;

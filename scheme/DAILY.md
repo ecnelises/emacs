@@ -394,9 +394,10 @@ buffer. Restored layouts start with equal divider proportions.
 
 Frames are separate Cocoa windows or switchable terminal layouts. Up
 to 32 frames share a workspace, with independent tabs, split trees and
-selections. `M-x desktop-save` records local file paths, encodings,
-empty named buffers, frames, tabs, splits and point and mark in visible
-panes. `desktop-read` restores them in this session and skips unavailable
+selections. Hidden tabs keep their own point and mark as edits move
+text in a shared buffer. `M-x desktop-save` records local file paths,
+encodings, empty named buffers, frames, tabs, splits and point and mark
+in every tab. `desktop-read` restores them in this session and skips unavailable
 files. `desktop-remove` forgets the saved layout. `desktop-save-mode`
 enables saving on exit. To restore automatically when starting with no
 files, enable it in your profile. The desktop contains no document text
@@ -1628,10 +1629,11 @@ For example, search with C-s, type a word and press C-j. Cut with C-w,
 switch buffers with C-x b RET and insert with C-y. Save both with C-u C-x s.
 The asterisk marks a revision different from the last save.
 Bracketed paste inserts one undoable edit, including literal control bytes.
-Consecutive ordinary typing shares undo steps until a command, a change of
-position or the typing group limit. Use `C-u 3 C-x u` for three edits
-or `M-x undo-only` for a single step. Editing a different buffer leaves
-this buffer's redo history intact.
+Consecutive ordinary typing shares an undo step for up to 20 characters.
+A command, a change of position or a switch to another pane starts a new
+step, even when both panes show the same insertion point. Use `C-u 3 C-x u`
+for three edits or `M-x undo-only` for a single step. Editing a different
+buffer leaves this buffer's redo history intact.
 
 An operation that changes several documents stays together. Undo it
 from an affected buffer. If a participant has newer edits, undo those

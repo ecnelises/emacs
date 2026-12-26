@@ -229,7 +229,7 @@ capture (NSView *v, NSString *name)
   CGDataProviderRelease (data);
 }
 
-#define REQUIRE(expr) do { if (!(expr)) { NSLog (@"UI test step %d failed: %s", step, #expr); exit (3); } } while (0)
+#define REQUIRE(expr) do { if (!(expr)) { NSLog (@"UI test step %d failed at line %d: %@", step, __LINE__, @#expr); exit (3); } } while (0)
 static void
 lspKey (NSWindow *w, NSString *ch, int code)
 {
@@ -643,7 +643,7 @@ checkOrgEditingUI (void)
         break;
       default:
         if (w.documentEdited || v.enclosingScrollView.hasHorizontalRuler || [v.string containsString:@"* TODO "]) return;
-        REQUIRE (![[v valueForKey:@"captureDraft"] boolValue]);
+        REQUIRE (![[v valueForKey:@"emphasizeCaret"] boolValue]);
         NSLog (@"Ctrl-Shift-Backspace, capture header and abort passed");
         NSLog (@"Text scale, indirect editing, independent point and shared undo passed");
         NSLog (@"F9 breakpoints, Org speed keys, list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input and guides, Babel key and undo passed");
@@ -1124,20 +1124,20 @@ cf_ui_test (void)
         else if (step == 31)
           {
             static int visit;
-            if (visit == 1 || visit == 3)
+            // Workbench remains in the cycle after q. Traverse each
+            // buffer in both directions and check its restored mode.
+            if (visit > 0 && visit < 6)
               {
-                REQUIRE (!v.editable && [bar.string containsString:@"dired"]);
-                ++visit;
+                if (visit == 1 || visit == 5)
+                  REQUIRE (!v.editable && [bar.string containsString:@"dired"]);
+                else if (visit == 2 || visit == 4)
+                  REQUIRE (!v.editable && [w.title isEqual:@"*Workbench*"]
+                           && [v.string hasPrefix:@"Workbench\n"]);
+                else
+                  REQUIRE (v.editable && [w.title isEqual:@"计划 draft.org"] && [bar.string containsString:@"cpp"]);
+                BOOL forward = visit++ < 3;
                 key (w, @"x", 7, NSEventModifierFlagControl);
-                key (w, visit == 2 ? @"\uf703" : @"\uf702", visit == 2 ? 124 : 123, NSEventModifierFlagFunction);
-                return;
-              }
-            if (visit == 2)
-              {
-                REQUIRE ([w.title isEqual:@"计划 draft.org"] && [bar.string containsString:@"cpp"]);
-                ++visit;
-                key (w, @"x", 7, NSEventModifierFlagControl);
-                key (w, @"\uf702", 123, NSEventModifierFlagFunction);
+                key (w, forward ? @"\uf703" : @"\uf702", forward ? 124 : 123, NSEventModifierFlagFunction);
                 return;
               }
             REQUIRE ([w.title hasSuffix:@"daily.org"]);
@@ -1631,10 +1631,37 @@ cf_ui_test (void)
       }
     else if (step == 110)
       {
-        REQUIRE (!w.documentEdited && hasInk (v, @"First body", v.textColor));
+        static int tabStep;
+        REQUIRE (!w.documentEdited);
+        // A fresh Metal surface may still be waiting for its first frame.
+        if (!ready (v) || !hasInk (v, @"First body", v.textColor)) return;
         REQUIRE (NSMaxY (lineAt (v, @"Review 本周", NO)) == NSMinY (lineAt (v, @"First body", NO)));
+        // Switching tabs destroys the old text view. Closing the second
+        // tab must recover the first pane's point in a fresh responder.
+        switch (tabStep++)
+          {
+          case 0:
+            anchor = v.selectedRange.location;
+            REQUIRE (anchor > 0);
+            key (w, @"x", 7, ctrl);
+            key (w, @"t", 17, 0);
+            key (w, @"2", 19, 0);
+            return;
+          case 1:
+            REQUIRE ([bar.string containsString:@"Tab 2/2"]);
+            REQUIRE (v.editable && v.selectedRange.location == anchor);
+            key (w, @"b", 11, ctrl);
+            return;
+          case 2:
+            REQUIRE (v.selectedRange.location < anchor);
+            key (w, @"x", 7, ctrl);
+            key (w, @"t", 17, 0);
+            key (w, @"0", 29, 0);
+            return;
+          }
+        REQUIRE (![bar.string containsString:@"Tab 2/2"]);
+        REQUIRE (v.editable && v.selectedRange.location == anchor);
         original = w;
-        anchor = v.selectedRange.location;
         key (w, @"x", 7, ctrl);
         key (w, @"5", 23, 0);
         key (w, @"2", 19, 0);

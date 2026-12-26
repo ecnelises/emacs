@@ -76,7 +76,8 @@ with TemporaryDirectory(prefix="rev-odt-") as tmp:
         print("Checked GNU ELPA Org 9.8.13 ODT structure and exclusions")
     with editor(path, raw) as (send, check):
         send(dispatch + b"hh", b"Exported")
-        send(dispatch + b"mM", b"First paragraph")
+        # Unchanged rows (including First paragraph) need no terminal repaint.
+        send(dispatch + b"mM", b"# TODO Plans :work:")
         send(b"q" + dispatch + b"&", b"Org Export Stack")
         send(b"v", b"First paragraph")
         send(b"qd", b"report.html")

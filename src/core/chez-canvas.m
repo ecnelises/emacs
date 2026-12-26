@@ -9,21 +9,28 @@
 @end
 
 void
-cf_draw_cursor (CFTextFrame *packet, NSRect r, NSColor *ink, NSInteger style, CGFloat scale)
+cf_draw_cursor (CFTextFrame *packet, NSRect r, NSColor *ink, CFCursorStyle style, CGFloat scale)
 {
   CGFloat width = MAX (1, 2 / MAX (scale, 1));
   NSRect parts[4];
   int n = 0;
-  if (style != 2)
-    parts[n++] = NSMakeRect (r.origin.x, r.origin.y, width, r.size.height);
-  if (style == 1)
+  switch (style)
     {
-      parts[n++] = NSMakeRect (NSMaxX (r) - width, r.origin.y, width, r.size.height);
-      parts[n++] = NSMakeRect (r.origin.x, r.origin.y, r.size.width, width);
+    case CFCursorBar:
+    case CFCursorWideBar:
+      r.size.width = style == CFCursorWideBar ? 2 : width;
+      parts[n++] = r;
+      break;
+    case CFCursorBox:
+      parts[n++] = NSMakeRect (NSMinX (r), NSMinY (r), width, NSHeight (r));
+      parts[n++] = NSMakeRect (NSMaxX (r) - width, NSMinY (r), width, NSHeight (r));
+      parts[n++] = NSMakeRect (NSMinX (r), NSMinY (r), NSWidth (r), width);
+      parts[n++] = NSMakeRect (NSMinX (r), NSMaxY (r) - width, NSWidth (r), width);
+      break;
+    case CFCursorHBar:
+      parts[n++] = NSMakeRect (NSMinX (r), NSMaxY (r) - 2, NSWidth (r), 2);
+      break;
     }
-  if (style == 2) width = 2;
-  if (style)
-    parts[n++] = NSMakeRect (r.origin.x, NSMaxY (r) - width, r.size.width, width);
   if (!packet) [ink setFill];
   for (int i = 0; i < n; ++i)
     if (packet) [packet fill:parts[i] color:ink above:YES];

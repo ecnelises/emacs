@@ -235,6 +235,9 @@
       (lambda (run text selection undo redo switch view)
         (body run text selection undo redo switch))))
 
+  (define-record-type typing-run
+    (fields frame slot writer end length context))
+
   (define (call-with-editor-view handlers texts body)
     (define (create text)
       (let ((data (string->utf8 text))) (new data (bytevector-length data))))
@@ -242,22 +245,27 @@
       (error 'native "expected one or more buffers"))
     (let ((current #f) (history (make-history release)) (live #t) (busy #f)
           (focus 0) (count (vector-length texts))
-          (file-at #f) (id-at #f) (layout '()) (indirect '()))
+          (file-at #f) (id-at #f) (layout (make-eqv-hashtable)) (indirect '()))
       ;; Keep at most twenty adjacent self-inserts in one undo group.
       ;; The normal transaction and hooks still run for every input event.
       (define typing #f)
       (define join-typing? (make-parameter #f))
       (define reverting? (make-parameter #f))
+      (define (writer-id index i)
+        (let ((ids (hashtable-ref index i #f))) (and ids (car ids))))
       (define (type! d name a b s)
+        (define writer (writer-id layout focus))
         (define n (string-length s))
         (define before (stamp d))
         (define plain? (and (= (point d) a b) (not (vector-ref (cdr current) focus))
                             (<= 1 n 20)
                             (not (exists (lambda (c) (eq? (char-general-category c) 'Cc)) (string->list s)))))
-        (define prior (and plain? typing (eq? (car typing) current)
-                           (eqv? (cadr typing) focus) (= (caddr typing) a)
-                           (<= (+ (cadddr typing) n) 20) (cadddr typing)))
-        (define context (cons (and prior (list-ref typing 4)) #f))
+        (define prior
+          (and plain? typing (eq? (typing-run-frame typing) current)
+               (= (typing-run-slot typing) focus) (eqv? (typing-run-writer typing) writer)
+               (= (typing-run-end typing) a) (<= (+ (typing-run-length typing) n) 20)
+               (typing-run-length typing)))
+        (define context (cons (and prior (typing-run-context typing)) #f))
         (set! typing #f)
         (parameterize ((join-typing? prior) (typing-context context))
           (if (equal? name "gui-edit") (run name a b s) (run "insert-text" s)))
@@ -265,7 +273,7 @@
         ;; The next insert must not absorb an unrelated undo frame.
         (let ((after (vector-ref (car current) focus)))
           (when (and plain? (not (= before (stamp after))) (= (point after) (+ a n)))
-            (set! typing (list current focus (+ a n) (+ (or prior 0) n) (cdr context))))))
+            (set! typing (make-typing-run current focus writer (+ a n) (+ (or prior 0) n) (cdr context))))))
       (define (writable frame i)
         (let ((d (vector-ref (car frame) i)))
           (if (zero? (shared d)) d
@@ -280,12 +288,24 @@
           (let ((m (pane (writable frame i) data (length ids) (or (vector-ref marks i) -1))))
             (when (< m -1) (error 'pane "Cannot track pane selection"))
             (vector-set! marks i (and (>= m 0) m)))))
+      ;; Reuse the validated slot index. Unchanged groups already own
+      ;; their markers, so leave shared undo drafts untouched.
       (define (sync-layout! frame next)
-        (for-each
-          (lambda (group)
-            (unless (assv (car group) next) (sync-pane! frame (car group) '())))
-          layout)
-        (for-each (lambda (group) (sync-pane! frame (car group) (cdr group))) next))
+        (vector-for-each
+          (lambda (i)
+            (unless (hashtable-contains? next i) (sync-pane! frame i '())))
+          (hashtable-keys layout))
+        (vector-for-each
+          (lambda (i)
+            (let ((ids (hashtable-ref next i '())))
+              (unless (equal? ids (hashtable-ref layout i '()))
+                (sync-pane! frame i ids))))
+          (hashtable-keys next))
+        (when (and typing
+                   (not (eqv? (typing-run-writer typing)
+                              (writer-id next (typing-run-slot typing)))))
+          (set! typing #f))
+        (set! layout next))
       (define (widen! d marks i)
         (let ((m (vector-ref marks i)) (start (origin d)))
           (check (restrict! d 0 0 1))
@@ -296,12 +316,12 @@
         (for-each
           (lambda (e)
             (let* ((i (car e)) (d (check (branch (cadr e))))
-                   (now (vector-ref (car current) i)) (panes (assv i layout)))
+                   (now (vector-ref (car current) i)) (panes (hashtable-ref layout i '())))
               (release (vector-ref (car frame) i))
               (vector-set! (car frame) i d)
               (vector-set! (cdr frame) i (cddr e))
               (unless (= (scope d) (scope now)) (widen! d (cdr frame) i))
-              (sync-pane! frame i (if panes (cdr panes) '()))))
+              (sync-pane! frame i panes)))
           entries))
       (define (undo-id) (history-token history))
       (define (ready)
@@ -400,7 +420,7 @@
             (map (lambda (link) (cons (index (car link)) (index (cdr link))))
                  (remp (lambda (row) (= (car row) removed)) indirect)))
           (release (vector-ref (car current) removed))
-          (set! layout '())
+          (hashtable-clear! layout)
           (set! current next)
           (set! count (- count 1))
           (set! focus (modulo removed count))
@@ -414,6 +434,27 @@
         (runtime-set! 'mark-rings
           (cons (cons* id (scope d) positions)
                 (remp (lambda (row) (eq? id (car row))) (runtime-ref 'mark-rings)))))
+      ;; Publish generated output without changing focus. A background
+      ;; producer may report a point beyond the newest transcript.
+      (define (replace-output! slot text pt force? clamp?)
+        (unless (and (fixnum? slot) (<= 0 slot) (< slot count))
+          (error 'output "Invalid slot"))
+        (let ((old (vector-ref (car current) slot)))
+          (when (or (positive? (scope old)) (and (not force?) (history-live? history slot)))
+            (error 'output "Output has edits or a restriction"))
+          (let ((copy (check (branch old))))
+            (dynamic-wind
+              void
+              (lambda ()
+                (edits! copy (vector (vector 0 (size old) text)))
+                (check (move copy (if clamp? (max 0 (min (size copy) pt)) pt)))
+                (when force? (history-clear-slot! history slot))
+                (vector-set! (car current) slot copy)
+                (vector-set! (cdr current) slot #f)
+                (set! copy #f)
+                (when (= slot focus) (set! typing #f))
+                (release old))
+              (lambda () (when copy (release copy)))))))
       ;; Look up the live draft on every query. Do not expose a foreign
       ;; address to the front end, even across undo and buffer switches.
       (define (view op . args)
@@ -421,46 +462,11 @@
         (let ((d (if (memq op '(narrow widen seek)) (writable current focus)
                      (vector-ref (car current) focus))))
           (case op
-            ;; A generated transcript has no editable history. Keep the
-            ;; same slot and pane IDs when streaming its next revision.
             ((replace-output)
-             (let ((force? (and (pair? (cddr args)) (caddr args))))
-               (when (or (positive? (scope d)) (and (not force?) (history-live? history focus)))
-                 (error 'output "Output has edits or a restriction"))
-               (let ((copy (check (branch d))))
-                 (dynamic-wind
-                   void
-                   (lambda ()
-                     (edits! copy (vector (vector 0 (size d) (car args))))
-                     (check (move copy (cadr args)))
-                     (when force? (history-clear-slot! history focus))
-                     (vector-set! (car current) focus copy)
-                     (vector-set! (cdr current) focus #f)
-                     (set! copy #f)
-                     (set! typing #f)
-                     (release d))
-                   (lambda () (when copy (release copy)))))))
-            ;; Update a transcript buffer (e.g. a live terminal) without
-            ;; stealing focus from the pane the user is typing in.
+             (replace-output! focus (car args) (cadr args)
+                              (and (pair? (cddr args)) (caddr args)) #f))
             ((replace-output-slot)
-             (let ((slot (car args)) (text (cadr args)) (pt (caddr args)))
-               (unless (and (fixnum? slot) (<= 0 slot) (< slot count))
-                 (error 'output "Invalid slot"))
-               (let ((old (vector-ref (car current) slot)))
-                 (when (or (positive? (scope old)) (history-live? history slot))
-                   (error 'output "Output has edits or a restriction"))
-                 (let ((copy (check (branch old))))
-                   (dynamic-wind
-                     void
-                     (lambda ()
-                       (edits! copy (vector (vector 0 (size old) text)))
-                       (check (move copy (max 0 (min (size copy) pt))))
-                       (vector-set! (car current) slot copy)
-                       (vector-set! (cdr current) slot #f)
-                       (set! copy #f)
-                       (when (= slot focus) (set! typing #f))
-                       (release old))
-                     (lambda () (when copy (release copy))))))))
+             (replace-output! (car args) (cadr args) (caddr args) #f #t))
             ((undo-boundary)
              (when (pair? (runtime-ref 'org-table-target)) (runtime-set! 'org-table-target '()))
              (set! typing #f))
@@ -543,16 +549,15 @@
                    (unless (and (pair? group) (fixnum? (car group)) (<= 0 (car group)) (< (car group) count)
                                 (not (hashtable-contains? slots (car group))) (pair? (cdr group)))
                      (error 'layout "Invalid document group"))
-                   (hashtable-set! slots (car group) #t)
+                   (hashtable-set! slots (car group) (cdr group))
                    (for-each
                      (lambda (id)
                        (unless (and (fixnum? id) (> id 0) (not (hashtable-contains? seen id)))
                          (error 'layout "Invalid or duplicate pane"))
                        (hashtable-set! seen id #t))
                      (cdr group)))
-                 (car args)))
-             (sync-layout! current (car args))
-             (set! layout (car args)))
+                 (car args))
+               (sync-layout! current slots)))
             ((pane-selection)
              (let* ((id (car args)) (i (if (pair? (cdr args)) (cadr args) focus))
                     (doc (vector-ref (car current) i))
@@ -563,7 +568,7 @@
              (let* ((i (car args)) (id (cadr args)) (doc (writable current i))
                     (clamp (lambda (x) (min (size doc) (max 0 (- x (origin doc))))))
                     (p (clamp (caddr args))) (m (and (cadddr args) (clamp (cadddr args)))))
-               (unless (memv id (cdr (assv i layout))) (error 'desktop "Unknown pane"))
+               (unless (memv id (hashtable-ref layout i '())) (error 'desktop "Unknown pane"))
                (case (restore-peer doc id p (or m -1))
                  ((0) (check (move doc p)) (vector-set! (cdr current) i m))
                  ((1) (void))

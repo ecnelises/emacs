@@ -218,6 +218,10 @@ NSAttributedStringKey const CFInlayHintAttribute = @"CFInlayHint";
 }
 @end
 
+@interface CFMetalTextView ()
+- (void)addCursorTo:(CFTextFrame *)packet;
+@end
+
 // One generation per pane and backing size. Rendering a complete scrolling
 // document into its own texture would make memory scale with the file size.
 @interface CFMetalViewport : NSObject
@@ -286,6 +290,7 @@ NSAttributedStringKey const CFInlayHintAttribute = @"CFInlayHint";
                                          inTextContainer:view.textContainer];
       [manager drawBackgroundForGlyphRange:glyphs atPoint:origin];
       [manager drawGlyphsForGlyphRange:glyphs atPoint:origin];
+      if (view.emphasizeCaret) [view addCursorTo:nil];
       CGContextFlush (ctx);
     }
   @finally
@@ -532,7 +537,22 @@ static int requested = -1;
 
 - (void)refreshCursor:(NSNotification *)notification
 {
-  if (canvas && self.editable) [self setNeedsDisplayInRect:self.visibleRect];
+  if ((canvas || self.emphasizeCaret) && self.editable)
+    [self setNeedsDisplayInRect:self.visibleRect];
+}
+
+- (void)setEmphasizeCaret:(BOOL)value
+{
+  if (_emphasizeCaret == value) return;
+  _emphasizeCaret = value;
+  [self setNeedsDisplayInRect:self.visibleRect];
+}
+
+- (void)setCursorStyle:(NSInteger)value
+{
+  if (_cursorStyle == value) return;
+  _cursorStyle = value;
+  [self refreshCursor:nil];
 }
 
 - (BOOL)becomeFirstResponder
@@ -549,29 +569,13 @@ static int requested = -1;
   return ok;
 }
 
-// A steady cursor belongs to the same GPU frame as the text and selection.
-// Use TextKit's insertion rectangle for bidi and composed-character input.
-- (void)addCursorTo:(CFTextFrame *)packet
+// TextKit supplies insertion geometry for bidi and composed characters.
+// Only a box or underline needs the width of the next cluster.
+- (NSRect)caretRectForStyle:(CFCursorStyle)style
 {
-  // Keep the draft insertion site visible during window activation.
-  // The template picker and other field editors still own their own caret.
-  if (!self.editable || (!self.window.isKeyWindow && !self.captureDraft)
-      || self.window.firstResponder != self
-      || self.selectedRange.length) return;
   NSRect r = [self firstRectForCharacterRange:self.selectedRange actualRange:NULL];
   r = [self convertRect:[self.window convertRectFromScreen:r] fromView:nil];
-  NSColor *ink = self.insertionPointColor;
-  if (self.captureDraft && !self.cursorStyle && !self.hasMarkedText)
-    {
-      r.size.width = 2;
-      [packet fill:r color:ink above:YES];
-      return;
-    }
-  if (!self.cursorStyle || self.hasMarkedText)
-    {
-      cf_draw_cursor (packet, r, ink, 0, self.window.backingScaleFactor);
-      return;
-    }
+  if (style == CFCursorBar || style == CFCursorWideBar) return r;
   NSUInteger at = self.selectedRange.location;
   NSFont *font = self.typingAttributes[NSFontAttributeName] ?: self.font;
   r.size.width = font ? [@"0" sizeWithAttributes:@{NSFontAttributeName:font}].width : 8;
@@ -582,7 +586,18 @@ static int requested = -1;
       if (glyph.size.width > 0 && glyph.size.width < 3 * r.size.height)
         r = [self convertRect:[self.window convertRectFromScreen:glyph] fromView:nil];
     }
-  cf_draw_cursor (packet, r, ink, self.cursorStyle, self.window.backingScaleFactor);
+  return r;
+}
+
+- (void)addCursorTo:(CFTextFrame *)packet
+{
+  if (!self.editable || self.window.firstResponder != self || self.selectedRange.length
+      || (!self.window.isKeyWindow && !self.emphasizeCaret)) return;
+  CFCursorStyle style = self.cursorStyle;
+  if (self.hasMarkedText) style = CFCursorBar;
+  else if (self.emphasizeCaret && style == CFCursorBar) style = CFCursorWideBar;
+  cf_draw_cursor (packet, [self caretRectForStyle:style], self.insertionPointColor,
+                  style, self.window.backingScaleFactor);
 }
 
 - (void)drawDirect:(NSRect)visible scale:(CGFloat)scale
@@ -624,15 +639,28 @@ static int requested = -1;
 
 - (void)drawInsertionPointInRect:(NSRect)r color:(NSColor *)color turnedOn:(BOOL)on
 {
-  if (canvas) return;
+  if (canvas || (self.emphasizeCaret && !self.hasMarkedText)) return;
   [super drawInsertionPointInRect:r color:color turnedOn:on];
+}
+
+// Keep AppKit blinking and marked text native. Steady carets use the
+// same TextKit geometry during fallback, live resize and renderer changes.
+- (void)drawBacking:(NSRect)dirty
+{
+  [super drawRect:dirty];
+  if (self.emphasizeCaret && !self.hasMarkedText) [self addCursorTo:nil];
 }
 
 - (void)drawRect:(NSRect)dirty
 {
-  if (!enabled || !NSGraphicsContext.currentContext.isDrawingToScreen)
+  if (!NSGraphicsContext.currentContext.isDrawingToScreen)
     {
       [super drawRect:dirty];
+      return;
+    }
+  if (!enabled)
+    {
+      [self drawBacking:dirty];
       return;
     }
   CGFloat scale = self.window.backingScaleFactor;
@@ -655,7 +683,7 @@ static int requested = -1;
       BOOL prime = !canvas;
       if (ready) [self drawDirect:visible scale:scale];
       [CATransaction commit];
-      if ((!canvas || prime) && !NSIsEmptyRect (visible)) [super drawRect:dirty];
+      if ((!canvas || prime) && !NSIsEmptyRect (visible)) [self drawBacking:dirty];
       return;
     }
   BOOL ready = !self.inLiveResize && !self.hasMarkedText && !NSIsEmptyRect (visible)
@@ -691,6 +719,6 @@ static int requested = -1;
   [CATransaction commit];
   // Prime the backing during first drawable acquisition. TextKit stays
   // live for the native caret, hit testing, accessibility and marked text.
-  if (!drew) [super drawRect:dirty];
+  if (!drew) [self drawBacking:dirty];
 }
 @end
