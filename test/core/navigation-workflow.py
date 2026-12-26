@@ -243,3 +243,42 @@ with TemporaryDirectory() as tmp:
         send(b"q", b"Previous buffer")
         check(b"!", "!keep")
     assert not list(folder.glob(".rev-rename*"))
+
+# Renames change ctime even when rolled back. Retry should trust the
+# editor's own verified moves, without accepting an outside modification.
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    folder = root / "names"
+    folder.mkdir()
+    (folder / "alpha").write_bytes(b"one")
+    (folder / "bravo").write_bytes(b"two")
+    start, finish = b"W\x18h", b"\x03\x03"
+
+    def expect_names(first, second, a=b"one"):
+        assert {p.name: p.read_bytes() for p in folder.iterdir()} == {first: a, second: b"two"}
+
+    with editor(root / "file", "ok", CHEZ_EDITOR_STATE=str(root / "state")) as (send, check):
+        send(dired + b"names\r", b"Dired   ~/names")
+        send(start + b"new-a\rnew-b" + finish + b"yes\r", b"Renamed 2 files")
+        # A name over NAME_MAX fails on publication after the first file
+        # has already been moved out of the private staging directory.
+        send(start + b"tmp-a\r" + b"B" * 260 + finish, b"Type yes")
+        send(b"yes\r", b"Cannot publish")
+        expect_names("new-a", "new-b")
+        send(b"\x18hfinal-a\rfinal-b" + finish + b"yes\r", b"Renamed 2 files")
+        expect_names("final-a", "final-b")
+        send(b"zyes\r", b"Restored original names")
+        expect_names("new-a", "new-b")
+        send(b"zyes\r", b"Restored original names")
+        expect_names("alpha", "bravo")
+        # A change between the two operations must remain visible to
+        # the older undo even after undoing the second operation.
+        send(start + b"new-a\rnew-b" + finish + b"yes\r", b"Renamed 2 files")
+        (folder / "new-a").write_bytes(b"outside")
+        send(b"g", b"new-a")
+        send(start + b"one\rtwo" + finish + b"yes\r", b"Renamed 2 files")
+        send(b"zyes\r", b"Restored original names")
+        send(b"z", b"Source changed")
+        expect_names("new-a", "new-b", b"outside")
+        send(b"q", b"Previous buffer")
+    print("Wdired partial publication, rollback, retry and guarded multi-step undo passed")

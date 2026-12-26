@@ -24,6 +24,8 @@
 
   (define (publish! op from to before)
     (define publish (foreign-procedure "cf_file_action" (int string string u8*) int))
+    (unless (or (eq? op 'mkdir) (and from (bytevector? before) (= (bytevector-length before) 56)))
+      (error 'file "Missing source file version"))
     (unless (and (equal? to (absolute-path to)) (or (not from) (equal? from (absolute-path from))))
       (error 'file "Directory changed"))
     (case (publish (case op ((copy) 0) ((rename) 1) ((mkdir) 2) ((ln) 5) ((lns) 6)

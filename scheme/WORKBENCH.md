@@ -617,10 +617,13 @@ Wdired presents one name per row for regular files directly in the
 listing root. Keep the same number of lines. Press `C-c C-c` or `C-x C-s`
 to review and apply the renames, or `C-c C-k` to cancel. The editor checks
 file versions again after confirmation. Staging inside the root allows
-swaps. If another writer prevents rollback, the error identifies the
-staging directory. In Dired, `z` consults the last 32 rename or trash
-batches in this session. Close affected files before renaming or moving
-them to trash.
+swaps. After a successful rollback you can correct the failed names in
+Wdired and retry. If another writer prevents rollback, the error identifies
+the staging directory. Check both locations before editing again.
+In Dired, press `z` repeatedly to reverse successive rename or trash
+batches. The session keeps up to 32 batches. A file changed outside the
+batch must be reviewed again. Close affected files before renaming or
+moving them to trash.
 
 To copy a set of files, type `l`, enter terms, then press `* C`.
 Choose a local directory with Tab completion and confirm with `yes`.
