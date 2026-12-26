@@ -229,8 +229,9 @@ run_rpc_oneshot (const std::string &socket_name, const std::string &method,
       ssize_t n = read (sock.value, buf, sizeof buf);
       if (n < 0 && errno == EINTR) continue;
       if (n <= 0) break;
+      auto start = reply.size ();
       reply.append (buf, static_cast<size_t> (n));
-      if (auto nl = reply.find ('\n'); nl != std::string::npos)
+      if (auto nl = reply.find ('\n', start); nl != std::string::npos)
         {
           reply.resize (nl + 1);
           break;
@@ -238,6 +239,8 @@ run_rpc_oneshot (const std::string &socket_name, const std::string &method,
     }
   if (reply.empty ())
     throw std::runtime_error ("Editor closed RPC connection without replying");
+  if (reply.back () != '\n')
+    throw std::runtime_error ("Editor closed RPC connection during reply");
   if (!write_all (STDOUT_FILENO, reply.data (), reply.size ()))
     return 1;
   return reply.find ("\"error\":") != std::string::npos ? 1 : 0;

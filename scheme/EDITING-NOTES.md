@@ -71,6 +71,29 @@ still move point, the peer can reply, and resuming the reader gives
 the exact text, the next reply and a valid state update. Also test
 disconnects, inactivity, repeated subscriptions and large revisions.
 
+With nonblocking writes, the other socket answered in 0.12–0.15 ms
+over five runs. Resuming the reader delivered all 1,200,000 UTF-8
+bytes intact, followed by a complete hello and point notification.
+The live subscriber set belongs to the transport. The Scheme reporter
+remembers one document ID, edit stamp and revision, without retaining
+its text. With this file focused, a subscriber and 200 hello calls
+per run, five runs gave p50/p95/p99 of 5.26/5.86/8.15 ms with writes
+alone and 0.034/0.066/0.093 ms with the reporter change. Neither run
+had a request over 16 ms. Same macOS Release build conditions as above.
+
+```sh
+EMACS_TEST_RPC_BENCH=1 EMACS_TEST_LARGE_RPC=1 \
+  python3 test/core/server-workflow.py --embedded \
+  out/daily/revemacs out/daily/share/chez-emacs
+EMACS_TEST_SUBSCRIBER_BENCH=1 \
+  python3 test/core/protocol-workflow.py out/daily/revemacs
+```
+
+The optional large test also holds a socket past the write timeout,
+checks a JSON frame too large for the 16 MiB transport and reads a
+smaller range on the same connection. Rebuild native and Scheme server
+code together on upgrade or rollback. Profiles need no changes.
+
 F, medium. With the C++ grammar from the boundary test, pass 32,766
 copies of `int value = 42;` followed by LF (524,256 bytes in total) to
 `cf_parse_source` with capacity 131,072. The initial call emits 98,298

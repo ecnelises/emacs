@@ -31,11 +31,13 @@
         "error" (json-object "code" code "message" message))))
 
   (define (ok-response id result)
-    (json-write
-      (json-object
-        "jsonrpc" "2.0"
-        "id" (or id 'null)
-        "result" result)))
+    (let ((line (json-write (json-object "jsonrpc" "2.0" "id" (or id 'null) "result" result))))
+      ;; The local transport can retain one 16 MiB frame, including LF.
+      ;; Only measure UTF-8 when a four-byte scalar could reach the limit.
+      (if (and (>= (string-length line) 4194304)
+               (>= (bytevector-length (string->utf8 line)) 16777216))
+          (error-response id -32000 "Response exceeds 16 MiB. Request a smaller range")
+          line)))
 
   (define (has-git-component? p)
     (let loop ((q p))
@@ -607,25 +609,31 @@
              (values (error-response req-id -32601 (string-append "Method not found: " method))
                      #t #f)))))))
 
-  (define (protocol-state-notification workspace view)
+  ;; A stamp belongs to one document and changes only on content edits.
+  ;; Point and rename events can reuse the revision. Retain no source text.
+  (define (protocol-state-notification workspace view . previous)
     (let* ((i (view 'slot))
-           (text (workspace 'buffer-text i))
-           (rev (content-id text))
-           (pt (max 0 (min (string-length text) (view 'point i))))
+           (last (and (pair? previous) (car previous)))
+           (id (workspace 'id i))
+           (source (cons id (view 'stamp i)))
+           (rev (if (and last (equal? source (car last))) (cadr last)
+                    (content-id (workspace 'buffer-text i))))
+           (name (workspace 'name i))
+           (pt (view 'point i))
            (dirty? (workspace 'dirty? i))
            (cnt (workspace 'count))
-           (id (workspace 'id i))
-           (sig (list id rev pt dirty? cnt))
-           (msg (json-write
-                  (json-object
-                    "jsonrpc" "2.0"
-                    "method" "session/changed"
-                    "params" (json-object
-                               "id" (doc-id->string id)
-                               "name" (workspace 'name i)
-                               "revision" rev
-                               "point" pt
-                               "dirty" dirty?
-                               "buffer_count" cnt)))))
-      (values sig msg)))
+           (sig (list source rev name pt dirty? cnt)))
+      (values sig
+        (and (not (equal? sig last))
+             (json-write
+               (json-object
+                 "jsonrpc" "2.0"
+                 "method" "session/changed"
+                 "params" (json-object
+                            "id" (doc-id->string id)
+                            "name" name
+                            "revision" rev
+                            "point" pt
+                            "dirty" dirty?
+                            "buffer_count" cnt)))))))
 )

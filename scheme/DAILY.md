@@ -418,6 +418,16 @@ POSIX terminal hosts wait on the server and keyboard together between
 commands. A file prompt, partial key sequence or composition keeps the
 keyboard until it completes or is cancelled. Pipelined requests on one
 connection keep their order and yield to other ready clients.
+
+For JSON-RPC, allow up to 16 MiB per encoded response including its
+newline. Split a large `buffer/read` into line or character ranges and
+check that each part still has the same revision. A slow connection
+retains one response in progress. The editor disconnects it after two
+seconds without write progress. `session/changed` reports current state,
+so intermediate snapshots can coalesce while a response is blocked.
+An inactive subscriber is removed when the connection closes. Reconnect,
+subscribe again and read the current state before resuming edits.
+
 GUI and terminal hosts are separate. Both handle file visits from the
 command line, including `-n` to return after opening, `-c` for a new frame
 and `+LINE[:COLUMN]` before each file. Both coordinates start at one.

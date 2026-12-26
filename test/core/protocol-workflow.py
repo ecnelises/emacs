@@ -134,6 +134,21 @@ with TemporaryDirectory() as tmp:
                     timings.append(time.perf_counter_ns() - start)
                     assert reply["result"] == hello["result"]
                 print(json.dumps({"hello_ns": timings}), flush=True)
+            if os.environ.get("EMACS_TEST_SUBSCRIBER_BENCH") == "1":
+                large = root / "subscribed.txt"
+                large.write_text("一🙂line\n" * 100000)
+                document = call(proc, 1200, "buffer/open", {"path": str(large)})["result"]
+                assert call(proc, 1201, "session/subscribe")["result"]["subscribed"]
+                event = read_json_line(proc)
+                assert event["params"]["revision"] == document["revision"]
+                timings = []
+                for i in range(200):
+                    start = time.perf_counter_ns()
+                    reply = call(proc, 1202 + i, "protocol/hello")
+                    timings.append(time.perf_counter_ns() - start)
+                    assert reply["result"] == hello["result"]
+                print(json.dumps({"subscriber_ns": timings}), flush=True)
+                assert not call(proc, 1402, "session/subscribe", {"enabled": False})["result"]["subscribed"]
 
             opened_a = call(proc, 2, "buffer/open", {"path": str(a_path)})
             assert "result" in opened_a, opened_a
@@ -256,6 +271,14 @@ with TemporaryDirectory() as tmp:
         )
         assert oneshot.returncode == 0, (oneshot.stdout, oneshot.stderr)
         assert json.loads(oneshot.stdout)["result"]["protocol"] == "rev-emacs/1", oneshot.stdout
+
+        # Closing stdin flushes all pending JSON replies, with no legacy
+        # status line appended to the protocol stream at EOF.
+        batch = "".join(json.dumps(dict(jsonrpc="2.0", id=i, method="protocol/hello")) + "\n"
+                        for i in range(5))
+        replies = subprocess.run([exe, "--rpc-stdio", f"--socket={sock}"], env=env,
+                                 input=batch, capture_output=True, text=True, timeout=5, check=True)
+        assert [json.loads(line)["id"] for line in replies.stdout.splitlines()] == list(range(5))
     finally:
         # Clean shutdown through unified protocol.
         stop = subprocess.run(

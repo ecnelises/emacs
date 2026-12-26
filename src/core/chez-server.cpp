@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Local file requests. A nonblocking, bounded reader on the editor's own
-// thread never waits on an incomplete command or an idle client.
+// Local file requests. The editor thread never waits for a client to
+// finish sending a request or to make space for a reply.
 #include "chez-socket.h"
 #include <algorithm>
 #include <array>
@@ -23,6 +23,7 @@ std::string path, failure;
 dev_t device;
 ino_t inode;
 unsigned sequence, attached;
+constexpr size_t rpc_limit = 16 * 1024 * 1024;
 
 struct client
 {
@@ -30,10 +31,14 @@ struct client
   fd channel, terminal;
   std::string request;
   std::string pending;
+  std::string output, next_state;
+  size_t sent = 0;
   bool dispatched = false;
+  bool rpc = false;
   bool subscribed = false;
+  bool closing = false;
   clock_type::time_point deadline;
-  void finish (const char *message)
+  void disconnect ()
   {
     if (!id) return;
     if (id == attached)
@@ -46,29 +51,94 @@ struct client
         cf_tty_detached (1);
         attached = 0;
       }
-    std::string response = *message ? "-error " + quote (message) + "\n"
-                                    : "-emacs-pid " + std::to_string (getpid ()) + "\n";
-    send (channel.value, response.data (), response.size (), MSG_NOSIGNAL);
     channel.reset ();
     terminal.reset ();
     id = 0;
     request.clear ();
     pending.clear ();
+    std::string ().swap (output);
+    std::string ().swap (next_state);
+    sent = 0;
     dispatched = false;
+    rpc = false;
     subscribed = false;
+    closing = false;
+  }
+  void finish (const char *message)
+  {
+    if (!id) return;
+    // GNU client status lines must never follow a JSON-RPC stream,
+    // including at EOF on a half-closed stdio bridge.
+    if (!rpc)
+      {
+        std::string response = *message ? "-error " + quote (message) + "\n"
+                                        : "-emacs-pid " + std::to_string (getpid ()) + "\n";
+        send (channel.value, response.data (), response.size (), MSG_NOSIGNAL);
+      }
+    disconnect ();
+  }
+  // Yield even if the reader keeps draining the socket. Only count
+  // lack of progress against the timeout, including after a prompt.
+  void flush ()
+  {
+    size_t budget = 256 * 1024;
+    while (budget && !output.empty ())
+      {
+        auto n = send (channel.value, output.data () + sent,
+                       std::min (budget, output.size () - sent), MSG_NOSIGNAL);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)
+            && clock_type::now () < deadline)
+          return;
+        if (n <= 0) { disconnect (); return; }
+        deadline = clock_type::now () + std::chrono::seconds (2);
+        sent += n;
+        budget -= n;
+        if (sent == output.size ())
+          {
+            sent = 0;
+            std::string ().swap (output);
+            if (closing) { disconnect (); return; }
+            output.swap (next_state);
+            if (output.empty ())
+              deadline = clock_type::now () + std::chrono::seconds (30);
+          }
+      }
+  }
+  // Do not read the next request until the complete reply has drained.
+  // session/changed is a snapshot. While blocked, keep just the newest
+  // snapshot behind the current frame without splicing two JSON lines.
+  void write_line (std::string_view line, bool last = false)
+  {
+    if (line.size () >= rpc_limit) { disconnect (); return; }
+    if (closing) return;
+    closing = last;
+    bool start = output.empty ();
+    auto &buffer = start ? output : next_state;
+    buffer.assign (line);
+    buffer.push_back ('\n');
+    if (start)
+      {
+        deadline = clock_type::now () + std::chrono::seconds (2);
+        flush ();
+      }
+  }
+  bool take_request (size_t end)
+  {
+    request.assign (pending, 0, end);
+    pending.erase (0, end + 1);
+    if (request.empty ())
+      { finish ("Invalid request"); return false; }
+    if (request[0] == '{')
+      rpc = true;
+    else if (rpc || !pending.empty ())
+      { finish ("One command per connection"); return false; }
+    return true;
   }
   bool read_more ()
   {
     if (auto end = pending.find ('\n'); end != std::string::npos)
-      {
-        request = pending.substr (0, end);
-        pending.erase (0, end + 1);
-        if (request.empty ())
-          { finish ("Invalid request"); return false; }
-        if (request[0] != '{' && !pending.empty ())
-          { finish ("One command per connection"); return false; }
-        return true;
-      }
+      return take_request (end);
     char data[8192];
     iovec iov {data, sizeof data};
     alignas (cmsghdr) char control[CMSG_SPACE (sizeof (int))] {};
@@ -96,16 +166,10 @@ struct client
             }
     if (!valid || pending.size () + n > 256 * 1024 || std::memchr (data, 0, n))
       { finish ("Invalid request"); return false; }
+    size_t start = pending.size ();
     pending.append (data, n);
-    auto end = pending.find ('\n');
-    if (end == std::string::npos) return false;
-    request = pending.substr (0, end);
-    pending.erase (0, end + 1);
-    if (request.empty ())
-      { finish ("Invalid request"); return false; }
-    if (request[0] != '{' && !pending.empty ())
-      { finish ("One command per connection"); return false; }
-    return true;
+    auto end = pending.find ('\n', start);
+    return end != std::string::npos && take_request (end);
   }
 };
 std::array<client, 32> clients;
@@ -215,6 +279,8 @@ cf_server_wait (int input, int timeout)
       for (const auto &c : clients)
         if (!c.id)
           available = true;
+        else if (!c.output.empty ())
+          fds[count++] = {c.channel.value, POLLOUT, 0};
         else if (!c.dispatched)
           {
             fds[count++] = {c.channel.value, POLLIN, 0};
@@ -232,6 +298,8 @@ int
 cf_server_poll (unsigned char *bytes, size_t size)
 {
   if (listener.value < 0) return 0;
+  for (auto &c : clients)
+    if (!c.output.empty ()) c.flush ();
   auto now = clock_type::now ();
   for (auto &c : clients)
     {
@@ -253,7 +321,7 @@ cf_server_poll (unsigned char *bytes, size_t size)
     {
       auto index = (next_client + i) % clients.size ();
       auto &c = clients[index];
-      if (!c.id || c.dispatched) continue;
+      if (!c.id || c.dispatched || !c.output.empty ()) continue;
       if (!c.subscribed && now > c.deadline) { c.finish ("Incomplete request"); continue; }
       if (!c.read_more ()) continue;
       if (c.request.size () + 4 > size) { c.finish ("Request too large"); continue; }
@@ -312,45 +380,8 @@ cf_server_reply_raw (unsigned id, const char *data, int keep_open)
   for (auto &c : clients)
     if (id && c.id == id)
       {
-        std::string payload = std::string (data) + "\n";
-        size_t sent = 0;
-        auto deadline = clock_type::now () + std::chrono::seconds (2);
-        bool ok = true;
-        while (sent < payload.size ())
-          {
-            ssize_t n = send (c.channel.value, payload.data () + sent,
-                              payload.size () - sent, MSG_NOSIGNAL);
-            if (n > 0)
-              {
-                sent += static_cast<size_t> (n);
-                continue;
-              }
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-              {
-                if (clock_type::now () >= deadline) { ok = false; break; }
-                pollfd p {c.channel.value, POLLOUT, 0};
-                poll (&p, 1, 50);
-                continue;
-              }
-            ok = false;
-            break;
-          }
-        if (ok && keep_open)
-          {
-            c.dispatched = false;
-            c.deadline = clock_type::now () + std::chrono::seconds (30);
-          }
-        else
-          {
-            c.channel.reset ();
-            c.terminal.reset ();
-            c.id = 0;
-            c.request.clear ();
-            c.pending.clear ();
-            c.dispatched = false;
-            c.subscribed = false;
-          }
+        c.dispatched = false;
+        c.write_line (data, !keep_open);
         return;
       }
 }
@@ -362,52 +393,27 @@ cf_server_set_subscribed (unsigned id, int on)
     if (id && c.id == id)
       {
         c.subscribed = (on != 0);
-        if (c.subscribed)
-          c.deadline = clock_type::now () + std::chrono::hours (24);
         return;
       }
+}
+
+int
+cf_server_has_subscribers ()
+{
+  return std::any_of (clients.begin (), clients.end (),
+                      [] (const client &c) { return c.subscribed; });
 }
 
 int
 cf_server_notify_subscribers (const char *data)
 {
   if (!data) return 0;
-  std::string payload = std::string (data) + "\n";
   int alive = 0;
   for (auto &c : clients)
-    if (c.id && c.subscribed && c.channel.value >= 0)
+    if (c.subscribed)
       {
-        size_t sent = 0;
-        auto deadline = clock_type::now () + std::chrono::milliseconds (200);
-        bool ok = true;
-        while (sent < payload.size ())
-          {
-            ssize_t n = send (c.channel.value, payload.data () + sent,
-                              payload.size () - sent, MSG_NOSIGNAL);
-            if (n > 0) { sent += static_cast<size_t> (n); continue; }
-            if (n < 0 && errno == EINTR) continue;
-            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
-              {
-                if (clock_type::now () >= deadline) { ok = false; break; }
-                pollfd p {c.channel.value, POLLOUT, 0};
-                poll (&p, 1, 20);
-                continue;
-              }
-            ok = false;
-            break;
-          }
-        if (ok)
-          ++alive;
-        else
-          {
-            c.channel.reset ();
-            c.terminal.reset ();
-            c.id = 0;
-            c.request.clear ();
-            c.pending.clear ();
-            c.dispatched = false;
-            c.subscribed = false;
-          }
+        c.write_line (data);
+        if (c.subscribed) ++alive;
       }
   return alive;
 }
@@ -519,7 +525,7 @@ cf_rpc_recv (int sock, unsigned char *buf, size_t cap, int timeout_ms)
       ssize_t n = recv (sock, chunk, sizeof chunk, 0);
       if (n > 0)
         {
-          if (pending.size () + static_cast<size_t> (n) > 16 * 1024 * 1024)
+          if (pending.size () + static_cast<size_t> (n) > rpc_limit)
             return -1;
           pending.append (chunk, static_cast<size_t> (n));
           continue;

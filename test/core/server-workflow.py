@@ -55,6 +55,66 @@ def multiplex(send, socket_path, probe):
             second.sendall(large[-1:])
             assert json.loads(b.readline())["id"] == 13
 
+            # Leave a response larger than a Unix socket buffer unread.
+            # A different client and the editor must be usable while the
+            # reader is stalled. A queued event must not split a JSON line.
+            document = probe.with_name("large.txt")
+            contents = "一🙂line\n" * 100000
+            document.write_text(contents)
+            first.sendall(request(15, "buffer/open", path=str(document), focus=False))
+            assert json.loads(a.readline())["result"]["size"] == len(contents)
+            second.sendall(request(16, "session/subscribe"))
+            assert json.loads(b.readline())["result"]["subscribed"]
+            initial = json.loads(b.readline())["params"]
+            # Disabling an already-disabled listener cannot remove a peer.
+            first.sendall(request(21, "session/subscribe", enabled=False))
+            assert not json.loads(a.readline())["result"]["subscribed"]
+            second.sendall(request(17, "buffer/read", path=str(document))
+                           + request(18, "protocol/hello"))
+            assert select.select([second], [], [], 5)[0]
+            started = time.perf_counter_ns()
+            first.sendall(request(19, "protocol/hello"))
+            assert json.loads(a.readline())["id"] == 19
+            elapsed = time.perf_counter_ns() - started
+            if os.environ.get("EMACS_TEST_RPC_BENCH") == "1":
+                print(json.dumps({"reader_blocked_ns": elapsed}), flush=True)
+            send(b"\x06\x18\x06", b"Find file")
+            send(b"\x07", b"Cancelled")
+            line = b.readline()
+            assert line.endswith(b"\n"), len(line)
+            response = json.loads(line)
+            assert response["id"] == 17 and response["result"]["text"] == contents
+            messages = [json.loads(b.readline()) for _ in range(2)]
+            assert any(m.get("id") == 18 for m in messages)
+            changed = next(m["params"] for m in messages if m.get("method") == "session/changed")
+            assert changed["point"] == initial["point"] + 1
+            assert changed["revision"] == initial["revision"]
+            second.sendall(request(20, "session/subscribe", enabled=False))
+            assert not json.loads(b.readline())["result"]["subscribed"]
+            # An abandoned write is cleaned up independently.
+            second.sendall(request(22, "buffer/read", path=str(document)))
+            assert select.select([second], [], [], 5)[0]
+            if os.environ.get("EMACS_TEST_LARGE_RPC") == "1":
+                # With no reader the writer must eventually close, even
+                # while an unrelated connection is active.
+                end = time.monotonic() + 2.5
+                while time.monotonic() < end:
+                    first.sendall(request(23, "protocol/hello"))
+                    assert json.loads(a.readline())["id"] == 23
+                    time.sleep(0.1)
+                incomplete = b.read()
+                assert incomplete and not incomplete.endswith(b"\n")
+                huge = probe.with_name("huge.txt")
+                huge.write_text("🙂" * (4 * 1024 * 1024))
+                first.settimeout(30)
+                first.sendall(request(24, "buffer/open", path=str(huge), focus=False))
+                assert json.loads(a.readline())["result"]["size"] == 4194304
+                first.sendall(request(25, "buffer/read", path=str(huge)))
+                error = json.loads(a.readline())
+                assert error["id"] == 25 and "16 MiB" in error["error"]["message"]
+                first.sendall(request(26, "buffer/read", path=str(huge), end=3))
+                assert json.loads(a.readline())["result"]["text"] == "🙂🙂🙂"
+
 
 def call(*args, ok=True):
     result = subprocess.run([client, "-s", name, *args], cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=6)
