@@ -202,6 +202,22 @@ wmain (int argc, wchar_t **argv)
       || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; }))
     return failed ("The selected Scheme command did not move to the end of the document");
 
+  // Windows can combine repeated keystrokes in one message. A UTF-16
+  // surrogate pair is one character even when both halves are repeated.
+  PostMessageW (editor, WM_CHAR, L'a', 3);
+  for (wchar_t c : std::wstring_view (L"😀")) PostMessageW (editor, WM_CHAR, c, 2);
+  PostMessageW (editor, WM_UNICHAR, 0x1f341, 2);
+  PostMessageW (editor, WM_KEYDOWN, VK_LEFT, 4);
+  PostMessageW (editor, WM_CHAR, L'*', 2);
+  if (!command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZaaa**😀😀🍁🍁"; }))
+    return failed ("Repeated Unicode input or movement lost keystrokes");
+  PostMessageW (editor, WM_KEYDOWN, VK_END, 1);
+  PostMessageW (editor, WM_KEYDOWN, VK_BACK, 9);
+  if (!command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; }))
+    return failed ("Repeated backspace did not remove whole characters");
+
   PostMessageW (editor, WM_SYSCHAR, L'b', 0);
   PostMessageW (editor, WM_CHAR, L'?', 0);
   if (!command (editor, 0, L"&Save\t")

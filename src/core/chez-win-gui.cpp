@@ -106,16 +106,16 @@ struct Window : Input
     else if (!flags) surface.set_composition (hwnd, {}, 0);
   }
 
-  void character (wchar_t typed)
+  void character (wchar_t typed, unsigned repeat)
   {
     if (typed >= 0xd800 && typed <= 0xdbff) { high = typed; return; }
     wchar_t chars[] = {std::exchange (high, 0), typed};
     if (typed < 32 || typed == 127) return;
     if (typed >= 0xdc00 && typed <= 0xdfff)
       {
-        if (chars[0]) events.push_back ({insert, utf8 ({chars, 2})});
+        if (chars[0]) events.push_back ({insert, utf8 ({chars, 2}), 0, 0, repeat});
       }
-    else events.push_back ({insert, utf8 ({chars + 1, 1})});
+    else events.push_back ({insert, utf8 ({chars + 1, 1}), 0, 0, repeat});
   }
 
   void mouse (LPARAM lp, int flags, bool drag = false)
@@ -275,6 +275,7 @@ special_key (WPARAM key)
 LRESULT
 Window::message (UINT msg, WPARAM wp, LPARAM lp)
 {
+  auto repeat = std::max<unsigned> (LOWORD (lp), 1);
   switch (msg)
     {
     case WM_CLOSE:
@@ -496,7 +497,7 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
         if (wp == VK_DELETE && shift) { action ("cut"); return 0; }
         if (wp == VK_SPACE && ctrl) { action ("mark"); return 0; }
         if (auto token = special_key (wp))
-          { action (token, int (shift) | (int (ctrl) << 1)); return 0; }
+          { action (token, int (shift) | (int (ctrl) << 1), repeat); return 0; }
         if (ctrl && wp >= 'A' && wp <= 'Z')
           {
             char chord[] = {'C', '-', char (shift ? wp : wp + ('a' - 'A')), '\0'};
@@ -524,16 +525,17 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
       return 0;
     case WM_IME_CHAR:
     case WM_CHAR:
-      character (wchar_t (wp));
+      character (wchar_t (wp), repeat);
       return 0;
     case WM_UNICHAR:
       if (wp == UNICODE_NOCHAR) return TRUE;
+      high = 0;
       if (wp >= 0x10000 && wp <= 0x10ffff)
         {
-          character (wchar_t (0xd800 + ((wp - 0x10000) >> 10)));
-          character (wchar_t (0xdc00 + ((wp - 0x10000) & 0x3ff)));
+          character (wchar_t (0xd800 + ((wp - 0x10000) >> 10)), repeat);
+          character (wchar_t (0xdc00 + ((wp - 0x10000) & 0x3ff)), repeat);
         }
-      else if (wp < 0x10000) character (wchar_t (wp));
+      else if (wp < 0xd800 || (wp > 0xdfff && wp < 0x10000)) character (wchar_t (wp), repeat);
       return 0;
     }
   return DefWindowProcW (hwnd, msg, wp, lp);

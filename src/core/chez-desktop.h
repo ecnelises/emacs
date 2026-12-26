@@ -29,6 +29,7 @@ struct Event
   std::string text {};
   int64_t value = 0;
   int64_t flags = 0;
+  unsigned repeat = 1;
 };
 
 struct Input
@@ -36,7 +37,10 @@ struct Input
   std::deque<Event> events;
   std::string payload;
 
-  void action (const char *name, int flags = 0) { events.push_back ({key, name, 0, flags}); }
+  void action (const char *name, int flags = 0, unsigned repeat = 1)
+  {
+    events.push_back ({key, name, 0, flags, repeat});
+  }
   void meta (std::string_view name, bool ctrl, bool shift)
   {
     std::string chord = ctrl ? "C-M-" : "M-";
@@ -71,12 +75,17 @@ struct Input
 
   int take (uint8_t *fields)
   {
-    auto e = std::move (events.front ());
-    events.pop_front ();
-    payload = std::move (e.text);
+    // Deliver one keystroke at a time so selection, electric pairs and
+    // keymaps see exactly the same input as separate native messages.
+    auto &e = events.front ();
+    auto kind = e.kind;
+    if (e.repeat > 1) payload = e.text;
+    else payload = std::move (e.text);
     int64_t words[] = {int64_t (payload.size ()), e.value, e.flags};
     std::memcpy (fields, words, sizeof words);
-    return e.kind;
+    if (e.repeat > 1) --e.repeat;
+    else events.pop_front ();
+    return kind;
   }
 
   int copy (uint8_t *out, size_t count) const
