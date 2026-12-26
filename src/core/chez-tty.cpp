@@ -243,60 +243,112 @@ cf_theme_read (const char *path, unsigned char *bytes, size_t capacity)
   return n == st.st_size ? int (n) : -2;
 }
 
-// Write a sibling temporary file. Check the expected bytes immediately
-// before publication. A new file uses link for exclusive creation.
-int
-cf_file_save (const char *path, int operation, const char *old, size_t old_len,
-             const char *text, size_t len) noexcept
-try
+}
+
+namespace {
+bool
+same_file (const struct stat &a, const struct stat &b)
+{
+  return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+bool
+unchanged (const char *path, const struct stat &before)
+{
+  struct stat now {};
+  if (lstat (path, &now) || !same_file (before, now)
+      || now.st_nlink != 1 || now.st_size != before.st_size)
+    return false;
+#ifdef __APPLE__
+  auto a = before.st_ctimespec, b = now.st_ctimespec;
+#else
+  auto a = before.st_ctim, b = now.st_ctim;
+#endif
+  return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
+}
+
+// Validate the input and flush the full replacement before publishing
+// any member of a batch. Keep neither a descriptor nor a Scheme bytevector
+// per buffer while waiting for the other files.
+struct PreparedSave
+{
+  std::string path, name;
+  struct stat before {}, staged {};
+  bool created = false, replace = false;
+
+  explicit PreparedSave (const char *destination) : path (destination), name (path + ".chez-XXXXXX") {}
+  ~PreparedSave ()
   {
-    std::string name (path);
-    name += ".chez-XXXXXX";
+    struct stat now {};
+    if (created && !lstat (name.c_str (), &now) && same_file (staged, now))
+      unlink (name.c_str ());
+  }
+
+  int prepare (int operation, const char *text, size_t len)
+  {
     File tmp {mkstemp (name.data ())};
-    if (tmp.fd < 0)
-      return -1;
-    struct Cleanup
-    {
-      const char *name;
-      ~Cleanup () { unlink (name); }
-    } cleanup {name.c_str ()};
-    if (!send_all (tmp.fd, text, len))
-      return -1;
-    // 0 creates a private file, 1 replaces an existing regular file,
-    // 2 creates a new owner-executable script. Never chmod a live path.
+    if (tmp.fd < 0) return -1;
+    if (fstat (tmp.fd, &staged))
+      {
+        unlink (name.c_str ());
+        return -1;
+      }
+    created = true;
+    if (!send_all (tmp.fd, text, len)) return -1;
+    // 0 creates a private file, 1 replaces a regular file, 2 creates
+    // an owner-executable script. Never chmod a live path.
     if (operation == 0 || operation == 2)
       {
-        if ((operation == 2 && fchmod (tmp.fd, 0700)) || fsync (tmp.fd))
+        struct stat now {};
+        if (!lstat (path.c_str (), &now)) return 0;
+        if (errno != ENOENT || (operation == 2 && fchmod (tmp.fd, 0700))) return -1;
+      }
+    else if (operation == 1)
+      {
+        replace = true;
+        File src {open (path.c_str (), O_RDWR | O_NOFOLLOW | O_NONBLOCK)};
+        if (src.fd < 0 || fstat (src.fd, &before) || !S_ISREG (before.st_mode)
+            || before.st_nlink != 1 || before.st_uid != geteuid ()
+            || !(before.st_mode & S_IWUSR) || (before.st_mode & (S_ISUID | S_ISGID)))
+          return -2;
+        if (fchown (tmp.fd, before.st_uid, before.st_gid)
+            || fchmod (tmp.fd, before.st_mode & 0777))
           return -1;
-        if (link (name.c_str (), path) == 0)
-          return 1;
+#ifdef __APPLE__
+        if (fcopyfile (src.fd, tmp.fd, nullptr, COPYFILE_XATTR | COPYFILE_ACL)) return -1;
+#elif defined __linux__
+        // Never silently drop extended attributes, including POSIX ACLs.
+        if (flistxattr (src.fd, nullptr, 0) != 0) return -2;
+#endif
+      }
+    else return -1;
+    if (fsync (tmp.fd) || fstat (tmp.fd, &staged)) return -1;
+    return 1;
+  }
+
+  bool current (const char *old, size_t old_len) const
+  {
+    if (!replace) return true;
+    File src {open (path.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK)};
+    struct stat now {};
+    return src.fd >= 0 && !fstat (src.fd, &now) && same_file (before, now)
+      && matches (src.fd, old, old_len) && unchanged (path.c_str (), before);
+  }
+
+  int publish (const char *old, size_t old_len)
+  {
+    if (!unchanged (name.c_str (), staged)) return 0;
+    if (!replace)
+      {
+        if (!link (name.c_str (), path.c_str ())) return 1;
         return errno == EEXIST ? 0 : -1;
       }
-
-    File src {open (path, O_RDWR | O_NOFOLLOW | O_NONBLOCK)};
-    struct stat before {}, now {};
-    if (src.fd < 0 || fstat (src.fd, &before) || !S_ISREG (before.st_mode)
-        || before.st_nlink != 1 || before.st_uid != geteuid ()
-        || !(before.st_mode & S_IWUSR) || (before.st_mode & (S_ISUID | S_ISGID)))
-      return -2;
-    if (fchown (tmp.fd, before.st_uid, before.st_gid)
-        || fchmod (tmp.fd, before.st_mode & 0777))
-      return -1;
-#ifdef __APPLE__
-    if (fcopyfile (src.fd, tmp.fd, nullptr, COPYFILE_XATTR | COPYFILE_ACL))
-      return -1;
-#elif defined __linux__
-    // Never silently drop extended attributes, including POSIX ACLs.
-    if (flistxattr (src.fd, nullptr, 0) != 0)
-      return -2;
-#endif
-    if (fsync (tmp.fd) || lseek (src.fd, 0, SEEK_SET) < 0)
-      return -1;
-    if (!matches (src.fd, old, old_len) || lstat (path, &now)
-        || now.st_dev != before.st_dev || now.st_ino != before.st_ino
-        || now.st_nlink != 1 || now.st_size != before.st_size)
-      return 0;
-    return rename (name.c_str (), path) ? -1 : 1;
+    if (!current (old, old_len)) return 0;
+    if (rename (name.c_str (), path.c_str ())) return -1;
+    created = false;
+    return 1;
   }
-catch (...) { return -1; }
+};
 }
+
+#include "chez-save.h"

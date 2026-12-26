@@ -27,6 +27,7 @@
             (mutable draft) (mutable saved) (mutable written)
             (mutable coding) (mutable output) (mutable version)))
   (define-record-type reload (fields slot document coding version text edit))
+  (define-record-type staged (fields slot text name growing? publish))
   (define (make-document id label path key handle dir untitled? directory original name draft saved written . codec)
     (let ((coding (if (pair? codec) (car codec) "UTF-8")))
       (new-document id label path key handle dir untitled? directory original name draft saved written
@@ -449,6 +450,9 @@
         (let* ((d (doc i)) (name (draft-name (document-dir d) s)))
           (save-coded (document-path d) (document-original d) (document-coding d)
                       s (document-output d) (editor-option? 'executable-scripts))
+          (finish-save! i s name)))
+      (define (finish-save! i s name)
+        (let ((d (doc i)))
           (document-coding-set! d (document-output d))
           (document-version-set! d 'unseen)
           (document-original-set! d s)
@@ -462,6 +466,49 @@
           (document-name-set! d name)
           (history 'record (document-path d))
           (saved! d (document-path d) s)))
+      ;; A refile must not delete its source just because the destination
+      ;; cannot be written. Keep both drafts, then validate, encode and
+      ;; flush every sibling temporary before the first rename. Publish
+      ;; growing files first so that an interrupted move leaves a copy.
+      (define (save-batch! slots)
+        (define committed '())
+        (define failure #f)
+        (define (failed! c)
+          (unless failure
+            (set! failure (if (message-condition? c) (condition-message c) "Write failed"))))
+        (define (stage! prepare i)
+          (let* ((d (doc i)) (s (text i)) (old (document-original d)))
+            (make-staged i s (draft-name (document-dir d) s)
+              (or (not old) (>= (string-length s) (string-length old)))
+              (prepare (document-path d) old (document-coding d) s (document-output d)
+                       (editor-option? 'executable-scripts)))))
+        (define (publish! plan)
+          ((staged-publish plan))
+          (set! committed (cons plan committed)))
+        (guard (c (else (failed! c)))
+          (when (and (pair? slots) (pair? (cdr slots))) (for-each checkpoint slots))
+          (with-staged-saves
+            (lambda (prepare)
+              (let-values (((first last)
+                            (partition staged-growing? (map (lambda (i) (stage! prepare i)) slots))))
+                (for-each publish! first)
+                (for-each publish! last)))))
+        ;; Hooks run in buffer order, after publication. A notification or
+        ;; draft cleanup failure cannot interrupt the rest of the writes or
+        ;; prevent their saved revisions from advancing.
+        (for-each
+          (lambda (plan)
+            (guard (c (else (failed! c)))
+              (finish-save! (staged-slot plan) (staged-text plan) (staged-name plan))))
+          (list-sort (lambda (a b) (< (staged-slot a) (staged-slot b))) committed))
+        (let* ((count (length committed))
+               (status (if (= count 1) "Saved 1 buffer" (format "Saved ~a buffers" count))))
+          (when failure
+            (error 'save
+              (if (= count (length slots))
+                  (string-append status ". " failure)
+                  (format "Save All stopped. ~a/~a saved. ~a" count (length slots) failure))))
+          status))
       (define (save-as! i raw outputs)
         (let* ((old (doc i)) (path (expand-path raw)) (key (key-of path)))
           (when (or (find-key key) (file-exists? path))
@@ -775,16 +822,7 @@
              (schedule-save changed #f (car args)
                (lambda (results)
                  (prepare! changed #f results)
-                 ;; A notification can fail after its file was committed. Count
-                 ;; published revisions, including that file, when reporting it.
-                 (guard (c (else
-                            (error 'save
-                              (format "Save All stopped. ~a/~a saved. ~a"
-                                      (length (remp dirty? changed)) (length changed)
-                                      (if (message-condition? c) (condition-message c) "Write failed")))))
-                   (for-each (lambda (i) (save! i (text i))) changed))
-                 (if (= 1 (length changed)) "Saved 1 buffer"
-                     (format "Saved ~a buffers" (length changed)))))))
+                 (save-batch! changed)))))
           ((discard)
            (for-each before-close indices)
            (for-each finish! indices))

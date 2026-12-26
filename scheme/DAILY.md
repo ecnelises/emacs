@@ -314,8 +314,14 @@ This is lexical completion. Imports and local scope are not resolved.
 
 Save As requires a new destination. It retains point, history and
 navigation identity. Save All checks for unnamed edits, changed disk
-content and failing before-save hooks before writing. Each file is then
-committed separately. A later failure reports how many files were saved.
+content and failing before-save hooks before writing. For several files it
+checkpoints their drafts when recovery is enabled, encodes and flushes all
+replacements to sibling temporary files, then rechecks each destination
+before publishing. An unwritable target or an encoding failure leaves all
+originals intact. Growing files go first so an ordinary refile writes the
+destination before removing the source. Each rename is separate. A late
+conflict or interruption can leave a partially published batch. The error
+reports the number saved. Check both files before repeating a move.
 Retry Save All to write only outstanding changes. Launch `revemacs --recover`
 without paths to recover an available untitled draft. See
 [draft storage](#recovering-standalone-sessions) for privacy and timing.
@@ -1917,7 +1923,9 @@ how to reject a save without changing the buffer.
 
 Hooks run synchronously in registration order. Paths and text are
 immutable. Raise an error to stop a visit, save or close. An after-save
-error leaves the file saved. Quitting checks all before-close hooks before
+error leaves the file saved. Batch saves run these notifications after
+publication in buffer order. One failing notification no longer skips
+another buffer. Quitting checks all before-close hooks before
 clearing drafts. Reopening a path that is already loaded only changes
 focus. Hooks are per buffer, including when that buffer has two panes.
 Reload replaces the complete hook list and position preference together

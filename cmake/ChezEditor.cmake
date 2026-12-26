@@ -246,6 +246,8 @@ if(BUILD_TESTING AND UNIX)
       "${PROJECT_SOURCE_DIR}/test/core/positions.py" "$<TARGET_FILE:chez_text>")
     add_test(NAME core.changes COMMAND "${CHEZ_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/test/core/changes.py" "$<TARGET_FILE:chez_text>")
+    add_test(NAME core.staged-save COMMAND "${CHEZ_TEST_PYTHON}"
+      "${PROJECT_SOURCE_DIR}/test/core/staged-save.py" "$<TARGET_FILE:chez_text>")
     add_test(NAME core.emacs COMMAND "${CHEZ_TEST_PYTHON}"
       "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}")
     chez_pty_timeout(core.emacs 90)

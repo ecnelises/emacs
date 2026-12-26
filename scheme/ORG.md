@@ -1257,6 +1257,14 @@ the heading depths and uses the target's line endings. `C-x u` in the
 source undoes both edits. Save with `M-x org-save-all-org-buffers` or
 `s` in the agenda.
 
+Save both buffers together after a move. A read-only destination or
+encoding failure then leaves the original files intact. Correct the
+problem and retry the save. With recovery enabled, a failed batch
+keeps drafts of both changes. After a crash, reopen both paths with
+`revemacs --recover inbox.org work.org`. Publication uses separate file
+replacements. Check for a copy at both ends after a late conflict or
+interruption. Saving just the source with `C-x C-s` writes only that file.
+
 Use `org-refile-copy` to keep the original or `C-c C-M-w` to insert
 as the first child. Both accept a prefix for a different destination
 file. `(set-default! 'org-reverse-note-order #t)` swaps first and last.

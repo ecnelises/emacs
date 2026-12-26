@@ -1095,6 +1095,33 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(quit_keys)
     assert a.read_bytes() == "中bc".encode() and b.read_bytes() == b"abc"
 
+    # A destination that passes the initial read but cannot be replaced
+    # must not lose the subtree in the source, even across a crash.
+    inbox, target = Path(tmp, "transfer.org"), Path(tmp, "destination.org")
+    tree = "* TODO Move\n:PROPERTIES:\n:ID: a-1\n:END:\n** 中😀\n* Stay\n"
+    dest = "* Unique Target\r\n"
+    moved = dest + "** TODO Move\r\n:PROPERTIES:\r\n:ID: a-1\r\n:END:\r\n*** 中😀\r\n"
+    inbox.write_bytes(tree.encode())
+    target.write_bytes(dest.encode())
+    save_all = b"\x15\x18s"
+    with editor(inbox, target, crash=True) as tty:
+        tty.send(b"\x15\x03\x17Unique Target\r")
+        tty.expect(b"Refiled to")
+        target.chmod(0o400)
+        tty.send(save_all)
+        tty.expect(b"Save All stopped. 0/2 saved.")
+        assert inbox.read_bytes() == tree.encode() and target.read_bytes() == dest.encode()
+        assert not list(Path(tmp).glob("*.chez-*"))
+        assert sorted(p.read_bytes() for p in drafts()) == sorted([b"* Stay\n", moved.encode()])
+    target.chmod(0o600)
+    with editor("--recover", inbox, target) as tty:
+        tty.send(save_all)
+        tty.expect(b"Saved 2 buffers")
+        tty.send(quit_keys)
+    assert target.read_bytes() == moved.encode() and inbox.read_bytes() == b"* Stay\n"
+    assert not drafts()
+    print("Failed refile save, both drafts, restart, UTF-8 and CRLF recovery passed")
+
     with editor(b, crash=True) as tty:
         tty.send(b"\x18h\x7f")
         wait_for_drafts([b""])
@@ -1187,13 +1214,13 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(close_key)
         tty.expect(b"keep open")
         tty.send(b"\x01B\x18\x1b[C\x01A\x15\x18s")
-        tty.expect(b"Save All stopped. 1/2 saved.")
-        assert place.read_text() == "AQZYoutside" and b.read_text() == "abc"
+        tty.expect(b"Saved 2 buffers. File saved. An after-save hook failed")
+        assert place.read_text() == "AQZYoutside" and b.read_text() == "Babc"
         profile.write_text(source)
         tty.send(prefix + b"R")
         tty.expect(b"Reloaded Scheme profile")
         tty.send(b"\x15\x18s")
-        tty.expect(b"Saved 1 buffer")
+        tty.expect(b"Saved 0 buffers")
         assert b.read_text() == "Babc"
         tty.send(close_key + quit_keys)
     assert not drafts()

@@ -345,34 +345,6 @@ try
 catch (...) { return -2; }
 
 int
-cf_file_save (const char *path, int operation, const char *old, size_t old_len,
-              const char *text, size_t len) noexcept
-try
-{
-  fs::path destination (wide (path));
-  Temporary temp (destination);
-  if (!temp.file || !rev::win::write_all (temp.file.value, text, len) || !temp.flush ()) return -1;
-  if (operation == 0 || operation == 2)
-    return temp.move_to (destination);
-  if (operation != 1) return -1;
-
-  auto source = open_path (destination, GENERIC_READ | FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_DELETE);
-  FileInfo before;
-  if (!before.read (source) || before.kind () != 1 || before.info.nNumberOfLinks != 1
-      || before.info.dwFileAttributes & FILE_ATTRIBUTE_READONLY || !owned (source)) return -2;
-  if (before.size () != old_len || !same_bytes (source.value, old, old_len)) return 0;
-  auto current = open_path (destination);
-  FileInfo now;
-  if (!now.read (current) || now.kind () != 1 || now.info.nNumberOfLinks != 1
-      || now.stamp () != before.stamp ()) return 0;
-  // ReplaceFile preserves the target's ACL and named streams.
-  if (!ReplaceFileW (destination.c_str (), temp.path.c_str (), nullptr, 0, nullptr, nullptr)) return -1;
-  temp.path.clear ();
-  return 1;
-}
-catch (...) { return -1; }
-
-int
 cf_file_action (int op, const char *from, const char *to, const unsigned char *expected) noexcept
 try
 {
@@ -464,3 +436,72 @@ try
 }
 catch (...) { return -1; }
 }
+
+namespace {
+struct PreparedSave
+{
+  fs::path path;
+  Temporary temp;
+  FileInfo before, staged;
+  bool replace = false, ready = false;
+
+  explicit PreparedSave (const char *destination) : path (wide (destination)), temp (path) {}
+
+  bool stage_intact () const
+  {
+    auto file = open_path (temp.path);
+    FileInfo now;
+    return now.read (file) && now.kind () == 1 && now.info.nNumberOfLinks == 1
+      && now.stamp () == staged.stamp ();
+  }
+  ~PreparedSave ()
+  {
+    if (ready && !temp.path.empty () && !stage_intact ()) temp.path.clear ();
+  }
+
+  int prepare (int operation, const char *text, size_t len)
+  {
+    if (!temp.file || !rev::win::write_all (temp.file.value, text, len) || !temp.flush ()) return -1;
+    if (!staged.read (open_path (temp.path)) || staged.kind () != 1) return -1;
+    ready = true;
+    if (operation == 0 || operation == 2)
+      {
+        if (GetFileAttributesW (path.c_str ()) != INVALID_FILE_ATTRIBUTES) return 0;
+        return missing (GetLastError ()) ? 1 : -1;
+      }
+    if (operation != 1) return -1;
+    replace = true;
+    auto source = open_path (path, GENERIC_READ | FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_DELETE);
+    if (!before.read (source) || before.kind () != 1 || before.info.nNumberOfLinks != 1
+        || before.info.dwFileAttributes & FILE_ATTRIBUTE_READONLY || !owned (source)) return -2;
+    return 1;
+  }
+
+  bool current (const char *old, size_t old_len) const
+  {
+    if (!replace) return true;
+    auto source = open_path (path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE);
+    FileInfo now;
+    return now.read (source) && now.kind () == 1 && now.info.nNumberOfLinks == 1
+      && now.stamp () == before.stamp () && before.size () == old_len
+      && same_bytes (source.value, old, old_len);
+  }
+
+  int publish (const char *old, size_t old_len)
+  {
+    if (!stage_intact ()) return 0;
+    if (!replace) return temp.move_to (path);
+    auto source = open_path (path, GENERIC_READ | FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_DELETE);
+    FileInfo now;
+    if (!now.read (source) || now.kind () != 1 || now.info.nNumberOfLinks != 1
+        || now.stamp () != before.stamp () || before.size () != old_len
+        || !same_bytes (source.value, old, old_len)) return 0;
+    // ReplaceFile preserves the target's ACL and named streams.
+    if (!ReplaceFileW (path.c_str (), temp.path.c_str (), nullptr, 0, nullptr, nullptr)) return -1;
+    temp.path.clear ();
+    return 1;
+  }
+};
+}
+
+#include "chez-save.h"
