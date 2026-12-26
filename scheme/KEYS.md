@@ -383,6 +383,14 @@ pane or `M-x metal-mode` to toggle the renderer.
 | --- | --- |
 | `RET` / `M-RET` | Continue a list or blockquote / split an item or start a list |
 | `C-c C-c` / `C-c C-x C-b` | Toggle tasks on the current line or in the selection |
+| `C-c \|` | Insert a table on a blank line or convert tab-separated rows |
+| `C-c C-c` inside a table | Align columns to display width |
+| `TAB` / `S-TAB` inside a table | Next / previous cell, skipping the delimiter row |
+| `RET` / `M-RET` inside a table | Move down a column / insert a row below |
+| `C-c C-t r` / `k` | Insert / delete a body row |
+| `C-c C-t c` / `d` | Insert a column before this one / delete a column |
+| `C-c C-t` followed by an arrow | Move a row or column |
+| `C-c C-t a` | Cycle default, left, center and right alignment |
 | `C-c C-n` / `C-c C-p` | Next or previous heading |
 | `C-c C-f` / `C-c C-b` / `C-c C-u` | Next sibling, previous sibling or parent |
 | `C-c @` | Select the section including subheadings |

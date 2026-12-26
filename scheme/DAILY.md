@@ -552,6 +552,19 @@ If the parent changed while you were editing, the source buffer stays
 open so you can copy the code out. See the
 [Markdown keys](KEYS.md#markdown-and-gfm) for formatting and tasks.
 
+Use `C-c |` on a blank line to insert a table. Enter `3x2` for three
+columns and two body rows. With complete tab-separated lines selected,
+the same key converts them to a table using the first row as the header.
+Use `C-c C-c` to align an existing table. A matching header and delimiter
+row are required. Escaped pipes and pipes inside code spans stay in
+their cells. Alignment adds outer pipes, keeps quote prefixes and
+accounts for wide characters.
+
+Use `TAB` and `S-TAB` to visit cells. `RET` moves down one row in
+the same column. Both forward motions add a row at the end. `M-RET`
+inserts a row below point. Use `C-c C-t` followed by an arrow to move
+the row or column, or `a` to change column alignment.
+
 `M-n` and `M-p` visit links outside code, including inline images,
 references and web addresses. `C-c C-j` jumps between a reference
 and its definition. Labels ignore case and runs of spaces. Use

@@ -472,6 +472,22 @@ wmain (int argc, wchar_t **argv)
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("Failed to close a Markdown source edit");
+  auto table = output / L"表格.md";
+  std::ofstream (table, std::ios::binary) << "名字|值\r\n---|---:\r\n中文|1";
+  if (!child.start (argv[1], table.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"表格.md"); return editor; })
+      || !PostMessageW (editor, WM_KEYDOWN, VK_TAB, 1)
+      || !PostMessageW (editor, WM_KEYDOWN, VK_RETURN, 1)
+      || !PostMessageW (editor, WM_CHAR, L'2', 1)
+      || !execute (L"markdown-table-align") || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] {
+           return contents (table) == "| 名字 |   值 |\r\n| ---- | ---: |\r\n| 中文 |   21 |";
+         }))
+    return failed ("Markdown table navigation lost a cell, display width or CRLF");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close the Markdown table");
   auto source = output / L"交互.scm";
   std::string program = "(define n 967)\r\n"
                         "(with-output-to-file \"inferior-ready\" (lambda () (display (+ n 33))))\r\n";

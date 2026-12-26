@@ -3,7 +3,8 @@
 ;; Only a whole-document command resolves reference labels and fragments.
 (library (cf markdown-links)
   (export markdown-link markdown-link-index markdown-anchor markdown-link-target
-          md-link-start md-link-end md-link-kind md-link-ref md-links md-definition)
+          md-link-start md-link-end md-link-kind md-link-ref md-links md-definition
+          (rename (skip-code skip-markdown-code)))
   (import (chezscheme) (cf markdown-blocks) (only (cf source) find-string)
           (only (cf uri) url-end))
 

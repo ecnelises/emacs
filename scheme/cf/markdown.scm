@@ -4,6 +4,7 @@
   (export markdown-commands)
   (import (chezscheme) (cf interactive) (cf markdown-blocks)
           (only (cf markdown-links) markdown-link-index) (cf markdown-visit) (cf markdown-src)
+          (only (cf markdown-table) markdown-table-commands)
           (only (cf runtime) mode-default-key! editor-buffer-id))
 
   (define (fail message) (error 'markdown message))
@@ -277,6 +278,7 @@
     (mode-default-key! 'markdown "C-c C-x C-b" 'markdown-toggle-gfm-checkbox)
     (append
       (markdown-source-commands)
+      (markdown-table-commands bind)
       (markdown-link-commands bind (make-index markdown-link-index))
       (map motion
         '(("C-c C-n" next "next-visible-heading" "Move to the next Markdown heading.")
@@ -309,5 +311,5 @@
         (meta "M-right" "metaright" "markdown-demote" "forward-word")
         (meta "M-S-left" "shiftmetaleft" "markdown-promote-subtree" "select-backward-word")
         (meta "M-S-right" "shiftmetaright" "markdown-demote-subtree" "select-forward-word")
-        (bind session-command "C-c C-c" "toggle-gfm-checkbox"
+        (bind session-command #f "toggle-gfm-checkbox"
               "Toggle tasks here or in the region. Add boxes to plain list items." toggle)))))
