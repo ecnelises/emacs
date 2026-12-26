@@ -2,7 +2,7 @@
 ;; Compute indentation from a bounded prefix, without evaluating source.
 (library (cf indent)
   (export lisp-mode? mode-indent-column org-body-column python-indentation python-line-end)
-  (import (chezscheme) (only (cf source) scan-source find-string) (only (cf syntax) c-structure)
+  (import (chezscheme) (only (cf source) scan-source scheme-closer find-string) (only (cf syntax) c-structure)
           (only (cf cells) columns) (only (cf org-outline) skip-space starts? trim-right org-list-marker))
 
   (define (lisp-mode? mode) (memq mode '(scheme racket elisp lisp lisp-interaction)))
@@ -23,16 +23,17 @@
     (define stack '())
     (define (column p) (columns (substring prefix (line-start prefix p) p)))
     (define (token kind a b)
-      (let ((close? (or (eqv? kind #\)) (and (not (eq? mode 'lisp)) (eqv? kind #\])))))
+      (let* ((bracket? (and (char? kind) (not (and (eq? mode 'lisp) (memv kind '(#\[ #\]))))))
+             (open? (and bracket? (scheme-closer kind))))
         (when (pair? stack)
           (let ((frame (car stack)))
-            (cond (close? (set! stack (cdr stack)))
+            (cond ((and bracket? (not open?)) (set! stack (cdr stack)))
                   ((not (vector-ref frame 1))
                    (vector-set! frame 1 (if (eq? kind 'atom) (substring prefix a b) "")))
                   ((not (vector-ref frame 2)) (vector-set! frame 2 a)))))
-        (when (or (eqv? kind #\() (and (not (eq? mode 'lisp)) (eqv? kind #\[)))
+        (when open?
           (set! stack (cons (vector a #f #f) stack)))))
-    (let ((issue (scan-source (lambda (a b) (substring prefix a b)) 0 (string-length prefix) token)))
+    (let ((issue (scan-source prefix 0 (string-length prefix) token mode)))
       (cond (issue #f)
             ((null? stack) 0)
             (else

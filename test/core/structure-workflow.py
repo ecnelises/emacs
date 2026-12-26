@@ -25,6 +25,13 @@ with TemporaryDirectory() as tmp:
     edit(form + "  tail", cm("f") + b"!", form + "!  tail")
     edit(form + "  tail", cm("k"), "  tail")
     edit(form, cm("k")+b"\x19", form)
+    ignored = "#; '(define hidden [x #\\}]) "
+    edit(ignored + "{foo bar} end", cm("f") + b"!", ignored + "{foo bar}! end")
+    edit("{foo bar}", b"\x06" + mx("splice-form"), "foo bar")
+    edit("{foo bar", last + b"\r", "{foo bar\n     ")
+    edit("{define foo", last + b"\r", "{define foo\n  ", "rkt")
+    edit("(foo #;ignored arg", last + b"\r", "(foo #;ignored arg\n               ")
+    edit("(begin\r\n  #; {define hidden 2}\r\nx", b"\x0e\x0e\t", "(begin\r\n  #; {define hidden 2}\r\n  x")
     edit("one '(a b) 3", last + b"\x152" + cm("b") + b"!", "one !'(a b) 3")
     edit("(aa (bb cc))", cm("d") * 2 + cm("u") + b"!", "(aa !(bb cc))")
     edit("(aa (bb cc))", cm("d") * 2 + mx("up-list") + b"!", "(aa (bb cc)!)")

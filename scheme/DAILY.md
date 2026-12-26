@@ -1461,10 +1461,12 @@ Go Back retains 64 locations and restores the selection on an unchanged
 buffer. Widen before visiting a hidden location. Re-run a search if the
 disk version changed during selection.
 
-The Scheme scanner recognizes define, define-syntax, define-record-type and
-define-condition-type. References include the definition and can include
+The Scheme and Racket scanner recognizes `define`, `define-syntax`,
+`define-record-type`, `define-condition-type`, `define-syntax-rule` and
+`define/contract`. References include the definition and can include
 unrelated bindings with the same spelling. Diagnostics report the first
-structural problem per Scheme file. Datum comments are unsupported.
+structural problem per Scheme file. A datum skipped by `#;` contributes
+no names or references.
 Scanning never runs the project's code. This is a lexical check without
 macro expansion, type analysis or compiler diagnostics. Results stop at
 10,000 hits (200 for identifier completion) or a soft 1.5 second budget
@@ -1823,14 +1825,16 @@ restricts further. Widen restores the whole file. Undo within a restriction
 keeps it. Crossing its boundary on a changed document widens the buffer.
 Undo in an unrelated file keeps the current restriction. Recovery starts with the entire file visible.
 
-Scheme form selection understands () and [], escaped strings, vertical-bar
+Scheme form selection understands `()`, `[]` and `{}`, escaped strings, vertical-bar
 identifiers, character literals, line comments and nested block comments.
-It starts at the visible beginning. Datum comments (#;) stop a structural
-operation. Quoting and vector prefixes outside delimiters are not included.
+It starts at the visible beginning. Each `#;` skips one datum, including
+ordinary quotes, vectors and nested comments. An incomplete commented
+form stops structural edits. Quoting and vector prefixes outside
+delimiters are excluded from `select-form`.
 Splicing is a lexical edit and can change meaning. Review before saving.
-Indentation uses a line-local heuristic, including Scheme delimiter balance
-and Python colons. It cannot infer multiline lexical state, hanging
-alignment or a language's complete grammar. Paste remains literal.
+Scheme indentation tracks open forms and argument alignment within a
+bounded prefix. Very long forms and reader extensions can defeat that
+heuristic. Paste remains literal.
 
 ### Reloading standalone commands
 

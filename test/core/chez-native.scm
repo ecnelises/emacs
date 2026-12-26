@@ -553,7 +553,13 @@
           (fails (lambda () (run "splice-form")))
           (same (content) s)
           (fails undo))))
-    '("(a #;ignored b)" "(]" "(open" "(\"unclosed)"))
+    '("(a #;)" "(#;[x} b)" "(]" "{)" "(open" "(\"unclosed)"))
+  (example "{a #;ignored #; '(x [y]) b}"
+    (lambda (run view content undo)
+      (run "splice-form")
+      (same (content) "a #;ignored #; '(x [y]) b")
+      (undo)
+      (same (content) "{a #;ignored #; '(x [y]) b}")))
   (let ((s "(\"escaped \\\" )\" |a\\|)b| ; ]\n x)"))
     (example s
       (lambda (run view content undo)

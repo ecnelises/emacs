@@ -353,12 +353,10 @@
              (lambda (kind a b) (when (char? kind) (visit a kind))))))
       (not issue)))
 
-  (define (opening? c) (memv c '(#\( #\[)))
-
   (define (scheme-depth v start end)
     (let ((depth 0))
       (if (scan v start end
-                (lambda (i c) (set! depth (+ depth (if (opening? c) 1 -1)))))
+                (lambda (i c) (set! depth (+ depth (if (scheme-closer c) 1 -1)))))
           depth 0)))
 
   (define (enclosing v p m expand?)
@@ -371,10 +369,10 @@
         (unless
           (scan v 0 (peer-size v)
             (lambda (i c)
-              (if (opening? c)
+              (if (scheme-closer c)
                   (set! stack (cons (cons c i) stack))
                   (begin
-                    (unless (and (pair? stack) (eqv? (caar stack) (if (eqv? c #\)) #\( #\[)))
+                    (unless (and (pair? stack) (eqv? (scheme-closer (caar stack)) c))
                       (error 'form "Mismatched Scheme delimiter" i))
                     (let ((a (cdar stack)) (b (+ i 1)))
                       (when (and (<= a lo hi b)

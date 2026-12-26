@@ -538,9 +538,10 @@ A character literal such as `#\)` consumes three scalars. An early version
 skipped only the prefix and treated the character as a closing delimiter.
 Tests now include that case, nested comments, a block comment opening at
 a page boundary, escaped strings, mismatches and incomplete forms. The
-scanner rejects datum comments because ignoring the next datum correctly
-requires more reader state. Newline indentation starts at the current line,
-so multiline strings and comments remain ambiguous.
+scanner now tracks pending datum comments and nested delimiter pairs.
+Indexing, highlighting, structural selection and indentation share the
+same lexical bounds for Scheme and Racket. Indentation reads a bounded
+prefix which can start inside a multiline literal.
 
 The PTY workflow copies cf/hooks.scm, locates a nested expression, selects
 and narrows it, wraps it in a call to not, undoes, redoes and saves. It

@@ -5,8 +5,46 @@
 (load-shared-object (cadr (command-line)))
 (import (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline) (cf org-startup) (cf org-calendar) (cf org-layout)
         (cf org-font-lock) (cf org-inline) (cf org-preview) (cf arguments)
-        (only (cf runtime) with-buffer fresh-runtime forget-buffer! runtime-ref) (cf org-match) (cf orderless) (cf indent) (cf hooks) (cf development))
+        (only (cf runtime) with-buffer fresh-runtime forget-buffer! runtime-ref) (cf org-match) (cf orderless) (cf literal) (cf indent) (cf hooks) (cf development))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
+(let ()
+  ;; Compare exact string searches and paged reads against a scalar
+  ;; reference, including repeated prefixes and nonzero search starts.
+  (define (hits pattern text a b folded? paged?)
+    (define result '())
+    ((literal-scanner pattern folded?)
+      (if paged? (lambda (lo hi) (substring text lo hi)) text) a b
+      (lambda (lo hi) (set! result (cons (cons lo hi) result))))
+    (reverse result))
+  (define (expected pattern s)
+    (let ((n (string-length pattern)))
+      (let loop ((i 0) (out '()))
+        (cond ((> (+ i n) (string-length s)) (reverse out))
+              ((string=? pattern (substring s i (+ i n)))
+               (loop (+ i n) (cons (cons i (+ i n)) out)))
+              (else (loop (+ i 1) out))))))
+  (for-each
+    (lambda (pattern)
+      (let ((match? (literal-matcher pattern)))
+        (for-each
+          (lambda (s)
+            (let ((truth (expected pattern s)))
+              (check (eq? (pair? truth) (match? s)) pattern s)
+              (for-each (lambda (paged?)
+                          (check (equal? truth (hits pattern s 0 (string-length s) #f paged?)) pattern s))
+                        '(#t #f))))
+          '("" "a" "aa" "aaaaabaaaaaa" "abaabababab" "😄中文😄中文" "áb"))))
+    '("a" "aa" "aaab" "abab" "😄中文" "á" "文" "x"))
+  (let ((text (string-append "skip" (make-string 8191 #\x) "Σ中😀σ中😀!")))
+    (for-each
+      (lambda (paged?)
+        (check (equal? (hits "σ中😀" text 4 (string-length text) #t paged?)
+                       '((8195 . 8198) (8198 . 8201))))
+        (check (equal? (hits "σ中😀" text 4 8200 #f paged?) '())))
+      '(#t #f)))
+  (let ((pattern (make-string 17000 #\文)))
+    (check (equal? (hits pattern pattern 0 17000 #f #t) '((0 . 17000))))))
+
 (let ()
   (define (match? s)
     ((org-tag-matcher s) '("Remote" "work") "NEXT"
@@ -30,6 +68,40 @@
     (let-values (((defs refs issue) (scheme-index s #f)))
       (check (and issue (= (car issue) where)) s issue)))
   '("(\n]" "😀(let" "a \"b" "#|x" "|name" "#;" "#\\") '(2 1 2 0 0 0 0))
+(for-each
+  (lambda (ignored)
+    (let* ((s (string-append ignored " {define {visible x} [visible x]}"))
+           (data (analyze-source 'scheme s)))
+      (let-values (((defs refs issue) (scheme-index s "visible")))
+        (check (not issue) s issue)
+        (check (and (equal? (map cdr defs) '("visible")) (= (length refs) 2)) s defs refs)
+        (check (equal? defs (syntax-definitions data)) s)
+        (check (equal? (source-name-at s (caar defs)) "visible") s))
+      (let-values (((spans issue) (syntax-literals 'scheme s)))
+        (check (and (not issue) (equal? spans (list (vector 0 (string-length ignored) 3)))) s spans))))
+  '("#; (define visible \"}\")" "#; #; {one} [two #\\]]" "#;#(visible (define x))"
+    "#; #vu8(1 2 3)" "#; '#| ] |# (visible)" "#;#\\}" "#; |visible|"
+    "#; ; unfinished {\n  {visible #; x #| ) |#}" "#;\"a\\\"b\""))
+(let* ((s (string-append (make-string 8191 #\space) "#; [ignored] {call a\n")))
+  (define reads 0)
+  (define skipped '())
+  (define (page a b) (set! reads (+ 1 reads)) (substring s a b))
+  (check (= (mode-indent-column 'scheme s "" 2) 8210))
+  (check (not (scan-source page 0 (string-length s) (lambda args (void)) 'scheme
+                (lambda (a b) (set! skipped (cons (substring s a b) skipped))))))
+  (check (= reads 2))
+  (check (equal? skipped '("#; [ignored]"))))
+(for-each
+  (lambda (s expected)
+    (check (= (mode-indent-column 'scheme s "" 2) expected) s)
+    (check (= (mode-indent-column 'racket s "" 2) expected) s))
+  '("{\n" "{define foo\n" "{foo bar\n" "(list {a b}\n" "(foo #\\{\n" "(foo \"{\"\n"
+    "(begin\n  {a\n  b}\n" "(begin\n  #; {define hidden 2}\n" "(foo #;ignored arg\n")
+  '(1 2 5 6 5 5 2 2 15))
+(for-each
+  (lambda (s)
+    (let-values (((defs refs issue) (scheme-index s #f))) (check issue s)))
+  '("{]" "#;#;x" "#; (foo" "#; (foo]" "#; '"))
 (let ((obj (json-object "line" 4 "text" "汉😀\t\n\\\"" "items" '#(#t #f null #()))))
   (check (equal? (json-read (json-write obj)) obj))
   (check (equal? (json-read "\"\\uD83D\\uDE00\"") "😀")))
