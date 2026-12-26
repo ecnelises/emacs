@@ -27,6 +27,38 @@ All text fixtures use temporary files and isolated editor state.
   above 512 KiB of UTF-8. Measure the active backend, scalar positions
   and editing cost around that boundary before changing parser policy.
 
+## Sustained typing with diagnostics
+
+A/F. Ran the [paced trial](EXTENSIONS.md#local-performance-record) on
+macOS 27.2, M4 Max, 64 GiB, AC, daily Release, Chez 10.4.1 with PCRE2
+and Tree-sitter compiled in, no external grammar. We used the bundled
+profile, a 140 × 30 PTY and a replay server sending 32 diagnostics per
+sync. The first executable was built from an archive matching
+`554c75eb323`. The second used a pinned app at `14611990eef`. Local
+plan notes and build products did not enter either binary. Both runs
+shared the machine with development work, including GUI tests. The
+second run also wrote progress snapshots outside the timed key spans.
+
+One verified 30-minute session per version, 7,201 pairs each at four
+pairs per second. Both passed the final save and byte comparison.
+Interrupted sessions are excluded. These intervals end at the expected
+PTY cursor response. Do not interpret them as screen latency.
+
+| Measurement | `554c75eb323` | `14611990eef` |
+| --- | ---: | ---: |
+| Diagnostic batches | 5,008 | 5,032 |
+| Insert p50 / p95 / p99, ms | 0.85 / 2.87 / 6.30 | 0.91 / 3.58 / 4.34 |
+| Delete p50 / p95 / p99, ms | 0.75 / 2.22 / 6.37 | 0.75 / 2.34 / 2.79 |
+| Inserts over 16 / 33 / 100 ms | 3 / 0 / 0 | 1 / 0 / 0 |
+| Deletes over 16 / 33 / 100 ms | 2 / 0 / 0 | 1 / 0 / 0 |
+| Idle CPU, two seconds, % | 0.047 | 0.059 |
+| Peak sampled editor RSS / final change, MiB | 98.42 / +1.44 | 108.73 / −34.53 |
+
+RSS was sampled every 100 pairs. A negative delta includes any pages
+reclaimed by macOS. A single run cannot establish a memory trend or
+the cause of a tail change. Use the short alternating runs to check
+repeatability and the long run to exercise ongoing server traffic.
+
 ## Matching Cocoa input to presentation
 
 A/B, high measurement risk. At `708ab5209c9`, daily Release on macOS
