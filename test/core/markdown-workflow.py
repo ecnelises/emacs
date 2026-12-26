@@ -23,6 +23,7 @@ with TemporaryDirectory() as tmp:
 
     edit("> 09) [x] first\r\n", b"\x05\rnext", "> 09) [x] first\r\n> 10) [ ] next\r\n")
     edit("plain", end + b"\x1b\rnew", "plain\n- new")
+    edit("", b"\x1b\rnew", "- new")
     edit("> * [ ] ", end + b"\r", "> ")
     edit("~~~~\n~~~\n- [x] example", end + b"\rnext", "~~~~\n~~~\n- [x] example\nnext")
     with editor(root / "tasks.txt", "- note") as (_, check):
@@ -59,3 +60,24 @@ with TemporaryDirectory() as tmp:
     with editor(root / "code.md", "~~~\n- [ ] data\n~~~") as (send, check):
         send(b"\x0e" + toggle, b"outside code")
         check(b"!", "~~~\n!- [ ] data\n~~~")
+
+    style = cc + b"\x13"
+    edit("标题\r\nbody", style + b"2", "## 标题\r\nbody")
+    edit("Title\r\n=====\r\nBody", b"\x153" + style + b"h", "### Title\r\nBody")
+    edit("Title\r\n=====\r\nBody", b"\x0e" + style + b"2", "## Title\r\nBody")
+    edit("title", style + b"iabc", "*abc*title")
+    edit("old", all_text + style + b"s!", "~~old~~!")
+    edit("**new**", all_text + style + b"b", "new")
+    edit("  new  \r\n", all_text + style + b"b", "  **new**  \r\n")
+    edit("`one` and two", all_text + style + b"c", "`` `one` and two ``")
+    edit("x`y", all_text + style + b"c", "``x`y``")
+    edit("中文[tag]", all_text + style + b"lfile name.md\r", r"[中文\[tag\]](<file name.md>)")
+    edit("", style + b"Iimg(1).png\rtext", r"![text](img\(1\).png)")
+    code = "(display \"```\")\r\n"
+    with editor(root / "demo.md", code) as (_, check):
+        check(all_text + style + b"Cscheme\r", "````scheme\r\n" + code + "````\r\n")
+        check(undo, code)
+    edit("", style + b"Cracket\r(+ 1)", "```racket\n(+ 1)\n```")
+    with editor(root / "code.md", "~~~\ntext\n~~~") as (send, check):
+        send(b"\x0e" + style + b"1", b"Inside a code block")
+        check(b"!", "~~~\n!text\n~~~")

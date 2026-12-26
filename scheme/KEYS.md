@@ -347,10 +347,19 @@ pane or `M-x metal-mode` to toggle the renderer.
 | `C-c @` | Select the section including subheadings |
 | `M-left` / `M-right` | Promote or demote the current heading |
 | `M-S-left` / `M-S-right` | Promote or demote its entire subtree |
+| `C-c C-s 1` through `6` | Make the current line an ATX heading |
+| `C-c C-s h` | Set the heading level from the numeric prefix (default 1) |
+| `C-c C-s b` / `i` / `s` | Bold, italic or strikethrough |
+| `C-c C-s c` / `C` | Inline code or a fenced block with an optional language |
+| `C-c C-s l` / `I` | Link or image with the selection as its label |
 
 The task command adds checkboxes to ordinary items when there are no
 tasks in the selection. A mixed selection of tasks is checked together.
 Use `C-x u` once to undo the batch.
+
+With no selection the inline commands put point between the delimiters.
+Select text containing backticks and the editor picks a longer delimiter
+for you. In a fenced block the language name is text only.
 
 ## Editing with the GNU prefix keys
 

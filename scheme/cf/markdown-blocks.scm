@@ -153,5 +153,6 @@
        (cond ((and (= (md-item-body item) end) (not force?))
               (vector (md-item-start item) end ""))
              (else (vector p (indent s p end) (string-append eol (next-prefix s item))))))
+      ((and force? (= (indent s 0 end) end)) (vector end end "- "))
       (force? (vector end end (string-append eol (if item (next-prefix s item) "- "))))
       (else #f))))
