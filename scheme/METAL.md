@@ -178,6 +178,10 @@ maximum screen rate, font size and pacing. Check `rounds` against the
 intended run length after an interruption. `visible_at_end` and
 `asleep_at_end` count sessions at their final sample only. The
 `before_scheme` interval runs from dequeue to the Scheme loop's entry.
+`profile_to_view` starts inside the test profile and ends when the timer
+first observes the expected unmodified text in the active document view.
+It excludes earlier process initialization and the subsequent warmup
+delay. First paint and physical presentation have separate clocks.
 
 Most timestamps are nanoseconds relative to posting that input.
 `post_ns` is relative to the first post. Fields ending in `_ns` other than

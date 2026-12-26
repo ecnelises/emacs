@@ -178,6 +178,8 @@ def summarize(group):
     results = {"rounds": len(group),
                "visible_at_end": sum(run["settings"]["visible"] for run in group),
                "asleep_at_end": sum(run["settings"]["asleep"] for run in group)}
+    if all("profile_to_view_ns" in run["settings"] for run in group):
+        results["profile_to_view"] = stats(run["settings"]["profile_to_view_ns"] for run in group)
     for i, action in enumerate(("insert", "delete")):
         rows = [row for run in group for row in run["inputs"][2 * run["warmup"] + i::2]]
         times = {key: stats(row[key] for row in rows if row.get(key, 0) > 0)

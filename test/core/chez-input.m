@@ -18,7 +18,7 @@ typedef struct
 static Sample *rows, *current;
 static int count, indexNext;
 static BOOL metal, frames, scheme;
-static double period;
+static double period, viewDelay;
 
 static void
 fail (const char *what)
@@ -119,10 +119,10 @@ report (CFMetalTextView *v)
   int hz = 0;
   if (@available (macOS 12.0, *)) hz = (int)v.window.screen.maximumFramesPerSecond;
   printf ("INPUT {\"scale\":%.2f,\"max_hz\":%d,\"width\":%.1f,\"height\":%.1f,"
-          "\"point_size\":%.1f,\"metal\":%d,\"visible\":%d,\"asleep\":%d}\n",
+          "\"point_size\":%.1f,\"metal\":%d,\"visible\":%d,\"asleep\":%d,\"profile_to_view_ns\":%lld}\n",
           v.window.backingScaleFactor, hz, NSWidth (v.visibleRect), NSHeight (v.visibleRect),
           v.font.pointSize, metal, !!(v.window.occlusionState & NSWindowOcclusionStateVisible),
-          CGDisplayIsAsleep (CGMainDisplayID ()));
+          CGDisplayIsAsleep (CGMainDisplayID ()), llround (viewDelay * 1e9));
   for (int i = 0; i < count; i++)
     {
       Sample *s = rows + i;
@@ -169,6 +169,9 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
   for (int i = 0; i < count; ++i)
     for (int j = 0; j < CFFrameStageCount; ++j) atomic_init (&rows[i].frame[j], -1.);
   CFInputTrial *trial = [CFInputTrial new];
+  NSString *path = [NSString stringWithUTF8String:getenv ("CF_INPUT_DOCUMENT")];
+  __block NSString *expected = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  if (!expected) fail ("fixture");
   __block double start = CACurrentMediaTime (), ready = 0, saved = 0;
   [NSTimer scheduledTimerWithTimeInterval:0.002 repeats:YES block:^(NSTimer *timer) {
     double now = CACurrentMediaTime ();
@@ -181,6 +184,10 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
             {
               CFMetalTextView *v = (CFMetalTextView *)w.firstResponder;
               if (!v.editable || v.isFieldEditor || !w.visible) continue;
+              if (w.documentEdited || ![v.string isEqualToString:expected]) continue;
+              // Starts at the test profile and ends before the settling
+              // delay. This does not time process startup or first paint.
+              viewDelay = now - start;
               trial.view = v;
               w.ignoresMouseEvents = YES;
               [w setContentSize:NSMakeSize (900, 640)];
@@ -217,9 +224,8 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
             if (now - ready > 4) fail ("initial Metal frame");
             return;
           }
-        NSString *path = [NSString stringWithUTF8String:getenv ("CF_INPUT_DOCUMENT")];
-        NSString *expected = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
         if (![v.string isEqual:expected]) fail ("initial text");
+        expected = nil;
         trial.originalLength = v.string.length;
         if (frames) v.inputTimer = trial;
         [NSNotificationCenter.defaultCenter
