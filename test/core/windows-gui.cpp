@@ -389,19 +389,48 @@ wmain (int argc, wchar_t **argv)
   if (!child.start (argv[1], wide_file.c_str ())
       || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"wide.txt"); return editor; }))
     return failed ("Cannot open a wide line");
-  PostMessageW (editor, WM_MOUSEHWHEEL, MAKEWPARAM (0, 16 * WHEEL_DELTA), 0);
+  UINT columns = 3;
+  SystemParametersInfoW (SPI_GETWHEELSCROLLCHARS, 0, &columns, 0);
+  auto turns = columns ? 1 + 64 / columns : 16;
+  PostMessageW (editor, WM_MOUSEHWHEEL, MAKEWPARAM (0, turns * WHEEL_DELTA), 0);
   if (!click (126, 69) || !PostMessageW (editor, WM_CHAR, L'!', 0)
       || !command (editor, 0, L"&Save\t")
       || !child.wait ([&] {
         auto text = contents (wide_file);
         auto at = text.find ('!');
-        return at != text.npos && at >= 60 && text.erase (at, 1) == long_line;
+        return at != text.npos && (columns ? at >= 60 : at < 60) && text.erase (at, 1) == long_line;
       }))
     return failed ("Horizontal wheel motion and mouse hit testing disagree");
   PostMessageW (editor, WM_CLOSE, 0, 0);
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("Failed to close the wide file");
+  // Half a turn of zoom must not consume the remaining scroll delta.
+  auto tall = output / L"tall.txt";
+  std::ofstream (tall, std::ios::binary) << std::string (1000, '\n');
+  SCROLLINFO bar {sizeof bar, SIF_POS | SIF_PAGE | SIF_RANGE};
+  auto position = [&] { return GetScrollInfo (editor, SB_VERT, &bar) && bar.nMax >= 999 && bar.nPage; };
+  if (!child.start (argv[1], tall.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"tall.txt"); return editor && position (); }))
+    return failed ("Cannot open a long file with a vertical scrollbar");
+  UINT lines = 3;
+  SystemParametersInfoW (SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+  if (lines == WHEEL_PAGESCROLL) lines = bar.nPage;
+  if (lines && lines <= UINT (bar.nMax) - bar.nPage)
+    {
+      PostMessageW (editor, WM_MOUSEWHEEL, MAKEWPARAM (0, -WHEEL_DELTA / 2), 0);
+      PostMessageW (editor, WM_MOUSEWHEEL, MAKEWPARAM (MK_CONTROL, -WHEEL_DELTA / 2), 0);
+      PostMessageW (editor, WM_MOUSEWHEEL, MAKEWPARAM (0, -WHEEL_DELTA / 2), 0);
+      if (!child.wait ([&] { return position () && bar.nPos == int (lines); }))
+        return failed ("Partial wheel deltas were lost during zoom");
+      PostMessageW (editor, WM_MOUSEWHEEL, MAKEWPARAM (0, WHEEL_DELTA), 0);
+      if (!child.wait ([&] { return position () && bar.nPos == 0; }))
+        return failed ("Mouse wheel did not return to the top");
+    }
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close the long file");
   // Model Explorer, which has no parent console to pass to the editor.
   // Windows 11 24H2 added the policy alongside AllocConsoleWithOptions.
   if (GetConsoleCP () && !FreeConsole ()) return failed ("Could not detach the test host");

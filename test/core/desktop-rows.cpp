@@ -26,7 +26,18 @@ main ()
   check (input.control_punctuation ('.'));
   check (!input.control_punctuation ('x'));
   input.action ("left", 0, 2);
-  for (auto chord : {"C-M-\\", "C-M-_", "C-;", "C-.", "left", "left"})
+  rev::desktop::Wheel first, second;
+  check (first.take (60 * 3, 120) == 1);
+  input.zoom_by (60, 120);
+  check (second.take (-60 * 3, 120) == -1);
+  check (first.take (60 * 3, 120) == 2);
+  check (second.take (-60 * 3, 120) == -2);
+  input.zoom_by (180, 120);
+  input.zoom_by (-0.75);
+  input.zoom_by (-0.25);
+  for (int i = 0; i < 119; ++i) check (first.take (1, 120) == 0);
+  check (first.take (1, 120) == 1);
+  for (auto chord : {"C-M-\\", "C-M-_", "C-;", "C-.", "left", "left", "s-=", "s-=", "s--"})
     {
       uint8_t fields[24];
       check (!input.events.empty () && input.take (fields) == rev::desktop::key);

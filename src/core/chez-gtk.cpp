@@ -19,7 +19,6 @@ struct Window : Input
   std::string caption;
   bool adjusting = false, dragging = false, preediting = false;
   int pointer_kind = -1;
-  double wheel = 0, zoom = 0;
   size_t top = 0;
   guint timer = 0, interval = 0;
 
@@ -174,10 +173,7 @@ wheel (GtkWidget *, GdkEventScroll *event, Window *w)
   else if (event->direction == GDK_SCROLL_RIGHT) horizontal = 1;
   if (event->state & GDK_CONTROL_MASK)
     {
-      w->zoom += delta;
-      int steps = int (w->zoom);
-      w->zoom -= steps;
-      if (steps) w->action (steps < 0 ? "s-=" : "s--");
+      w->zoom_by (-delta);
       return true;
     }
   auto *surface = w->panes.at (event->x, event->y);
@@ -189,9 +185,7 @@ wheel (GtkWidget *, GdkEventScroll *event, Window *w)
       surface->pan (horizontal);
       w->place_ime ();
     }
-  w->wheel += delta * 3;
-  int lines = int (w->wheel);
-  w->wheel -= lines;
+  auto lines = surface->wheel.take (delta * 3);
   if (lines) w->events.push_back ({scroll, {}, lines, surface->box.id});
   return true;
 }

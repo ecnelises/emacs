@@ -94,6 +94,7 @@ class EditorSurface
 
 public:
   desktop::Bounds box;
+  desktop::Wheel wheel;
   explicit EditorSurface (Canvas &owner) : canvas (owner) {}
   bool appearance (const wchar_t *family, int size, int weight, int line_numbers, int cursor,
                    int theme, const uint8_t *rgb);
@@ -102,7 +103,7 @@ public:
   void add_row (size_t line, size_t from, size_t end, std::string_view text,
                 const uint8_t *faces, size_t count, bool folded);
   void publish_rows (size_t count);
-  void pan (float steps);
+  void pan (float columns);
   void update (HWND window, size_t at, int64_t anchor, size_t line, bool reveal, bool dirty,
                std::wstring title, std::wstring location, std::wstring details, std::wstring status);
   void set_composition (HWND window, std::wstring text, UINT32 cursor);

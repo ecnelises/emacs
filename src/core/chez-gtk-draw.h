@@ -53,6 +53,7 @@ class Surface
 
 public:
   desktop::Bounds box;
+  desktop::Wheel wheel;
   explicit Surface (GtkWidget *widget);
   ~Surface () { pango_font_description_free (font); }
   Surface (const Surface &) = delete;

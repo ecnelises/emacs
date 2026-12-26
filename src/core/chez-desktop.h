@@ -32,14 +32,35 @@ struct Event
   unsigned repeat = 1;
 };
 
+// Accumulate fractional lines per pane. Keep native units until the
+// division so small integer wheel deltas still add up to a full turn.
+struct Wheel
+{
+  double pending = 0;
+
+  int64_t take (double delta, int units = 1)
+  {
+    pending += delta;
+    auto steps = int64_t (pending / units);
+    pending -= double (steps) * units;
+    return steps;
+  }
+};
+
 struct Input
 {
   std::deque<Event> events;
   std::string payload;
+  Wheel zoom;
 
   void action (const char *name, int flags = 0, unsigned repeat = 1)
   {
     events.push_back ({key, name, 0, flags, repeat});
+  }
+  void zoom_by (double delta, int units = 1)
+  {
+    auto steps = zoom.take (delta, units);
+    if (steps) action (steps > 0 ? "s-=" : "s--", 0, unsigned (steps > 0 ? steps : -steps));
   }
   void meta (std::string_view name, bool ctrl, bool shift)
   {

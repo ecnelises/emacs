@@ -1851,8 +1851,10 @@ Use `C-x 2` to split below or `C-x 3` to split right. Select a pane
 with the mouse or `C-x o`. Each pane remembers its own point and
 scroll position, even with the same file open in both panes. The
 wheel scrolls the pane under the pointer. Use a horizontal wheel or
-Shift+wheel to pan long lines. The scrollbar follows the
-selected pane.
+Shift+wheel to pan long lines. Win32 uses the system settings for
+lines and columns per wheel turn. Small scrolls accumulate separately
+in each pane and do not affect Ctrl+wheel zoom. The scrollbar follows
+the selected pane.
 
 Drag a divider to change pane sizes. `C-c w b` balances the panes.
 `C-c w u` undoes one layout change, including an entire drag.

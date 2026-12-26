@@ -41,7 +41,6 @@ struct Window : Input
   std::wstring caption;
   wchar_t high = 0;
   bool has_com = false, dragging = false, composing = false;
-  int wheel = 0;
   DPI_AWARENESS_CONTEXT old_dpi = nullptr;
 
   ~Window ()
@@ -448,29 +447,29 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
         auto *surface = canvas.at (canvas.logical (p.x), canvas.logical (p.y));
         if (!surface) surface = canvas.focused;
         if (!surface) return 0;
-        if (msg == WM_MOUSEHWHEEL || (GET_KEYSTATE_WPARAM (wp) & (MK_SHIFT | MK_CONTROL)) == MK_SHIFT)
+        int delta = GET_WHEEL_DELTA_WPARAM (wp);
+        if (msg == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM (wp) & MK_CONTROL))
           {
-            auto delta = float (GET_WHEEL_DELTA_WPARAM (wp)) / WHEEL_DELTA;
-            surface->pan (msg == WM_MOUSEHWHEEL ? delta : -delta);
+            zoom_by (delta, WHEEL_DELTA);
+            return 0;
+          }
+        if (msg == WM_MOUSEHWHEEL || (GET_KEYSTATE_WPARAM (wp) & MK_SHIFT))
+          {
+            UINT columns = 3;
+            SystemParametersInfoW (SPI_GETWHEELSCROLLCHARS, 0, &columns, 0);
+            if (!columns) return 0;
+            if (columns == WHEEL_PAGESCROLL) columns = surface->viewport () & 0xffff;
+            if (msg == WM_MOUSEWHEEL) delta = -delta;
+            surface->pan (float (delta) * float (columns) / WHEEL_DELTA);
             place_ime ();
             InvalidateRect (hwnd, nullptr, FALSE);
             return 0;
           }
-        wheel += GET_WHEEL_DELTA_WPARAM (wp);
-        int turns = wheel / WHEEL_DELTA;
-        wheel %= WHEEL_DELTA;
-        if (GET_KEYSTATE_WPARAM (wp) & MK_CONTROL)
-          {
-            if (turns) action (turns > 0 ? "s-=" : "s--");
-            return 0;
-          }
         UINT lines = 3;
         SystemParametersInfoW (SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
-        if (turns)
-          {
-            auto steps = lines == WHEEL_PAGESCROLL ? surface->viewport () >> 16 : lines;
-            events.push_back ({scroll, {}, -int64_t (turns) * steps, surface->box.id});
-          }
+        if (lines == WHEEL_PAGESCROLL) lines = surface->viewport () >> 16;
+        auto steps = surface->wheel.take (-double (delta) * lines, WHEEL_DELTA);
+        if (steps) events.push_back ({scroll, {}, steps, surface->box.id});
         return 0;
       }
     case WM_VSCROLL:

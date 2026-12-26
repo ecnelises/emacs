@@ -271,12 +271,12 @@ EditorSurface::publish_rows (size_t count)
 }
 
 void
-EditorSurface::pan (float steps)
+EditorSurface::pan (float columns)
 {
   float extent = 0;
   for (auto &row : rows) extent = std::max (extent, row.width);
   auto limit = std::max (0.0f, extent - (box.width - text_left () - 24));
-  offset_x = std::clamp (offset_x + steps * 5 * space_width, 0.0f, limit);
+  offset_x = std::clamp (offset_x + columns * space_width, 0.0f, limit);
 }
 
 float
