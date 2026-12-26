@@ -76,6 +76,33 @@ the plan while Git owns the interactive rebase. Verify a fixup, order,
 abbreviated instructions, barriers, malformed IDs, CRLF, undo and an
 empty plan cancellation. Run Git only on a disposable history.
 
+## Org backlinks, December 26, 2026
+
+G1, medium. At `14611990eef` (macOS arm64, daily Release, local plan
+and build directory only), open `note.org` at `* Design` with ID `stable`
+and CUSTOM_ID `main`. In `org/links.org` write the following.
+
+```org
+* ByID
+[[id:stable]]
+* ByName
+[[file:../note.org::*Design]]
+* ByAnchor
+[[file:../note.org::#main]]
+```
+
+`org-occur-link-in-agenda-files` finds only ByID. Keep exact lookup.
+GNU ELPA Org 9.8.13 also searches the single stored link. Add a separate
+way to collect the unambiguous references together. Verify duplicates,
+same-named headings in other files, literal examples, live edits,
+same-size disk changes and navigation. Lookup should create no IDs,
+visit no unrelated targets and run no code from the files.
+
+With 9,999 unrelated headings, one link per section and one final hit,
+repeating the exact lookup takes roughly 49 ms at the PTY. The agenda
+scans each file and then scans every section again to search for links.
+Check cold and warm timings and record the cache lifetime.
+
 ## Parser and paint boundaries, December 26, 2026
 
 Baseline editor `554c75eb323`, daily Release, macOS arm64. Only the PTY
