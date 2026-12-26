@@ -17,7 +17,7 @@
   (define (term-char-mode? s)
     (and (term-state? s) (eq? (term-state-mode s) 'char) (not (term-state-exited? s))))
 
-  (define start-id (foreign-procedure "cf_term_start_id" (string int int u8* size_t int) unsigned))
+  (define start-id (foreign-procedure "cf_term_start_id" (string int int u8* size_t) unsigned))
   (define resize-id (foreign-procedure "cf_term_resize_id" (unsigned int int) int))
   (define send-id (foreign-procedure "cf_term_send_id" (unsigned u8* size_t) int))
   (define close-id (foreign-procedure "cf_term_close_id" (unsigned) int))
@@ -136,7 +136,7 @@
         (else
          (let*-values (((cols rows) (values 80 24))
                        ((cwd argv) (terminal-command dir kind))
-                       ((id) (start-id cwd cols rows argv (bytevector-length argv) (if unique? 1 0))))
+                       ((id) (start-id cwd cols rows argv (bytevector-length argv))))
            (when (zero? id) (error 'term "Cannot open terminal PTY"))
            (let ((s (make-term-state id (string->immutable-string dir) kind 'char #f cols rows)))
              (let-values (((text pt) (term-snapshot id)))

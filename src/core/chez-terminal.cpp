@@ -389,33 +389,21 @@ try
 catch (...) { return -1; }
 
 unsigned
-cf_term_start_id (const char *dir, int w, int h, const char *argv, size_t size, int unique) noexcept
+cf_term_start_id (const char *dir, int w, int h, const char *argv, size_t size) noexcept
 try
   {
     if (!dir || !argv || !size || size > 65536)
       return 0;
-    std::string key = std::string (dir) + '\0' + std::string (argv, size);
-    if (!unique)
-      {
-        if (auto it = shells.find (key); it != shells.end () && !it->second->dead)
-          {
-            if (!it->second->resize (w, h))
-              return 0;
-            return it->second->id;
-          }
-      }
-    else
-      {
-        key += '\0';
-        key += std::to_string (next_id);
-      }
+    // Scheme reuses a live term buffer before calling us. Each new
+    // buffer owns its PTY, even if a full-screen terminal runs the
+    // same command. Only the buffer pump reads managed sessions.
     auto t = std::make_unique<Terminal> ();
     if (!next_id || !t->start (dir, w, h, argv, size))
       return 0;
     t->id = next_id++;
     t->managed = true;
     unsigned id = t->id;
-    shells.emplace (std::move (key), std::move (t));
+    shells.emplace (std::to_string (id), std::move (t));
     return id;
   }
 catch (...) { return 0; }
