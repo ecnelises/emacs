@@ -105,6 +105,9 @@
   (split 'ocaml "(* outer (* nested\n" "*) \"ignore *)\n" "still in string\" {tag|\n"
          "*)|tag} *) let rec\n" "  compute' s = {str|中文😀\n" "let ignored = (\n"
          "|str}\r\ntype ('a,\n" "'b) pair = 'a * 'b\n")
+  (split 'ocaml "let (\n" " let* ) x f = f x\n" "let%bind\n" " run a = let* x = a in x\n"
+         "(* {%sql| \" *)\n" "|} *) let text = {%ext.name tag|\n" "|} let phantom = \"\n"
+         "|tag} and valid = 1\n")
   (split 'markdown "~~~~python\n" "~~~\n# ignored\n" "~~~~\n# Visible\n")
   (split 'markdown "> ~~~\r\n" "> # ignored\r\n" "> ~~~\r\n  # Here ###\r\n")
   (split 'markdown "# Start\r\n~~~RKT more\r\n#lang racket\r\n#| note\r\n"
@@ -264,7 +267,30 @@
   (lambda (s)
     (let ((issue (syntax-issue (analyze-source 'ocaml s))))
       (check (and issue (= (car issue) 2)) s issue)))
-  '("😀 (* open" "x {abc| |other}" "x \"unterminated" "x [1" "x )"))
+  '("😀 (* open" "x {abc| |other}" "x {%sql tag| |}" "x \"unterminated" "x [1" "x )"))
+(let ((s (string-append "let ( let* ) x f = f x\nlet ( and+ ) x y = (x, y)\n"
+                        "let ( ++ ) = ( + )\nlet ( let+ ) x f = f x\n"
+                        "let run a = let* x = a in let+ y = x and+ z = a in y ++ z\n"
+                        "let%bind foo x = x\nlet q = {%sql|select \" [( ++ |}\n"
+                        "let str = {%string id|let* hidden = x |} |id}\n"
+                        "type (+'a, 'b) pair = 'a * 'b\nmodule type M = sig\n"
+                        "  val ( let* ) : 'a -> ('a -> 'b) -> 'b\n"
+                        "  val ( >>| ) : int -> int -> int\nend\n")))
+  (for-each
+    (lambda (name count)
+      (let-values (((defs refs issue) (language-index 'ocaml s name)))
+        (check (not issue) issue)
+        (check (equal? (map cdr defs)
+                       '("let*" "and+" "++" "let+" "run" "x" "y" "z" "foo" "q" "str"
+                         "pair" "M" "let*" ">>|")) defs)
+        (check (= count (length refs)) name refs)
+        (for-each
+          (lambda (a)
+            (do ((i 0 (+ i 1))) ((> i (string-length name)))
+              (check (equal? name (language-name-at 'ocaml s (+ a i))) name a i)))
+          refs)))
+    '("let*" "and+" "let+" "++" ">>|" "foo") '(3 2 2 2 1 1))
+  (check (equal? "run'" (language-name-at 'ocaml "M.run':int" 6))))
 (install-file-hooks!
   (lambda ()
     (editor-mode! 'python '(".py") "#" 4)

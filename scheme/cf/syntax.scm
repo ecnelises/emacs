@@ -47,14 +47,17 @@
     (define ruby? (eq? mode 'ruby))
     (define (part? i)
       (let ((c (string-ref s i)))
-        (if (eq? mode 'ocaml) (ocaml-word? c) (or (id-char? c) (and ruby? (eqv? c #\@))))))
-    (if (lisp-mode? mode) (source-name-at s p mode)
-        (let* ((start (if (and ruby? (> p 1) (ruby-suffix? s (- p 1))) (- p 1) p))
-               (a (let left ((i start))
-                    (if (and (> i 0) (part? (- i 1))) (left (- i 1)) i)))
-               (b (let right ((i start))
-                    (if (and (< i (string-length s)) (part? i)) (right (+ 1 i)) i))))
-          (and (< a b) (substring s a (if (and ruby? (ruby-suffix? s b)) (+ b 1) b))))))
+        (or (id-char? c) (and ruby? (eqv? c #\@)))))
+    (cond
+      ((lisp-mode? mode) (source-name-at s p mode))
+      ((eq? mode 'ocaml) (ocaml-name-at s p))
+      (else
+       (let* ((start (if (and ruby? (> p 1) (ruby-suffix? s (- p 1))) (- p 1) p))
+              (a (let left ((i start))
+                   (if (and (> i 0) (part? (- i 1))) (left (- i 1)) i)))
+              (b (let right ((i start))
+                   (if (and (< i (string-length s)) (part? i)) (right (+ 1 i)) i))))
+         (and (< a b) (substring s a (if (and ruby? (ruby-suffix? s b)) (+ b 1) b)))))))
 
   ;; The optional native parser is looked up lazily. The Scheme scanner
   ;; remains usable in the source tests and with no installed grammars.
@@ -479,7 +482,8 @@
     (define (emit a b k)
       (when (and (= k 6) (not issue)) (set! issue (cons a "Syntax error")))
       (when (= k 5) (set! defs (cons (cons a (substring s a b)) defs)))
-      (when (and needle (memv k '(5 7)) (= (- b a) (string-length needle))
+      (when (and needle (or (memv k '(5 7)) (and (= k 1) (eq? mode 'ocaml)))
+                 (= (- b a) (string-length needle))
                  (string=? needle (substring s a b)))
         (set! refs (cons a refs)))
       (when (and paint? (not (= k 7)) (< a b))

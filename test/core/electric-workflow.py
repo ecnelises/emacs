@@ -45,6 +45,7 @@ with TemporaryDirectory() as tmp:
     edit("ml", "let c = '", "", b"('", "('")
     edit("ml", "let c = '('", "", b"(", "()")
     edit("ml", "let s = ", "", b"{tag|(|tag}!", "{tag|(|tag}!")
+    edit("ml", "let s = ", "", b"{%sql|(|}!", "{%sql|(|}!")
     edit("ml", "", "", b"(* a ( b *)!", "(* a ( b *)!")
     edit("ml", "let xs = [\n  1;\n", "      ", b"\x05]!", "]!")
 

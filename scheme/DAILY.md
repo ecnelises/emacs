@@ -1742,10 +1742,13 @@ To use four spaces per level, replace a Tuareg indentation setting with
 apply to editing and LSP formatting requests. The default is 2.
 
 `M-;` wraps a selection in one nested comment or visits an end-of-line
-comment. `C-c , /` toggles comments on complete lines. The lexical index knows
-about primed names, type parameters, nested comments and quoted strings.
-It includes local bindings and does not resolve scopes. Use `C-c l s`
-for ocamllsp or `C-c l f` for ocamlformat when installed. Dune projects
+comment. `C-c , /` toggles comments on complete lines. Imenu and Xref
+recognize primed names, parameterized types, declarations such as
+`let%bind` and operators such as `let*` and `>>|`. Nested comments,
+quoted strings and extensions like `{%sql|…|}` hide their contents
+from the index. It includes local bindings without resolving lexical
+scope. Use `C-c l s` for ocamllsp or `C-c l f` for ocamlformat when
+installed. Dune projects
 offer `dune build` and `dune runtest`. Outside version control the project
 walker skips `_build`. OCaml and Racket Org blocks support fontification,
 source editing and tangling without starting an interpreter.
