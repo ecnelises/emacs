@@ -146,6 +146,19 @@ an explicit mode or buffer guard in the callback.
       (error 'source "Add a final newline before saving"))))
 ```
 
+To port a `before-save-hook` that calls `delete-trailing-whitespace`,
+enable the built-in mode for the relevant languages. These settings
+also keep extra blank lines at the end of Scheme files.
+
+```scheme
+(import (only (cf extensions) mode-default!))
+(mode-default! 'scheme 'delete-trailing-whitespace-mode #t)
+(mode-default! 'scheme 'delete-trailing-lines #f)
+```
+
+Save hooks receive the proposed text after formatting and cleanup.
+Raising an error rejects the edits for the entire save batch.
+
 ## Major modes
 
 Each mode declared with `editor-mode!` or `editor-file-mode!` in the
@@ -299,6 +312,8 @@ Closing the document releases its local map.
 | syntax-highlighting | #t or #f, subject to language and size limits |
 | electric-pair-mode, electric-indent-mode | Boolean, both enabled by default |
 | indent-tabs-mode | Boolean, initially #f. Controls plain text tab stops |
+| delete-trailing-whitespace-mode | Trim line ends on save. Initially #f |
+| delete-trailing-lines | Delete extra blank lines at the end during whole-buffer cleanup. Initially #t |
 | buffer-read-only | Boolean, initially #f except in special mode. Also protects undo and redo |
 | bind-printable-keys | Give bound printable keys priority over self-insertion in an editable buffer. Defaults to `#f`. Read-only buffers already use bindings. |
 | ns-option-modifier | `'meta` (default) or `'none` for native Option text input |

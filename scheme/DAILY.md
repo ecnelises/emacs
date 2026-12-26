@@ -591,6 +591,25 @@ Toggle these behaviors in the current buffer with `M-x electric-pair-mode`
 and `M-x electric-indent-mode`. `M-x indent-tabs-mode` switches plain
 text Tab between spaces and a literal tab. See [keys](KEYS.md).
 
+### Whitespace
+
+Run `M-x tabify` or `M-x untabify` on a region or the accessible buffer.
+Both count display columns from the start of each line, with stops every
+eight columns. `M-x whitespace-cleanup` normalizes leading indentation
+according to `indent-tabs-mode` and removes trailing spaces and tabs.
+It leaves Makefile and Markdown indentation alone and preserves two
+spaces for Markdown hard breaks.
+
+`M-x delete-trailing-whitespace` trims line ends, including hard breaks.
+With no region, both cleanup commands also remove extra blank lines at
+the end unless `delete-trailing-lines` is false. Neither command adds a
+final newline. Press `C-x u` to undo the entire change.
+
+To trim on save, enable `M-x delete-trailing-whitespace-mode` in the
+current buffer. This runs after any configured formatter and before
+`before-save` hooks. Widen a narrowed buffer first. Save All groups
+the changes to all affected buffers into one undo step.
+
 ### Syntax and indexing
 
 The project index, references, completion and `M-g i` use the current

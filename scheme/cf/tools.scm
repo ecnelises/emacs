@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tools)
   (export tool-start! tool-send! tool-read! tool-stop! tool-wait! tool-text format-buffer!
-          clipboard-transfer milliseconds save-formatter format-edit format-point program-arguments)
+          clipboard-transfer milliseconds save-formatter format-edit format-point
+          format-edits-point program-arguments)
   (import (chezscheme) (cf hooks) (cf files) (cf source) (cf development))
   (define (milliseconds)
     (let ((t (current-time 'time-monotonic)))
@@ -115,6 +116,13 @@
            (new-end (+ head (string-length (vector-ref edit 2)))))
       (cond ((not p) #f) ((<= p head) p) ((>= p end) (+ p (- new-end end)))
             (else (min p new-end)))))
+
+  ;; Apply from right to left so all splice positions refer to the
+  ;; original buffer, even when an earlier edit changes its length.
+  (define (format-edits-point edits p)
+    (let loop ((i (vector-length edits)) (p p))
+      (if (or (not p) (zero? i)) p
+          (loop (- i 1) (format-point (vector-ref edits (- i 1)) p)))))
 
   (define (format-buffer! ctx)
     (define argv (editor-tool 'format (ctx 'mode)))

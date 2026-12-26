@@ -103,13 +103,14 @@
   ;; Built-ins exist even while a profile is still defining its keymaps.
   ;; Only user-defined modes belong in the scoped extension registry.
   (define (minor-modes)
-    (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode (runtime-ref 'minors)))
+    (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
+           'delete-trailing-whitespace-mode (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
     (unless (and (symbol? name)
                  (case name
                    ((auto-revert-mode global-auto-revert-mode desktop-save-mode case-fold-search
-                     dabbrev-check-other-buffers dabbrev-case-replace) (boolean? value))
+                     dabbrev-check-other-buffers dabbrev-case-replace delete-trailing-lines) (boolean? value))
                    ((dabbrev-case-fold-search) (or (boolean? value) (eq? value 'case-fold-search)))
                    ((auto-revert-interval) (and (real? value) (<= 0.1 value 3600)))
                    ((fill-column) (and (fixnum? value) (<= 1 value 100000)))
@@ -327,6 +328,8 @@
                 '(display-line-numbers-width . 1)
                 '(imenu-create-index-function . #f)
                 '(imenu-generic-expression)
+                '(delete-trailing-lines . #t)
+                '(delete-trailing-whitespace-mode . #f)
                 '(org-babel-min-lines-for-block-output . 10)
                 '(org-babel-uppercase-example-markers . #f)
                 '(org-src-preserve-indentation . #f)

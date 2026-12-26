@@ -7,6 +7,8 @@
 (library-directories (cons root (library-directories)))
 (when (file-regular? (path-build root "editor.fasl")) (load (path-build root "editor.fasl")))
 (import (cf native) (cf hooks) (only (cf motion) word-range)
+        (only (cf whitespace) whitespace-edits whitespace-text)
+        (only (cf tools) format-edits-point)
         (only (cf runtime) with-buffer active-minor-modes mode-enabled? set-mode!))
 (putenv "CHEZ_EDITOR_PROFILE" (path-build root "init.scm"))
 (putenv "CHEZ_EDITOR_STATE" "off")
@@ -158,6 +160,14 @@
       (lambda ()
         (check #f (mode-enabled? 'superword-mode))
         (check '(0 . 15) (word-range view 'cpp 8))))))
+
+(let* ((source "a \r\tb  \r\n\tc\t \n \t\r \t")
+       (edits (whitespace-edits source 0 (string-length source) 'cleanup #t 'text #f)))
+  (check "a\r        b\r\n        c\n" (whitespace-text source edits))
+  (check 10 (format-edits-point edits 4))
+  (check 21 (format-edits-point edits 10))
+  (check 23 (format-edits-point edits (string-length source)))
+  (check #f (format-edits-point edits #f)))
 
 (define (enter-markdown command source expected)
   (example "test.md" source

@@ -91,6 +91,8 @@ while the region is active. Ctrl+Insert copies either kind of selection.
 | C-g in search | Remove a failing suffix, or cancel a successful search and restore folds and point |
 | M-% / M-x replace-string | Confirm individual changes / replace all from point or within the active region |
 | C-k, M-d, M-DEL, C-w | Kill to line end, forward word, backward word, or region. Consecutive kills combine. |
+| M-x tabify, M-x untabify | Convert spaces and tabs at eight-column stops in the region or buffer |
+| M-x whitespace-cleanup, M-x delete-trailing-whitespace | [Normalize indentation and trim line ends, or trim only](DAILY.md#whitespace) |
 | Ctrl-Shift-Backspace (`C-S-DEL`) | Cut the entire visible line including its newline. Use `M-x kill-whole-line` if the terminal drops the modifiers. |
 | M-w, C-y, M-y | Copy the region, yank, or browse the kill ring |
 | M-u / M-l / M-c, C-x C-u / C-x C-l | Uppercase, lowercase or capitalize words, or change case in the region |

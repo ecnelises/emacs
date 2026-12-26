@@ -110,6 +110,16 @@ exec "$HELPER" "$mode"
         assert (root / "rescue.txt").read_text() == "C" + initial
     print("Native GET/PATCH, preserved bytes, directory and search passed")
 
+    trim = b"\x1bxdelete-trailing-whitespace-mode\r"
+    target.write_bytes(b"before  \r\nafter \t\n\n")
+    with editor(source, "local", **env) as (send, _):
+        send(op + url(target), b"Opened native SSH file")
+        send(trim + b"!" + save, b"Saved SSH file")
+        assert target.read_bytes() == b"!before\r\nafter\n"
+        send(undo + trim + save, b"Saved SSH file")
+        assert target.read_bytes() == b"!before  \r\nafter \t\n\n"
+    target.write_text(initial + "external")
+
     # TAB starts an async listing in the existing file minibuffer. Keep
     # editing there while waiting, then reuse the pipe to open a candidate.
     remote_dir = url(tree)[:-1] + b"/"

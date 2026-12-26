@@ -2,6 +2,7 @@
 (library (cf writing)
   (export writing-commands)
   (import (chezscheme) (cf interactive) (cf runtime) (cf arguments) (cf prose)
+          (cf whitespace) (only (cf tools) format-edits-point)
           (cf cells) (cf text-flow) (cf buffer-regexp) (only (cf editing) line-end))
 
   (define (reader ctx) (lambda args (apply ctx 'view args)))
@@ -216,6 +217,26 @@
               ((mark) (ctx 'move p i) "Sentence marked")
               (else (ctx 'move i m) ""))))))
 
+  (define (whitespace action)
+    (lambda (ctx)
+      (let*-values (((p m) (ctx 'selection)) ((region?) (and m (not (= p m))))
+                    ((lo) (if region? (min p m) 0))
+                    ((hi) (if region? (max p m) (ctx 'view 'size)))
+                    ((a) (if region? (vector-ref (ctx 'view 'line-at lo) 2) 0))
+                    ((b) (if region? (vector-ref (ctx 'view 'line-at (- hi 1)) 3) hi))
+                    ((edits) (whitespace-edits (ctx 'view 'read a b) (- lo a) (- hi a) action
+                               (and (not region?) (buffer-value 'delete-trailing-lines))
+                               (ctx 'mode) (buffer-value 'indent-tabs-mode))))
+        (unless (zero? a)
+          (vector-for-each
+            (lambda (e)
+              (vector-set! e 0 (+ a (vector-ref e 0)))
+              (vector-set! e 1 (+ a (vector-ref e 1))))
+            edits))
+        (unless (zero? (vector-length edits))
+          (ctx 'apply edits (format-edits-point edits p) (format-edits-point edits m)))
+        "")))
+
   (define (writing-commands)
     (define (cmd name title proc . keys) (counted-command name title (list->vector keys) proc))
     (list
@@ -235,6 +256,12 @@
       (cmd "expand-abbrev" "Expand the word before point." expand-one "C-x a e")
       (cmd "transpose-lines" "Move a line past adjacent lines." transpose-lines "C-x C-t")
       (cmd "delete-indentation" "Join this line to the previous one." join-line "M-^")
+      (cmd "delete-trailing-whitespace" "Trim line ends in the region or buffer." (whitespace 'trailing))
+      (cmd "delete-trailing-whitespace-mode" "Toggle trimming line ends when saving this buffer."
+           (toggle 'delete-trailing-whitespace-mode))
+      (cmd "whitespace-cleanup" "Trim line ends and normalize indentation." (whitespace 'cleanup))
+      (cmd "tabify" "Compress spaces to tabs without moving text columns." (whitespace 'tabify))
+      (cmd "untabify" "Expand tabs to spaces at their display columns." (whitespace 'untabify))
       (cmd "join-line" "Join adjacent lines." join-line)
       (cmd "sort-lines" "Sort lines in the region." (sort-text 'lines))
       (cmd "sort-fields" "Sort lines by field number." (sort-text 'fields))

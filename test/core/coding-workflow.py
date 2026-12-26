@@ -164,6 +164,31 @@ with tempfile.TemporaryDirectory() as tmp:
         assert selection.read_text() == "abcde\n"
         send(b"X" + save, b"Saved")
     assert selection.read_text() == "abcX\n"
+    # A formatter and subsequent cleanup operate in different coordinates.
+    # Keep the selection on "de" and undo both changes in one step.
+    profile.write_text(startup + configure + """
+(import (only (cf extensions) mode-default!))
+(mode-default! 'cmake 'delete-trailing-whitespace-mode #t)
+""")
+    raw = "abc  \ndef  \nghi  \n\n"
+    selection.write_text(raw)
+    with editor(selection) as send:
+        send(b"\x0e\x00\x06\x06" + save, b"Saved")
+        assert selection.read_text() == "ABC\nDEF\nGHI\n"
+        send(b"X" + save, b"Saved")
+        assert selection.read_text() == "ABC\nXF\nGHI\n"
+        profile.write_text(startup)
+        send(reload_keys, b"Reloaded Scheme")
+        send(b"\x18u\x18u" + save, b"Saved")
+        assert selection.read_text() == raw
+    profile.write_text(startup + """
+(import (only (cf extensions) mode-default!))
+(mode-default! 'cmake 'delete-trailing-whitespace-mode #t)
+""")
+    trimmed = source / "trimmed.cmake"
+    with editor() as send:
+        send(b"trimmed  " + save + os.fsencode(trimmed) + b"\r", b"Saved")
+        assert trimmed.read_text() == "trimmed"
     print("Trusted format-on-save, selection, Save All, undo/redo, rollback and Save As passed")
 
     # A delayed formatter must never hold the UI, publish a stale edit,
