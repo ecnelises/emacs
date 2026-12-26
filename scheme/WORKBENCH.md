@@ -135,7 +135,9 @@ add rules after `(editor-defaults!)`.
 (editor-format-on-save! 'python (path-build (getenv "HOME") "src/trusted-project"))
 ```
 
-Save, Save As and Save All share the formatting rule. Removing the rule
+Save, Save As and Save All share the formatting rule. On Windows both
+slash styles work. Use a project directory, never a drive root. Existing
+rules now take effect on Windows, so check them before saving. Removing the rule
 and reloading disables automatic formatting. A formatter failure keeps
 the original text. A successful group can be undone together. Disk
 writes are guarded per file. If a later file conflicts, earlier writes
