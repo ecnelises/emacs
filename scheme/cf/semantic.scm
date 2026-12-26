@@ -80,7 +80,7 @@
 
   ;; Unknown operators may be macros. Permit lexical calls, procedures
   ;; defined in this source and Chez primitives. Never invoke any of them.
-  (define primitives (delay (environment '(chezscheme))))
+  (define primitives (delay (scheme-environment)))
   (define (procedure-name? name)
     (let ((env (force primitives)))
       (and (top-level-bound? name env) (procedure? (top-level-value name env)))))

@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf isearch)
   (export make-isearch replace-in-buffer!)
-  (import (chezscheme) (cf anzu) (cf daily) (cf buffer-regexp) (only (cf runtime) with-buffer buffer-value)
+  (import (chezscheme) (cf anzu) (cf literal) (cf buffer-regexp) (only (cf runtime) with-buffer buffer-value)
           (only (cf hooks) mode-name) (only (cf decorations) fold-restorer))
 
   (define (backwards s)

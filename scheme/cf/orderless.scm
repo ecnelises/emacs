@@ -2,7 +2,7 @@
 ;; Keep matching and candidate identity identical in both interactive hosts.
 (library (cf orderless)
   (export orderless-filter orderless-exact-filter orderless-matcher path-filter display-label)
-  (import (chezscheme) (cf daily))
+  (import (chezscheme) (cf literal))
 
   (define (components s)
     (let loop ((i 0) (start #f) (out '()))
@@ -14,12 +14,8 @@
 
   (define (compile-word w)
     (let* ((n (string-length w)) (exclude? (and (> n 1) (char=? (string-ref w 0) #\!)))
-           (scan (literal-scanner (if exclude? (substring w 1 n) w))))
-      (lambda (s)
-        (call/cc
-          (lambda (return)
-            (scan s 0 (string-length s) (lambda (a b) (return (not exclude?))))
-            exclude?)))))
+           (match? (literal-matcher (if exclude? (substring w 1 n) w))))
+      (if exclude? (lambda (s) (not (match? s))) match?)))
 
   ;; Input candidates are folded once per picker, outside the keystroke loop.
   (define (orderless-matcher query)

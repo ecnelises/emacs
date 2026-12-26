@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf anzu)
   (export make-anzu-search make-match-report)
-  (import (chezscheme) (cf hooks) (cf daily))
+  (import (chezscheme) (cf hooks) (cf literal))
 
   ;; Only one query is retained per session. Bound work independently of the
   ;; number of hits. Search itself always works beyond these display limits.

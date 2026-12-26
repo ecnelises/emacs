@@ -193,3 +193,37 @@ with TemporaryDirectory() as tmp:
             send(cancel + project + b"rtext\rbad\r", b"Git")
             assert file.read_text() == "text"
     print("Project roots, search, reviewed replace, buffers, history and Git ignore rules passed")
+
+# Exercise the shared source cache through searches and code analysis.
+# A disk edit is visible even after a lookup of the same bytes and mtime.
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    (root / ".chez-project").touch()
+    script = root / "main.scm"
+    lib = root / "lib.scm"
+    lib.write_bytes("(define 名 1)\r\n".encode())
+    literal = b"\x1bsr"
+    diagnostics = project + b"l"
+    with editor(script, ";; helper\n") as (send, check):
+        send(diagnostics, b"diagnostics  0")
+        send(literal + b"absent\r", b"search  0")
+        send(b")" + diagnostics, b"Unexpected closing delimiter")
+        send(undo + diagnostics, b"diagnostics  0")
+        before = lib.stat()
+        def replace_bytes(data):
+            assert len(data) == before.st_size
+            lib.write_bytes(data)
+            os.utime(lib, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+        for bad in (b"\xff", b"\x00"):
+            replace_bytes(bad * before.st_size)
+            send(literal + b"define\r", b"search  0  1 skipped")
+        replace_bytes("(define 新 1)\r\n".encode())
+        send(literal + "名\r".encode(), b"search  0")
+        send(literal + "新\r".encode(), b"search  1")
+        check("界".encode(), "(define 界 1)\r\n", lib)
+        send(literal + "新\r".encode(), b"search  0")
+        send(undo + diagnostics, b"diagnostics  0")
+        send(literal + "新\r".encode(), b"search  1")
+        check(b"", "(define 新 1)\r\n", lib)
+    print("Shared project index, unsaved edits, same-size replacement and invalid sources passed")

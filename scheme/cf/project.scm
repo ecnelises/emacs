@@ -1,12 +1,12 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf project)
   (export make-project)
-  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf lsp-edit) (cf lsp-hierarchy) (cf lsp-position) (cf lsp-protocol) (only (cf runtime) buffer-value) (cf json) (cf recovery) (cf files) (cf daily)
+  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf lsp-edit) (cf lsp-hierarchy) (cf lsp-position) (cf lsp-protocol) (only (cf runtime) buffer-value) (cf json) (cf recovery) (cf files) (cf literal)
           (cf navigator) (cf tasks) (cf ssh) (cf remote) (only (cf tools) tool-text) (cf git) (cf orderless)
-          (cf regexp) (cf project-replace) (cf server) (cf debugger))
+          (cf regexp) (cf project-index) (cf project-replace) (cf server) (cf debugger))
 
   (define builtins
-    (delay (list-sort string<? (map symbol->string (environment-symbols (environment '(chezscheme)))))))
+    (delay (list-sort string<? (map symbol->string (environment-symbols (scheme-environment))))))
 
   (define (make-project workspace view text selection focused navigate prompt choose pick)
     (define editor-server (make-editor-server workspace view focused navigate))
@@ -15,33 +15,7 @@
     (define remote (make-remote))
     (define (saving?) (or (tasks 'saving?) (remote 'saving?)))
     (define remote-roots (make-weak-eq-hashtable))
-    ;; Index by actual source content, including unsaved edits. Re-read disk
-    ;; files even when their size and timestamp appear unchanged.
-    (define indices (make-hashtable string-hash string=?))
-    (define weight 0)
-    (define (remember! key size entry)
-      ;; Keep two generations. Promotion on a hit keeps hot entries around
-      ;; without retaining source strings or file handles.
-      (when (<= size 2097152)
-        (when (or (>= (hashtable-size indices) 256) (> (+ weight size) 2097152))
-          (set! previous indices)
-          (set! indices (make-hashtable string-hash string=?))
-          (set! weight 0))
-        (hashtable-set! indices key entry)
-        (set! weight (+ weight size))))
-    (define previous (make-hashtable string-hash string=?))
-    (define (index-source mode s revision needle)
-      (if needle (language-index mode s needle)
-          (let* ((key (string-append (symbol->string mode) "/" (force revision))) (entry (hashtable-ref indices key #f)))
-            (cond (entry (values (car entry) '() (cdr entry)))
-                  ((hashtable-ref previous key #f)
-                   => (lambda (old)
-                        (remember! key (string-length s) old)
-                        (values (car old) '() (cdr old))))
-                  (else
-                   (let-values (((defs refs issue) (language-index mode s #f)))
-                     (remember! key (string-length s) (cons defs issue))
-                     (values defs refs issue)))))))
+    (define read-source (make-project-index workspace view text))
     (define (position)
       (let*-values (((i) (focused)) ((p m) (selection)) ((start len) (view 'bounds i)))
         (vector (workspace 'id i) (+ start p) (and m (+ start m)) (view 'stamp i)
@@ -203,11 +177,15 @@
       (define language (current-mode))
       (define (inspect path i name add!)
         (define source
-          (delay (if i (text i) (guard (c (else (skip!) #f)) (load-source path)))))
+          (delay (if i (read-source path i)
+                     (guard (c (else (skip!) #f)) (read-source path #f)))))
+        (define (contents)
+          (and (force source) (project-source-text (force source))))
         ;; Use the same bounded sample as visiting a file. In particular,
         ;; extensionless scripts have no language until we read the #! line.
         (define (sample)
-          (let ((s (or (force source) ""))) (substring s 0 (min 65536 (string-length s)))))
+          (let ((s (or (contents) "")))
+            (if (> (string-length s) 65536) (substring s 0 65536) s)))
         (define mode
           (and (not scan)
                (mode-name
@@ -216,7 +194,6 @@
                        (else (let ((by-name (mode-for-file path)))
                                (if (code-mode? (mode-name by-name)) (mode-for-file path sample) by-name)))))))
         (define (inspect-text s)
-          (define revision (delay (content-id s)))
           (define row 1) (define offset 0) (define start 0)
           (define (hit a b detail)
             (do () ((>= offset a))
@@ -229,12 +206,12 @@
                                      (memv (string-ref s end) '(#\return #\newline)))
                                  (substring s (max start (- a 20)) end)
                                  (loop (+ end 1)))))))
-              (add! (vector path i a b (and (not i) (force revision))
+              (add! (vector path i a b (and (not i) (project-source-revision (force source)))
                             (format "~a:~a:~a  ~a" name row (+ 1 (- a start)) note)))))
           (when s
             (if scan (scan s 0 (string-length s) (lambda (a b) (hit a b #f)))
                 (let-values (((defs refs issue)
-                              (index-source mode s revision (and (eq? op 'references) needle))))
+                              (project-source-index (force source) mode (and (eq? op 'references) needle))))
                   (when (and issue (not (eq? op 'diagnostics))) (skip!))
                   (case op
                     ((complete) (for-each (lambda (d) (offer! (cdr d) add!)) defs))
@@ -253,7 +230,7 @@
                        (or (eq? mode language)
                            (and (memq mode '(c cpp objc objcpp)) (memq language '(c cpp objc objcpp)))
                            (memq op '(index diagnostics)))))
-          (inspect-text (force source))))
+          (inspect-text (contents))))
       (when (and needle (string=? needle ""))
         (error 'project "Enter a nonempty query"))
       (call/cc

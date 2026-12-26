@@ -1436,6 +1436,13 @@ their live, unsaved text. An ignored file can still be visited with
 pickers label their fallback listings. Project searches and replacements
 stop instead of silently including ignored files.
 
+Search, completion and diagnostics share a bounded project index. Each
+scan reads the disk bytes again, even when size and modification time
+are unchanged. An exact match reuses decoded text. Open buffers use
+their live edit revision. Changing the major mode invalidates the cached
+definitions and diagnostics. Reference positions are computed for the
+current query.
+
 In `project-switch-project` choose a project, then `f` for files, `b` for
 buffers, `d` for a directory, `D` for Dired, `g` for regexp search or
 `v` for Git status. RET returns to an open buffer or prompts for a file.
