@@ -10,7 +10,7 @@ if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
-trap 'rm -f "$dir/lists.org" "$dir/hints.c" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$long"; rmdir "$dir/folder" "$dir"' EXIT
+trap 'rm -f "$dir/capture.org" "$dir/lists.org" "$dir/hints.c" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$long"; rmdir "$dir/folder" "$dir"' EXIT
 mkdir "$dir/folder"
 cp "$(dirname "$0")/../../doc/lispintro/cons-3.png" "$dir/folder/preview.png"
 for i in $(seq 1 40); do touch "$dir/folder/row-$i.txt"; done
@@ -52,6 +52,8 @@ cat >>"$dir/.ui.scm" <<'SCM'
 (import (cf extensions))
 (set-default! 'org-agenda-files '())
 (when (getenv "CF_UI_ORG_EDIT")
+  (editor-theme! 'solarized-light #f)
+  (set-default! 'org-default-notes-file (string-append (getenv "HOME") "/capture.org"))
   (set-default! 'org-table-header-line-p #t)
   (set-default! 'org-use-speed-commands #t))
 (load-shared-object (getenv "CF_UI_PROBE"))
@@ -59,6 +61,7 @@ cat >>"$dir/.ui.scm" <<'SCM'
 SCM
 if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
   printf '* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n' > "$dir/lists.org"
+  awk 'BEGIN {print "#+STARTUP: show2levels"; for(i=0;i<1500;i++) print "* Heading " i "\nBody text in this section."}' >"$dir/capture.org"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
   if [ -n "${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then exit 0; fi
   "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"

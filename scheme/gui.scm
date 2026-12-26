@@ -48,7 +48,7 @@
 (define org-view (foreign-procedure "cf_gui_org_layout" (int u8* iptr int) void))
 (define fold-view (foreign-procedure "cf_gui_folds" (int u8* int) void))
 (define scrolled? (foreign-procedure "cf_gui_scrolled" () int))
-(define table-guides (foreign-procedure "cf_gui_table_guides" (int string string) void))
+(define table-guides (foreign-procedure "cf_gui_table_guides" (int string string int) void))
 (define reveal-caret (foreign-procedure "cf_gui_reveal_caret" (int) void))
 (define viewport (foreign-procedure "cf_gui_viewport" (int u8*) void))
 (define vertical (foreign-procedure "cf_gui_vertical" (int size_t int double u8*) int))
@@ -363,7 +363,8 @@
                     (case cursor ((box) 1) ((hbar) 2) (else 0)) (theme-rgb)))
       (when guides-changed?
         (table-guides id (if (pair? guides) (car guides) "")
-                         (if (and (pair? guides) (pair? (cdr guides))) (cadr guides) "")))
+                         (if (and (pair? guides) (pair? (cdr guides))) (cadr guides) "")
+                         (if (buffer-value 'org-capture-mode #f) 1 0)))
       ;; Only rebuild inline displays on an affected row transition.
       (when (and (or inline (and previous (list-ref (car previous) 4)))
                  (not (and previous (eq? inline (list-ref (car previous) 4))

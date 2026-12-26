@@ -553,11 +553,20 @@ static int requested = -1;
 // Use TextKit's insertion rectangle for bidi and composed-character input.
 - (void)addCursorTo:(CFTextFrame *)packet
 {
-  if (!self.editable || !self.window.isKeyWindow || self.window.firstResponder != self
+  // Keep the draft insertion site visible during window activation.
+  // The template picker and other field editors still own their own caret.
+  if (!self.editable || (!self.window.isKeyWindow && !self.captureDraft)
+      || self.window.firstResponder != self
       || self.selectedRange.length) return;
   NSRect r = [self firstRectForCharacterRange:self.selectedRange actualRange:NULL];
   r = [self convertRect:[self.window convertRectFromScreen:r] fromView:nil];
   NSColor *ink = self.insertionPointColor;
+  if (self.captureDraft && !self.cursorStyle && !self.hasMarkedText)
+    {
+      r.size.width = 2;
+      [packet fill:r color:ink above:YES];
+      return;
+    }
   if (!self.cursorStyle || self.hasMarkedText)
     {
       cf_draw_cursor (packet, r, ink, 0, self.window.backingScaleFactor);

@@ -10,6 +10,7 @@ extern NSAttributedStringKey const CFInlayHintAttribute;
 @interface CFMetalTextView : NSTextView
 @property (class) int rendererMode;
 @property BOOL hasVirtualLabels;
+@property BOOL captureDraft;
 @property (nonatomic) BOOL hasImagePreviews;
 @property NSInteger cursorStyle; // 0 bar, 1 outlined box, 2 horizontal bar
 - (void)applyRendererMode;

@@ -350,7 +350,20 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
       r.origin.x = NSMinX (visible);
       r.size.width = NSWidth (visible);
       mini_fill (packet, r, color ?: NSColor.selectedTextBackgroundColor);
-      mini_fill (packet, NSMakeRect (0, r.origin.y, 3, r.size.height), self.prompt.textColor);
+      if (self.keyMenu)
+        {
+          // The selection tint can be very close to the background.
+          // Point at the active shortcut inside the rounded menu edge.
+          NSBezierPath *pointer = [NSBezierPath bezierPath];
+          CGFloat y = NSMidY (r);
+          [pointer moveToPoint:NSMakePoint (5, y - 6)];
+          [pointer lineToPoint:NSMakePoint (13, y)];
+          [pointer lineToPoint:NSMakePoint (5, y + 6)];
+          [pointer closePath];
+          [host.view.insertionPointColor setFill];
+          [pointer fill];
+        }
+      else mini_fill (packet, NSMakeRect (0, r.origin.y, 3, r.size.height), self.prompt.textColor);
     }
   if (!packet) return;
   for (NSUInteger i = visibleRows.location; i < NSMaxRange (visibleRows); ++i)

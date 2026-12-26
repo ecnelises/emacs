@@ -146,6 +146,26 @@ hasInk (NSTextView *v, NSString *token, NSColor *color)
   return NO;
 }
 
+// Check the middle of the Solarized Light bar in the actual BGRA frame.
+static BOOL
+hasCaptureCaret (NSTextView *v, NSRect caret)
+{
+  NSRect viewport = NSIntersectionRect (v.bounds, v.visibleRect);
+  CGFloat scale = v.window.backingScaleFactor;
+  NSDictionary *stats = [v valueForKey:@"metalMetrics"];
+  NSInteger width = [stats[@"width"] integerValue], height = [stats[@"height"] integerValue];
+  NSData *bytes = [v valueForKey:@"metalReadback"];
+  NSInteger x = floor ((NSMidX (caret) - NSMinX (viewport)) * scale);
+  NSInteger y = floor ((NSMidY (caret) - NSMinY (viewport)) * scale);
+  if (bytes.length != 4 * width * height || x < 0 || x >= width || y < 5 || y + 5 >= height) return NO;
+  for (NSInteger row = y - 5; row <= y + 5; row++)
+    {
+      const unsigned char *px = (const unsigned char *)bytes.bytes + 4 * (row * width + x);
+      if (abs (px[0] - 0x75) > 3 || abs (px[1] - 0x6e) > 3 || abs (px[2] - 0x58) > 3) return NO;
+    }
+  return YES;
+}
+
 // A four-digit number reaches the left half of the gutter. A single
 // digit does not. Sample the actual frame, not cumulative glyph counts.
 static BOOL
@@ -302,7 +322,7 @@ checkOrgEditingUI (void)
     if (!w || ![w.firstResponder isKindOfClass:NSTextView.class]) return;
     NSTextView *v = (NSTextView *)w.firstResponder;
     NSTextView *bar = find (w.contentView, @"ChezModeLine");
-    if (!ready (v) || ((step < 21 || step > 22) && ![v.string containsString:@"第二项"])) return;
+    if (!ready (v) || (step < 50 && (step < 21 || step > 22) && ![v.string containsString:@"第二项"])) return;
     NSRange item = [v.string rangeOfString:@"第二项"];
     NSString *original = @"* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n";
     switch (step)
@@ -605,6 +625,13 @@ checkOrgEditingUI (void)
           NSRect caret = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
           NSRect headerFrame = [w convertRectToScreen:[guide convertRect:guide.bounds toView:nil]];
           REQUIRE (NSHeight (caret) > 0 && NSMaxY (caret) <= NSMinY (headerFrame));
+          REQUIRE ([v.string hasSuffix:@"* TODO \n"] && v.selectedRange.location == v.string.length - 1);
+          REQUIRE ([v.string containsString:@"Heading 1499"]);
+          NSRect local = [v convertRect:[w convertRectFromScreen:caret] fromView:nil];
+          local.size.width = 2;
+          REQUIRE (NSContainsRect (v.visibleRect, local));
+          // The first readback can still belong to the previous buffer.
+          if (!hasCaptureCaret (v, local)) return;
           capture (v, @"org-capture.png");
           NSArray *lines = [guide valueForKey:@"lines"];
           NSString *header = [lines componentsJoinedByString:@" "];
@@ -615,7 +642,8 @@ checkOrgEditingUI (void)
         }
         break;
       default:
-        if (w.documentEdited || v.enclosingScrollView.hasHorizontalRuler || ![v.string isEqual:original]) return;
+        if (w.documentEdited || v.enclosingScrollView.hasHorizontalRuler || [v.string containsString:@"* TODO "]) return;
+        REQUIRE (![[v valueForKey:@"captureDraft"] boolValue]);
         NSLog (@"Ctrl-Shift-Backspace, capture header and abort passed");
         NSLog (@"Text scale, indirect editing, independent point and shared undo passed");
         NSLog (@"F9 breakpoints, Org speed keys, list move, indent, bullets, headings, agenda preview, priority, columns, calendar, table input and guides, Babel key and undo passed");

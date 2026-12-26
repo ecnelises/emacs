@@ -1672,7 +1672,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
 // Scheme supplies logical, one-based coordinates for this pane. Moving
 // point only repaints the ruler, without touching fonts or syntax spans.
 void
-cf_gui_table_guides (int pane, const char *first, const char *second)
+cf_gui_table_guides (int pane, const char *first, const char *second, int capture)
 {
   @autoreleasepool
     {
@@ -1680,6 +1680,11 @@ cf_gui_table_guides (int pane, const char *first, const char *second)
       CFCodeView *view = (CFCodeView *)scroll.documentView;
       CFLineRuler *vertical = (CFLineRuler *)scroll.verticalRulerView;
       if (!view || ![vertical isKindOfClass:CFLineRuler.class]) return;
+      if (view.captureDraft != (capture != 0))
+        {
+          view.captureDraft = capture != 0;
+          view.needsDisplay = YES;
+        }
       if (!first[0])
         {
           if (!scroll.hasHorizontalRuler) return;
