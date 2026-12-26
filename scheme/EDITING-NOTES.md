@@ -131,6 +131,27 @@ undo, close and stale writes. Keep `(cf native)`, `(cf interactive)`
 and `(cf model)` together on rollback. Existing commands that read
 through an old view to see their own writes must request a fresh one.
 
+## Losing an SSH save reply
+
+H, high. At `0ad59e1979b`, daily Release on macOS arm64, with the
+existing plan notes and build directory, used the private loopback
+OpenSSH fixture from `check-emacs-openssh` with an extra gate on its
+return path. The editor sent `!Xother writer` and a newline. Once those
+exact bytes were on disk, the proxy closed the connection before
+delivering the reply.
+
+* Type `Y` at point while waiting. `C-x p R` offers to replace unsaved
+  changes. Cancel and rescue to a local file to see `!XYother writer`.
+  The reader has enough information to acknowledge the preceding save
+  without touching that Y or the undo history.
+* In a fresh trial, undo the X after the lost reply. The document reports
+  clean, yet the server still has X. `C-x p R` silently puts X back.
+  Keep the document dirty until verified and preserve that local undo.
+
+Check actual saved bytes, delayed delivery, verification followed by a
+new guarded save, an unrelated external change, cancellation, and both
+transports. No real remote host or personal SSH settings are needed.
+
 ## Client and parser latency, December 26, 2026
 
 F/H, high. On macOS arm64 with the daily Release app at `e008ad26fe9`
