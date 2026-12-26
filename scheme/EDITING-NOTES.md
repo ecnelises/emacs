@@ -94,6 +94,27 @@ Both backends passed with Metal validation enabled outside timing runs.
 To roll back, revert the foreground comparison in the Cocoa host. The
 probe and tests can run separately. Scheme profiles need no changes.
 
+## Large Org and single-line documents in TextKit
+
+B, high. Repeat the [Cocoa input probe](METAL.md) with `--case org`
+on the pinned daily Release `ecf74efaf74` (macOS arm64, 2×, 17 pt,
+900 × 612 pt, AC power, default profile). The concurrent local plan
+and packaging changes are outside the pinned app. Insert `x` before
+`Notes`, delete it and repeat above 10,000 bilingual headings. In the
+first 200 measured pairs after six warmups, `cf_gui_styles` alone took
+82.26 ms median on Metal and 82.69 ms on AppKit. The initial short run
+with eight pairs had been closer to 35 ms. Inspect the cost of applying
+fonts to the visible groups and clearing styles beyond them as more
+lines receive layout. Keep scroll, folds, font fallback and editing
+of previously styled lines correct. Check both renderers.
+
+B, high. In the same build with `--case long --warmup 2 --pairs 8
+--rounds 1` a single 1 MiB line took 147.28 ms median from event post
+to Scheme entry for insertion on Metal and 146.32 ms on AppKit. Delete
+took 0.08 ms and 0.93 ms respectively to that stage. Verify layout and
+the accepted text before changing the input path. These are synthetic
+in-process times. They exclude hardware latency and panel scanout.
+
 ## Lifetime of typed Scheme views
 
 D, high. Daily Release at `ecf74efaf74` on macOS arm64, with the
