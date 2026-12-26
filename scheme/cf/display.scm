@@ -141,7 +141,8 @@
       (let ((mode (mode-name (workspace 'mode i))))
         (and (source-mode? mode) (buffer-value 'syntax-highlighting)
              (not (windowed-syntax? mode (view 'size)))
-             (let* ((key (list (workspace 'id i) (view 'stamp i) (view 'scope) mode))
+             (let* ((key (list (workspace 'id i) (view 'stamp i) (view 'scope) mode
+                               (syntax-grammar-directory mode)))
                     (hit (assoc key cache)))
                (if hit (cdr hit)
                    (let ((data (analyze-source mode (view 'visible))))
@@ -194,7 +195,8 @@
              (base (if data (syntax-styles data) '#())))
         (if (and (not org?) (not window) (null? marks) (not items) (not semantic)) base
             (let* ((id (workspace 'id i)) (stamp (view 'stamp i)) (scope (view 'scope))
-                   (k (list id stamp scope mode syntax? styles window))
+                   (k (list id stamp scope mode syntax? styles window
+                            (and syntax? (syntax-grammar-directory mode))))
                    (hit (find (lambda (v) (and (equal? k (vector-ref v 0)) (eq? marks (vector-ref v 1))
                                                (eq? items (vector-ref v 2)) (eq? semantic (vector-ref v 4)))) cache)))
               (if hit (vector-ref hit 3)

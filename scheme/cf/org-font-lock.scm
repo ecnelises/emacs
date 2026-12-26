@@ -4,7 +4,7 @@
 (library (cf org-font-lock)
   (export org-faces make-org-fontifier make-org-context)
   (import (chezscheme) (cf line-context) (only (cf org-outline) skip-space starts? find-string)
-          (only (cf syntax) analyze-source syntax-styles))
+          (only (cf syntax) analyze-source syntax-styles syntax-grammar-directory))
 
   ;; The low five bits retain the original theme, underline and highlight
   ;; encoding. Higher bits describe weight, slant, strike and the extended
@@ -301,6 +301,7 @@
   (define (make-org-fontifier)
     (define memo (make-hashtable equal-hash equal?))
     (define styles #f)
+    (define grammars #f)
     (define cost 0)
     (define (face key)
       (cdr (or (assq key styles) (assq key org-faces))))
@@ -324,10 +325,12 @@
                          ((5) (face 'org-block)) (else (face 'red)))))
              (vector->list runs))))
     (lambda (text offset overrides . region)
-      (unless (eq? styles overrides)
-        (set! styles overrides)
-        (set! cost 0)
-        (hashtable-clear! memo))
+      (let ((dir (syntax-grammar-directory 'org)))
+        (unless (and (eq? styles overrides) (equal? dir grammars))
+          (set! styles overrides)
+          (set! grammars dir)
+          (set! cost 0)
+          (hashtable-clear! memo)))
       (let ((n (string-length text)) (spans '())
             (initial (and (pair? region) (car region)))
             (view (and (pair? region) (cadr region))))

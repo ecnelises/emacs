@@ -589,7 +589,10 @@ on Linux. Grammars execute native code. The editor never searches a
 visited project for them. The last tree per language supports incremental
 reparsing within the configured directory. Switching to an empty or
 invalid directory cannot select an earlier directory's parser. Restart
-after replacing a module in place. Missing modules, incompatible grammars,
+after replacing a module in place. Changing the directory in a live
+profile also updates pane highlights, Org source blocks and project
+definitions on their next lookup, even if the buffer text did not change.
+Missing modules, incompatible grammars,
 input above 512 KiB of UTF-8
 or more than 131,072 spans use the Scheme scanner. Check the backend for
 the current buffer with `C-c l i`.

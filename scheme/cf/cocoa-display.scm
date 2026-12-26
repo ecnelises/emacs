@@ -5,7 +5,7 @@
   (export make-cocoa-display)
   (import (chezscheme) (cf runtime) (cf hooks) (cf display) (cf decorations)
           (cf inline) (cf org-inline) (cf org-layout) (cf org-table-guide)
-          (cf rectangle) (only (cf syntax) syntax-issue))
+          (cf rectangle) (only (cf syntax) syntax-issue syntax-grammar-directory))
 
   ;; Only text layout and style inputs determine whether spans can be
   ;; reused. Rulers, input policy and selection can change independently.
@@ -189,7 +189,8 @@
                (and (buffer-value 'syntax-highlighting) (windowed-syntax? mode (view 'size))
                     (visible-groups id folds))))
       (define rectangle (rectangle-columns view point mark))
-      (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle semantic))
+      (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle semantic
+                               (syntax-grammar-directory mode)))
       (define same-attributes? (and old (equal? attributes (snapshot-attributes old))))
       ;; Scrolling extends the fontified groups. After edits retain only
       ;; the verified prefix before the first group being rescanned.

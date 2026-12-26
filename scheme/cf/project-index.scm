@@ -7,7 +7,7 @@
           project-source-mode project-same-language?)
   (import (chezscheme) (only (cf files) load-source-bytes decode-source)
           (only (cf hooks) mode-for-file mode-name)
-          (only (cf recovery) content-id) (only (cf syntax) code-mode? language-index))
+          (only (cf recovery) content-id) (only (cf syntax) code-mode? language-index syntax-grammar-directory))
 
   (define-record-type project-source
     (fields version text revision-promise (mutable analysis)))
@@ -29,15 +29,15 @@
     (or (eq? mode language)
         (and (memq mode '(c cpp objc objcpp)) (memq language '(c cpp objc objcpp)))))
 
-  ;; A mode rule can change independently of the file bytes. Cache the
+  ;; Mode and grammar rules can change independently of the file bytes. Cache the
   ;; definitions and first issue only, never a query's reference positions.
   (define (project-source-index source mode needle)
-    (let ((old (project-source-analysis source)))
+    (let ((old (project-source-analysis source)) (key (cons mode (syntax-grammar-directory mode))))
       (cond
-        ((and (not needle) old (eq? mode (car old))) (values (cadr old) '() (cddr old)))
+        ((and (not needle) old (equal? key (car old))) (values (cadr old) '() (cddr old)))
         (else
          (let-values (((defs refs issue) (language-index mode (project-source-text source) needle)))
-           (project-source-analysis-set! source (cons mode (cons defs issue)))
+           (project-source-analysis-set! source (cons key (cons defs issue)))
            (values defs refs issue))))))
 
   (define (make-project-index workspace view text)

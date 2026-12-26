@@ -3,7 +3,8 @@
 (library (cf syntax)
   (export code-mode? c-modes c-source-mode c-structure comment-start syntax-literals
           language-index language-name-at analyze-source source-outline syntax-styles
-          syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window)
+          syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
+          syntax-grammar-directory)
   (import (chezscheme) (cf source) (cf document-syntax))
 
   (define-record-type syntax-data (fields backend styles definitions references issue))
@@ -51,9 +52,15 @@
   (define parser
     (delay (and (foreign-entry? "cf_parse_source")
                 (foreign-procedure "cf_parse_source" (string string u8* size_t u8* size_t) int))))
+  ;; Cache hits must respect the same profile input as fresh analysis.
+  ;; Org uses this key for the programming languages in source blocks.
+  (define (syntax-grammar-directory mode)
+    (and (not (lisp-mode? mode)) (not (eq? mode 'markdown))
+         (let ((dir (getenv "CHEZ_EDITOR_GRAMMARS")))
+           (and dir (path-absolute? dir) (force parser) dir))))
   (define (parse mode s emit)
-    (let ((dir (getenv "CHEZ_EDITOR_GRAMMARS")))
-      (and dir (path-absolute? dir) (not (lisp-mode? mode)) (force parser)
+    (let ((dir (syntax-grammar-directory mode)))
+      (and dir
            (<= (string-length s) 524288)
            (let* ((bytes (string->utf8 s)) (sz (bytevector-length bytes)))
              ;; Avoid allocating a span table for an over-budget UTF-8
