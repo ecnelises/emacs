@@ -131,6 +131,23 @@ undo, close and stale writes. Keep `(cf native)`, `(cf interactive)`
 and `(cf model)` together on rollback. Existing commands that read
 through an old view to see their own writes must request a fresh one.
 
+## Inspecting a completion before insertion
+
+E, medium. At `0aec6998c65` in a temporary C file containing `square
+squeeze sq`, move to the end and type `C-c l TAB are C-j`. The editor
+immediately writes `square`. On `square sq`, `C-u C-c l TAB` also writes
+the only candidate without showing it. There is no way to inspect a
+truncated candidate or take its expansion to another location without
+editing the source first. These PTY checks used the macOS arm64 daily
+Release build with idle suggestions off. Separate packaging work in
+progress does not affect the command.
+
+Keep plain `RET` and automatic acceptance of an unambiguous result.
+Check an explicit picker for one result, matching actions for local and
+server items, preview and return to a filtered selection, cancellation,
+copy and one undo. In `core.completion`, verify that inspecting a snippet
+does not start its prompts or execute server commands or side edits.
+
 ## Adjacent transaction edits
 
 D, high. At `62b2bd92792` (daily Release, macOS arm64, existing plan
