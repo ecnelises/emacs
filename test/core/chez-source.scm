@@ -183,6 +183,10 @@
   (check (equal? '((atom 16399 16403) (literal 0 16397)) seen) seen))
 (check (syntax-issue (analyze-source 'racket "#<<END\nunterminated\nEND ")))
 (check (member "for/fold" (language-completions 'racket (delay (error 'test "Unexpected Chez lookup")))))
+(for-each
+  (lambda (mode)
+    (check (equal? (syntax-styles (analyze-source mode "(not 'not)")) '#(#(1 4 1))) mode))
+  '(scheme racket))
 (let* ((s (string-append (make-string 8191 #\space) "#; [ignored] {call a\n")))
   (define reads 0)
   (define skipped '())

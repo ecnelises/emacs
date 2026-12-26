@@ -13,7 +13,7 @@
             "let" "let*" "let-values" "let*-values" "letrec" "letrec*" "letrec-values"
             "let-syntax" "letrec-syntax" "parameterize" "syntax-case" "syntax-rules"
             "unless" "when" "with-syntax")
-      (keyword "and" "else" "if" "or" "set!" "unquote" "unquote-splicing" "unsyntax"
+      (keyword "and" "else" "if" "not" "or" "raise" "set!" "unquote" "unquote-splicing" "unsyntax"
                "unsyntax-splicing" "=>" "...")))
   (define chez-forms
     '((name "define-library" "define-property" "define-ftype" "define-integrable")
@@ -67,7 +67,7 @@
                 "empty" "empty?" "equal?" "error" "filter" "first" "flatten" "foldl"
                 "foldr" "format" "hash" "hash-ref" "hash-set" "in-hash" "in-list"
                 "in-naturals" "in-range" "in-string" "in-vector" "length" "list"
-                "list-ref" "list?" "map" "newline" "not" "null?" "number?" "printf"
+                "list-ref" "list?" "map" "newline" "null?" "number?" "printf"
                 "range" "read" "read-line" "rest" "reverse" "string-append" "string-join"
                 "string-split" "string?" "sub1" "substring" "symbol?" "values" "vector"
                 "vector-ref" "void" "write")))))
