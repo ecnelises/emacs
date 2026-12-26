@@ -1,8 +1,24 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf source)
   (export find-string scan-source scan-scheme-fragment scheme-closer walk-scheme
-          scheme-index source-name-at advance-scheme)
+          scheme-index source-name-at advance-scheme code-block-language)
   (import (chezscheme) (cf scheme-forms))
+
+  ;; A display-only allowlist shared by Org and Markdown. Never turn an
+  ;; arbitrary info string into a library name, command or interpreter.
+  (define (code-block-language name)
+    (let ((s (string-downcase name)))
+      (cond ((member s '("c++" "cpp")) 'cpp)
+            ((member s '("scheme" "scm" "chez" "chezscheme")) 'scheme)
+            ((member s '("rkt" "racket")) 'racket)
+            ((member s '("ml" "ocaml")) 'ocaml)
+            ((member s '("elisp" "emacs-lisp")) 'elisp)
+            ((member s '("sh" "shell" "bash")) 'shell)
+            ((member s '("py" "python" "python3")) 'python)
+            ((member s '("js" "javascript")) 'javascript)
+            ((member s '("ts" "typescript")) 'typescript)
+            (else (find (lambda (m) (string=? s (symbol->string m)))
+                        '(c rust go swift ruby json yaml toml sql xml lisp))))))
 
   (define (find-string s part from)
     (let ((n (string-length part)))

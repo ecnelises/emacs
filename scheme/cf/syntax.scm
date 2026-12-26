@@ -405,6 +405,19 @@
                 (set! prev word)))))
         'c)))
 
+  ;; Keep embedded definitions and diagnostics out of the prose index.
+  ;; Like the host document, fenced source uses the window-safe lexer.
+  (define (markdown text prior emit paint)
+    (markdown-styles text emit prior
+      (and (or paint (not emit))
+           (lambda (mode a b context)
+             (let ((source (substring text a b)))
+               (if paint
+                   (vector-for-each
+                     (lambda (v) (paint (vector-ref v 0) (vector-ref v 1) (vector-ref v 2)))
+                     (syntax-window mode source a context))
+                   (advance-syntax source a context mode)))))))
+
   ;; Redisplay never sends a fragment to a whole-document parser, or
   ;; publishes a diagnostic for a delimiter outside the visible slice.
   (define (advance-syntax text base previous mode)
@@ -414,7 +427,7 @@
        (let ((next #f))
          (ocaml-lex text #f #f previous (lambda (s) (set! next s)))
          next))
-      ((markdown) (markdown-styles text #f previous))
+      ((markdown) (markdown text previous #f #f))
       ((diff dired git-rebase outline rst latex plain-tex) #f)
       (else
        (let ((next #f))
@@ -422,20 +435,22 @@
          next))))
   (define (syntax-window mode text base context)
     (define spans '())
+    (define (paint a b k)
+      (set! spans (cons (vector (+ base a) (+ base b) k) spans)))
     (define (emit a b k)
       (when (and (not (= k 7)) (< a b))
-        (let ((style (if (and (eq? mode 'markdown) (= k 5)) #x120 k)))
-          (set! spans (cons (vector (+ base a) (+ base b) style) spans)))))
+        (paint a b (if (and (eq? mode 'markdown) (= k 5)) #x120 k))))
     (case mode
       ((scheme racket) (scheme-lex mode text emit #f context))
       ((ocaml) (ocaml-lex text emit #f context #f))
-      ((markdown) (markdown-styles text emit context))
+      ((markdown) (markdown text context emit paint))
       ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode text emit))
       (else (lex-other (grammar mode) text emit #f context #f)))
     (list->vector (reverse spans)))
 
   (define (scan-syntax mode s paint? needle)
     (define spans '()) (define defs '()) (define refs '()) (define issue #f)
+    (define (paint a b k) (set! spans (cons (vector a b k) spans)))
     (define (emit a b k)
       (when (and (= k 6) (not issue)) (set! issue (cons a "Syntax error")))
       (when (= k 5) (set! defs (cons (cons a (substring s a b)) defs)))
@@ -443,11 +458,11 @@
                  (string=? needle (substring s a b)))
         (set! refs (cons a refs)))
       (when (and paint? (not (= k 7)) (< a b))
-        (set! spans (cons (vector a b (if (and (eq? mode 'markdown) (= k 5)) #x120 k)) spans))))
+        (paint a b (if (and (eq? mode 'markdown) (= k 5)) #x120 k))))
     (let ((native? (and (not (eq? mode 'markdown)) (parse (grammar mode) s emit))))
       (unless native?
         (case mode
-          ((markdown) (markdown-styles s emit))
+          ((markdown) (markdown s #f emit (and paint? paint)))
           ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode s emit))
           (else (set! issue (lex (grammar mode) s emit)))))
       (make-syntax-data (if native? "Tree-sitter" "Scheme")

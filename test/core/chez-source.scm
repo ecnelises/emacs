@@ -83,7 +83,11 @@
          "*)|tag} *) let rec\n" "  compute' s = {str|中文😀\n" "let ignored = (\n"
          "|str}\r\ntype ('a,\n" "'b) pair = 'a * 'b\n")
   (split 'markdown "~~~~python\n" "~~~\n# ignored\n" "~~~~\n# Visible\n")
-  (split 'markdown "> ~~~\r\n" "> # ignored\r\n" "> ~~~\r\n  # Here ###\r\n"))
+  (split 'markdown "> ~~~\r\n" "> # ignored\r\n" "> ~~~\r\n  # Here ###\r\n")
+  (split 'markdown "# Start\r\n~~~RKT more\r\n#lang racket\r\n#| note\r\n"
+         "(define ignored 1)\r\n" "|# (define x 1)\r\n~~~~\r\n"
+         "~~~scheme\n#; (fake\n" "(define ignored 1))\n(define y 1)\n"
+         "~~~\n~~~ocaml\nlet x = (* outer\n" " (* inner *) \n" "*) 2\n~~~\n## End\n"))
 (let ()
   ;; Compare exact string searches and paged reads against a scalar
   ;; reference, including repeated prefixes and nonzero search starts.
@@ -307,6 +311,23 @@
   (for-each (lambda (d)
               (check (equal? (cdr d) (substring s (car d) (+ (car d) (string-length (cdr d)))))))
             (syntax-definitions data)))
+(for-each
+  (lambda (example)
+    (let* ((header (string-append "# One\n~~~ " (car example) "\n")) (start (string-length header))
+           (body (caddr example)) (stop (+ start (string-length body)))
+           (s (string-append header body "~~~\n## Two\n"))
+           (data (analyze-source 'markdown s))
+           (inside (filter (lambda (v) (<= start (vector-ref v 0) (vector-ref v 1) stop))
+                           (vector->list (syntax-styles data)))))
+      (check (pair? inside) example)
+      (check (equal? inside (vector->list (syntax-window (cadr example) body start #f))) example)
+      (check (equal? (map cdr (syntax-definitions data)) '("One" "Two")))
+      (let-values (((defs refs issue) (language-index 'markdown s "hidden")))
+        (check (and (null? refs) (not issue) (equal? defs (syntax-definitions data)))))))
+  '(("chezscheme" scheme "(define (hidden x) x)\n")
+    ("rkt" racket "(struct hidden (x))\n")
+    ("ML" ocaml "let hidden = {tag|foo|tag}\n")
+    ("python" python "def hidden():\n    return True\n")))
 (let ((dir (path-build (caddr (command-line)) "cf")))
   (for-each
     (lambda (file)

@@ -88,7 +88,7 @@
                                    (let check ((k j))
                                      (or (= k b) (and (not (char=? #\x60 (string-ref s k)))
                                                       (check (+ k 1)))))))
-                   (send 'open a i j b #f)
+                   (send 'open a i j b quotes)
                    (loop next (make-fence ch w quotes)))
                   ((not step) (loop next #f))
                   ((and shallow? (not quote-at) (eqv? ch #\#) (<= w 6)

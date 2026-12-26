@@ -4,6 +4,7 @@
 (library (cf org-font-lock)
   (export org-faces make-org-fontifier make-org-context)
   (import (chezscheme) (cf line-context) (only (cf org-outline) skip-space starts? find-string)
+          (only (cf source) code-block-language)
           (only (cf syntax) analyze-source syntax-styles syntax-grammar-directory))
 
   ;; The low five bits retain the original theme, underline and highlight
@@ -45,15 +46,8 @@
     (let* ((a (skip-space line (+ 11 (skip-space line 0))))
            (b (let loop ((i a))
                 (if (or (= i (string-length line)) (space? (string-ref line i))) i
-                    (loop (+ i 1)))))
-           (language (string-downcase (substring line a b))))
-      (cond ((member language '("c++" "cpp")) 'cpp)
-            ((member language '("scheme" "chez" "chezscheme")) 'scheme)
-            ((member language '("sh" "shell" "bash")) 'shell)
-            ((member language '("python" "python3")) 'python)
-            ((member language '("js" "javascript")) 'javascript)
-            (else (find (lambda (m) (string=? language (symbol->string m)))
-                        '(c rust go swift racket ocaml ruby typescript json yaml toml))))))
+                    (loop (+ i 1))))))
+      (code-block-language (substring line a b))))
   (define (source-end text a)
     (let ((limit (min (string-length text) (+ a 65536))))
       (let loop ((i a))

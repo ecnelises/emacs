@@ -3,7 +3,8 @@
 ;; in buffer order, with heading names available to list-definitions.
 (library (cf document-syntax)
   (export document-styles markdown-styles diff-hunk? diff-file?)
-  (import (chezscheme) (only (cf source) find-string) (cf git-todo) (cf markdown-blocks))
+  (import (chezscheme) (only (cf source) find-string code-block-language)
+          (cf git-todo) (cf markdown-blocks))
 
   (define (starts? line tag)
     (and (>= (string-length line) (string-length tag))
@@ -74,12 +75,28 @@
 
   ;; Keep Markdown a prose mode. Scan inline spans only within a line
   ;; and consume code as one unit, so its contents cannot start markup.
-  (define (markdown-styles s emit . context)
+  (define-record-type md-state (fields fence language syntax))
+  (define (markdown-styles s emit prior code)
     (define n (string-length s))
-    (define prior (and (pair? context) (car context)))
+    (define mode (and prior (md-state-language prior)))
+    (define inner (and prior (md-state-syntax prior)))
+    (define body #f)
     (define (at i) (and (< i n) (string-ref s i)))
     (define (skip i b ch)
       (if (and (< i b) (eqv? (at i) ch)) (skip (+ i 1) b ch) i))
+    (define (language j b)
+      (let spaces ((i j))
+        (if (and (< i b) (char-whitespace? (at i))) (spaces (+ i 1))
+            (let token ((k i))
+              (cond ((> (- k i) 32) #f)
+                    ((or (= k b) (char-whitespace? (at k))) (code-block-language (substring s i k)))
+                    (else (token (+ k 1))))))))
+    ;; Scan contiguous source as one fragment, including internal line
+    ;; endings. Only the lexical state survives across screen boundaries.
+    (define (flush limit)
+      (when body
+        (set! inner (code mode body limit inner))
+        (set! body #f)))
     (define (inline a b)
       (define (end-of i ch width)
         ;; Bound lookahead for incomplete markup on long generated lines.
@@ -119,7 +136,7 @@
                         (emit i j #x620) (loop j))
                        (else (loop (+ i 1))))))
               (else (loop (+ i 1))))))))
-    (define (block kind a i j b data)
+    (define (style kind a i j b data)
       (case kind
         ((open) (emit i j 3) (when (< j b) (emit j b #x300)))
         ((close rule) (emit i b 3))
@@ -132,7 +149,16 @@
            (when (< title end) (emit title end 5))
            (when suffix (emit (car suffix) (cdr suffix) 1))))
         (else (inline i b))))
-    (markdown-blocks s prior (and emit block)))
+    (define (block kind a i j b data)
+      (case kind
+        ((open) (set! mode (and code (zero? data) (language j b))) (set! inner #f))
+        ((close) (flush a) (set! mode #f) (set! inner #f)))
+      (cond ((and mode (eq? kind 'code)) (unless body (set! body a)))
+            (emit (style kind a i j b data))))
+    (let ((fence (markdown-blocks s (and prior (md-state-fence prior)) block)))
+      (flush n)
+      (and fence (make-md-state fence mode inner))))
+
   (define (document-styles mode s emit)
     (define n (string-length s))
     (let loop ((a 0) (prev #f))

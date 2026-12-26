@@ -525,6 +525,12 @@ The editor and highlighter track the width and nesting of code fences
 so examples in a quoted code block stay literal. Use `M-g i` to jump to
 an ATX or Setext heading.
 
+Fences tagged `scheme`, `racket`, `ocaml`, `python`, `cpp` and other
+recognized source languages use the same syntax colors as the editor.
+Language tags affect display only. Definitions in examples stay out of
+the heading index. Quoted and unrecognized blocks use a single code face.
+See the [Markdown keys](KEYS.md#markdown-and-gfm) for formatting and tasks.
+
 On visit, a recognized `#!` interpreter takes precedence over the file
 name. This works with direct paths, versioned Python names and forms
 such as `#!/usr/bin/env -S python3 -u`. The editor only reads the first
