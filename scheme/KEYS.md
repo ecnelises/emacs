@@ -345,8 +345,8 @@ pane or `M-x metal-mode` to toggle the renderer.
 | `C-c C-n` / `C-c C-p` | Next or previous heading |
 | `C-c C-f` / `C-c C-b` / `C-c C-u` | Next sibling, previous sibling or parent |
 | `C-c @` | Select the section including subheadings |
-| `M-left` / `M-right` | Promote or demote the current heading |
-| `M-S-left` / `M-S-right` | Promote or demote its entire subtree |
+| `M-left` / `M-right` | Promote or demote a heading, move by words in prose |
+| `M-S-left` / `M-S-right` | Shift the whole subtree, extend by words in prose |
 | `C-c C-s 1` through `6` | Make the current line an ATX heading |
 | `C-c C-s h` | Set the heading level from the numeric prefix (default 1) |
 | `C-c C-s b` / `i` / `s` | Bold, italic or strikethrough |

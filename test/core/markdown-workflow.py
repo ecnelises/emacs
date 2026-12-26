@@ -41,6 +41,12 @@ with TemporaryDirectory() as tmp:
     edit(source, next_heading + cc + b"@!", "Title\r\n=====\r\nbody\r\n!## Next\r\n# Other")
     edit(source, next_heading + mx("markdown-promote") + b"!",
          source.replace("## Child ##", "!# Child #"))
+    edit(source, next_heading + b"\x1b[1;3C", source.replace("## Child ##", "### Child ###"))
+    edit(source, b"\x1b[1;4C",
+         source.replace("=====", "-----").replace("## Child ##", "### Child ###")
+         .replace("### Leaf", "#### Leaf").replace("## Next", "### Next"))
+    edit("# Title\nfirst second", b"\x0e\x1b[1;3C\x1b[1;4CX", "# Title\nfirstX")
+    edit("~~~\n# literal\n~~~", b"\x0e\x1b[1;3C!", "~~~\n# literal!\n~~~")
     with editor(root / "style.mdown", source) as (_, check):
         changed = source.replace("=====", "-----").replace("## Child ##", "### Child ###")
         changed = changed.replace("### Leaf", "#### Leaf").replace("## Next", "### Next")
