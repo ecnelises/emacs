@@ -61,6 +61,29 @@ def call(proc, req_id, method, params=None):
             return msg
 
 
+def check_symbols(proc, root):
+    bench = os.environ.get("EMACS_TEST_SYMBOL_BENCH") == "1"
+    for n in ((1000, 2000, 4000, 8000) if bench else (1024,)):
+        path = root / f"items-{n}.scm"
+        # Two symbols on a line, CRLF, multibyte scalars and ignored forms.
+        text = "; 中文 😀\r\n#;(define ignored 0)\r\n(define a 0) (define b 1)\r\n"
+        text += "".join(f"(define item-{i} {i})\r\n" for i in range(n))
+        path.write_bytes(text.encode())
+        params = {"path": str(path)}
+        rev = call(proc, 100, "buffer/open", params)["result"]["revision"]
+        elapsed = []
+        for _ in range(5 if bench else 1):
+            start = time.perf_counter_ns()
+            result = call(proc, 101, "buffer/symbols", params)["result"]
+            elapsed.append(time.perf_counter_ns() - start)
+            assert result["revision"] == rev and result["backend"] == "Scheme"
+            got = [(d["name"], d["line"]) for d in result["symbols"]]
+            expected = [("a", 3), ("b", 3)] + [(f"item-{i}", 4 + i) for i in range(n)]
+            assert got == expected, (len(got), got[:4], got[-4:])
+        if bench:
+            print(json.dumps({"symbols": n + 2, "rpc_ns": elapsed}), flush=True)
+
+
 with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     a_path = root / "a.txt"
@@ -99,6 +122,14 @@ with TemporaryDirectory() as tmp:
             assert hello["result"]["protocol"] == "rev-emacs/1", hello
             assert hello["result"]["version"] == 1, hello
             assert "edits" in hello["result"]["capabilities"], hello
+            if os.environ.get("EMACS_TEST_RPC_BENCH") == "1":
+                timings = []
+                for i in range(200):
+                    start = time.perf_counter_ns()
+                    reply = call(proc, 1000 + i, "protocol/hello")
+                    timings.append(time.perf_counter_ns() - start)
+                    assert reply["result"] == hello["result"]
+                print(json.dumps({"hello_ns": timings}), flush=True)
 
             opened_a = call(proc, 2, "buffer/open", {"path": str(a_path)})
             assert "result" in opened_a, opened_a
@@ -166,6 +197,7 @@ with TemporaryDirectory() as tmp:
             syms = call(proc, 15, "buffer/symbols", {"path": str(scm_path)})
             names = [s["name"] for s in syms["result"]["symbols"]]
             assert "greet" in names, syms
+            check_symbols(proc, root)
 
             # Unknown method returns -32601.
             unknown = call(proc, 16, "no/such-method")

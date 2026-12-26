@@ -27,6 +27,35 @@ All text fixtures use temporary files and isolated editor state.
   above 512 KiB of UTF-8. Measure the active backend, scalar positions
   and editing cost around that boundary before changing parser policy.
 
+## Client and parser latency, December 26, 2026
+
+F/H, high. On macOS arm64 with the daily Release app at `e008ad26fe9`
+and the updated PTY harness, start a private `-nw -Q --daemon` and ask
+`buffer/symbols` over a persistent stdio bridge for 1,002, 2,002, 4,002
+and 8,002 Scheme definitions. Median times for five requests are 66,
+100, 247 and 810 ms. Both the daemon and MCP recompute line numbers
+from the beginning for each definition. The daemon parses the document
+twice. Verify all lines, names, offsets, backend and revision with UTF-8,
+CRLF, two definitions on a line and a datum comment.
+
+Even `protocol/hello` on a ready connection takes about 51 ms. The
+detached TTY sleeps up to 50 ms per iteration without watching the
+server sockets. Test a burst of requests, two clients, incomplete
+messages and terminal input in the same session.
+
+```sh
+EMACS_TEST_SYMBOL_BENCH=1 EMACS_TEST_RPC_BENCH=1 \
+  python3 test/core/protocol-workflow.py out/daily/revemacs
+```
+
+F, medium. With the C++ grammar from the boundary test, pass 32,766
+copies of `int value = 42;` followed by LF (524,256 bytes in total) to
+`cf_parse_source` with capacity 131,072. The initial call emits 98,298
+spans in about 75 ms. Repeating unchanged input reuses the tree but
+walks it again in about 22 ms. Verify exact spans across repeated calls,
+small output buffers, multi-byte edits and changing grammar directories.
+Keep the input and memory limits explicit.
+
 ## Project review gaps, December 26, 2026
 
 At `c36314fdbbe`, daily Release on macOS arm64, only local plan notes and
