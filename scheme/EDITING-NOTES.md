@@ -1,5 +1,42 @@
 # Standalone editing experiments
 
+## Scheme packages and project navigation, December 26, 2026
+
+Measured the daily Release build on the same Apple Silicon Mac before
+and after the changes to `ea7a78a0e99`. Run
+`EMACS_CHEZ_TTY_BENCH=1 ctest --preset daily -V -R '^core.emacs$'`
+without other tests in parallel. Each cell gives p50 / p95 in milliseconds
+for one run. Times end at the PTY cursor-show sequence and exclude Cocoa
+and display latency. The queries use a warm filesystem cache.
+
+| Workload | Samples | Pulled version | Revised version |
+| --- | ---: | ---: | ---: |
+| Missing literal in 128 files, 918,144 bytes | 20 | 9.20 / 11.04 | 5.38 / 9.07 |
+| Diagnostics on the same project | 20 | 10.29 / 17.18 | 3.52 / 4.30 |
+| Four-term filter on 20,000 lines | 20 | 4.40 / 6.87 | 3.14 / 3.56 |
+| Three-term filter on 4,096 paths | 20 | 1.39 / 1.64 | 1.04 / 1.16 |
+| Typing in 1,536 Scheme forms | 100 | 2.957 / 4.509 | 0.767 / 1.264 |
+| Same Scheme buffer in three panes | 100 | 2.908 / 4.089 | 0.772 / 1.323 |
+| Typing in 1,000,000 plain text characters | 100 | 0.055 / 0.109 | 0.057 / 0.095 |
+
+The first project diagnosis took 29.11 ms before and 21.78 ms after.
+The index compares fresh disk bytes or a live document revision before
+reusing decoded source. Display no longer builds a list of every identifier.
+Orderless can stop on the first matching substring without capturing a
+continuation for each candidate. Scheduling varies across runs.
+
+Run `EMACS_CHEZ_PACKAGE_STRESS=1 ctest --preset daily -V -R '^core.packages$'`
+for 120 cycles of autoload, asynchronous note lookup, reload and unload.
+The regression prints live Scheme heap bytes after full collections every
+20 cycles. In three Release runs, growth from cycle 20 to cycle 120 was
+334,296–334,408 bytes. From cycle 40 to cycle 120 it was at most 4,288 bytes.
+An earlier isolated comparison also collected before the first load.
+On that fixture, sharing immutable imports reduced growth between cycles
+20 and 120 from 24,705,920 to 8,016 bytes. Both measurements exclude native
+allocations. Reloading an entire profile with `C-c , R` still creates fresh
+mutable top-level bindings. In a separate 60-reload run, cycles 10 to 60
+retained about 61 KiB each. Prefer `reload-package` when editing one package.
+
 ## Visible rows on Win32 and GTK, December 26, 2026
 
 Run `revemacs --script test/core/desktop-rows.scm` in the checkout
