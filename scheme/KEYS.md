@@ -36,6 +36,10 @@ while the region is active. Ctrl+Insert copies either kind of selection.
 Ctrl+V reads the system clipboard. `C-y` reads the editor's kill ring.
 Use the Edit menu for both sets of commands.
 
+Prefix arguments work here too. Try Ctrl+U 3 A to insert three letters,
+Alt+3 Alt+F to advance three words, or Ctrl+U 2 Ctrl+X U to undo twice.
+Ctrl+G cancels the count. Ctrl+Shift+U still starts GTK Unicode input.
+
 ### Terminal and Cocoa
 
 | Action | Terminal | Cocoa |

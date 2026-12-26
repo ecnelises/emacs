@@ -248,6 +248,15 @@ wmain (int argc, wchar_t **argv)
   if (!command (editor, 0, L"&Save\t")
       || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; }))
     return failed ("The selected Scheme command did not move to the end of the document");
+  // A prefix count repeats the literal text in one transaction. It
+  // must not generate closing delimiters or run the event three times.
+  if (!PostMessageW (editor, WM_SYSCHAR, L'3', 1)
+      || !PostMessageW (editor, WM_CHAR, L'(', 1)
+      || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ((("; })
+      || !command (editor, 1, L"&Undo") || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; }))
+    return failed ("Meta-3 did not repeat a literal character in a single edit");
 
   // Windows can combine repeated keystrokes in one message. A UTF-16
   // surrogate pair is one character even when both halves are repeated.

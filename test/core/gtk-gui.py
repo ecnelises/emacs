@@ -35,7 +35,7 @@ def window(name):
 
 
 def keys(*chords):
-    xdo("key", "--delay", 35, *chords)
+    xdo("key", "--delay", 18, *chords)
 
 
 def click(x, y=40):
@@ -119,6 +119,16 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 pick("^M-x$", "buffer end-of")
                 xdo("windowfocus", "--sync", main)
                 keys("Z", "ctrl+x", "ctrl+s")
+                contents("中文!😀initial\r\nZ")
+                keys("ctrl+u", "3", "a", "ctrl+s")
+                contents("中文!😀initial\r\nZaaa")
+                keys("ctrl+u", "ctrl+g", "b", "ctrl+u", "0", "q", "ctrl+s")
+                contents("中文!😀initial\r\nZaaab")
+                keys("alt+minus", "2", "ctrl+f", "exclam", "ctrl+s")
+                contents("中文!😀initial\r\nZaa!ab")
+                keys("ctrl+u", "2", "ctrl+x", "u", "ctrl+s")
+                contents("中文!😀initial\r\nZaaa")
+                keys("ctrl+z", "ctrl+End", "ctrl+s")
                 contents("中文!😀initial\r\nZ")
                 keys("alt+b", "question", "ctrl+s")
                 contents("中文!😀initial\r\n?Z")
@@ -243,6 +253,10 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 keys("ctrl+s")
                 contents(original + "Q")
                 keys("ctrl+z", "ctrl+s")
+                contents(original * 2)
+                keys("ctrl+End", "ctrl+u", "ctrl+y", "exclam", "ctrl+s")
+                contents(original * 2 + "!Q")
+                keys("ctrl+u", "2", "ctrl+z", "ctrl+s")
                 contents(original * 2)
                 keys("a", "ctrl+x", "ctrl+c")
                 dialog = wait(lambda: window("^Save changes$"), "save confirmation")[0]
