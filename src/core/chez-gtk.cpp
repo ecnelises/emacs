@@ -121,6 +121,8 @@ keyboard (GtkWidget *, GdkEventKey *event, Window *w)
   else if (code == GDK_KEY_Insert && (ctrl || shift)) w->action (ctrl ? "copy" : "paste");
   else if (code == GDK_KEY_Delete && shift) w->action ("cut");
   else if (code == GDK_KEY_space && ctrl) w->action ("mark");
+  else if (ctrl && !(event->state & GDK_MOD5_MASK)
+           && w->control_punctuation (gdk_keyval_to_unicode (code))) return true;
   else if (auto special = special_key (code)) w->action (special, int (shift) | (int (ctrl) << 1));
   else if (ctrl && !alt && letter >= GDK_KEY_a && letter <= GDK_KEY_z)
     {

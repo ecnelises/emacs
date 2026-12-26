@@ -19,6 +19,21 @@ check (bool value)
 int
 main ()
 {
+  rev::desktop::Input input;
+  check (input.meta_character ('\\', true, false));
+  check (input.meta_character ('/', true, false));
+  check (input.control_punctuation (';'));
+  check (input.control_punctuation ('.'));
+  check (!input.control_punctuation ('x'));
+  input.action ("left", 0, 2);
+  for (auto chord : {"C-M-\\", "C-M-_", "C-;", "C-.", "left", "left"})
+    {
+      uint8_t fields[24];
+      check (!input.events.empty () && input.take (fields) == rev::desktop::key);
+      check (input.payload == chord);
+    }
+  check (input.events.empty ());
+
   rev::desktop::RowBatch<Row> batch;
   std::vector<Row> visible;
   int layouts = 0;

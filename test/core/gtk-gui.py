@@ -136,6 +136,10 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 wait(lambda: "*scratch*" in xdo("getwindowname", main), "a new buffer")
                 keys("ctrl+Tab")
                 wait(lambda: path.name in xdo("getwindowname", main), "the saved buffer")
+                keys("ctrl+x", "Right")
+                wait(lambda: "*scratch*" in xdo("getwindowname", main), "next buffer by prefix")
+                keys("ctrl+x", "Left")
+                wait(lambda: path.name in xdo("getwindowname", main), "previous buffer by prefix")
                 click(260)
                 wait(lambda: "*scratch*" in xdo("getwindowname", main), "click the second tab")
                 click(60)
@@ -236,6 +240,10 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 keys("ctrl+equal", "ctrl+minus", "ctrl+0")
                 keys("Tab", "Down", "End", "exclam", "ctrl+s")
                 contents("* First\nbody\n** Child\ntext\n* Next!\n")
+                keys("ctrl+Return", "ctrl+s")
+                contents("* First\nbody\n** Child\ntext\n* Next!\n* \n")
+                keys("ctrl+slash", "ctrl+s")
+                contents("* First\nbody\n** Child\ntext\n* Next!\n")
                 keys("ctrl+x", "3", "ctrl+x", "o", "ctrl+c", "shift+w")
                 wait(lambda: "Workbench" in xdo("getwindowname", main), "Workbench")
                 keys("ctrl+x", "2", "ctrl+x", "o", "ctrl+c", "z", "z")
@@ -278,6 +286,13 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 wait(lambda: path.name in xdo("getwindowname", main), "the client file")
                 keys("exclam", "ctrl+s")
                 contents("header\nan!other\n")
+                path = home / "缩进.rkt"
+                path.write_bytes(b"#lang racket\n(define (f v)\n(+ v 1))\n")
+                subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],
+                               cwd=home, env=env, timeout=6, check=True)
+                wait(lambda: path.name in xdo("getwindowname", main), "Racket buffer")
+                keys("ctrl+shift+a", "ctrl+alt+backslash", "ctrl+s")
+                contents("#lang racket\n(define (f v)\n  (+ v 1))\n")
                 path = home / "wide.txt"
                 path.write_bytes(b"x" * 350)
                 subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],

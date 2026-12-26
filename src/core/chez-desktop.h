@@ -49,9 +49,24 @@ struct Input
     events.push_back ({key, std::move (chord)});
   }
 
+  bool control_punctuation (uint32_t code)
+  {
+    switch (code)
+      {
+      case '/': case '_': case '.': case ';':
+        {
+          char chord[] = {'C', '-', char (code), '\0'};
+          action (chord);
+          return true;
+        }
+      default: return false;
+      }
+  }
+
   bool meta_character (uint32_t code, bool ctrl, bool shift)
   {
     if (code < 33 || code > 126) return false;
+    if (ctrl && code == '/') code = '_';
     if ('A' <= code && code <= 'Z') code += 'a' - 'A';
     bool letter = 'a' <= code && code <= 'z';
     if (!ctrl && shift && letter) code -= 'a' - 'A';

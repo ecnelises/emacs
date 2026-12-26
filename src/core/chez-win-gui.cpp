@@ -272,6 +272,37 @@ special_key (WPARAM key)
     }
 }
 
+// Translate just the punctuation key under the active layout. Ignore
+// Control and Alt here so a control character cannot hide the key, and
+// leave pending dead keys alone. Right Alt belongs to AltGr input.
+bool
+control_shortcut (Window &w, const MSG &msg)
+{
+  auto key = msg.wParam;
+  if (w.composing || key == VK_PROCESSKEY || GetKeyState (VK_CONTROL) >= 0
+      || GetKeyState (VK_RMENU) < 0)
+    return false;
+  bool alt = GetKeyState (VK_MENU) < 0;
+  bool shift = GetKeyState (VK_SHIFT) < 0;
+  if ((key >= VK_OEM_1 && key <= VK_OEM_102) || key == VK_DIVIDE)
+    {
+      BYTE keyboard[256] {};
+      if (shift) keyboard[VK_SHIFT] = 0x80;
+      wchar_t chars[4];
+      auto count = ToUnicodeEx (UINT (key), (msg.lParam >> 16) & 0xff, keyboard, chars,
+                                int (std::size (chars)), 4, GetKeyboardLayout (0));
+      if (count == 1 && (alt ? w.meta_character (chars[0], true, shift)
+                            : w.control_punctuation (chars[0])))
+        return true;
+    }
+  if (alt) return false;
+  if (key == VK_OEM_PLUS || key == VK_ADD) w.action ("s-=");
+  else if (key == VK_OEM_MINUS || key == VK_SUBTRACT) w.action ("s--");
+  else if (key == '0' || key == VK_NUMPAD0) w.action ("s-0");
+  else return false;
+  return true;
+}
+
 LRESULT
 Window::message (UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -650,16 +681,10 @@ try
           continue;
         }
       if (message.message == WM_QUIT) return quit;
-      // Consume zoom shortcuts before TranslateMessage can enqueue
-      // printable WM_CHAR events on an international keyboard.
-      if (message.hwnd == editor->hwnd && message.message == WM_KEYDOWN && !editor->composing
-          && GetKeyState (VK_CONTROL) < 0 && GetKeyState (VK_MENU) >= 0)
-        {
-          auto key = message.wParam;
-          if (key == VK_OEM_PLUS || key == VK_ADD) { editor->action ("s-="); continue; }
-          if (key == VK_OEM_MINUS || key == VK_SUBTRACT) { editor->action ("s--"); continue; }
-          if (key == '0' || key == VK_NUMPAD0) { editor->action ("s-0"); continue; }
-        }
+      // Consume shortcuts before TranslateMessage can enqueue text.
+      if (message.hwnd == editor->hwnd && message.message == WM_KEYDOWN
+          && control_shortcut (*editor, message))
+        continue;
       TranslateMessage (&message);
       DispatchMessageW (&message);
     }
