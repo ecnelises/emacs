@@ -122,6 +122,7 @@
       "eval-region" "eval-buffer" "load-file" "ielm" "run-scheme-script"
       "racket-run" "racket-test" "ocaml-run" "scheme-repl" "scheme-eval" "scheme-eval-insert"
       "run-scheme" "scheme-send-region" "scheme-send-definition" "scheme-send-last-sexp"
+      "scheme-load-file" "racket-enter" "ocaml-load-file"
       "racket-repl" "racket-send-region" "racket-send-definition" "racket-send-last-sexp"
       "ocaml-repl" "ocaml-eval-region" "ocaml-eval-phrase" "ocaml-eval-last-phrase"))
 

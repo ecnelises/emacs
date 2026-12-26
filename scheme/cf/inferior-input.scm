@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Choose source text without invoking a reader or evaluating any of it.
 (library (cf inferior-input)
-  (export interaction-range interaction-bytes)
+  (export interaction-range interaction-bytes load-interaction)
   (import (chezscheme) (only (cf syntax) c-structure) (only (cf ocaml) ocaml-lex ocaml-word?)
           (only (cf structural) scheme-form-range check-interaction))
 
@@ -59,6 +59,27 @@
   (define (interaction-range mode text p last?)
     (if (eq? mode 'ocaml) (ocaml-range text p last?)
         (scheme-form-range mode text p last?)))
+
+  ;; Only a quoted file name crosses into the interpreter. Scheme,
+  ;; Racket and OCaml share backslash and quote escapes but differ in
+  ;; their escapes for non-ASCII characters. Preserve Unicode verbatim.
+  (define (load-interaction mode path)
+    (define out (open-output-string))
+    (write-char #\" out)
+    (string-for-each
+      (lambda (c)
+        (when (eq? (char-general-category c) 'Cc)
+          (error 'repl "File name contains a control character"))
+        (when (memv c '(#\\ #\")) (write-char #\\ out))
+        (write-char c out))
+      path)
+    (write-char #\" out)
+    (let ((s (get-output-string out)))
+      (case mode
+        ((scheme) (string-append "(load " s ")"))
+        ((racket) (string-append "(require racket/enter)\n(enter! (file " s "))"))
+        ((ocaml) (string-append "#use " s ";;"))
+        (else (error 'repl "Unknown interpreter" mode)))))
 
   (define (ocaml-suffix text)
     (define issue (ocaml-lex text (lambda (a b k) (void)) #f #f #f))

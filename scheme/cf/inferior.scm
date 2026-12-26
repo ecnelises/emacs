@@ -39,29 +39,37 @@
       (error 'repl "Use a local buffer for an inferior interpreter"))
     (when (and what (not (eq? mode (ctx 'mode)))) (error 'repl "Choose a source buffer" mode))
     (unless (file-directory? dir) (error 'repl "No working directory" dir))
-    (let ((input (and what (interaction-bytes mode (source ctx mode what))))
-          (argv (arguments mode)))
+    (when (and (eq? what 'file) (not (zero? scope)))
+      (error 'repl "Widen before loading the entire file"))
+    (let* ((file (and (eq? what 'file) (ctx 'script-path mode)))
+           (input (and what (interaction-bytes mode
+                              (if file (load-interaction mode file) (source ctx mode what)))))
+           (argv (arguments mode)))
       (when input
-        (unless (ctx 'confirm (format "Send ~a to the local ~a REPL?"
-                                      (case what
-                                        ((region) "region")
-                                        ((last) (if (eq? mode 'ocaml) "last phrase" "last expression"))
-                                        (else (if (eq? mode 'ocaml) "phrase" "definition")))
-                                      mode))
+        (unless (ctx 'confirm
+                  (if file (format "Load saved ~a in the local ~a REPL?" (path-last file) mode)
+                      (format "Send ~a to the local ~a REPL?"
+                        (case what
+                          ((region) "region")
+                          ((last) (if (eq? mode 'ocaml) "last phrase" "last expression"))
+                          (else (if (eq? mode 'ocaml) "phrase" "definition")))
+                        mode)))
           (error 'repl "Cancelled"))
         (unless (and (= stamp (ctx 'stamp)) (= scope (ctx 'scope))
-                     (eq? mode (ctx 'buffer-mode slot)) (equal? dir (ctx 'buffer-directory slot)))
+                     (eq? mode (ctx 'buffer-mode slot)) (equal? dir (ctx 'buffer-directory slot))
+                     (or (not file) (equal? file (ctx 'script-path mode))))
           (error 'repl "Source changed. Send again")))
       (open-inferior-buffer! ctx dir mode argv input)))
 
   (define (inferior-commands)
-    (define (commands mode open region current last)
+    (define (commands mode open region current last file)
       (define (cmd name what description)
         (session-command (symbol->string name) (format "~a ~a REPL." description mode) '#()
           (lambda (ctx) (invoke ctx mode what))))
       (when (assq mode (registered-modes))
         (mode-default-key! mode "C-c C-z" open)
         (mode-default-key! mode "C-c C-r" region)
+        (mode-default-key! mode "C-c C-l" file)
         (mode-default-key! mode "C-c C-d" current)
         (mode-default-key! mode "C-c C-e" (if (eq? mode 'ocaml) current last))
         ;; Keep Scheme's live editor extension keys.
@@ -69,10 +77,14 @@
           (mode-default-key! mode "C-M-x" current)
           (mode-default-key! mode "C-x C-e" last)))
       (list (cmd open #f "Open the local")
+            (cmd file 'file "Load the saved file in the")
             (cmd region 'region "Send the active region to the")
             (cmd current 'current "Send the form at point to the")
             (cmd last 'last "Send the preceding form to the")))
     (append
-      (commands 'scheme 'run-scheme 'scheme-send-region 'scheme-send-definition 'scheme-send-last-sexp)
-      (commands 'racket 'racket-repl 'racket-send-region 'racket-send-definition 'racket-send-last-sexp)
-      (commands 'ocaml 'ocaml-repl 'ocaml-eval-region 'ocaml-eval-phrase 'ocaml-eval-last-phrase))))
+      (commands 'scheme 'run-scheme 'scheme-send-region 'scheme-send-definition
+                'scheme-send-last-sexp 'scheme-load-file)
+      (commands 'racket 'racket-repl 'racket-send-region 'racket-send-definition
+                'racket-send-last-sexp 'racket-enter)
+      (commands 'ocaml 'ocaml-repl 'ocaml-eval-region 'ocaml-eval-phrase
+                'ocaml-eval-last-phrase 'ocaml-load-file))))

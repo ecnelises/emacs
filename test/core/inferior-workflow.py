@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from editor_pty import editor
 
 switch, region, current, last = b"\x03\x1a", b"\x03\x12", b"\x03\x04", b"\x03\x05"
+load = b"\x03\x0c"
 yes, end = b"yes\r", b"\x1b>"
 
 with TemporaryDirectory(prefix="Live interpreters 测试 ") as tmp:
@@ -29,6 +30,22 @@ with TemporaryDirectory(prefix="Live interpreters 测试 ") as tmp:
         send(b"\x03\x0a", b"Term line mode")
         send(switch, b"Returned to source")
         check(b"", source)
+
+    # Saving, external replacement during confirmation, and actual
+    # interpreter input all use the same literal path.
+    script = root / 'say "hello" \\ 例.scm'
+    definition = "(define loaded 3564)\n"
+    with editor(script, definition) as (send, check):
+        send(b" " + load, b"Save or reconcile")
+        check(b"", " " + definition)
+        send(load, b"Type yes")
+        script.write_text("(exit)\n")
+        send(yes, b"Save or reconcile")
+        script.write_text(" " + definition)
+        send(load + yes, b"chez>")
+        send(b"(+ loaded 13)\r", b"3577")
+        send(switch, b"Returned to source")
+        check(b"", " " + definition)
 
     # Test mode keys and PTY input on builders without these interpreters.
     # The recorder also checks literal argv and the child's directory.

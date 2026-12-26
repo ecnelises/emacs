@@ -1644,6 +1644,7 @@ argument starts another interpreter in the same directory.
 | Key | Scheme | Racket | OCaml |
 | --- | --- | --- | --- |
 | `C-c C-z` | `run-scheme` | `racket-repl` | `ocaml-repl` |
+| `C-c C-l` | `scheme-load-file` | `racket-enter` | `ocaml-load-file` |
 | `C-c C-r` | `scheme-send-region` | `racket-send-region` | `ocaml-eval-region` |
 | `C-c C-d` | `scheme-send-definition` | `racket-send-definition` | `ocaml-eval-phrase` |
 | `C-c C-e` | `scheme-send-last-sexp` | `racket-send-last-sexp` | `ocaml-eval-phrase` |
@@ -1652,8 +1653,15 @@ Sending asks for confirmation and visits the REPL. It runs the current
 buffer text with your account's permissions. Send trusted code at a fresh
 prompt. In Racket and OCaml, `C-M-x` sends the current form and `C-x C-e`
 the preceding one. Scheme retains the live extension commands on those
-two keys. For a Racket module with `#lang`, run the saved file with
-`C-c C-k` or send selected expressions in the REPL's language. OCaml
+two keys.
+
+Use `C-c C-l` to load the entire saved file at the prompt. Save and
+widen first. This uses Chez `load`, Racket `enter!` or OCaml `#use`.
+For a Racket module with `#lang`, `enter!` makes private definitions
+available. Type `(enter! #f)` to leave the module. Use `C-c C-k` in
+the source buffer to run the file in a separate process.
+
+When sending a selection or a form, OCaml
 inserts a missing `;;` in the input. Use a region for ambiguous phrase
 boundaries. Lines longer than 4095 UTF-8 bytes and terminal control
 characters other than tabs and line endings are rejected.

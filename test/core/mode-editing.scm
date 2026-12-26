@@ -35,6 +35,10 @@
   (check module (form 'ocaml (string-append module "\n" group) 22 #f))
   (check "next;;" (form 'ocaml "f \";;\";; next;; x" 15 #t))
   (check "s;; (* ;; *)\r" (input 'ocaml "s;; (* ;; *)\r\n"))
+  (check "#use \"C:\\\\src\\\\demo.ml\";;\r" (input 'ocaml (load-interaction 'ocaml "C:\\src\\demo.ml")))
+  (check "(require racket/enter)\r(enter! (file \"a \\\"名\\\".rkt\"))\r"
+         (input 'racket (load-interaction 'racket "a \"名\".rkt")))
+  (check #t (guard (e (else #t)) (load-interaction 'scheme "a\nb.scm") #f))
   (check "{tag|;;|tag};;\r" (input 'ocaml "{tag|;;|tag}"))
   (check "'(x\ry)\r" (input 'scheme "'(x\r\ny)\r\n"))
   (for-each reject '(scheme racket racket ocaml ocaml scheme)

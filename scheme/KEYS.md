@@ -264,6 +264,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c C-k` in Racket or OCaml | Run the saved file in a separate process |
 | `C-c C-t` in Racket | Run `raco test` on the saved file |
 | `C-c C-z` in Scheme, Racket or OCaml | [Open the local REPL](DAILY.md#inferior-interpreters) or return to source |
+| `C-c C-l` in Scheme, Racket or OCaml | Load the saved file or enter the Racket module in that REPL |
 | `C-c C-r` / `C-c C-d` | Send the region / form at point to that REPL |
 | `C-c C-e` | Send the preceding Scheme or Racket expression, or the current OCaml phrase |
 | `C-M-x` / `C-x C-e` in Racket or OCaml | Send the current / preceding form to the interpreter |

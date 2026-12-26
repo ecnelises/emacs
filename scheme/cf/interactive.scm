@@ -451,7 +451,7 @@
                (submit!)
                (project 'window 'new-frame j)))
             ((projects) (project 'known (car args)))
-            ((default-directory project-current project-files project-buffers)
+            ((default-directory project-current project-files project-buffers script-path)
              (apply project op args))
             ((project-root) (project 'root))
             ((agenda-files) (workspace 'agenda-history 'list (car args)))
