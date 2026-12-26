@@ -293,8 +293,8 @@ if(BUILD_TESTING)
       if(NOT chez_has_treesitter)
         set_property(TEST core.chez-tty APPEND PROPERTY ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")
       endif()
-      # This source-only suite starts the interpreter and recompiles all
-      # libraries for each PTY session. Keep the per-key deadlines intact.
+      # The source-only suite compiles its own temporary library tree on
+      # first use and starts an independent interpreter for each session.
       chez_pty_timeout(core.chez-tty 240)
       chez_pty_timeout(core.chez-coding 90)
     endif()

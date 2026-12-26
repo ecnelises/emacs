@@ -15,8 +15,8 @@ import termios
 import time
 
 
-startup_timeout = int(os.environ.get("CHEZ_TEST_STARTUP_TIMEOUT", 3))
 embedded = sys.argv[1] == "--embedded"
+startup_timeout = int(os.environ.get("CHEZ_TEST_STARTUP_TIMEOUT", 3 if embedded else 15))
 if embedded:
     chez = Path(sys.argv[2]).resolve()
     scheme = Path(sys.argv[3]).resolve()
@@ -29,9 +29,16 @@ elif sys.argv[1] == "--package":
     scheme = bundle / "scheme"
     chez = bundle / "chez"
 else:
-    command = sys.argv[1:]
-    scheme = Path(sys.argv[-2]).parent
+    # The first interpreter imports from source. Reuse its compiled
+    # libraries across the remaining PTYs without writing into the
+    # checkout or sharing cached objects with another test run.
+    cache = tempfile.TemporaryDirectory(prefix="rev-chez-libraries-")
+    script = Path(sys.argv[-2]).resolve()
+    scheme = Path(cache.name) / "scheme"
+    shutil.copytree(script.parent, scheme,
+                    ignore=shutil.ignore_patterns("*.fasl", "__pycache__"))
     chez = sys.argv[1]
+    command = [chez, "--compile-imported-libraries", *sys.argv[2:-2], scheme / script.name, sys.argv[-1]]
 
 
 class Screen:
