@@ -25,6 +25,9 @@ find_window (HWND window, LPARAM lp)
   if (owner != search.pid) return TRUE;
   wchar_t kind[64], caption[512];
   if (!GetClassNameW (window, kind, 64) || std::wstring_view (kind) != search.kind) return TRUE;
+  // EnumWindows can see a dialog while its controls are still being
+  // created. Wait for initialization to finish before sending input.
+  if (std::wstring_view (kind) == L"#32770" && !IsWindowVisible (window)) return TRUE;
   if (search.caption && (!GetWindowTextW (window, caption, 512)
                          || std::wstring_view (caption).find (search.caption) == std::wstring_view::npos))
     return TRUE;
@@ -221,6 +224,14 @@ wmain (int argc, wchar_t **argv)
 
   HWND dialog = nullptr;
   DWORD_PTR result;
+  auto answer = [&] (int id) {
+    HWND button = nullptr;
+    return child.wait ([&] {
+      dialog = child.find (L"#32770", L"Rev Emacs");
+      button = dialog ? GetDlgItem (dialog, id) : nullptr;
+      return button && IsWindowVisible (button) && IsWindowEnabled (button);
+    }) && PostMessageW (button, BM_CLICK, 0, 0);
+  };
   auto execute = [&] (const wchar_t *name) {
     if (!command (editor, 1, L"&Commands")
         || !child.wait ([&] { dialog = child.find (L"#32770", L"M-x"); return dialog; }))
@@ -306,9 +317,7 @@ wmain (int argc, wchar_t **argv)
       || !child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); }))
     return failed ("The Windows GUI did not switch back to the file buffer");
   PostMessageW (editor, WM_CHAR, L'?', 0);
-  if (!click (197)
-      || !child.wait ([&] { dialog = child.find (L"#32770", L"Rev Emacs"); return dialog; })
-      || !PostMessageW (GetDlgItem (dialog, IDCANCEL), BM_CLICK, 0, 0)
+  if (!click (197) || !answer (IDCANCEL)
       || !child.wait ([&] { return !IsWindow (dialog); })
       || !command (editor, 0, L"&Save\t")
       || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ?"; }))
@@ -387,17 +396,13 @@ wmain (int argc, wchar_t **argv)
   PostMessageW (editor, WM_KEYDOWN, VK_UP, 0);
   PostMessageW (editor, WM_KEYDOWN, VK_HOME, 0);
   PostMessageW (editor, WM_CHAR, L'!', 0);
-  auto answer_close = [&] (int id) {
-    if (!PostMessageW (editor, WM_CLOSE, 0, 0)
-        || !child.wait ([&] { dialog = child.find (L"#32770", L"Rev Emacs"); return dialog; }))
-      return false;
-    HWND button = GetDlgItem (dialog, id);
-    return button && PostMessageW (button, BM_CLICK, 0, 0);
-  };
-  if (!answer_close (IDCANCEL) || !child.wait ([&] { return !IsWindow (dialog); })
-      || contents (file) != "中文!😀initial\r\nZ" || !IsWindow (editor))
+  if (!PostMessageW (editor, WM_CLOSE, 0, 0) || !answer (IDCANCEL)
+      || !child.wait ([&] { return !IsWindow (dialog) && IsWindowEnabled (editor); }))
+    return failed ("Cannot cancel the save prompt on close");
+  if (contents (file) != "中文!😀initial\r\nZ" || !IsWindow (editor))
     return failed ("Cancelling close did not keep the unsaved document open");
-  if (!answer_close (IDYES) || WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+  if (!PostMessageW (editor, WM_CLOSE, 0, 0) || !answer (IDYES)
+      || WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code
       || contents (file) != "!中文!😀initial\r\nZ")
     return failed ("Save on close lost edits");
