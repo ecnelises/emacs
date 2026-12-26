@@ -227,3 +227,32 @@ with TemporaryDirectory() as tmp:
         send(literal + "新\r".encode(), b"search  1")
         check(b"", "(define 新 1)\r\n", lib)
     print("Shared project index, unsaved edits, same-size replacement and invalid sources passed")
+
+# An earlier "yes" is provisional. Neither it nor "!" may publish a
+# partial change if a target is rewritten during a later question.
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    (root / ".chez-project").touch()
+    main, other = root / "main.scm", root / "other.scm"
+    original = "(define before 1)\n"
+    external = "(define before 2)\n"
+    query = project + b"rbefore\rafter\r"
+    question = b"Replace? y n ! q"
+    for stale, companions in ((main, (other,)), (other, ()), (other, (other,))):
+        other.write_text(original)
+        with editor(main, original, companions=companions) as (send, check):
+            send(query, question)
+            send(b"y", question)
+            stat = stale.stat()
+            stale.write_text(external)
+            os.utime(stale, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            send(b"!", b"Source changed on disk")
+            send(save_all, b"Saved 0 buffers")
+            assert stale.read_text() == external
+            assert (main if stale == other else other).read_text() == original
+            if companions:
+                # The second review starts after the rewrite. The open
+                # file's saved text still does not match the disk.
+                send(query + b"!", b"Source changed on disk")
+                send(save_all, b"Saved 0 buffers")
+    print("Open, closed and previously accepted stale project targets rejected as a group")

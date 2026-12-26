@@ -1548,7 +1548,10 @@ default. Set `case-fold-search` to `#f` for case-sensitive matches. In
 `\9` for groups. Answer `y`, `n` or `!` for all remaining matches. `q`
 finishes with accepted edits, `C-g` cancels everything. The command
 reviews up to 4096 edits in 128 files. It opens the selected files,
-checks revisions, then applies one undoable batch. Review and save with
+checks revisions, then applies one undoable batch. Local edits are
+preserved. A change on disk since the buffer was read or during a
+review cancels the batch. Compare or revert stale buffers before
+retrying. This also applies to server renames and code actions. Review and save with
 `C-u C-x s`. Native SSH search still uses literal text.
 
 Use a selection or place point on an identifier. One match jumps directly.

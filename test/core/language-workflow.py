@@ -216,6 +216,11 @@ with tempfile.TemporaryDirectory() as tmp:
         send(lsp + b"Rcorrect\r", b"Review rename")
         send(b"\r", b"Rename cancelled")
         send(save_all, b"Saved 0 buffers")
+        other.write_text("square + external")
+        send(lsp + b"Rcorrect\r", b"changed on disk")
+        send(save_all, b"Saved 0 buffers")
+        assert other.read_text() == "square + external"
+        other.write_text("square")
         send(b"\x18\x1b[C\x18k", b"Buffer closed")
         # Closing other.c returns directly to the last visited file.c.
         send(lsp + b"Rclosecheck\r", b"Apply 2 edits in 2 files")
