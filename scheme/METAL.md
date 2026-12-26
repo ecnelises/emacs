@@ -39,6 +39,13 @@ folds, heading layout, inline labels, styles and visible line groups.
 It updates input state independently of the ruler. Changing cursor shape
 does not reinstall fonts or rebuild the Org layout.
 
+For two successive complete foreground-only maps, the host compares the
+temporary colors actually held by TextKit with each requested run and
+the gaps between runs. It updates only mismatched ranges. Switching
+documents, changing the palette, or applying fonts, underlines,
+folds or overlapping styles goes through the full styling path.
+No previous document string or copy of its color map is retained.
+
 With the `'system` palette, each window follows the application's effective
 appearance. The host assigns it explicitly to the window and observes
 changes until the user selects a fixed palette. On the test Mac an

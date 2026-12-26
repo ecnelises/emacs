@@ -409,6 +409,114 @@ checkSequenceUI (void)
 }
 
 static void
+toggleSyntax (NSWindow *w)
+{
+  key (w, @"c", 8, NSEventModifierFlagControl);
+  key (w, @";", 41, 0);
+  key (w, @"s", 1, 0);
+}
+
+// Include every gap and offscreen run. AppKit is free to split or
+// coalesce equal attributes after a replacement.
+static NSAttributedString *
+sourceInk (NSTextView *v)
+{
+  NSMutableAttributedString *copy = [[NSMutableAttributedString alloc] initWithString:v.string];
+  for (NSUInteger i = 0; i < copy.length; )
+    {
+      NSRange run;
+      NSColor *ink = [v.layoutManager temporaryAttribute:NSForegroundColorAttributeName
+                                       atCharacterIndex:i effectiveRange:&run];
+      if (NSMaxRange (run) <= i || NSMaxRange (run) > copy.length) exit (3);
+      if (ink) [copy addAttribute:NSForegroundColorAttributeName value:ink range:run];
+      i = NSMaxRange (run);
+    }
+  return copy;
+}
+
+static void
+checkSourceColors (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    static NSAttributedString *original, *commented, *withEnd;
+    static NSColor *keyword, *comment;
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    if (++attempts > 100) { NSLog (@"Source color timeout at %d", step); exit (2); }
+    if (![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    NSTextView *v = (NSTextView *)w.firstResponder;
+    BOOL metal = !getenv ("EMACS_COCOA_METAL");
+    if (v.isFieldEditor || (metal && !ready (v))) return;
+    if (!metal) REQUIRE (![v valueForKey:@"metalMetrics"]);
+    if (!step)
+      {
+        if (![v.string hasPrefix:@"int sample"]) return;
+        original = sourceInk (v);
+        keyword = attribute (v, @"int sample", NSForegroundColorAttributeName);
+        comment = attribute (v, @"// finish", NSForegroundColorAttributeName);
+        REQUIRE (keyword && comment && ![keyword isEqual:comment]);
+        [v insertText:@"x" replacementRange:NSMakeRange (0, 0)];
+      }
+    else if (step == 1)
+      {
+        if (![v.string hasPrefix:@"xint sample"]) return;
+        REQUIRE (!attribute (v, @"int sample", NSForegroundColorAttributeName));
+        NSRange old = NSMakeRange (3, original.length - 3), shifted = NSMakeRange (4, old.length);
+        REQUIRE ([[original attributedSubstringFromRange:old]
+                  isEqualToAttributedString:[sourceInk (v) attributedSubstringFromRange:shifted]]);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+      }
+    else if (step == 2)
+      {
+        if (w.documentEdited) return;
+        REQUIRE ([sourceInk (v) isEqualToAttributedString:original]);
+        [v insertText:@"/* 文😀\n" replacementRange:NSMakeRange (0, 0)];
+      }
+    else if (step == 3)
+      {
+        if (![v.string hasPrefix:@"/* 文😀\n"]) return;
+        REQUIRE ([attribute (v, @"int item", NSForegroundColorAttributeName) isEqual:comment]);
+        REQUIRE ([attribute (v, @"int tail", NSForegroundColorAttributeName) isEqual:keyword]);
+        if (metal && !hasInk (v, @"int sample", comment)) return;
+        commented = sourceInk (v);
+        [v insertText:@"*/\n" replacementRange:NSMakeRange ([v.string rangeOfString:@"int item"].location, 0)];
+      }
+    else if (step == 4)
+      {
+        if (![v.string containsString:@"*/\nint item"]) return;
+        REQUIRE ([attribute (v, @"int item", NSForegroundColorAttributeName) isEqual:keyword]);
+        REQUIRE ([attribute (v, @"文😀", NSForegroundColorAttributeName) isEqual:comment]);
+        withEnd = sourceInk (v);
+        toggleSyntax (w);
+      }
+    else if (step == 5)
+      {
+        if (attribute (v, @"int item", NSForegroundColorAttributeName)) return;
+        REQUIRE ([sourceInk (v) isEqualToAttributedString:[[NSAttributedString alloc] initWithString:v.string]]);
+        toggleSyntax (w);
+      }
+    else if (step == 6 || step == 7)
+      {
+        if (step == 6 && !attribute (v, @"int item", NSForegroundColorAttributeName)) return;
+        if (step == 7 && [v.string containsString:@"*/\nint item"]) return;
+        REQUIRE ([sourceInk (v) isEqualToAttributedString:step == 6 ? withEnd : commented]);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+      }
+    else
+      {
+        if (w.documentEdited) return;
+        REQUIRE ([sourceInk (v) isEqualToAttributedString:original]);
+        NSLog (@"%@ shifted source colors, multiline comment, toggle and undo passed", metal ? @"Metal" : @"AppKit");
+        [timer invalidate];
+        key (w, @"q", 12, NSEventModifierFlagCommand);
+      }
+    ++step;
+  }];
+}
+
+static void
 checkSourceUI (void)
 {
   [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
@@ -881,6 +989,7 @@ cf_ui_test (void)
 {
   if (getenv ("CF_UI_EDIT")) { checkEditingUI (); return; }
   if (getenv ("CF_UI_SEQUENCE")) { checkSequenceUI (); return; }
+  if (getenv ("CF_UI_COLORS")) { checkSourceColors (); return; }
   if (getenv ("CF_UI_SOURCE")) { checkSourceUI (); return; }
   if (getenv ("CF_UI_ORG_EDIT")) { checkOrgEditingUI (); return; }
   if (getenv ("CF_UI_LSP")) { checkLanguageUI (); return; }

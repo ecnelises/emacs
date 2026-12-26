@@ -5,7 +5,7 @@ set -eu
 dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
-unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT CF_UI_SOURCE CF_UI_SEQUENCE
+unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT CF_UI_SOURCE CF_UI_SEQUENCE CF_UI_COLORS
 if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
@@ -69,6 +69,9 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then
   printf 'pick abcd123 中文😀\nfixup bcde123 Second\n' | cmp - "$dir/git-rebase-todo"
   awk 'BEGIN {print "int first = 42; /* 中文😀"; for(i=0;i<5000;i++) print "ignored content"; print "FinalComment\n*/\nint last = 7491;"}' > "$dir/window.cpp"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_SOURCE=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/window.cpp"
+  awk 'BEGIN { print "int sample = 314;"; for (i=0; i<1536; i++) print "int item = 27;"; print "// finish */\nint tail = 971;" }' > "$dir/window.cpp"
+  HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_COLORS=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/window.cpp"
+  HOME="$dir" XDG_CONFIG_HOME="$dir" EMACS_COCOA_METAL=appkit CF_UI_COLORS=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/window.cpp"
   if [ -n "${CHEZ_UI_ONLY_EDIT:-}" ]; then exit 0; fi
 fi
 if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then

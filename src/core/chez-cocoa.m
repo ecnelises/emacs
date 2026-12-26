@@ -14,6 +14,7 @@
 @property CGFloat documentLineHeight, documentBaseline;
 @property NSArray<NSFont *> *styleFonts;
 @property BOOL hasStyledText;
+@property BOOL foregroundOnly;
 @property BOOL bindPrintableKeys;
 @property NSArray *orgColors;
 @property NSUInteger anchor;
@@ -1632,6 +1633,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       if (code.hasStyledText)
         [v.textStorage removeAttribute:styledFace range:NSMakeRange (0, v.string.length)];
       code.hasStyledText = NO;
+      code.foregroundOnly = NO;
       v.font = code.fixedFace;
       NSMutableParagraphStyle *style = [NSParagraphStyle.defaultParagraphStyle mutableCopy];
       measure_document_lines (code);
@@ -2060,6 +2062,74 @@ cf_gui_folds (int pane, const unsigned char *bytes, int count)
     }
 }
 
+// AppKit can move, split or discard temporary runs when editing. Compare
+// the actual ink, including gaps, instead of trusting last frame's ranges.
+static void
+sync_ink (NSLayoutManager *layout, NSUInteger start, NSUInteger end, NSColor *ink)
+{
+  while (start < end)
+    {
+      NSRange run;
+      NSColor *old = [layout temporaryAttribute:NSForegroundColorAttributeName
+                              atCharacterIndex:start effectiveRange:&run];
+      if ((old != ink && ![old isEqual:ink]) || NSMaxRange (run) <= start)
+        {
+          NSRange range = NSMakeRange (start, end - start);
+          if (ink)
+            [layout addTemporaryAttribute:NSForegroundColorAttributeName value:ink forCharacterRange:range];
+          else
+            [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:range];
+          return;
+        }
+      start = NSMaxRange (run);
+    }
+}
+
+// Only a complete, ordered foreground map can replace another this way.
+// Switching from underlines, overlays or fonts needs a full cleanup first.
+static BOOL
+foreground_map (const unsigned char *bytes, int count, NSUInteger length, NSUInteger colors)
+{
+  uint32_t end = 0;
+  for (int i = 0; i < count; ++i)
+    {
+      uint32_t row[3];
+      memcpy (row, bytes + i * sizeof row, sizeof row);
+      if (row[0] < end || row[0] >= row[1] || row[1] > length || row[2] >= 8 || row[2] >= colors)
+        return NO;
+      end = row[1];
+    }
+  return YES;
+}
+
+static void
+refresh_ink (CFCodeView *code, const unsigned char *bytes, int count, NSArray *palette)
+{
+  NSLayoutManager *layout = code.layoutManager;
+  NSUInteger start = 0;
+  for (int i = 0; i < count; ++i)
+    {
+      uint32_t row[3];
+      memcpy (row, bytes + i * sizeof row, sizeof row);
+      sync_ink (layout, start, row[0], nil);
+      sync_ink (layout, row[0], row[1], row[2] ? palette[row[2]] : nil);
+      start = row[1];
+    }
+  sync_ink (layout, start, code.string.length, nil);
+}
+
+static void
+repaint_styles (NSScrollView *scroll, ptrdiff_t diagnostic)
+{
+  [scroll.documentView setNeedsDisplay:YES];
+  CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
+  if ([ruler isKindOfClass:CFLineRuler.class])
+    {
+      ruler.diagnostic = diagnostic < 0 ? NSNotFound : (NSUInteger) diagnostic;
+      ruler.needsDisplay = YES;
+    }
+}
+
 void
 cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdiff_t diagnostic,
                ptrdiff_t focus, ptrdiff_t focusEnd, ptrdiff_t preserve)
@@ -2072,6 +2142,16 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
       NSLayoutManager *layout = v.layoutManager;
       NSUInteger n = v.string.length;
       CFCodeView *code = (CFCodeView *)v;
+      BOOL previous = code.foregroundOnly;
+      code.foregroundOnly = !preserve && diagnostic < 0 && focus < 0 && !code.hiddenCharacters.count
+        && !code.hasOrgLayout && !code.hasInlayHints && !code.workbenchTracking
+        && foreground_map (bytes, count, n, host.syntaxColors.count);
+      if (previous && code.foregroundOnly)
+        {
+          refresh_ink (code, bytes, count, host.syntaxColors);
+          repaint_styles (scroll, diagnostic);
+          return;
+        }
       // A negative prefix extends the same document's styled viewport.
       // On edits clear stale fonts from the start of the changed line.
       NSUInteger keep = preserve < 0 ? n : MIN ((NSUInteger)preserve, n);
@@ -2166,13 +2246,7 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
       [code.hiddenCharacters enumerateRangesUsingBlock:^(NSRange r, BOOL *stop) {
         [layout setTemporaryAttributes:@{} forCharacterRange:r];
       }];
-      v.needsDisplay = YES;
-      CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
-      if ([ruler isKindOfClass:CFLineRuler.class])
-        {
-          ruler.diagnostic = diagnostic < 0 ? NSNotFound : (NSUInteger) diagnostic;
-          ruler.needsDisplay = YES;
-        }
+      repaint_styles (scroll, diagnostic);
     }
 }
 
@@ -2220,6 +2294,7 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
               code.hasInlayHints = NO;
               code.hasVirtualLabels = NO;
               code.hasStyledText = NO;
+              code.foregroundOnly = NO;
               // A pane may be switching away from a styled heading or
               // selection. Don't inherit its font, color or private tags.
               if (code.fixedFace && code.orgColors.count)

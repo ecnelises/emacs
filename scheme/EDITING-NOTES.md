@@ -66,6 +66,34 @@ removed colors, multiline comments, Unicode, marked text, overlays,
 folds, windowed styling, undo and renderer changes. Compare both
 renderers with the same timings and isolated fixtures.
 
+Repeated with the foreground comparison in `src/core/chez-cocoa.m` on
+`7d2379278a5`. Same machine and build as above, alternating renderer
+order for five rounds, six warmup pairs then 200 measured pairs each.
+The background PTY diagnostic soak ran throughout both sets. Each
+cell is p50 / p95 / p99 in ms for 1,000 events of a single kind.
+
+| Stage | Input | Original | Compare foreground runs |
+| --- | --- | --- | --- |
+| Metal apply attributes | Insert | 7.93 / 8.49 / 9.03 | 0.23 / 0.24 / 0.25 |
+| Metal post to commit | Insert | 10.59 / 13.52 / 14.62 | 2.68 / 4.59 / 6.19 |
+| Metal post to commit | Delete | 10.21 / 10.96 / 11.49 | 2.40 / 2.65 / 3.01 |
+| AppKit post to draw end | Insert | 9.96 / 12.47 / 13.73 | 2.80 / 5.39 / 6.86 |
+| AppKit post to draw end | Delete | 9.62 / 10.26 / 10.62 | 2.52 / 2.77 / 2.96 |
+
+Original Metal commits exceeded 16 ms once for insert and five times
+for delete. AppKit draw exceeded 16 ms on five deletes. None exceeded
+33 or 100 ms. All corresponding updated stages finished within 16 ms.
+Background Metal feedback was zero for 2,000 original and 1,200 revised
+frames. The revised 400 inserts and 400 deletes with nonzero feedback
+had a post-to-presentation p95 of 27.00 and 26.89 ms respectively.
+Those samples do not establish a presentation improvement.
+
+The UI regression checks the whole attributed source after a prefix
+shift, a multiline comment with astral text, a syntax toggle and undo.
+Both backends passed with Metal validation enabled outside timing runs.
+To roll back, revert the foreground comparison in the Cocoa host. The
+probe and tests can run separately. Scheme profiles need no changes.
+
 ## Client and parser latency, December 26, 2026
 
 F/H, high. On macOS arm64 with the daily Release app at `e008ad26fe9`
