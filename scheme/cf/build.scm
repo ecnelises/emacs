@@ -2,7 +2,7 @@
 (library (cf build)
   (export make-build build-offset build-column-unit step-build-location
           (rename (lines build-output-lines) (location build-location)))
-  (import (chezscheme) (only (cf hooks) project-commands) (only (cf cells) cell)
+  (import (chezscheme) (only (cf hooks) project-commands editor-tool) (only (cf cells) cell)
           (only (cf runtime) buffer-value) (only (cf tools) program-arguments))
 
   (define launch (foreign-procedure "cf_job_start" (string string) int))
@@ -37,8 +37,9 @@
       (and entry ((if (eq? kind 'compile) cadr caddr) entry))))
 
   ;; Only recognize location prefixes. Output is never Scheme or shell input.
-  (define (location line)
+  (define (location line . units)
     (define n (string-length line))
+    (define racket? (and (pair? units) (eq? (car units) 'racket)))
     (define (after i token)
       (let ((j (+ i (string-length token))))
         (and (<= j n) (string=? (substring line i j) token) j)))
@@ -99,8 +100,10 @@
                (case (string-ref line i)
                  ((#\:) (let ((row (number (+ i 1) ":")))
                           (and (> i start) row (not (timestamp? i))
-                               (let ((col (or (number (cdr row) ":") (number (cdr row) #f))))
-                                 (list (substring line start i) (car row) (if col (car col) 1))))))
+                               (let ((col (or (number (cdr row) ":" #t) (number (cdr row) #f #t))))
+                                 (list (substring line start i) (car row)
+                                       (cond ((not col) 1) (racket? (+ 1 (car col)))
+                                             (else (max 1 (car col)))))))))
                  ((#\() (or (msvc i) (loop (+ i 1))))
                  (else (loop (+ i 1))))))
         ;; Chez reader and expander errors end in "at line N, char M of PATH".
@@ -138,6 +141,7 @@
                      (let* ((name (path-last (substring command i j)))
                             (tool (if (equal? (path-extension name) "exe") (path-root name) name)))
                        (cond ((member tool '("xcrun" "ccache" "sccache" "command" "exec")) (driver j))
+                             ((member tool '("racket" "raco")) 'racket)
                              ((member tool '("clang" "clang++" "swift" "swiftc" "swift-frontend"
                                              "ocaml" "ocamlc" "ocamlopt" "dune")) 'utf-8)
                              (else 'scalar)))))))))
@@ -154,6 +158,9 @@
         (case unit
           ((utf-8) (values (+ p 1) (cond ((< c 128) 1) ((< c 2048) 2) ((< c 65536) 3) (else 4))))
           ((utf-16) (values (+ p 1) (if (< c 65536) 1 2)))
+          ;; Racket ports expand tabs to multiples of eight. Every other
+          ;; character, including a wide glyph, occupies one column.
+          ((racket) (values (+ p 1) (if (= c 9) (- 8 (modulo (- column 1) 8)) 1)))
           ((display) (let-values (((width glyph end) (cell s p (- column 1)))) (values end width)))
           (else (values (+ p 1) 1)))))
     (let line ((p 0) (r 1))
@@ -217,27 +224,39 @@
     (define used 0)
     (define end 0)
     (define truncated? #f)
+    (define (run-arguments mode kind script)
+      (let ((runner (if (eq? mode 'scheme)
+                        (list (or (getenv "EMACS_CHEZ") "chez") "--script")
+                        (editor-tool (if (eq? kind 'racket-test) 'test 'run) mode))))
+        (unless runner (error 'build "No runner configured" mode))
+        (program-arguments (append runner (list script)))))
     (define (start kind)
       (when active (error 'build "A job is running. Stop it first"))
       (let* ((dir (root-of))
              (key (string-append (symbol->string kind) dir))
-             (script (and (eq? kind 'script) (script-path)))
+             (mode (case kind
+                     ((script) 'scheme) ((racket-run racket-test) 'racket)
+                     ((ocaml-run) 'ocaml) (else #f)))
+             (script (and mode (script-path mode)))
              (suggestion (and (memq kind '(compile test)) (suggest dir kind)))
              (previous (hashtable-ref commands key #f))
              (default (if (and previous (equal? (car previous) suggestion)) (cdr previous) suggestion))
-             (input (prompt (if script (format "Run saved ~a? Type yes" (path-last script))
+             (input (prompt (if script (format "~a saved ~a? Type yes"
+                                         (if (eq? kind 'racket-test) "Test" "Run") (path-last script))
                                 (format "~a in ~a~a" kind (path-last dir)
                                   (if default (format " [~a]" default) "")))))
              (cmd (cond (script
                          (unless (equal? input "yes") (error 'build "Cancelled"))
                          ;; Re-check disk after the modal prompt.
-                         (unless (equal? script (script-path)) (error 'build "Script changed"))
-                         (program-arguments (list (or (getenv "EMACS_CHEZ") "chez") "--script" script)))
+                         (unless (equal? script (script-path mode)) (error 'build "Script changed"))
+                         (run-arguments mode kind script))
                         ((equal? input "") default)
                         (else input))))
         (unless (or script (and cmd (not (memv #\nul (string->list cmd)))))
           (error 'build "Enter a shell command"))
-        (let ((unit (if script 'scalar (build-column-unit cmd)))
+        (let ((unit (case mode
+                      ((scheme) 'scalar) ((racket) 'racket) ((ocaml) 'utf-8)
+                      (else (build-column-unit cmd))))
               (stamp (current-time 'time-utc)))
           (when (zero? (if script (launch-program dir cmd (bytevector-length cmd)) (launch dir cmd)))
             (error 'build "Cannot start command"))
@@ -279,13 +298,13 @@
                         (set! used (min size (+ used n))))
                       (and (> budget 1) (loop (- budget 1)))))))))
     (define (select i)
-      (let* ((line (vector-ref log i)) (loc (location line)))
+      (let* ((line (vector-ref log i)) (loc (location line columns)))
         (set! cursor i)
         (when loc (visit root started (car loc) (cadr loc) (caddr loc) columns))
         line))
     (lambda (op)
       (case op
-        ((compile test script shell) (start op))
+        ((compile test script racket-run racket-test ocaml-run shell) (start op))
         ((poll) (poll))
         ((running?) active)
         ((stop) (if active (begin (cancel root) (finish "Job stopped")) status))

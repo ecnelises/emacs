@@ -19,6 +19,26 @@ def exercise(root, name, code, command, profile="", rebuild=True, failure=1):
             send(b"\x18pc\r", b"compile exited 0", 30)
 
 
+def run_saved(path, code, mode, failure, marker, profile=""):
+    result = mode + b"-run exited "
+    with editor(path, code, profile) as (send, check):
+        send(b"!\x03\x0b", b"Save or reconcile")
+        send(undo + b"\x03\x0b", b"Type yes")
+        send(b"no\r", b"Cancelled")
+        send(b"\x18pe", b"Type yes")
+        send(b"yes\r", result + failure, 30)
+        send(b"\x18pn", marker)
+        send(b"\x03z:", b"Eval Scheme")
+        send(b"(point)\r", f"=> {code.index('missing')}".encode())
+        check(b"\x04" * len("missing") + b"42", code.replace("missing", "42"))
+        if not profile:
+            send(b"\x03\x0b", b"Type yes")
+            send(b"yes\r", result + b"0", 30)
+        if mode == b"racket":
+            send(b"\x03\x14", b"Test saved ")
+            send(b"yes\r", b"racket-test exited 0", 30)
+
+
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
     (root / ".chez-project").touch()
@@ -37,6 +57,16 @@ with TemporaryDirectory() as tmp:
     if shutil.which("ocamlc", path="/usr/bin:/bin"):
         exercise(root, "main.ml", ml, "ocamlc -c main.ml", failure=2)
         print("OCaml next-error, edit and rebuild passed")
+    if shutil.which("ocaml", path="/usr/bin:/bin"):
+        run_saved(root / "file name.ml", ml, b"ocaml", b"2", b'file name.ml", line 2')
+    racket = '#lang racket/base\n\t(displayln (list "你😀" missing))\n(module+ test (void))\n'
+    profile = ""
+    if not all(shutil.which(tool, path="/usr/bin:/bin") for tool in ("racket", "raco")):
+        # A deterministic port location even on systems without Racket.
+        profile = """(editor-runner! 'racket 'run "/bin/sh" "-c"
+                      "echo 'file name.rkt:2:30: unbound'; exit 1")
+                     (editor-runner! 'racket 'test "/bin/true")"""
+    run_saved(root / "file name.rkt", racket, b"racket", b"1", b"file name.rkt:2:30", profile)
     if shutil.which("clang++", path="/usr/bin:/bin"):
         exercise(root, "main.cpp", "int main() {\n  /* 你😀 */ return missing;\n}\n",
                  "clang++ -fsyntax-only main.cpp")

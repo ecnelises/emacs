@@ -219,6 +219,10 @@ In a prompt `C-g` cancels just that prompt.
 
 | Keys | Action |
 | --- | --- |
+| `C-x p e` | Confirm and run a saved local Scheme, Racket or OCaml file |
+| `C-c C-k` in Racket or OCaml | Run the saved file in a separate process |
+| `C-c C-t` in Racket | Run `raco test` on the saved file |
+| `C-x p O` / `C-x p n` / `C-x p K` | Inspect output / visit the next diagnostic / stop the job |
 | `C-c z z` | Open or resume this project's Chez REPL |
 | `C-c z e` / `C-c z i` | Evaluate trusted Scheme and display / insert the result |
 | `C-c z d` / `C-c z r` / `C-c z n` | Find the lexical binding / references / review a local rename |

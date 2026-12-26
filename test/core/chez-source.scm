@@ -18,6 +18,10 @@
 (check (equal? (build-location "File \"x.mli\", line 3:") '("x.mli" 3 1)))
 (check (not (build-location "File \"x.ml\", line 1, characters -8:")))
 (check (equal? (build-location "ruby: main.rb:3: syntax error") '("main.rb" 3 1)))
+(check (equal? (build-location "space name.rkt:2:0: unbound" 'racket) '("space name.rkt" 2 1)))
+(check (equal? (build-location "   app/main.rkt:2:30" 'racket) '("app/main.rkt" 2 31)))
+(check (= 4 (build-offset "\t你😀x!\r\n" 1 12 'racket)))
+(check (= 3 (build-offset "a\t\t!" 1 17 'racket)))
 (check (equal? (build-location "ruby.exe: C:\\Demo X\\main.rb:3: syntax error")
                '("C:\\Demo X\\main.rb" 3 1)))
 (let ((s "a\r\n你😀é!x\r\n"))
@@ -36,7 +40,8 @@
                   '("clang" "/opt/bin/clang++ a.cpp" " xcrun  swiftc a.swift" "ccache clang -c main.c"
                     "ocamlc.exe app.ml" "dune build" "ocamlopt -o foo bar.ml"))
         (for-each (lambda (command) (check (eq? 'scalar (build-column-unit command)) command))
-                  '("" "make CC=clang" "my-clang" "echo swift" "swift-format"))))))
+                  '("" "make CC=clang" "my-clang" "echo swift" "swift-format"))
+        (check (eq? 'racket (build-column-unit "raco test foo.rkt")))))))
 ;; Compare independently rendered slices with the same range in a
 ;; complete lexical scan. Reuse the same checkpoints in reverse order.
 (let ()
@@ -209,6 +214,9 @@
     (check (eq? 'ocaml (mode-name (mode-for-file file))) file))
   '("parser.ml" "Api.mli" "server.eliom" "server.eliomi"))
 (check (equal? (editor-tool 'server 'ocaml) '("ocamllsp")))
+(check (equal? (editor-tool 'run 'ocaml) '("ocaml")))
+(check (equal? (editor-tool 'run 'racket) '("racket")))
+(check (equal? (editor-tool 'test 'racket) '("raco" "test")))
 (check (equal? (editor-tool 'format 'ocaml) '("ocamlformat" "--name" "%f" "-")))
 (for-each
   (lambda (sample name)

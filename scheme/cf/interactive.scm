@@ -470,7 +470,8 @@
              (unless (memq (car args) '(file directory project-dir sidebar sidebar-refresh sidebar-find
                                        sidebar-project sidebar-hidden sidebar-up sidebar-reveal search regexp
                                        replace-regexp replace-references directory-search diagnostics compile test shell git kill-buffers
-                                       definition references index back script stop output next-error previous-error
+                                       definition references index back script racket-run racket-test ocaml-run
+                                       stop output next-error previous-error
                                        remote-revert remote-disconnect))
                (error 'session "Unknown project action"))
              ;; The Git chooser can delegate to a review buffer, which

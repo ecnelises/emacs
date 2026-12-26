@@ -7,7 +7,8 @@
           kill-ring-limit! kill-ring-limit
           editor-display! automatic-completion! automatic-completion? focus-mode? display-options set-display-option!
           focus-unit! focus-unit install-theme! theme-writer
-          editor-formatter! editor-server! editor-debug-adapter! editor-remote-server! editor-remote-helper! editor-tool editor-file-mode!
+          editor-formatter! editor-runner! editor-server! editor-debug-adapter!
+          editor-remote-server! editor-remote-helper! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
           editor-mode! editor-interpreter! registered-modes mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme) (cf scope) (cf budget) (cf timing))
@@ -162,6 +163,9 @@
     (tool! 'clipboard 'tty (list copy paste)))
 
   (define (editor-formatter! mode . argv) (tool! 'format mode argv))
+  (define (editor-runner! mode action . argv)
+    (unless (memq action '(run test)) (error 'editor-runner! "Expected run or test" action))
+    (tool! action mode argv))
   ;; OpenSSH passes its command through a remote shell. Accept only
   ;; a literal absolute path here, never options or a command line.
   (define (editor-remote-helper! path)

@@ -164,12 +164,14 @@ with TemporaryDirectory() as tmp:
                     send2(b"\x181", b"Single window")
 
                     # M-x over RPC works; evaluation commands are blocked.
-                    blocked = subprocess.run(
-                        [exe, "--rpc", f"--socket={sock}", "command/run",
-                         json.dumps({"name": "eval-expression"})],
-                        env=env, capture_output=True, text=True, timeout=5,
-                    )
-                    assert blocked.returncode != 0 and "disabled over RPC" in blocked.stdout, blocked.stdout
+                    for command in ("eval-expression", "run-scheme-script", "racket-run",
+                                    "racket-test", "ocaml-run"):
+                        blocked = subprocess.run(
+                            [exe, "--rpc", f"--socket={sock}", "command/run",
+                             json.dumps({"name": command})],
+                            env=env, capture_output=True, text=True, timeout=5,
+                        )
+                        assert blocked.returncode != 0 and "disabled over RPC" in blocked.stdout, blocked.stdout
                     listed = rpc(env, sock, "command/list", {"query": "end-of-buffer"})
                     assert any(c["name"] == "end-of-buffer" for c in listed["commands"]), listed
                     send2(b"\x1bx", b"M-x ")

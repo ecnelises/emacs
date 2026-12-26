@@ -1694,6 +1694,8 @@ source editing and tangling without starting an interpreter.
 | Compile | C-x p c | ⌘9 |
 | Test | C-x p t | ⌘8 |
 | Run saved Scheme script | C-x p e | ⌘5 |
+| Run saved Racket or OCaml file | C-c C-k or C-x p e | M-x racket-run or ocaml-run |
+| Test saved Racket file | C-c C-t | M-x racket-test |
 | Run a shell command in the project / buffer directory | C-x p ! / M-! | Project |
 | Start a project shell command in the background | C-x p & | Project |
 | Show output | C-x p O | ⌘7 |
@@ -1728,6 +1730,19 @@ side effects. Changed or unsaved scripts must be reconciled first.
 Use Next Error, edit, save and run again. Go Back restores the previous
 position. Check Scheme Sources remains available for non-executing scans.
 
+In a local Racket or OCaml buffer, `C-c C-k` starts `racket-run` or
+`ocaml-run` after the same confirmation. `C-c C-t` starts `racket-test`.
+Install the interpreter on PATH or declare your own programs in a Scheme
+profile after `(editor-defaults!)`. Each string is a separate argument.
+The editor appends the absolute file name and starts the job in the
+project root. These commands run the file once and do not start a REPL.
+
+```scheme
+(editor-runner! 'racket 'run "racket")
+(editor-runner! 'racket 'test "raco" "test")
+(editor-runner! 'ocaml 'run "ocaml")
+```
+
 Each project can run one job at a time. Run builds in different projects
 concurrently. Stop Job, Build Output and Next Error use the focused
 project. Exiting the editor cancels its jobs. The editor merges standard
@@ -1745,8 +1760,10 @@ Locations use plain `path:line:column:`, `path:line:`, MSVC's
 in exception messages. Windows drive letters are accepted. Use uncolored output
 and root-relative paths. Positions start at one. Direct clang, clang++,
 Swift, Dune and OCaml compiler invocations use UTF-8 byte columns.
-Simple prefixes like `xcrun` and `ccache` work too. Other commands default
-to Unicode scalars. For builds behind a shell script or Make, set the
+Simple prefixes like `xcrun` and `ccache` work too. Racket and raco count
+characters from zero and expand tabs to stops eight columns apart.
+Other commands default to Unicode scalars. For builds behind a shell
+script or Make, set the
 unit in the launching buffer's mode, for example
 `(mode-default! 'cpp 'compilation-column-unit 'utf-8)`. The choices
 are `auto`, `scalar`, `utf-8`, `utf-16` and `display` (terminal cells

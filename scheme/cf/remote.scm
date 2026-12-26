@@ -301,7 +301,7 @@
                           (else (step-build-location log cursor (eq? op 'previous-error)
                                   (lambda (loc) (diagnostic-file root loc))))))
                  (line (and i (vector-ref log i)))
-                 (loc (and line stamp (build-location line)))
+                 (loc (and line stamp (build-location line (report-columns result))))
                  (file (and loc (diagnostic-file root loc))))
             (when i (report-cursor-set! result i))
             (cond (file

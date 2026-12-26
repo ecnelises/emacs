@@ -119,7 +119,8 @@
 
   (define blocked-rpc-commands
     '("eval-expression" "eval-defun" "eval-last-sexp" "eval-print-last-sexp"
-      "eval-region" "eval-buffer" "load-file" "ielm" "run-scheme-script"))
+      "eval-region" "eval-buffer" "load-file" "ielm" "run-scheme-script"
+      "racket-run" "racket-test" "ocaml-run"))
 
   (define (protocol-handle! workspace view focused navigate daemon list-commands run-command request-text)
     (define req-id #f)
