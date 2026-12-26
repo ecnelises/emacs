@@ -1029,7 +1029,8 @@ agenda files and [Workbench history](WORKBENCH.md#startup-and-history).
 | `consult-yank-pop` for session text history | M-y or C-c y | ⌘⇧V |
 | `consult-line` in the current buffer | M-s l | ⌘⇧F |
 | `consult-line-multi` across open buffers | M-s L | ⌘⇧G |
-| `consult-imenu` for source definitions and Org headings | M-g i | ⌘⇧I |
+| `consult-imenu` for source definitions and document headings | M-g i | ⌘⇧I |
+| `consult-imenu-multi` across open buffers | M-g I | |
 | `consult-buffer` for documents, pages and recent files | C-c b | ⌘⇧B |
 | `consult-recent-file` for closed files | C-x C-r | ⌘⇧O |
 | `org-agenda-list` / `org-todo-list` | C-c a a / C-c a t | C-c a a / C-c a t |

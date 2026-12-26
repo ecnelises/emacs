@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf consult)
   (export consult-commands)
-  (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf org-planning) (only (cf org-calendar) advance-day) (cf syntax)
+  (import (chezscheme) (cf interactive) (cf orderless) (cf org-outline) (cf org-planning)
+          (only (cf org-calendar) advance-day) (only (cf imenu) imenu-candidates)
           (cf files) (cf recovery) (cf org-sources) (cf org-agenda)
           (only (cf minibuffer) make-pick-state pick-query pick-action?)
           (only (cf special) page-location page-location-slot)
@@ -113,18 +114,6 @@
           ((#\b) (loop))
           (else (error 'consult "Unknown line action"))))))
 
-  (define (imenu ctx preview?)
-    (let* ((s (ctx 'view 'visible))
-           (entries
-             (case (ctx 'mode)
-               ((org) (org-index s))
-               (else (let-values (((defs refs issue) (language-index (ctx 'mode) s #f))) defs)))))
-      (jump ctx "Imenu"
-        (map (lambda (entry)
-               (let ((row (vector-ref (ctx 'view 'line-at (car entry)) 0)))
-                 (cons (format "~a  ~a" (+ 1 row) (cdr entry)) (cons (ctx 'slot) (car entry)))))
-             entries) preview?)))
-
   (define (tasks ctx files preview? scope)
     (define week? (eq? scope 'week))
     (define calendar? (not (eq? scope 'all)))
@@ -183,8 +172,10 @@
                        '#("M-s L" "s-G")
                        (lambda (ctx)
                          (lines ctx "All lines" (iota (ctx 'count)) preview?)))
-      (session-command "consult-imenu" "Jump to a Scheme definition or Org heading."
-                       '#("M-g i" "s-I") (lambda (ctx) (imenu ctx preview?)))
+      (session-command "consult-imenu" "Jump to a source definition or heading."
+                       '#("M-g i" "s-I") (lambda (ctx) (jump ctx "Imenu" (imenu-candidates ctx #f) preview?)))
+      (session-command "consult-imenu-multi" "Jump to a definition or heading in any open buffer."
+                       '#("M-g I") (lambda (ctx) (jump ctx "Imenu buffers" (imenu-candidates ctx #t) preview?)))
       (session-command "consult-buffer" "Filter open buffers and recent files."
                        '#("C-c b" "s-B") buffers)
       (session-command "consult-recent-file" "Reopen a recent file."

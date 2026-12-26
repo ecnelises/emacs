@@ -187,6 +187,38 @@ For Python, the buffer-local `python-indent-offset` and `indent-tabs-mode`
 are ready when mode hooks run. Set `python-indent-guess-indent-offset`
 to `#f` to disable detection.
 
+### Imenu indexes
+
+`M-x imenu` and `M-g i` search the accessible part of the buffer.
+When the profile includes `(consult-commands)`, `M-g i` uses Consult's
+picker and `M-g I` searches all open buffers. The line and column in a
+candidate start at one. `M-,` returns to the previous location.
+
+Port an Elisp `imenu-generic-expression` to a list of group labels,
+Emacs-style regular expressions and capture numbers (0 through 9).
+Use `#f` for an ungrouped entry. In a Scheme string double the backslashes
+that introduce capture groups.
+
+```scheme
+(import (only (cf runtime) mode-default!))
+(mode-default! 'text 'imenu-generic-expression
+  '(("Part" "^Section: \\([^\r\n]+\\)" 1)
+    (#f "^Task: \\([^\r\n]+\\)" 1)))
+```
+
+For structured input, a buffer-local `imenu-create-index-function`
+takes precedence. It receives one string containing the accessible text.
+Return a list of `(offset . name)` pairs, using zero-based Unicode scalar
+offsets relative to that string. When porting Elisp subtract `point-min`
+from each position and put the offset first. For example, to provide
+two fixed destinations use the following in a profile.
+
+```scheme
+(mode-default! 'text 'imenu-create-index-function
+  (lambda (text)
+    (list (cons 0 "Start") (cons (string-length text) "End"))))
+```
+
 ## Commands and keymaps
 
 - Define an interactive procedure with define-interactive or call

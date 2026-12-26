@@ -6,9 +6,26 @@
 (import (only (cf build) build-offset build-column-unit build-location)
         (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline) (cf org-startup) (cf org-calendar) (cf org-layout)
         (cf org-font-lock) (cf org-inline) (cf org-preview) (cf arguments)
-        (only (cf runtime) with-buffer fresh-runtime forget-buffer! runtime-ref) (cf org-match) (cf orderless) (cf literal) (cf indent) (cf hooks) (cf development))
+        (only (cf runtime) with-buffer fresh-runtime forget-buffer! runtime-ref mode-default!)
+        (only (cf imenu) imenu-index)
+        (cf org-match) (cf orderless) (cf literal) (cf indent) (cf hooks) (cf development))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
 (putenv "CHEZ_EDITOR_GRAMMARS" "")
+(fresh-runtime
+  (lambda ()
+    (mode-default! 'text 'imenu-generic-expression
+      '(("Type" "^type \\([^\r\n]+\\)" 1) (#f "^let \\([^\r\n]+\\)" 1)))
+    (with-buffer 'test 'text
+      (lambda ()
+        (check (equal? (imenu-index 'text "let 中文😀\r\ntype abc\r\n")
+                       '((4 . "中文😀") (14 . "Type  abc"))))
+        (mode-default! 'text 'imenu-create-index-function
+          (lambda (s) (list (cons (string-length s) "End") (cons 0 "Start"))))
+        (check (equal? (imenu-index 'text "😀") '((0 . "Start") (1 . "End"))))))
+    (with-buffer 'source 'racket
+      (lambda ()
+        (check (equal? (map cdr (imenu-index 'racket "#; (define nope 0)\n(struct tag (a b))"))
+                       '("tag")))))))
 (check (not (build-location "2026-12-26 21:55:41.317 xcodebuild[123:456] Warning")))
 (check (equal? (build-location "src/hello world.cpp:3:12: error") '("src/hello world.cpp" 3 12)))
 (check (equal? (build-location "File \"lib/类型.ml\", line 5, characters 0-7:")

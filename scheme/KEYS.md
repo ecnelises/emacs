@@ -142,6 +142,10 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 
 ## Navigation pages
 
+Use `M-x imenu` to pick a definition or heading. `M-g i` works with or
+without Consult. With Consult, `M-g I` also searches other open buffers.
+See [custom indexes](EXTENSIONS.md#imenu-indexes) for profile settings.
+
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
 | Toggle project tree, choose entry | C-c ; B / C-c ; j | C-; B / C-; j |
