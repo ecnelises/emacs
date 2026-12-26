@@ -66,7 +66,10 @@ wmain (int argc, wchar_t **argv)
       std::fputs ("Rev Emacs did not open its terminal buffer\n", stderr);
       return 1;
     }
-  if (!terminal.send ("hello中文\033[D!\030\023") || !terminal.wait ("Saved", 10000))
+  // Exercise ConPTY's NUL encoding for Ctrl+Space, Ctrl+Home and
+  // Ctrl+Right. Typing after a marked word must replace it.
+  constexpr char edit[] = "hello中文\033[D!\033[1;5H\0\033[1;5CHi😀\030\023";
+  if (!terminal.send ({edit, sizeof edit - 1}) || !terminal.wait ("Saved", 10000))
     {
       std::fputs ("Rev Emacs did not save the terminal edit\n", stderr);
       return 1;

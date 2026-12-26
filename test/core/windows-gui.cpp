@@ -126,31 +126,65 @@ desktop_terminal (const wchar_t *editor, const wchar_t *file)
       || !child.wait ([&] { return AttachConsole (child.pid); }))
     return false;
   constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+  COORD second {};
   if (!child.wait ([&] {
         Handle screen (CreateFileW (L"CONOUT$", GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr));
         CONSOLE_SCREEN_BUFFER_INFO info;
         wchar_t row[128];
         DWORD count;
-        return screen && GetConsoleScreenBufferInfo (screen.value, &info)
-          && ReadConsoleOutputCharacterW (screen.value, row, 128, {0, info.srWindow.Top}, &count)
-          && std::wstring_view (row, count).find (L"initial") != std::wstring_view::npos;
+        if (!screen || !GetConsoleScreenBufferInfo (screen.value, &info)
+            || !ReadConsoleOutputCharacterW (screen.value, row, 128, {0, info.srWindow.Top}, &count)
+            || std::wstring_view (row, count).find (L"initial") == std::wstring_view::npos)
+          return false;
+        second = {0, SHORT (info.srWindow.Top + 1)};
+        if (!ReadConsoleOutputCharacterW (screen.value, row, 128, second, &count)) return false;
+        auto pos = std::wstring_view (row, count).find (L"last");
+        if (pos == std::wstring_view::npos) return false;
+        second.X = SHORT (pos + 1);
+        return true;
       }))
     return false;
   Handle input (CreateFileW (L"CONIN$", GENERIC_WRITE, share, nullptr, OPEN_EXISTING, 0, nullptr));
-  INPUT_RECORD keys[2] {};
-  for (auto &event : keys)
+  constexpr DWORD ctrl = LEFT_CTRL_PRESSED;
+  struct Key { WORD code; wchar_t ch = 0; WORD repeat = 1; DWORD mods = 0; };
+  // A console host can send virtual cursor keys with no UnicodeChar.
+  // Combined repeat counts apply to the entire scalar or key sequence.
+  constexpr Key sequence[] = {
+    {'A', L'a', 2}, {0, 0xd83d, 2}, {0, 0xde00, 2}, {VK_LEFT, 0, 2},
+    {VK_SPACE, 0, 1, ctrl}, {VK_RIGHT}, {'1', L'!'},
+    {VK_RIGHT, 0, 1, ctrl}, {'X', L'X'}, {VK_HOME}, {VK_DELETE, 0, 2},
+    {'3', L'#'},
+    {'X', L'\030', 1, ctrl}, {'S', L'\023', 1, ctrl},
+    {'X', L'\030', 1, ctrl}, {'C', L'\003', 1, ctrl}
+  };
+  INPUT_RECORD keys[std::size (sequence)] {};
+  for (size_t i = 0; i < std::size (sequence); ++i)
     {
-      event.EventType = KEY_EVENT;
-      event.Event.KeyEvent.bKeyDown = TRUE;
-      event.Event.KeyEvent.wRepeatCount = 1;
-      event.Event.KeyEvent.dwControlKeyState = LEFT_CTRL_PRESSED;
+      keys[i].EventType = KEY_EVENT;
+      auto &key = keys[i].Event.KeyEvent;
+      key.bKeyDown = TRUE;
+      key.wRepeatCount = sequence[i].repeat;
+      key.dwControlKeyState = sequence[i].mods;
+      key.wVirtualKeyCode = sequence[i].code;
+      key.uChar.UnicodeChar = sequence[i].ch;
     }
-  keys[0].Event.KeyEvent.wVirtualKeyCode = 'X';
-  keys[0].Event.KeyEvent.uChar.UnicodeChar = L'\030';
-  keys[1].Event.KeyEvent.wVirtualKeyCode = 'C';
-  keys[1].Event.KeyEvent.uChar.UnicodeChar = L'\003';
   DWORD count, code;
-  return input && WriteConsoleInputW (input.value, keys, 2, &count) && count == 2
+  // Drag across the middle two letters of "last" on the second row.
+  INPUT_RECORD drag[3] {};
+  for (int i = 0; i < 3; ++i)
+    {
+      drag[i].EventType = MOUSE_EVENT;
+      auto &event = drag[i].Event.MouseEvent;
+      event.dwMousePosition = second;
+      if (i) event.dwMousePosition.X += 2;
+      if (i != 2) event.dwButtonState = FROM_LEFT_1ST_BUTTON_PRESSED;
+      if (i == 1) event.dwEventFlags = MOUSE_MOVED;
+    }
+  auto send = [&] (INPUT_RECORD *data, DWORD size) {
+    return WriteConsoleInputW (input.value, data, size, &count) && count == size;
+  };
+  constexpr DWORD moves = DWORD (std::size (keys)) - 5;
+  return input && send (keys, moves) && send (drag, 3) && send (keys + moves, 5)
     && WaitForSingleObject (child.process.value, 6000) == WAIT_OBJECT_0
     && GetExitCodeProcess (child.process.value, &code) && code == 0;
 }
@@ -467,7 +501,11 @@ wmain (int argc, wchar_t **argv)
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("Failed to close the empty scratch buffer");
-  if (!desktop_terminal (argv[1], argv[2]))
+  auto console = output / L"native-input.txt";
+  std::ofstream (console, std::ios::binary) << "initial\r\nlast";
+  if (!desktop_terminal (argv[1], console.c_str ()))
     return failed ("A shortcut with -nw did not display the file or accept C-x C-c");
+  if (contents (console) != "!😀initialX\r\nl#t")
+    return failed ("Native console editing lost repeated keys, Unicode or selection");
   return 0;
 }

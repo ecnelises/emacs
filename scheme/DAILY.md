@@ -65,7 +65,10 @@ the window without allocating a console. The executable embeds the
 Older systems may briefly show a console before the editor releases it.
 In Command Prompt or PowerShell, `revemacs.exe -nw notes.txt` uses
 the current terminal and returns to the prompt on exit. A desktop
-shortcut with `-nw` opens its own terminal.
+shortcut with `-nw` opens its own terminal. In a classic console the
+editor reads key repeats and mouse drags directly. Windows Terminal
+and other ConPTY hosts can send VT key and mouse sequences. Both paths
+support Ctrl+Space for setting the mark and UTF-16 surrogate pairs.
 
 On a resource-constrained Linux host, configure with
 `-DEMACS_CHEZ_SLOW_TEST_HOST=ON`, build with `--parallel 1` and run
