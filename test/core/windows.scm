@@ -22,6 +22,13 @@
   (check (string=? (substring address 0 8) "file:///") "Expected a local file URI")
   (check (string=? (uri-path "file:///C%3A/projects/a%20b.scm") "C:\\projects\\a b.scm")
          "Could not read an encoded drive letter")
+  (check (equal? (uri-path "file://localhost/d%3a/例%23a%2B.mli") "d:\\例#a+.mli")
+         "Could not read a local URI with a host or escaped punctuation")
+  (for-each
+    (lambda (s)
+      (check (guard (c (else #t)) (uri-path s) #f) "Accepted a nonlocal file URI"))
+    '("file:///relative" "file:///C:relative.ml" "file://server/share/file.md"
+      "file://localhost/%5C%5Chost%5Cfile"))
   (check (string=? (path-build (directory-prefix (path-parent local)) (path-last local)) local)
          "Directory prefix did not use the native path separator")
   (check (equal? (build-location (string-append local ":14:2: problem")) (list local 14 2))

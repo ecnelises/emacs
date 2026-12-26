@@ -1,0 +1,67 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Local file addresses used by editor links and language servers.
+(library (cf uri)
+  (export file-uri file-uri-path uri-decode)
+  (import (chezscheme) (cf paths) (only (cf source) find-string))
+
+  (define windows? (char=? (directory-separator) #\\))
+  (define (drive? s)
+    (and (>= (string-length s) 3) (char<=? #\a (char-downcase (string-ref s 0)) #\z)
+         (char=? #\: (string-ref s 1)) (char=? #\/ (string-ref s 2))))
+  (define (local? path)
+    (and (not (find-string path "\x0;" 0))
+         (if windows? (drive? path)
+             (and (positive? (string-length path)) (char=? (string-ref path 0) #\/)
+                  (or (= (string-length path) 1) (not (char=? (string-ref path 1) #\/)))))))
+
+  ;; Decode bytes before interpreting UTF-8. A plus is a filename
+  ;; character. Each escape must consist of exactly two hex digits.
+  (define (uri-decode s)
+    (define in (string->utf8 s))
+    (define n (bytevector-length in))
+    (define (digit i)
+      (let ((v (bytevector-u8-ref in i)))
+        (cond ((<= 48 v 57) (- v 48)) ((<= 65 v 70) (- v 55)) ((<= 97 v 102) (- v 87))
+              (else (error 'uri "Invalid URI escape")))))
+    (let-values (((out finish) (open-bytevector-output-port)))
+      (let loop ((i 0))
+        (cond ((= i n)
+               (let* ((bytes (finish)) (text (utf8->string bytes)))
+                 (unless (bytevector=? bytes (string->utf8 text)) (error 'uri "Invalid UTF-8 in URI"))
+                 text))
+              (else
+               (let* ((c (bytevector-u8-ref in i)) (escape? (= c 37))
+                      (v (cond ((not escape?) c)
+                               ((>= (+ i 2) n) (error 'uri "Incomplete URI escape"))
+                               (else (+ (* 16 (digit (+ i 1))) (digit (+ i 2)))))))
+                 (when (zero? v) (error 'uri "NUL in URI"))
+                 (put-u8 out v)
+                 (loop (+ i (if escape? 3 1)))))))))
+
+  (define (file-uri path)
+    (let* ((file (slash-path path)) (b (string->utf8 file)))
+      (unless (local? file) (error 'uri "Expected an absolute local path"))
+      (with-output-to-string
+        (lambda ()
+          (display (if windows? "file:///" "file://"))
+          (do ((i 0 (+ i 1))) ((= i (bytevector-length b)))
+            (let* ((v (bytevector-u8-ref b i)) (c (integer->char v)))
+              (if (or (and windows? (= i 1))
+                      (<= 65 v 90) (<= 97 v 122) (<= 48 v 57) (memv c '(#\- #\. #\_ #\~ #\/)))
+                  (write-char c) (printf "%~2,'0x" v))))))))
+
+  (define (file-uri-path s)
+    (define (prefix? address)
+      (and (string? s) (<= (string-length address) (string-length s))
+           (string-ci=? address (substring s 0 (string-length address)))))
+    ;; Reject remote authorities before resolving any filesystem path.
+    ;; Keep escaped '#' and '?' distinct from a fragment or query.
+    (let ((start (cond ((prefix? "file://localhost/") 16)
+                       ((prefix? "file:///") 7)
+                       ((and (prefix? "file:/") (not (prefix? "file://"))) 5)
+                       (else (error 'uri "Expected a local file URI")))))
+      (when (or (find-string s "#" start) (find-string s "?" start))
+        (error 'uri "Unexpected fragment or query in file URI"))
+      (let ((path (slash-path (uri-decode (substring s (if windows? (+ start 1) start) (string-length s))))))
+        (unless (local? path) (error 'uri "Expected an absolute local path"))
+        (native-path path)))))

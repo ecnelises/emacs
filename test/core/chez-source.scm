@@ -5,12 +5,26 @@
 (load-shared-object (and (not (equal? (cadr (command-line)) "@embedded")) (cadr (command-line))))
 (import (only (cf build) build-offset build-column-unit build-location)
         (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline) (cf org-startup) (cf org-calendar) (cf org-layout)
-        (cf org-font-lock) (cf org-inline) (cf org-preview) (cf arguments)
+        (cf org-font-lock) (cf org-inline) (cf org-preview) (cf arguments) (cf uri)
         (only (cf runtime) with-buffer fresh-runtime forget-buffer! runtime-ref mode-default!)
         (only (cf imenu) imenu-index)
         (cf org-match) (cf orderless) (cf literal) (cf indent) (cf hooks) (cf development))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
 (putenv "CHEZ_EDITOR_GRAMMARS" "")
+(let* ((win? (char=? (directory-separator) #\\))
+       (path (if win? "C:\\项目\\file + #%😀.ml" "/tmp/项目/file + #%😀.ml"))
+       (uri (file-uri path))
+       (suffix (substring uri 7 (string-length uri))))
+  (check (equal? path (file-uri-path uri)))
+  (check (equal? path (file-uri-path (string-append "FiLe://LOCALHOST" suffix))))
+  (check (equal? path (file-uri-path (string-append "file:" suffix))))
+  (check (equal? "中文+ #" (uri-decode "%E4%B8%AD文+%20%23")))
+  (for-each
+    (lambda (s)
+      (check (guard (e (else #t)) (file-uri-path s) #f) s))
+    '("file:relative" "file://server/share" "file:////host/path" "file://localhost.evil/path"
+      "file:///C:/x%00y" "file:///C:/bad%+1" "file:///C:/bad%ff" "file:///C:/bad%"
+      "file:///C:/bad?key" "file:///C:/x#frag" "https://example.org/a")))
 (check (equal? (scheme-definition-scopes 'scheme "(define (a p) (define (b p) p) (+ p 1))")
                '#((0 . "a") (14 . "b") (30 . "a") (39 . #f))))
 (check (equal? (map cdr (vector->list (scheme-definition-scopes 'racket
