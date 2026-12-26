@@ -561,6 +561,95 @@ checkSourceColors (void)
 }
 
 static void
+checkOrgColors (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    static NSColor *heading, *todo;
+    static NSAttributedString *original;
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    if (++attempts > 120) { NSLog (@"Org color timeout at %d", step); exit (2); }
+    if (![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    NSTextView *v = (NSTextView *)w.firstResponder;
+    BOOL metal = !getenv ("EMACS_COCOA_METAL");
+    if (v.isFieldEditor || (metal && !ready (v)) || ![v.string hasSuffix:@"Tail\n"]) return;
+    if (!metal) REQUIRE (![v valueForKey:@"metalMetrics"]);
+    switch (step)
+      {
+      case 0:
+        heading = attribute (v, @"Intro", NSForegroundColorAttributeName);
+        todo = attribute (v, @"TODO", NSForegroundColorAttributeName);
+        if (!heading || !todo) return;
+        REQUIRE (![heading isEqual:todo] && (traits (v, @"Intro") & NSBoldFontMask));
+        REQUIRE (!attribute (v, @"LastHeading", NSForegroundColorAttributeName));
+        original = sourceInk (v);
+        [v insertText:@"plain😀" replacementRange:NSMakeRange (0, 6)];
+        break;
+      case 1:
+        if (![v.string hasPrefix:@"plain😀 Intro"]) return;
+        REQUIRE (!attribute (v, @"Intro", NSForegroundColorAttributeName));
+        REQUIRE (!(traits (v, @"Intro") & NSBoldFontMask));
+        REQUIRE ([attribute (v, @"TODO", NSForegroundColorAttributeName) isEqual:todo]);
+        REQUIRE ([attribute (v, @"计划", NSForegroundColorAttributeName) isEqual:heading]);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 2:
+        if (w.documentEdited) return;
+        REQUIRE ([sourceInk (v) isEqualToAttributedString:original]);
+        REQUIRE (traits (v, @"Intro") & NSBoldFontMask);
+        [v insertText:@"[[file:example][Link]]" replacementRange:[v.string rangeOfString:@"Body"]];
+        break;
+      case 3:
+        if (![v.string containsString:@"Link"]) return;
+        REQUIRE (attribute (v, @"Link", NSUnderlineStyleAttributeName));
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 4:
+        if (w.documentEdited) return;
+        REQUIRE (!attribute (v, @"Body", NSUnderlineStyleAttributeName));
+        REQUIRE ([sourceInk (v) isEqualToAttributedString:original]);
+        [v scrollRangeToVisible:[v.string rangeOfString:@"LastHeading"]];
+        break;
+      case 5:
+        if (![attribute (v, @"LastHeading", NSForegroundColorAttributeName) isEqual:heading]) return;
+        REQUIRE (traits (v, @"LastHeading") & NSBoldFontMask);
+        REQUIRE ([attribute (v, @"Intro", NSForegroundColorAttributeName) isEqual:heading]);
+        [v insertText:@"x" replacementRange:NSMakeRange (0, 0)];
+        break;
+      case 6:
+        if (![v.string hasPrefix:@"x* TODO"]) return;
+        REQUIRE (!(traits (v, @"Intro") & NSBoldFontMask));
+        REQUIRE (!(traits (v, @"LastHeading") & NSBoldFontMask));
+        REQUIRE (!attribute (v, @"LastHeading", NSForegroundColorAttributeName));
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 7:
+        if (w.documentEdited) return;
+        REQUIRE ([sourceInk (v) isEqualToAttributedString:original]);
+        toggleSyntax (w);
+        break;
+      case 8:
+        if (attribute (v, @"Intro", NSForegroundColorAttributeName)) return;
+        REQUIRE (!(traits (v, @"Intro") & NSBoldFontMask));
+        REQUIRE ([sourceInk (v) isEqualToAttributedString:[[NSAttributedString alloc] initWithString:v.string]]);
+        toggleSyntax (w);
+        break;
+      default:
+        if (![attribute (v, @"Intro", NSForegroundColorAttributeName) isEqual:heading]) return;
+        REQUIRE ([sourceInk (v) isEqualToAttributedString:original]);
+        REQUIRE (traits (v, @"Intro") & NSBoldFontMask);
+        REQUIRE (!w.documentEdited);
+        NSLog (@"%@ Org colors, heading traits, link cleanup, scrolling and undo passed", metal ? @"Metal" : @"AppKit");
+        [timer invalidate];
+        key (w, @"q", 12, NSEventModifierFlagCommand);
+      }
+    ++step;
+  }];
+}
+
+static void
 checkSourceUI (void)
 {
   [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
@@ -1034,6 +1123,7 @@ cf_ui_test (void)
   if (getenv ("CF_UI_EDIT")) { checkEditingUI (); return; }
   if (getenv ("CF_UI_SEQUENCE")) { checkSequenceUI (); return; }
   if (getenv ("CF_UI_COLORS")) { checkSourceColors (); return; }
+  if (getenv ("CF_UI_ORG_COLORS")) { checkOrgColors (); return; }
   if (getenv ("CF_UI_SOURCE")) { checkSourceUI (); return; }
   if (getenv ("CF_UI_ORG_EDIT")) { checkOrgEditingUI (); return; }
   if (getenv ("CF_UI_LSP")) { checkLanguageUI (); return; }

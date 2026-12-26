@@ -577,8 +577,11 @@ static int requested = -1;
 
 - (void)refreshCursor:(NSNotification *)notification
 {
+  // A selection notification can arrive while NSTextStorage is still
+  // editing. Asking for glyph bounds then can typeset a whole paragraph
+  // just before TextKit invalidates it again.
   if ((canvas || self.emphasizeCaret) && self.editable)
-    [self setNeedsDisplayInRect:self.visibleRect];
+    [self setNeedsDisplayInRect:self.visibleRect avoidAdditionalLayout:YES];
 }
 
 - (void)setEmphasizeCaret:(BOOL)value

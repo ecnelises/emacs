@@ -13,7 +13,8 @@
 @property NSFont *fixedFace, *variableFace;
 @property CGFloat documentLineHeight, documentBaseline;
 @property NSArray<NSFont *> *styleFonts;
-@property BOOL hasStyledText;
+@property NSUInteger styledEnd;
+@property BOOL prepareFonts;
 @property BOOL foregroundOnly;
 @property BOOL bindPrintableKeys;
 @property NSArray *orgColors;
@@ -186,6 +187,15 @@ styled_font (NSFont *base, NSFontTraitMask traits, const char *han)
 // don't repeatedly invalidate the layout of the entire document.
 static NSAttributedStringKey const styledFace = @"CFStyledFace";
 
+// Bound searches for stale font tags by the last place a tag could
+// have moved to. Deletions can leave a conservative overestimate until
+// the next styling pass. Track native input and mirrored splices alike.
+static void
+extend_style_bound (CFCodeView *v, NSUInteger start, NSInteger delta)
+{
+  if (delta > 0 && start < v.styledEnd) v.styledEnd += (NSUInteger)delta;
+}
+
 // An insertion can inherit the font run just before it (including a Han
 // fallback face) even when the input method supplied no marked text. Only
 // inspect the inserted range. The usual single, unstyled run needs no edit.
@@ -208,7 +218,11 @@ plain_inserted_face (CFCodeView *v, NSRange range)
 static void
 apply_face (CFCodeView *v, NSRange range, unsigned traits)
 {
-  if (!traits && !v.hasStyledText) return;
+  if (!traits)
+    {
+      if (range.location >= v.styledEnd) return;
+      range.length = MIN (range.length, v.styledEnd - range.location);
+    }
   NSTextStorage *storage = v.textStorage;
   NSFont *face = v.styleFonts[traits];
   NSUInteger end = NSMaxRange (range);
@@ -1037,6 +1051,7 @@ present_window (NSWindow *window)
 {
   if (self.syncing || !(mask & NSTextStorageEditedCharacters))
     return;
+  extend_style_bound ((CFCodeView *)self.view, range.location, delta);
   invalidate_lines (self.view, range.location);
   // The shortest untouched prefix and suffix bound all splices in
   // an event, including repeated replacements during composition.
@@ -1630,9 +1645,10 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       code.styleFonts = @[code.fixedFace, styled_font (code.fixedFace, NSBoldFontMask, han),
                           styled_font (code.fixedFace, NSItalicFontMask, han),
                           styled_font (code.fixedFace, NSBoldFontMask | NSItalicFontMask, han)];
-      if (code.hasStyledText)
+      if (code.styledEnd)
         [v.textStorage removeAttribute:styledFace range:NSMakeRange (0, v.string.length)];
-      code.hasStyledText = NO;
+      code.styledEnd = 0;
+      code.prepareFonts = YES;
       code.foregroundOnly = NO;
       v.font = code.fixedFace;
       NSMutableParagraphStyle *style = [NSParagraphStyle.defaultParagraphStyle mutableCopy];
@@ -2085,18 +2101,22 @@ sync_ink (NSLayoutManager *layout, NSUInteger start, NSUInteger end, NSColor *in
     }
 }
 
-// Only a complete, ordered foreground map can replace another this way.
-// Switching from underlines, overlays or fonts needs a full cleanup first.
+// A sorted, disjoint map can have one temporary foreground per run.
+// Font traits live in the text storage, independent of temporary ink.
+// Underlines, backgrounds and strikethroughs require the full path.
 static BOOL
-foreground_map (const unsigned char *bytes, int count, NSUInteger length, NSUInteger colors)
+foreground_map (const unsigned char *bytes, int count, NSUInteger length,
+                NSUInteger colors, NSUInteger accents, BOOL *faces)
 {
   uint32_t end = 0;
   for (int i = 0; i < count; ++i)
     {
       uint32_t row[3];
       memcpy (row, bytes + i * sizeof row, sizeof row);
-      if (row[0] < end || row[0] >= row[1] || row[1] > length || row[2] >= 8 || row[2] >= colors)
+      if (row[0] < end || row[0] >= row[1] || row[1] > length
+          || (row[2] & (8 | 16 | 128)) || (row[2] & 7) >= colors || (row[2] >> 8) >= accents)
         return NO;
+      if (row[2] & (32 | 64)) *faces = YES;
       end = row[1];
     }
   return YES;
@@ -2112,7 +2132,9 @@ refresh_ink (CFCodeView *code, const unsigned char *bytes, int count, NSArray *p
       uint32_t row[3];
       memcpy (row, bytes + i * sizeof row, sizeof row);
       sync_ink (layout, start, row[0], nil);
-      sync_ink (layout, row[0], row[1], row[2] ? palette[row[2]] : nil);
+      unsigned color = row[2] & 7, extended = row[2] >> 8;
+      NSColor *ink = extended ? code.orgColors[extended] : color ? palette[color] : nil;
+      sync_ink (layout, row[0], row[1], ink);
       start = row[1];
     }
   sync_ink (layout, start, code.string.length, nil);
@@ -2142,11 +2164,23 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
       NSLayoutManager *layout = v.layoutManager;
       NSUInteger n = v.string.length;
       CFCodeView *code = (CFCodeView *)v;
-      BOOL previous = code.foregroundOnly;
-      code.foregroundOnly = !preserve && diagnostic < 0 && focus < 0 && !code.hiddenCharacters.count
+      // TextKit merges a new edit with a still-unfixed suffix. An edit
+      // at the top then fixes the first 64K UTF-16 units on every key.
+      // Finish a bounded initial pass once per document or font change.
+      if (code.prepareFonts)
+        {
+          code.prepareFonts = NO;
+          if (n >= 65536 && n <= 262144)
+            [v.textStorage ensureAttributesAreFixedInRange:NSMakeRange (0, n)];
+        }
+      BOOL previous = code.foregroundOnly, faces = NO;
+      // A scroll adds styles without removing earlier ones. Only a
+      // complete repaint can retire an older, more complex map.
+      code.foregroundOnly = (preserve >= 0 || previous) && diagnostic < 0 && focus < 0 && !code.hiddenCharacters.count
         && !code.hasOrgLayout && !code.hasInlayHints && !code.workbenchTracking
-        && foreground_map (bytes, count, n, host.syntaxColors.count);
-      if (previous && code.foregroundOnly)
+        && foreground_map (bytes, count, n, host.syntaxColors.count, code.orgColors.count, &faces);
+      BOOL compare = previous && code.foregroundOnly && preserve >= 0;
+      if (compare && !faces && !code.styledEnd)
         {
           refresh_ink (code, bytes, count, host.syntaxColors);
           repaint_styles (scroll, diagnostic);
@@ -2174,7 +2208,7 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
         }
       NSUInteger clear = MAX (offset, keep);
       if (n > clear) apply_face (code, NSMakeRange (clear, n - clear), 0);
-      code.hasStyledText = offset > 0 || (keep && code.hasStyledText);
+      code.styledEnd = MAX (offset, MIN (keep, code.styledEnd));
       NSRange edited = v.textStorage.editedRange;
       [v.textStorage endEditing];
       // TextKit invalidates individual paragraphs after changing a font.
@@ -2185,6 +2219,12 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
           NSUInteger start = MIN (code.hiddenCharacters.firstIndex, edited.location);
           start = [v.string lineRangeForRange:NSMakeRange (start, 0)].location;
           [layout invalidateLayoutForCharacterRange:NSMakeRange (start, n - start) actualCharacterRange:NULL];
+        }
+      if (compare)
+        {
+          refresh_ink (code, bytes, count, host.syntaxColors);
+          repaint_styles (scroll, diagnostic);
+          return;
         }
       if (preserve >= 0)
         {
@@ -2293,7 +2333,8 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
               code.hasOrgLayout = NO;
               code.hasInlayHints = NO;
               code.hasVirtualLabels = NO;
-              code.hasStyledText = NO;
+              code.styledEnd = 0;
+              code.prepareFonts = YES;
               code.foregroundOnly = NO;
               // A pane may be switching away from a styled heading or
               // selection. Don't inherit its font, color or private tags.
@@ -2312,6 +2353,7 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
             {
               [v.textStorage replaceCharactersInRange:NSMakeRange (start, end - start)
                                             withString:s];
+              extend_style_bound ((CFCodeView *)v, start, (NSInteger)s.length - (NSInteger)(end - start));
               plain_inserted_face ((CFCodeView *)v, NSMakeRange (start, s.length));
             }
           if (full || end != start || s.length)
