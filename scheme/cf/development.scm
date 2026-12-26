@@ -186,5 +186,6 @@
     ;; Starting a server always needs an explicit command. Files in other
     ;; Racket languages can override this association in the profile.
     (server 'racket '("racket" "-l" "racket-langserver"))
+    (server 'swift '("sourcekit-lsp"))
     (server 'python '("basedpyright-langserver" "--stdio") '("pyright-langserver" "--stdio") '("pylsp"))
     (server 'ruby '("ruby-lsp") '("solargraph" "stdio"))))

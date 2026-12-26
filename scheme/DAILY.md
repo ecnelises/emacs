@@ -728,6 +728,17 @@ while you switch between them. `C-c l k` stops the connection for the
 current project and language. A connection with no matching document
 is reclaimed after about five seconds.
 
+In a trusted Swift project, build the package with `C-x p c` before
+asking for references. The built-in profile detects `sourcekit-lsp` on
+PATH. Use `C-c l s` to start it, `C-c l .` for definitions, `C-c l u` for
+references and `C-c l R` for a reviewed rename. For Xcode outside PATH,
+set `(editor-server! 'swift "/absolute/path/to/sourcekit-lsp")` after
+`(editor-defaults!)`. SourceKit can answer definition requests before
+the project index is ready. Retry references after indexing or use
+`M-?` for matching names in the project. A standalone file may have no
+index. On macOS, run `cmake --build --preset daily --target check-emacs-swift`
+to test a temporary Swift package and real compiler diagnostics.
+
 With Racket and `racket-langserver` installed, the built-in profile
 detects `racket` on PATH and launches `racket -l racket-langserver`
 on request. For an application launched without your shell PATH, put

@@ -38,14 +38,17 @@ def editor(path, content, extra="", *, initial=None, greeting=b"C-x C-s save", o
         while data:
             data = data[os.write(master, data):]
         end = time.monotonic() + seconds
-        while marker not in pending:
+        alternatives = marker if isinstance(marker, tuple) else None
+        while not (any(m in pending for m in alternatives) if alternatives else marker in pending):
             if not select.select([master], [], [], max(0, end - time.monotonic()))[0]:
                 raise AssertionError((keys, marker, pending[-600:]))
             data = os.read(master, 65536)
             assert data, pending[-600:]
             pending += data
+        if alternatives:
+            marker = min((m for m in alternatives if m in pending), key=pending.index)
         read, pending = pending.split(marker, 1)
-        return read
+        return (read, marker) if alternatives else read
 
     def check(keys, expected, file=path):
         send(keys + save, b"Saved")

@@ -262,6 +262,14 @@ if(BUILD_TESTING AND UNIX)
     chez_workflow(actions action --embedded)
     chez_workflow(git git --embedded)
     chez_workflow(language language --embedded)
+    if(APPLE)
+      add_custom_target(check-emacs-swift
+        COMMAND "${CMAKE_COMMAND}" -E env EMACS_TEST_SWIFT=1 "${CHEZ_TEST_PYTHON}"
+          "${PROJECT_SOURCE_DIR}/test/core/build-workflow.py" --embedded "$<TARGET_FILE:emacs>" "${chez_share}"
+        COMMAND "${CHEZ_TEST_PYTHON}" "${PROJECT_SOURCE_DIR}/test/core/swift-workflow.py"
+          --embedded "$<TARGET_FILE:emacs>" "${chez_share}"
+        DEPENDS emacs USES_TERMINAL VERBATIM)
+    endif()
     chez_workflow(completion completion --embedded)
     chez_workflow(consult consult --embedded)
     chez_workflow(code-actions code-actions --embedded)

@@ -364,14 +364,30 @@ with tempfile.TemporaryDirectory() as tmp:
             send(lsp + b"s", b"clangd ready")
             send(lsp + b"n", b"No server diagnostics")
             send(b"\x0e\x01\x13square\r\x02" + lsp + b".", b"Server definition")
-            send(b"\x1b,\x07\x01BAD" + lsp + b"n", b"Unknown type name")
+            send(b"\x1b,\x07" + lsp + b"u", b"References")
+            send(b":2:\r", b"Server reference")
+            original = unit.read_bytes()
+            for apply in (False, True):
+                review = send(lsp + b"Rsquared\r", b"Review rename")
+                assert b"Apply 2 edits in 1 file" in review and b"main.cpp:2:28" in review, review
+                if apply:
+                    send(b"\x0e\r", b"Renamed  2 edits in 1 file")
+                    assert unit.read_bytes() == original
+                    send(b"\x18\x13", b"Saved")
+                    assert unit.read_bytes() == original.replace(b"square", b"squared")
+                    send(b"\x1f\x18\x13", b"Saved")
+                    assert unit.read_bytes() == original
+                else:
+                    send(b"\r", b"Rename cancelled")
+                    send(save_all, b"Saved 0 buffers")
+            send(b"\x01BAD" + lsp + b"n", b"Unknown type name")
             send(b"\x1f" + lsp + b"n", b"No server diagnostics")
             send(lsp + b"k", b"Language server stopped")
             send(b"\x1b<\x01// C++\r\x18\x13", b"Saved")
             assert unit.read_text().startswith("// C++\nconstexpr")
             if shutil.which("clang++"):
                 send(b"\x18pcclang++ -std=c++20 -fsyntax-only main.cpp\r", b"compile exited 0", 12)
-        print("C++ clangd definition, diagnostics, undo and saved source passed")
+        print("C++ clangd definition, references, reviewed rename, undo, diagnostics and build passed")
 
         # Force the server path. A local identifier scan must not hide a
         # rejected real-world completion item or a UTF-16 offset mistake.
