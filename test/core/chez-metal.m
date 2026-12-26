@@ -5,7 +5,7 @@
 #define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "Metal failure at %d: %s\n", __LINE__, #expr); return 1; } } while (0)
 
 // Deterministic focus events without activating the editor on the user's desktop.
-@interface ProbeWindow : NSWindow
+@interface ProbeWindow : CFMetalWindow
 @property int focus;
 @end
 @implementation ProbeWindow
@@ -82,6 +82,17 @@ drain (NSWindow *window, double seconds)
   while (end.timeIntervalSinceNow > 0);
 }
 
+static BOOL
+canObservePresentation (NSWindow *window, const char *path)
+{
+  BOOL asleep = CGDisplayIsAsleep (CGMainDisplayID ());
+  BOOL visible = (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+  if (asleep || !visible)
+    fprintf (stderr, "%s presentation timing unavailable (display asleep=%d, window visible=%d).\n",
+             path, asleep, visible);
+  return !asleep && visible;
+}
+
 int
 main (void)
 {
@@ -94,6 +105,8 @@ main (void)
                                                      styleMask:NSWindowStyleMaskTitled
                                                        backing:NSBackingStoreBuffered defer:NO];
       window.title = @"Chez TextKit and Metal test";
+      [window useEditorAppearance:nil];
+      CHECK ([window.appearance.name isEqual:NSApp.effectiveAppearance.name]);
       window.releasedWhenClosed = NO;
       [window center];
       NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:window.contentView.bounds];
@@ -151,10 +164,7 @@ main (void)
       drain (window, 0.25);
       NSLog (@"Metal edit %@", view.metalMetrics);
       CHECK ([view.metalMetrics[@"checked"] integerValue] > 5);
-      if (CGDisplayIsAsleep (CGMainDisplayID ())
-          || !(window.occlusionState & NSWindowOcclusionStateVisible))
-        fprintf (stderr, "Display asleep or window occluded. Skipping presentation timing.\n");
-      else
+      if (canObservePresentation (window, "Reference"))
         CHECK ([view.metalMetrics[@"presented"] integerValue] > 0);
       CHECK ([view.metalMetrics[@"atlasGlyphs"] integerValue] > 0);
       CHECK ([view.metalMetrics[@"partial"] boolValue]);
@@ -204,6 +214,8 @@ main (void)
         }
       NSLog (@"Metal regular %@", view.metalMetrics);
       CHECK ([view.metalMetrics[@"completed"] unsignedIntegerValue] > 5);
+      if (canObservePresentation (window, "Direct"))
+        CHECK ([view.metalMetrics[@"presented"] integerValue] > 0);
       CHECK ([view.metalMetrics[@"prepareP95ms"] doubleValue] > 0);
       CHECK (![view.metalMetrics[@"failed"] boolValue]);
       CHECK ([view.metalMetrics[@"direct"] boolValue]);
@@ -278,6 +290,21 @@ main (void)
       CHECK ([view.metalMetrics[@"backgrounds"] integerValue] > 0);
       CHECK (view.metalReadback.length && cursorPixels (view, NULL) == 0);
       CHECK (![view.metalMetrics[@"failed"] boolValue]);
+      // Change only this probe application's palette. Check a fixed
+      // theme, then opt back into live system changes without a restart.
+      NSAppearance *light = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+      NSAppearance *dark = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+      [window useEditorAppearance:dark];
+      NSApp.appearance = light;
+      drain (window, 0.1);
+      CHECK ([view.effectiveAppearance.name isEqual:dark.name]);
+      [window useEditorAppearance:nil];
+      drain (window, 0.1);
+      CHECK ([view.effectiveAppearance.name isEqual:light.name]);
+      NSApp.appearance = dark;
+      drain (window, 0.1);
+      CHECK ([view.effectiveAppearance.name isEqual:dark.name]);
+      NSApp.appearance = nil;
       [window close];
     }
   return 0;

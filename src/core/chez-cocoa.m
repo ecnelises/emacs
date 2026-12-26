@@ -24,7 +24,7 @@
 
 @interface CFEditingWindow : NSObject
   <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
-@property NSWindow *window;
+@property CFMetalWindow *window;
 @property int frameID;
 @property NSTextView *view;
 @property NSMutableDictionary<NSNumber *, NSScrollView *> *panes;
@@ -1138,10 +1138,11 @@ create_window (BOOL testing)
 {
   NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
     | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable;
-  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect (0, 0, 860, 600)
-                                                styleMask:style
-                                                  backing:NSBackingStoreBuffered defer:NO];
+  CFMetalWindow *window = [[CFMetalWindow alloc] initWithContentRect:NSMakeRect (0, 0, 860, 600)
+                                                          styleMask:style
+                                                            backing:NSBackingStoreBuffered defer:NO];
   host.window = window;
+  [window useEditorAppearance:nil];
   window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
   window.titlebarAppearsTransparent = YES;
   if (@available(macOS 11.0, *)) window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
@@ -1593,7 +1594,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       BOOL dark = theme == 2;
       NSAppearance *appearance = theme ? [NSAppearance appearanceNamed:
         dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua] : nil;
-      host.window.appearance = appearance;
+      [host.window useEditorAppearance:appearance];
       scroll.appearance = appearance;
       CFCodeView *code = (CFCodeView *)v;
       NSFontWeight faceWeight = font_weight (weight);

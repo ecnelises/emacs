@@ -8,6 +8,46 @@ NSAttributedStringKey const CFOrgNumberAttribute = @"CFOrgNumber";
 NSAttributedStringKey const CFOrgInlineAttribute = @"CFOrgInline";
 NSAttributedStringKey const CFInlayHintAttribute = @"CFInlayHint";
 
+// A scrolling NSTextView can receive only skipped drawable callbacks
+// when its window inherits a nil appearance on macOS. Assign the resolved
+// appearance to the window itself, including for the system palette.
+// Do not freeze the user's light/dark choice at window creation.
+static char appearanceContext;
+@implementation CFMetalWindow
+{
+  BOOL followsApp;
+}
+
+- (void)useEditorAppearance:(NSAppearance *)appearance
+{
+  BOOL follow = appearance == nil;
+  if (follow != followsApp)
+    {
+      followsApp = follow;
+      if (follow)
+        [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:0 context:&appearanceContext];
+      else
+        [NSApp removeObserver:self forKeyPath:@"effectiveAppearance" context:&appearanceContext];
+    }
+  self.appearance = appearance ?: NSApp.effectiveAppearance;
+}
+
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object
+                       change:(NSDictionary *)change context:(void *)context
+{
+  if (context == &appearanceContext)
+    self.appearance = NSApp.effectiveAppearance;
+  else
+    [super observeValueForKeyPath:path ofObject:object change:change context:context];
+}
+
+- (void)dealloc
+{
+  if (followsApp)
+    [NSApp removeObserver:self forKeyPath:@"effectiveAppearance" context:&appearanceContext];
+}
+@end
+
 // TextKit knows the actual fallback font, shaped glyph IDs and positions.
 // Only copied geometry and retained CTFonts cross the queue boundary.
 @interface CFMetalLayoutManager : NSLayoutManager

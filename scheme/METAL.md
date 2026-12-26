@@ -39,6 +39,14 @@ folds, heading layout, inline labels, styles and visible line groups.
 It updates input state independently of the ruler. Changing cursor shape
 does not reinstall fonts or rebuild the Org layout.
 
+With the `'system` palette, each window follows the application's effective
+appearance. The host assigns it explicitly to the window and observes
+changes until the user selects a fixed palette. On the test Mac an
+inherited window appearance could produce zero presentation timestamps
+for every drawable inside a scrolling text view, even while a control
+layer in the same clip view presented frames. GPU readback alone passed
+in both cases.
+
 During Org capture the insertion bar is two points wide. The theme
 supplies its color. The bar stays visible while the editor retains first
 responder, even as the key window changes. Selecting text or moving focus
@@ -115,7 +123,10 @@ cmake --build --preset daily --target check-emacs-metal
 ```
 
 The first probe group covers the recorder, atlas, text, terminal grid,
-minibuffer and drawable failures. It checks cursor pixels after movement
+minibuffer and drawable failures. It requires presentation feedback from
+both text paths when the display is awake and the window is visible.
+It also changes the probe application's appearance, checks fixed and
+system palettes, and checks cursor pixels after movement
 and loss of focus, marked input, selection, scrolling, rapid cancellation
 and cache rollback. The UI fixture compares real GPU ink to expected colors
 at known Org glyph positions, scrolls a large file independently of point,

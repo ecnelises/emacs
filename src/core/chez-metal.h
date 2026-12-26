@@ -5,6 +5,11 @@ extern NSAttributedStringKey const CFOrgNumberAttribute;
 extern NSAttributedStringKey const CFOrgInlineAttribute;
 extern NSAttributedStringKey const CFInlayHintAttribute;
 
+// A nil editor theme follows the application's effective appearance.
+@interface CFMetalWindow : NSWindow
+- (void)useEditorAppearance:(NSAppearance *)appearance;
+@end
+
 // One text system in either backend. No extra editable document or input
 // client. AppKit owns glyph generation, selection and the insertion point.
 @interface CFMetalTextView : NSTextView
