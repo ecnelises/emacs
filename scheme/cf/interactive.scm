@@ -121,7 +121,12 @@
             ((current-kill) (ring 'current))
             ((yank-start) (ring 'yank-start))
             ((saved-mark remember-mark pop-mark) (apply view op args))
-            ((yank) (submit!) (apply ring 'yank args) "Yanked")
+            ((yank)
+             (submit!)
+             (if (pair? args) (apply ring 'yank args)
+                 (ring 'yank (universal-prefix?) (and (not (universal-prefix?)) (current-prefix-argument))))
+             "Yanked")
+            ((remember-yank) (apply ring 'remember-yank args))
             ((kill-line kill) (submit!) (apply ring 'kill name args) "Cut")
             ((copy-text) (ring 'copy (car args)) "Copied")
             ((copy)
@@ -351,7 +356,10 @@
             ((page) (submit!) (apply pages 'request args))
             ((recent) (pages 'recent))
             ((clear-recent) (workspace 'clear-recent))
-            ((yank-pop) (submit!) (ring 'choose))
+            ((yank-pop)
+             (submit!)
+             (ring 'choose name (or (current-prefix-argument) (and (equal? name "yank-pop") 1))
+                   (universal-prefix?)))
             ((clear-kills) (ring 'clear))
             ((available?) (and (lookup (car args)) #t))
             ((execute-extended)
@@ -532,7 +540,8 @@
                    (workspace 'id j)))
                args))
             (else (error 'session "Unknown request" op))))
-        (unless (member name '("consult-yank-pop" "exchange-point-and-mark" "kill-line" "kill-whole-line"
+        (unless (member name '("execute-extended-command" "execute-extended-command-for-buffer" "repeat-complex-command"
+                               "yank-pop" "consult-yank-pop" "exchange-point-and-mark" "kill-line" "kill-whole-line"
                                "org-kill-line" "kill-region"
                                "kill-word" "backward-kill-word" "kill-sexp" "backward-kill-sexp"
                                "kill-sentence" "backward-kill-sentence" "delete-char" "backward-delete-char"))

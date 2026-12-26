@@ -86,6 +86,36 @@ with TemporaryDirectory() as tmp:
     edit(end + mx("search-backward") + b"TWO\r!", "one !two three\nnext line\n")
     print("Counts, marks, Unicode navigation, kill ring, incremental search and undo passed")
 
+    # GNU Emacs 31.1 -Q with the same three kills. Workbench keeps a
+    # filterable M-y, so select the same replacement explicitly there.
+    def clip(value):
+        return b"\x1b[200~" + value.encode() + b"\x1b[201~" + undo
+
+    clips = clip("one") + clip("two") + clip("three")
+    pick = b"\x1by"
+    pop = mx("yank-pop")
+    for mode in ("txt", "org"):
+        for count, expected in ((b"", "three?!"), (arg, "?three!"), (arg + b"2", "two?!"),
+                                (arg + b"0", "one?!"), (arg + b"-1", "two?!"),
+                                (arg + b"-2", "three?!"), (arg + b"4", "three?!")):
+            edit(clips + count + yank + b"?", expected, "!", mode)
+        before = clips + arg + yank
+        edit(before + pick + b"two\r?", "?two!", "!", mode)
+        edit(before + pick + b"two\r" + undo + b"?", "?three!", "!", mode)
+        edit(before + pick + b"two\r" + exchange + b"?", "?!", "!", mode)
+        edit(before + pick + cancel + b"?", "?three!", "!", mode)
+        edit(before + pop + pop + b"?", "?one!", "!", mode)
+        edit(clips + yank + arg + b"-1" + pick + b"?", "one?!", "!", mode)
+        edit(clips + arg + b"2" + yank + arg + b"2" + yank, "twoone!", "!", mode)
+    edit(clip("中文😀") + clip("A") + arg + yank + pick + "中文\r?".encode(), "?中文😀!", "!")
+    edit(clips + yank + pop + undo + b"?", "three?!", "!")
+    edit(clips + yank + pop + pop + pop, "three!", "!")
+    edit(clips + yank + back + forward + pop + b"two\r?", "threetwo?!", "!")
+    edit(clips + yank + mx("yank-from-kill-ring") + b"two\r?", "threetwo?!", "!")
+    edit(clips + yank + pick + b"x\x17two\r?", "two?!", "!")
+    edit(clips + mark + forward + arg + yank + pick + b"one\r?", "?one!", "x!")
+    print("Text and Org yank counts, ring rotation, replacement direction, marks and undo passed")
+
     many = "foo Foo FOO food foo\nnext\n"
     replace = mx("replace-string")
     query = b"\x1b%foo\rbar\r"

@@ -1105,10 +1105,23 @@ into one entry. M-w, C-w and C-y remain available. Bracketed paste also
 feeds the ring. Cocoa takes the text of successful AppKit transfers in
 the editor and never polls the general pasteboard.
 
+`C-y` yanks the current entry. `C-u C-y` leaves point before the text
+and the mark after it. With a numeric argument N, move N − 1 entries
+toward older kills, wrapping at either end. For example, `C-u 2 C-y`
+yanks the next older entry and `C-u 0 C-y` yanks the next newer one.
+The next plain yank uses the chosen entry. Copying or cutting resets
+the pointer. These rules apply in Org too.
+
 Use M-y, C-c y or ⌘⇧V to filter entries by words. After a yank or paste,
 selecting another entry replaces the pasted span in one undo step. After
 moving point, switching buffers or editing, the picker uses the current
 selection or insertion point. Cancellation leaves the buffer unchanged.
+`M-x yank-pop` rotates the previous insertion without prompting. A prefix
+on `M-y` does the same, with negative counts moving toward newer entries.
+Both keep point on the original side of the insertion. To use rotation
+by default, add `(global-set-key! "M-y" 'yank-pop)` after importing
+`(cf extensions)`. `M-x yank-from-kill-ring` always prompts and inserts
+at the current selection or point.
 `M-x kill-ring-clear` forgets the session history and leaves the system
 clipboard alone. The ring lives only in memory. The bundled limit is
 60 distinct entries and 4,194,304 characters, with room for one oversized

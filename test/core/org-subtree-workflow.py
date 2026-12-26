@@ -84,6 +84,14 @@ with TemporaryDirectory() as tmp:
             check(b"", expected.replace("|", ""))
             check(undo, raw.replace("|", ""))
     print(f"{len(cases)} complete subtree, clone and template edits matched Org 9.8.13 fixtures")
+    adjusted = r"""(import (cf extensions))
+    (set-default! 'org-yank-adjusted-subtrees #t)
+    (define-interactive (prepare-tree ctx) "Populate the kill ring"
+      (ctx 'copy-text "plain") (ctx 'copy-text "** Hello\nchild") "Ready")"""
+    with editor(path, "* Root\n", adjusted) as (send, check):
+        check(mx("prepare-tree") + b"\x19\x1byplain\r", "plain* Root\n")
+        check(undo, "* Hello\nchild\n* Root\n")
+        check(undo, "* Root\n")
     for eol in ("\n", "\r\n"):
         raw = ("* A\n** 你好\ntext\n* B\n").replace("\n", eol)
         with editor(path, raw) as (send, check):

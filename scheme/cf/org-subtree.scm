@@ -78,6 +78,7 @@
            (suffix (if (char=? #\newline (string-ref raw (- (string-length raw) 1))) "" eol))
            (s (string-append before raw suffix)) (where (+ a (string-length before))))
       (ctx 'apply (vector (vector a b s)) (if yank? (+ a (string-length s)) where) #f)
+      (when yank? (ctx 'remember-yank s a))
       (when (and yank? (buffer-value 'org-yank-folded-subtrees))
         (fold-org-entries! ctx (list where)))
       (format "Pasted as level ~a subtree" level)))

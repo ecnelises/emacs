@@ -261,8 +261,10 @@ of sibling trees for copy or cut and sets an explicit paste level.
 Paste at the start of a heading to insert before it. A single `C-u`
 pastes after its subtree and a double prefix inserts the first child.
 `C-y` uses the ordinary kill ring. Set `org-yank-adjusted-subtrees` to
-`#t` to change levels automatically there as well. Use `C-u C-y` for a
-plain yank.
+`#t` to change levels automatically there as well. An immediate `M-y`
+can replace the adjusted subtree, including any added newline. Use
+`C-u C-y` for a plain yank with point at the beginning. A numeric prefix
+selects a kill without adjusting its heading levels.
 
 `C-c C-x c` clones the subtree. Enter a count and a shift such as
 `+1w`, `+2h` or `-3d`. A repeating entry generates dated instances and

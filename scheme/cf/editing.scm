@@ -339,11 +339,11 @@
       (session-command "kill-ring-save" "Copy the active region." '#("M-w") (region #f))
       (counted-command "yank" "Insert the latest item from the kill ring.
 With C-u, leave point before the text and the mark after it.\nWith a numeric argument N, insert the Nth most recent kill." '#("C-y")
-        ;; C-u N C-y inserts the Nth most recent kill, as in GNU.
-        (lambda (ctx)
-          (let ((n (current-prefix-argument)))
-            (ctx 'yank (universal-prefix?)
-                 (and n (not (universal-prefix?)) (integer? n) (positive? n) n)))))
+        (lambda (ctx) (ctx 'yank)))
+      (counted-command "yank-pop" "Cycle the previous yank by N entries, or choose a kill." '#()
+        (lambda (ctx) (ctx 'yank-pop)))
+      (session-command "yank-from-kill-ring" "Choose a previously killed text and insert it." '#()
+        (lambda (ctx) (ctx 'yank-pop)))
       (session-command "dabbrev-expand" "Expand the word before point from nearby words and live buffers." '#() dabbrev-expand)
       (session-command "split-line" "Split the line at point, keeping the text's column." '#("C-M-o")
         (lambda (ctx)
