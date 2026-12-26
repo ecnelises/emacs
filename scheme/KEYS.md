@@ -28,6 +28,11 @@ See [desktop editing](DAILY.md#win32-and-gtk) for mouse and menu actions.
 | Workbench / terminal / Scheme REPL | C-c W / C-c t / C-c z z |
 | Zoom in / out / reset | Ctrl+plus / Ctrl+minus / Ctrl+0 |
 
+Ctrl+C copies text selected with the mouse, Shift and the arrow keys,
+or Ctrl+Shift+A. Use `C-SPC` followed by motion, `C-x h` or a command
+such as `markdown-mark-subtree` to keep `C-c` available as a prefix
+while the region is active. Ctrl+Insert copies either kind of selection.
+
 ### Terminal and Cocoa
 
 | Action | Terminal | Cocoa |

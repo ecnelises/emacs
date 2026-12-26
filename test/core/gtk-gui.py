@@ -293,6 +293,17 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 wait(lambda: path.name in xdo("getwindowname", main), "Racket buffer")
                 keys("ctrl+shift+a", "ctrl+alt+backslash", "ctrl+s")
                 contents("#lang racket\n(define (f v)\n  (+ v 1))\n")
+                path = home / "任务.md"
+                path.write_bytes(b"- [ ] one\r\n- [ ] two")
+                subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],
+                               cwd=home, env=env, timeout=6, check=True)
+                wait(lambda: path.name in xdo("getwindowname", main), "Markdown buffer")
+                keys("ctrl+x", "h", "ctrl+c", "ctrl+c", "ctrl+s")
+                contents("- [x] one\r\n- [x] two")
+                keys("ctrl+Home", "ctrl+space", "End", "ctrl+c", "ctrl+c", "ctrl+s")
+                contents("- [ ] one\r\n- [x] two")
+                keys("ctrl+End", "Return", "x", "ctrl+s")
+                contents("- [ ] one\r\n- [x] two\r\n- [ ] x")
                 path = home / "wide.txt"
                 path.write_bytes(b"x" * 350)
                 subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],

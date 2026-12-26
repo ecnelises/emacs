@@ -186,17 +186,19 @@ wmain (int argc, wchar_t **argv)
     return failed ("GUI redo did not restore the edit");
 
   HWND dialog = nullptr;
-  if (!command (editor, 1, L"&Commands")
-      || !child.wait ([&] { dialog = child.find (L"#32770", L"M-x"); return dialog; }))
-    return failed ("The command picker did not open");
-  HWND input = FindWindowExW (dialog, nullptr, L"Edit", nullptr);
   DWORD_PTR result;
-  if (!input || !SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (L"buffer end-of"),
-                                      SMTO_ABORTIFHUNG, 2000, &result) || !result)
+  auto execute = [&] (const wchar_t *name) {
+    if (!command (editor, 1, L"&Commands")
+        || !child.wait ([&] { dialog = child.find (L"#32770", L"M-x"); return dialog; }))
+      return false;
+    HWND input = FindWindowExW (dialog, nullptr, L"Edit", nullptr);
+    return input && SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (name),
+                                         SMTO_ABORTIFHUNG, 2000, &result) && result
+           && PostMessageW (dialog, WM_COMMAND, IDOK, 0)
+           && child.wait ([&] { return !IsWindow (dialog); });
+  };
+  if (!execute (L"buffer end-of"))
     return failed ("The command picker did not accept a query");
-  PostMessageW (dialog, WM_COMMAND, IDOK, 0);
-  if (!child.wait ([&] { return !IsWindow (dialog); }))
-    return failed ("The command picker did not close");
   PostMessageW (editor, WM_CHAR, L'Z', 0);
   if (!command (editor, 0, L"&Save\t")
       || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; }))
@@ -304,14 +306,8 @@ wmain (int argc, wchar_t **argv)
     return failed ("Closing a clean tab did not return to the file");
 
   if (!command (editor, 3, L"Zoom &in") || !command (editor, 3, L"&Reset zoom")
-      || !command (editor, 1, L"&Commands")
-      || !child.wait ([&] { dialog = child.find (L"#32770", L"M-x"); return dialog; }))
+      || !execute (L"set-frame-font"))
     return failed ("The Windows view menu did not open");
-  input = FindWindowExW (dialog, nullptr, L"Edit", nullptr);
-  if (!input || !SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (L"set-frame-font"),
-                                      SMTO_ABORTIFHUNG, 2000, &result) || !result)
-    return failed ("The picker did not accept the font command");
-  PostMessageW (dialog, WM_COMMAND, IDOK, 0);
   if (!child.wait ([&] {
         dialog = child.find (L"#32770", L"Font family");
         auto list = dialog ? FindWindowExW (dialog, nullptr, L"ListBox", nullptr) : nullptr;
@@ -371,6 +367,22 @@ wmain (int argc, wchar_t **argv)
       || !GetExitCodeProcess (child.process.value, &code) || code
       || contents (file) != "!中文!😀initial\r\nZ")
     return failed ("Save on close lost edits");
+  auto tasks = output / L"任务.md";
+  std::ofstream (tasks, std::ios::binary) << "- [ ] 中文\r\n- [ ] two";
+  if (!child.start (argv[1], tasks.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"任务.md"); return editor; })
+      || !execute (L"mark-whole-buffer") || !execute (L"markdown-toggle-gfm-checkbox")
+      || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (tasks) == "- [x] 中文\r\n- [x] two"; }))
+    return failed ("Cannot change Markdown tasks through the command picker");
+  if (!execute (L"end-of-buffer") || !PostMessageW (editor, WM_KEYDOWN, VK_RETURN, 1)
+      || !PostMessageW (editor, WM_CHAR, L'A', 1) || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (tasks) == "- [x] 中文\r\n- [x] two\r\n- [ ] A"; }))
+    return failed ("Markdown Return lost the task prefix or the line ending");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close the Markdown file");
   auto wide_file = output / L"wide.txt";
   std::string long_line (350, 'x');
   std::ofstream (wide_file, std::ios::binary) << long_line;
