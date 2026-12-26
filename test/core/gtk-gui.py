@@ -220,8 +220,30 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 # keep the preedit transient, and commit exactly one edit.
                 keys("ctrl+End", "ctrl+shift+u", "4", "e", "2", "d", "Return", "ctrl+s")
                 contents("中文!😀initial\r\nZ中")
-                keys("ctrl+Home", "ctrl+shift+End", "ctrl+c", "ctrl+End", "ctrl+v", "ctrl+s")
-                contents("中文!😀initial\r\nZ中" * 2)
+                # Kill the first line and its CRLF as one entry. Move Z
+                # with an Emacs mark, copy 中 with Meta and cut it again.
+                line, original = "中文!😀initial\r\n", "中文!😀initial\r\nZ中"
+                keys("ctrl+Home", "ctrl+k", "ctrl+k", "ctrl+End", "ctrl+y", "ctrl+s")
+                contents("Z中" + line)
+                keys("ctrl+Home", "ctrl+space", "ctrl+f", "ctrl+w", "ctrl+End", "ctrl+y", "ctrl+s")
+                contents("中" + line + "Z")
+                keys("ctrl+Home", "shift+Right", "alt+w", "ctrl+End", "ctrl+y", "ctrl+s")
+                contents("中" + original)
+                keys("ctrl+Home", "shift+Right", "shift+Delete", "ctrl+s")
+                contents(original)
+
+                # Explicit clipboard transfers enter the ring. A later
+                # kill stays local, and M-y replaces only the pasted span.
+                keys("ctrl+Home", "ctrl+shift+End", "ctrl+c", "ctrl+End", "ctrl+y", "ctrl+s")
+                contents(original * 2)
+                keys("ctrl+z", "ctrl+End", "Q", "shift+Left", "alt+w")
+                keys("ctrl+End", "BackSpace", "ctrl+v", "alt+y")
+                pick("^Kill ring$", "Q")
+                xdo("windowfocus", "--sync", main)
+                keys("ctrl+s")
+                contents(original + "Q")
+                keys("ctrl+z", "ctrl+s")
+                contents(original * 2)
                 keys("a", "ctrl+x", "ctrl+c")
                 dialog = wait(lambda: window("^Save changes$"), "save confirmation")[0]
                 xdo("windowfocus", "--sync", dialog)

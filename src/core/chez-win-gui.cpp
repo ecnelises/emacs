@@ -21,6 +21,7 @@ using Microsoft::WRL::ComPtr;
 constexpr wchar_t window_class[] = L"RevEmacs.Editor";
 enum Menu { file_new = 100, file_open, file_save, file_save_as, file_close, file_quit,
             edit_undo, edit_redo, edit_cut, edit_copy, edit_paste, edit_select_all, edit_commands,
+            edit_kill, edit_save_region, edit_yank, edit_ring,
             edit_find, view_workbench, view_terminal, view_repl, view_larger, view_smaller, view_reset, view_theme,
             view_below, view_right, view_other, view_delete, view_only, view_balance,
             first_buffer = 1000, last_buffer = 9999 };
@@ -178,6 +179,11 @@ Window::open ()
   AppendMenuW (edit, MF_STRING, edit_paste, L"&Paste\tCtrl+V");
   AppendMenuW (edit, MF_STRING, edit_select_all, L"Select &All\tCtrl+Shift+A");
   AppendMenuW (edit, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW (edit, MF_STRING, edit_kill, L"&Kill region\tCtrl+W");
+  AppendMenuW (edit, MF_STRING, edit_save_region, L"Save to kill ring\tAlt+W");
+  AppendMenuW (edit, MF_STRING, edit_yank, L"&Yank\tCtrl+Y");
+  AppendMenuW (edit, MF_STRING, edit_ring, L"Browse kill ring…\tAlt+Y");
+  AppendMenuW (edit, MF_SEPARATOR, 0, nullptr);
   AppendMenuW (edit, MF_STRING, edit_find, L"&Find…\tCtrl+Shift+F");
   AppendMenuW (edit, MF_STRING, edit_commands, L"&Commands…\tAlt+X");
   AppendMenuW (view, MF_STRING, view_workbench, L"&Workbench\tC-c W");
@@ -227,6 +233,10 @@ Window::menu (UINT command)
     case edit_cut: action ("cut"); break;
     case edit_copy: action ("copy"); break;
     case edit_paste: action ("paste"); break;
+    case edit_kill: action ("kill-region"); break;
+    case edit_save_region: action ("kill-ring-save"); break;
+    case edit_yank: action ("yank"); break;
+    case edit_ring: action ("kill-ring"); break;
     case edit_select_all: action ("select-all"); break;
     case edit_commands: action ("commands"); break;
     case edit_find: action ("find"); break;

@@ -92,7 +92,6 @@ struct Input
     bool letter = 'a' <= code && code <= 'z';
     if (!ctrl && shift && letter) code -= 'a' - 'A';
     if (!ctrl && code == 'x') action ("commands");
-    else if (!ctrl && code == 'w') action ("copy");
     else
       {
         char ch = char (code);

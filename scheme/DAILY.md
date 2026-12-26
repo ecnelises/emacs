@@ -1259,6 +1259,13 @@ into one entry. M-w, C-w and C-y remain available. Bracketed paste also
 feeds the ring. Cocoa takes the text of successful AppKit transfers in
 the editor and never polls the general pasteboard.
 
+On Win32 and GTK the Edit menu offers both clipboard and kill-ring
+commands. Successful copies, cuts and pastes through the clipboard
+also enter the ring. `C-k`, `C-w` with a mark and `M-w` keep their
+text in the editor. Use `C-y` to yank or Ctrl+V to paste from the
+system. Without a mark Ctrl+W closes the buffer unless you bind it in
+Scheme. Use `C-x k` to close a buffer with an active mark.
+
 `C-y` yanks the current entry. `C-u C-y` leaves point before the text
 and the mark after it. With a numeric argument N, move N − 1 entries
 toward older kills, wrapping at either end. For example, `C-u 2 C-y`

@@ -17,11 +17,12 @@ See [desktop editing](DAILY.md#win32-and-gtk) for mouse and menu actions.
 | --- | --- |
 | Commands / evaluate Scheme | Alt+X / Alt+: |
 | Open / save / save as | Ctrl+O / Ctrl+S / Ctrl+Shift+S |
-| New buffer / close buffer | Ctrl+Shift+N / Ctrl+W |
+| New buffer / close buffer | Ctrl+Shift+N / C-x k or Ctrl+W without a mark |
 | Next / previous buffer | Ctrl+Tab / Ctrl+Shift+Tab |
 | Find / select all | Ctrl+Shift+F / Ctrl+Shift+A |
 | Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
 | Cut / copy / paste | Shift+Delete / Ctrl+Insert / Ctrl+V |
+| Kill region / save to kill ring / yank / browse | C-w with a mark / M-w / C-y / M-y |
 | Split below / right / select next pane | C-x 2 / C-x 3 / C-x o |
 | Close pane / keep only current pane | C-x 0 / C-x 1 |
 | Balance / undo layout / redo layout | C-c w b / C-c w u / C-c w r |
@@ -32,6 +33,8 @@ Ctrl+C copies text selected with the mouse, Shift and the arrow keys,
 or Ctrl+Shift+A. Use `C-SPC` followed by motion, `C-x h` or a command
 such as `markdown-mark-subtree` to keep `C-c` available as a prefix
 while the region is active. Ctrl+Insert copies either kind of selection.
+Ctrl+V reads the system clipboard. `C-y` reads the editor's kill ring.
+Use the Edit menu for both sets of commands.
 
 ### Terminal and Cocoa
 

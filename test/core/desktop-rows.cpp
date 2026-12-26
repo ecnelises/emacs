@@ -22,6 +22,7 @@ main ()
   rev::desktop::Input input;
   check (input.meta_character ('\\', true, false));
   check (input.meta_character ('/', true, false));
+  check (input.meta_character ('w', false, false));
   check (input.control_punctuation (';'));
   check (input.control_punctuation ('.'));
   check (!input.control_punctuation ('x'));
@@ -37,7 +38,7 @@ main ()
   input.zoom_by (-0.25);
   for (int i = 0; i < 119; ++i) check (first.take (1, 120) == 0);
   check (first.take (1, 120) == 1);
-  for (auto chord : {"C-M-\\", "C-M-_", "C-;", "C-.", "left", "left", "s-=", "s-=", "s--"})
+  for (auto chord : {"C-M-\\", "C-M-_", "M-w", "C-;", "C-.", "left", "left", "s-=", "s-=", "s--"})
     {
       uint8_t fields[24];
       check (!input.events.empty () && input.take (fields) == rev::desktop::key);

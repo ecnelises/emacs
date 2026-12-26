@@ -418,6 +418,13 @@ wmain (int argc, wchar_t **argv)
       || !PostMessageW (editor, WM_CHAR, L'A', 1) || !command (editor, 0, L"&Save\t")
       || !child.wait ([&] { return contents (tasks) == "- [x] 中文\r\n- [x] two\r\n- [ ] A"; }))
     return failed ("Markdown Return lost the task prefix or the line ending");
+  // Exercise the Scheme ring through the menu without touching the
+  // user's Windows clipboard or injecting synthetic system-wide keys.
+  if (!execute (L"mark-whole-buffer") || !command (editor, 1, L"&Kill region")
+      || !PostMessageW (editor, WM_CHAR, L'!', 1) || !command (editor, 1, L"&Yank")
+      || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (tasks) == "!- [x] 中文\r\n- [x] two\r\n- [ ] A"; }))
+    return failed ("The kill ring lost a region, its Unicode text or its line endings");
   PostMessageW (editor, WM_CLOSE, 0, 0);
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)

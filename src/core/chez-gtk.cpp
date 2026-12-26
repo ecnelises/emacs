@@ -261,6 +261,11 @@ menus (Window *w)
   add_item (edit, "_Paste", "paste", "<Control>v");
   add_item (edit, "Select _All", "select-all", "<Control><Shift>a");
   gtk_menu_shell_append (GTK_MENU_SHELL (edit), gtk_separator_menu_item_new ());
+  add_item (edit, "_Kill region", "kill-region", "<Control>w");
+  add_item (edit, "Save to kill ring", "kill-ring-save", "<Alt>w");
+  add_item (edit, "_Yank", "yank", "<Control>y");
+  add_item (edit, "Browse kill ring…", "kill-ring", "<Alt>y");
+  gtk_menu_shell_append (GTK_MENU_SHELL (edit), gtk_separator_menu_item_new ());
   add_item (edit, "_Find…", "find", "<Control><Shift>f");
   add_item (edit, "Co_mmands…", "commands", "<Alt>x");
   submenu (bar, "_Buffers", w->buffers);
