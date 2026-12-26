@@ -60,6 +60,83 @@
       (check after (text))
       (undo)
       (check before (text)))))
+(reindent "test.scm"
+  (string-append "(define (f x)\r\n(let* ([a (+ 1 x)]\r\n[b (* a x)])\r\n"
+                 "(if b\r\n(list 'one\r\nb)\r\n#f)\r\n)\r\n)\r\n")
+  (string-append "(define (f x)\r\n  (let* ([a (+ 1 x)]\r\n         [b (* a x)])\r\n"
+                 "    (if b\r\n        (list 'one\r\n              b)\r\n        #f)\r\n  )\r\n)\r\n"))
+(reindent "test.sld"
+  "(define-library (a b)\n(export f)\n(begin\n(define (f x)\n(+ x 1))))\n"
+  "(define-library (a b)\n  (export f)\n  (begin\n    (define (f x)\n      (+ x 1))))\n")
+(reindent "test.rkt"
+  (string-append "#lang racket\n(define-values (x y)\n(values 0 1))\n(module+ test\n"
+                 "(for/list ([v (in-range x y)])\n(match v\n[0 'zero]\n[_ v])))\n"
+                 "(define (hi)\n(list 你好\n\"🍀\"))\n")
+  (string-append "#lang racket\n(define-values (x y)\n  (values 0 1))\n(module+ test\n"
+                 "  (for/list ([v (in-range x y)])\n    (match v\n      [0 'zero]\n      [_ v])))\n"
+                 "(define (hi)\n  (list 你好\n        \"🍀\"))\n"))
+(reindent "protected.rkt"
+  (string-append "(begin\n#| a\n\t#| b |# |#\n#; (foo\n  bar)\n"
+                 "\"line\n\tliteral   \"\n#<<END\n)  \nEND\n(你好 first\nnext))\n")
+  (string-append "(begin\n  #| a\n\t#| b |# |#\n  #; (foo\n  bar)\n"
+                 "  \"line\n\tliteral   \"\n  #<<END\n)  \nEND\n  (你好 first\n        next))\n"))
+(example "one.scm" "(define (f x)\n(+ x 1))\n(define y\n2)\n"
+  (lambda (run view text bounds undo)
+    (view 'seek 2 #f)
+    (run "indent-sexp")
+    (check "(define (f x)\n  (+ x 1))\n(define y\n2)\n" (text))
+    (check '(2 #f) (bounds))))
+(for-each
+  (lambda (source)
+    (example "literal.rkt" source
+      (lambda (run view text bounds undo)
+        (view 'seek (view 'size) #f)
+        (run "newline-indent")
+        (check (string-append source "\n") (text))
+        (undo)
+        (check source (text)))))
+  '("(foo \"trailing   " "(define x \"first\n\t last  " "(define x #<<EOT\n  literal  "))
+(example "terminator.rkt" "(define x #<<EOT\n  literal  \nEOT"
+  (lambda (run view text bounds undo)
+    (view 'seek (view 'size) #f)
+    (run "newline-indent")
+    (check "(define x #<<EOT\n  literal  \nEOT\n  " (text))))
+
+;; Long lines must not hide the opener from a later indentation command.
+(let* ((prefix (string-append "(define message #<<END\r\n" (make-string 270000 #\x) "\r\n"))
+       (source (string-append prefix "\tdata  \r\nEND\r\n)\r\n"))
+       (at (string-length prefix)))
+  (example "long.rkt" source
+    (lambda (run view text bounds undo)
+      (view 'seek at #f)
+      (run "indent-for-tab-command")
+      (check source (text))
+      (view 'seek (+ at 7) #f)
+      (run "newline-indent")
+      (check (string-append prefix "\tdata  \r\n\r\nEND\r\n)\r\n") (text))
+      (undo)
+      (check source (text)))))
+(let* ((body (apply string-append (make-list 6000 "  ; notes\n")))
+       (before (string-append "(begin\n" body "x)\n"))
+       (after (string-append "(begin\n" body "  x)\n")))
+  (example "history.scm" before
+    (lambda (run view text bounds undo)
+      (define (tab!)
+        (view 'seek (- (view 'size) 3) #f)
+        (run "indent-for-tab-command"))
+      (tab!)
+      (check after (text))
+      (undo)
+      (view 'seek 0 6)
+      (run "insert-text" "(f arg")
+      (tab!)
+      (check (string-append "(f arg\n" body "   x)\n") (text))
+      (undo)
+      (undo)
+      (check before (text))
+      (tab!)
+      (check after (text)))))
+
 (reindent "test.ml"
   (string-append "module M = struct\r\ntype 'a t =\r\n| A\r\n| B of 'a\r\n"
                  "let f x =\r\nmatch x with\r\n| A -> 0\r\n| B x ->\r\nx\r\n"

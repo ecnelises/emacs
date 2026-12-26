@@ -1,6 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf source)
-  (export find-string scan-source scheme-closer walk-scheme scheme-index source-name-at advance-scheme)
+  (export find-string scan-source scan-scheme-fragment scheme-closer walk-scheme
+          scheme-index source-name-at advance-scheme)
   (import (chezscheme) (cf scheme-forms))
 
   (define (find-string s part from)
@@ -21,6 +22,8 @@
         (and braces? (memv c '(#\{ #\})))))
   (define (scan-source fetch from n emit . options)
     (scan-tokens fetch from n emit options #f #f))
+  (define (scan-scheme-fragment text emit mode comment previous save)
+    (scan-tokens text 0 (string-length text) emit (list mode comment) previous save))
 
   ;; Display chunks always end at a line start. Retain the open quote,
   ;; here-string terminator or block depth plus datum-comment delimiters.
@@ -240,10 +243,8 @@
         ((eq? state 'names) (void))
         ((and (eq? kind 'atom) (eq? state 'head)) (set! state (head a b)))
         (else (set! state #f))))
-    (let ((issue (scan-tokens s 0 (string-length s) token
-                              (list mode (and observe (lambda (a b) (observe 'comment a b))))
-                              (and previous (checkpoint-reader previous))
-                              (and save (lambda (x) (set! reader x))))))
+    (let ((issue (scan-scheme-fragment s token mode (and observe (lambda (a b) (observe 'comment a b)))
+                   (and previous (checkpoint-reader previous)) (and save (lambda (x) (set! reader x))))))
       (when (and save (or reader state (pair? stack)))
         (save (make-checkpoint reader stack state quoted?)))
       (or unexpected issue (and (pair? stack) (cons (vector-ref (car stack) 1) "Unclosed delimiter")))))

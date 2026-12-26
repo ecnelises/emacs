@@ -46,6 +46,11 @@ with TemporaryDirectory() as tmp:
     edit("a (b c)", last+mx("backward-kill-sexp"), "a ")
     s = "(define (a)\n  (+ 1 2))\n\n(define (b) 3)\n"
     edit(s, b"\x0e" + cm("a") + b"!", "!" + s)
+    edit("(define (a)\n(+ 1 2))\n\n(define (b) 3)\n", cm("q"), s)
+    edit("(define-values (a b)\n(values 1\n2))\n",
+         b"\x18h" + cm("\\"), "(define-values (a b)\n  (values 1\n          2))\n", "rkt")
+    edit("(module+ test\r\n(check-equal? x\r\n42))\r\n",
+         b"\x18h\t", "(module+ test\r\n  (check-equal? x\r\n                42))\r\n", "rkt")
     edit(s, cm("e") + b"!", s.replace("\n\n", "\n!\n"))
     edit(s, b"\x0e" + cm("h") + b"\x17", "\n(define (b) 3)\n")
     edit(s, last+b"\x10\x18nd"+first+b"!\x18nw", s.replace("(define (b)", "!(define (b)"))

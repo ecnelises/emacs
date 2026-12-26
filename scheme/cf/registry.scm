@@ -151,6 +151,13 @@
       (mode-default-key! 'racket "C-x p e" 'racket-run)
       (mode-default-key! 'racket "C-c C-k" 'racket-run)
       (mode-default-key! 'racket "C-c C-t" 'racket-test))
+    (for-each
+      (lambda (name)
+        (when (assq name modes)
+          (mode-default-key! name "TAB" 'indent-for-tab-command)
+          (mode-default-key! name "C-M-q" 'indent-sexp)
+          (mode-default-key! name "C-M-\\" 'indent-region)))
+      '(scheme racket))
     (for-each (lambda (name)
                 (mode-default-key! name "TAB" 'c-indent-line-or-region)
                 (mode-default-key! name "C-M-\\" 'indent-region))

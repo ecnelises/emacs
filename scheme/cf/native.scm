@@ -3,7 +3,8 @@
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile)
   (import (chezscheme) (only (cf arguments) typing-context) (cf edit-history) (cf edit-drafts) (cf decorations) (cf runtime) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
-          (only (cf tools) format-point) (only (cf text-properties) rebase-properties!))
+          (only (cf tools) format-point) (only (cf text-properties) rebase-properties!)
+          (only (cf line-context) current-line-context make-command-context))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
@@ -377,6 +378,21 @@
       (define (ready)
         (unless (and live current (not busy)) (error 'native "closed or busy editor"))
         (reap-snapshots!))
+      (define context
+        (make-command-context
+          (lambda (op . args)
+            (unless (and live current busy) (error 'context "No active text command"))
+            (let ((d (vector-ref (car current) focus)))
+              (case op
+                ((read) (apply read-range d args))
+                ((line-at line-range) (line-info d (car args) (eq? op 'line-at)))
+                ((change-start) (max 0 (change-start d (car args)))))))))
+      (define (command-context advance at . settings)
+        (unless (and live current busy) (error 'context "No active text command"))
+        (let ((d (vector-ref (car current) focus)))
+          (unless (and (fixnum? at) (<= 0 at (size d)))
+            (error 'context "Position outside buffer" at))
+          (apply context (if id-at (id-at focus) focus) (stamp d) (scope d) at advance settings)))
       (define (text i . limit)
         (ready)
         (let ((d (vector-ref (car current) i)))
@@ -766,7 +782,7 @@
         (if (not path) (commit!)
             (let* ((id (and id-at (id-at (if format-plans (caar format-plans) focus))))
                    (mode (buffer-edit-mode id path)))
-              (parameterize ((current-edit-mode mode))
+              (parameterize ((current-edit-mode mode) (current-line-context command-context))
                 (with-buffer id (mode-name mode) (lambda () (with-runtime commit!)))))))
       ;; Validate once, then submit in target order. The editor creates
       ;; the peer vector in exactly the order of the supplied slots.

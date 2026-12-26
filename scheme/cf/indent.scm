@@ -4,6 +4,7 @@
   (export lisp-mode? mode-indent-column org-body-column python-indentation python-line-end)
   (import (chezscheme) (only (cf source) scan-source scheme-closer find-string) (only (cf syntax) c-structure)
           (only (cf cells) columns) (only (cf ocaml-indent) ocaml-column)
+          (only (cf scheme-indent) scheme-column)
           (only (cf org-outline) skip-space starts? trim-right org-list-marker))
 
   (define (lisp-mode? mode) (memq mode '(scheme racket elisp lisp lisp-interaction)))
@@ -41,12 +42,9 @@
              (let* ((top (car stack)) (open (vector-ref top 0))
                     (head (vector-ref top 1)) (arg (vector-ref top 2))
                     (offset (column open)))
-               (cond ((or (member head '("let" "let*" "letrec" "letrec*" "lambda" "when" "unless"
-                                          "while" "dolist" "dotimes" "progn" "save-excursion" "defun"
-                                          "defmacro" "with-current-buffer" "with-temp-buffer"))
-                          (and (memq mode '(scheme racket))
-                               (member head '("define" "define-syntax" "define-record-type" "begin"
-                                              "library" "parameterize" "guard" "case-lambda"))))
+               (cond ((member head '("let" "let*" "letrec" "letrec*" "lambda" "when" "unless"
+                                     "while" "dolist" "dotimes" "progn" "save-excursion" "defun"
+                                     "defmacro" "with-current-buffer" "with-temp-buffer"))
                       (+ offset 2))
                      ((and (eq? mode 'lisp) (string? head) (starts? head "def")) (+ offset 4))
                      ((and arg (not (equal? head ""))) (column arg))
@@ -127,7 +125,8 @@
       (columns (substring line 0 i))))
 
   (define (mode-indent-column mode prefix line width)
-    (cond ((lisp-mode? mode) (lisp-column mode prefix))
+    (cond ((memq mode '(scheme racket)) (scheme-column mode prefix line width))
+          ((lisp-mode? mode) (lisp-column mode prefix))
           ((eq? mode 'ocaml) (ocaml-column prefix line width))
           ((eq? mode 'python) (python-column prefix line width))
           ((eq? mode 'org)

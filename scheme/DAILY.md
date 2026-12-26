@@ -560,7 +560,14 @@ provide editing rules and syntax support independently of external
 language servers and compilers. `lisp-interaction-mode` edits Lisp
 source. The extension and evaluation language is Chez Scheme.
 
-`RET` and `TAB` use a bounded indentation context in Lisp modes.
+In Scheme and Racket, `TAB` aligns the current line or selection.
+`C-M-\` indents the region and `C-M-q` indents the enclosing form.
+Each command makes one undoable edit. Indentation tracks the first
+argument of a call, the body of a binding or loop and the matching
+opening delimiter. It preserves the contents of multiline strings,
+here strings and block comments. `RET` and `TAB` reuse the parser state
+of unchanged lines. Other Lisp modes inspect a bounded prefix.
+
 Python mode infers the indentation step from block headers and bodies
 in the first 65,536 characters. It skips comment lines and alignment
 inside parentheses. `RET`, `TAB` and indentation shifts use that

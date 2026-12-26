@@ -53,7 +53,7 @@ See [desktop editing](DAILY.md#win32-and-gtk) for mouse and menu actions.
 | Finish a waiting client's file | C-x # | C-x # |
 | Select a major mode | M-x org-mode, c-mode, c++-mode, etc. | ⌥X or the Modes menu |
 | Restore automatic mode selection | M-x normal-mode | ⌥X normal-mode |
-| Reindent C family line or selection | TAB or C-M-\ | TAB or ⌃⌥\ |
+| Reindent C family, Scheme, Racket or OCaml lines | TAB or C-M-\ | TAB or ⌃⌥\ |
 | Add or visit a comment, or toggle selected lines | M-; | ⌥; |
 | Move to a word start or end | M-← / M-→ or M-b / M-f | ⌥B / ⌥F or ⌥← / ⌥→ |
 | Move to a paragraph start or end | M-{ / M-} or M-↑ / M-↓ | ⌥⇧[ / ⌥⇧] or ⌥↑ / ⌥↓ |
@@ -356,6 +356,7 @@ pane or `M-x metal-mode` to toggle the renderer.
 | C-M-f / b / k / t / SPC | Forward, backward, kill, transpose or mark expressions |
 | C-M-n / p / d / u | Forward, backward, down or out of a list |
 | C-M-a / e / h, C-x n d | Beginning, end, mark or narrow to a definition |
+| C-M-q in Scheme or Racket | Reindent the enclosing expression |
 | M-a / M-e / M-k | Previous sentence start, next end, kill to end |
 | C-x C-t / M-^ | Transpose lines / join with previous line |
 | M-q / C-x f / C-x . | Refill paragraph, set fill column or fill prefix |
