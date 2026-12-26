@@ -148,6 +148,16 @@ server items, preview and return to a filtered selection, cancellation,
 copy and one undo. In `core.completion`, verify that inspecting a snippet
 does not start its prompts or execute server commands or side edits.
 
+Both examples now leave the original bytes alone until insertion.
+`core.completion` filters 20,000 server items to 10, previews the last
+and checks the restored selection. It checks copy and paste of CJK text,
+CRLF, snippet defaults and a server import requiring review. With
+`CHEZ_UI_ONLY_EDIT=1`, `check-emacs-ui` also commits marked Chinese
+text in the picker, previews, restores the query and undoes on Metal.
+Physical candidate windows remain untested. Use `RET` in key macros
+that previously used `C-j` to accept a completion. Revert the actions
+change to restore that behavior. The profile needs no changes.
+
 ## Adjacent transaction edits
 
 D, high. At `62b2bd92792` (daily Release, macOS arm64, existing plan

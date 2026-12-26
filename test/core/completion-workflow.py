@@ -42,6 +42,7 @@ lsp = b"\x03l"
 combined = lsp + b"\t"
 direct = lsp + b"/"
 ready = b"ready  1 documents"
+prefix, menu, preview = b"\x15", b"\n", b"\np"
 profile = f"""(import (cf extensions))
 (automatic-completion! #f)
 (editor-server! 'c {json.dumps(sys.executable)} {json.dumps(str(Path(__file__).resolve()))} "--stub")
@@ -79,7 +80,10 @@ with TemporaryDirectory() as tmp:
         check(undo, source)
         reply([dict(label=f"sq{i:05}") for i in range(20000)])
         send(direct, b"Completion", 12)
-        send(b"19999\r", b"Completed")
+        send(b"sq1999" + 9 * b"\x0e" + preview, b"Completion preview")
+        send(b"back\r", b"Completion 10/10  Filter: sq1999")
+        send(menu + b"b", b"Completion 10/10  Filter: sq1999")
+        send(menu + b"i", b"Completed")
         check(b"", "squareLocal sq19999")
         check(undo, source)
         reply([])
@@ -87,6 +91,20 @@ with TemporaryDirectory() as tmp:
         send(combined, b"Completed")
         check(b"", "squareLocal squareLocal")
     print("Local candidates, connected server, deduplication, documentation and full-set filtering passed")
+
+    with editor(path, "square squeeze sq", profile) as (send, check):
+        send(b"\x05" + combined + b"are" + preview, b"Completion preview")
+        send(cancel, b"Cancelled")
+        check(b"", "square squeeze sq")
+        send(combined + b"are" + menu + b"w", b"Copied")
+        check(b"\x19", "square squeeze sqsquare")
+        check(undo, "square squeeze sq")
+    with editor(path, "square sq", profile) as (send, check):
+        send(b"\x05" + prefix + combined + preview, b"Completion preview")
+        send(b"insert\r", b"Completed")
+        check(b"", "square square")
+        check(undo, "square sq")
+    print("Local preview, cancel, copy, forced picker and acceptance with one undo passed")
 
     source = "one\r\n😀 sqTail\r\nlast\r\n"
     here = b"\x0e\x05" + 4 * b"\x02"
@@ -102,7 +120,16 @@ with TemporaryDirectory() as tmp:
         reply([dict(primary, additionalTextEdits=[
             dict(range=area(0, 0, 2), newText="after\r\n"),
             dict(range=area(0, 0, 0), newText="前😀\n")])])
-        send(direct, b"Review completion")
+        send(prefix + direct, b"Completion 1/1")
+        page = send(preview, b"Completion preview")
+        assert b'Before: "sqTail"' in page and 'After: "平方()"'.encode() in page, page
+        assert b"Additional edits require separate review" in page
+        send(b"copy\r", b"Copied")
+        check(b"\x19", source.replace("sqTail", "sq平方()Tail"))
+        check(undo, source)
+        send(prefix + combined, b"Completion 1/1")
+        send(preview, b"Completion preview")
+        send(b"insert\r", b"Review completion")
         send(b"\r", b"Completion cancelled")
         check(b"", source)
         send(direct, b"Review completion")
@@ -126,6 +153,12 @@ with TemporaryDirectory() as tmp:
         send(here + lsp + b"s", ready)
         reply(dict(itemDefaults=dict(editRange=edit, insertTextFormat=2),
                    items=[dict(label="square", filterText="square", textEditText="call(${1:值}, $1, ${2|X,Y|})$0;")]))
+        send(prefix + direct, b"Completion 1/1")
+        page = send(preview, b"Completion preview")
+        assert 'Defaults: "call(值, 值, X);"'.encode() in page, page
+        send(b"copy\r", b"Copied")
+        check(b"\x19", source.replace("sqTail", "sqcall(值, 值, X);Tail"))
+        check(undo, source)
         send(direct, b"Field 1")
         send(b"abc\r", b"Field 2")
         send(cancel, b"Cancelled")
@@ -137,6 +170,10 @@ with TemporaryDirectory() as tmp:
         check(undo + undo, source)
         reply([dict(label="square", insertTextFormat=2,
                     textEdit=dict(range=area(3, 9), newText="start\n$0\r\nend"))])
+        send(prefix + direct, b"Completion 1/1")
+        send(menu + b"w", b"Copied")
+        check(b"\x19", source.replace("sqTail", "sqstart\r\n\r\nendTail"))
+        check(undo, source)
         send(direct, b"Completed")
         check(b"!", source.replace("sqTail", "start\r\n!\r\nend"))
         check(undo + undo, source)

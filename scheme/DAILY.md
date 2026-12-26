@@ -651,6 +651,20 @@ The server's filter text is used only for matching. A text edit replaces
 its specified range, including the suffix at point for an insert/replace
 edit. Ranges must stay on the request line and respect UTF-16 boundaries.
 
+Use `RET` to insert the selected candidate. With only one match the
+command normally inserts it immediately. Prefix `C-c l TAB` or `C-c l /`
+with `C-u` to see the picker even for one match. Press `C-j` in the list
+for actions. Choose `p` to inspect the original text, replacement, source
+and documentation, `w` to copy the replacement to the kill ring, `i` to
+insert or `b` to return to the filtered list. Return on the first preview
+row restores the query and selection. `C-g` cancels the whole completion.
+
+Preview and copy use snippet defaults, including the first choice in a
+choice field. Preview shows up to 1,024 characters on each side. Copy
+keeps the entire replacement with the buffer's line endings. Neither
+action applies imports or other edits. Inserting still prompts for fields
+and reviews additional edits.
+
 Additional edits to the same document, such as an import, require review.
 The first choice cancels. Approve the whole group to accept up to 64
 non-overlapping edits. Snippet fields are read before applying any text.

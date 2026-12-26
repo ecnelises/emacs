@@ -3,7 +3,8 @@
 ;; siblings. The explicit project completion is the only disk search.
 (library (cf completion)
   (export make-suggestions make-completion-item complete-at-point!)
-  (import (chezscheme) (cf hooks) (cf navigator) (cf syntax) (cf snippets) (cf orderless))
+  (import (chezscheme) (cf hooks) (cf navigator) (cf syntax) (cf snippets) (cf orderless)
+          (only (cf minibuffer) make-pick-state pick-action?))
 
   ;; All sources supply replacements in scalar coordinates, never display
   ;; strings to be parsed by a front end. Extra edits are decoded only for
@@ -48,10 +49,15 @@
          (when out (write-char (string-ref text i) out))
          (loop (+ i 1) out stop)))))
 
+  (define (replacement view item prompt choose)
+    (define value (completion-item-value item))
+    (let-values (((raw stop) (if (snippet? value) (expand-snippet value prompt choose)
+                                 (values value (string-length value)))))
+      (adapt-newlines view (completion-item-start item) raw stop)))
+
   (define (apply-completion! view name item prompt choose valid?)
     (define a (completion-item-start item))
     (define b (completion-item-end item))
-    (define value (completion-item-value item))
     ;; An import inserted by the server may use LF even when the main
     ;; replacement preserves CRLF. Review and count the same text we apply,
     ;; including any extra CR before point.
@@ -75,9 +81,7 @@
                  (list->vector (cons* "Cancel" (format "Apply completion and ~a additional edit(s)" (length extras))
                                      (map summarize extras))) 0))))
     (if (not (review)) "Completion cancelled"
-        (let*-values (((raw stop) (if (snippet? value) (expand-snippet value prompt choose)
-                                      (values value (string-length value))))
-                      ((text caret) (adapt-newlines view a raw stop))
+        (let*-values (((text caret) (replacement view item prompt choose))
                       ;; Retain anchors in the prefix for plain extensions.
                       ((main) (if (and (null? extras) (< 0 (- b a) (string-length text))
                                        (prefix? (view 'read a b) text))
@@ -94,15 +98,72 @@
           (unless (valid?) (error 'complete "Stale completion discarded"))
           (view 'apply name (list->vector edits) (+ a delta caret) #f)
           "Completed")))
-  (define (complete-at-point! view name items prompt choose pick valid?)
+
+  (define actions
+    '(("i" . "Insert") ("p" . "Preview") ("w" . "Copy replacement") ("b" . "Back")))
+
+  ;; Keep the original candidate and its target range separate from all
+  ;; presentation strings. A preview only renders defaults. It never asks
+  ;; for fields, decodes side edits or submits an edit.
+  (define (preview ctx view item text)
+    (define a (completion-item-start item))
+    (define b (completion-item-end item))
+    (define (rows title s)
+      (let loop ((i 0) (out '()))
+        (let* ((end (min (string-length s) (+ i 56)))
+               (line (string-append (if (zero? i) title "    ") (substring s i end)))
+               (next (cons (cons line 'back) out)))
+          (if (= end (string-length s)) (reverse next) (loop end next)))))
+    (define (quoted s len)
+      (if (<= len 1024) (format "~s" s)
+          (format "~s… (~a characters)" (substring s 0 1024) len)))
+    (ctx 'pick "Completion preview"
+      (orderless-filter
+        (append '(("Back to candidates" . back) ("Insert completion" . insert)
+                  ("Copy replacement" . copy))
+                (rows "Name: " (completion-item-label item))
+                (rows "Source: " (completion-item-detail item))
+                (rows "Before: " (quoted (view 'read a (min b (+ a 1024))) (- b a)))
+                (rows (if (snippet? (completion-item-value item)) "Defaults: " "After: ")
+                      (quoted text (string-length text)))
+                (if (completion-item-extra item)
+                    '(("Additional edits require separate review" . back)) '())
+                (if (string=? (completion-item-documentation item) "") '()
+                    (rows "Documentation: " (completion-item-documentation item))))
+        car #f)))
+
+  (define (complete-at-point! ctx view name items valid? force-picker?)
+    (define (check!) (unless (valid?) (error 'complete "Stale completion discarded")))
+    (define (insert item)
+      (check!)
+      (apply-completion! view name item (lambda (s) (ctx 'prompt s))
+                         (lambda args (apply ctx 'choose args)) valid?))
+    (define (inspect item preview? back)
+      (check!)
+      (let*-values (((text stop) (replacement view item (lambda (_) "") (lambda (title rows i) i)))
+                    ((action) (if preview? (preview ctx view item text) 'copy)))
+        (case action
+          ((insert) (insert item))
+          ((copy)
+           (check!)
+           (when (string=? text "") (error 'complete "Empty replacement"))
+           (ctx 'copy-text text))
+          (else (back)))))
     (let ((items (unique-items items)))
       (when (null? items)
         (error 'complete (if (string=? name "language-server-complete")
                              "No matching server completion" "No matching completion")))
-      (let ((item (if (null? (cdr items)) (car items)
-                      (pick "Completion" (orderless-filter (map item-row items))))))
-        (unless (valid?) (error 'complete "Stale completion discarded"))
-        (apply-completion! view name item prompt choose valid?))))
+      (if (and (not force-picker?) (null? (cdr items))) (insert (car items))
+          (let ((picker (make-pick-state)) (search (orderless-filter (map item-row items))))
+            (let loop ()
+              (check!)
+              (let* ((item (ctx 'pick "Completion" search picker))
+                     (action (if (pick-action? picker) (ctx 'read-key "Completion actions" actions) #\i)))
+                (case action
+                  ((#\i #\return #\newline) (insert item))
+                  ((#\p #\w) (inspect item (char=? action #\p) loop))
+                  ((#\b) (loop))
+                  (else (error 'complete "Unknown completion action")))))))))
 
   (define (make-suggestions workspace view focused position builtins)
     (define candidates '#())

@@ -224,6 +224,8 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c z d` / `C-c z r` / `C-c z n` | Find the lexical binding / references / review a local rename |
 | `C-c l s` / `C-c l r` / `C-c l k` | Start / restart / stop the current language server |
 | `C-c l TAB` | Complete from buffers, snippets and a connected language server |
+| `C-u C-c l TAB` / `C-u C-c l /` | Open the picker even for one result |
+| `C-j p` / `C-j w` in completion | Preview / copy the replacement. Use `RET` to insert from the list |
 | `C-c l /` / `C-c l .` / `C-c l n` | Server completion / definition / diagnostics |
 | `M-/` | Complete a project name in code or cycle nearby word expansions in text and Org |
 | `C-c l a` / `C-c l q` / `C-c l o` | Review code actions / quick fix / organize imports |

@@ -251,17 +251,21 @@ checkEditingUI (void)
     if (++attempts > 80) { NSLog (@"Editing UI timeout at %d: %@", step, bar.string); exit (2); }
     if (!w || ![w.firstResponder isKindOfClass:NSTextView.class]) return;
     NSTextView *v = (NSTextView *)w.firstResponder;
-    if (step >= 5 && step <= 7)
+    if ((step >= 5 && step <= 7) || (step >= 14 && step <= 17))
       {
         NSView *mini = find (w.contentView, @"ChezMinibufferView");
         if (!mini || !v.isFieldEditor) return;
         // A key menu is drawn by AppKit, with native button rows.
-        if (step == 7)
+        if (step == 7 || step == 15)
           {
             if (![[mini valueForKey:@"keyMenu"] boolValue]) return;
-            REQUIRE ([[[mini valueForKey:@"prompt"] stringValue] containsString:@"Line actions"]);
+            NSString *title = step == 7 ? @"Line actions" : @"Completion actions";
+            REQUIRE ([[[mini valueForKey:@"prompt"] stringValue] containsString:title]);
           }
         else if (!ready (mini)) return;
+        else if (step == 16
+                 && ![[[mini valueForKey:@"prompt"] stringValue] containsString:@"Completion preview"])
+          return;
       }
     else if (v.isFieldEditor || !ready (v)) return;
     switch (step)
@@ -337,10 +341,50 @@ checkEditingUI (void)
         key (w, @"x", 7, ctrl);
         key (w, @"u", 32, 0);
         break;
-      default:
+      case 12:
         if (![v.string isEqualToString:@"😀 squareLocal sqaaabz"]) return;
         REQUIRE (!w.documentEdited && NSEqualRanges (v.selectedRange, NSMakeRange (0, 2)));
         NSLog (@"Same-event marked text replacement restored the original emoji selection");
+        v.selectedRange = NSMakeRange (v.string.length, 0);
+        [v insertText:@" 中文标识 中" replacementRange:v.selectedRange];
+        break;
+      case 13:
+        if (![v.string hasSuffix:@" 中文标识 中"]) return;
+        key (w, @"u", 32, ctrl);
+        lspKey (w, @"\t", 48);
+        break;
+      case 14:
+        [v setMarkedText:@"zhongwen" selectedRange:NSMakeRange (8, 0) replacementRange:v.selectedRange];
+        REQUIRE (v.hasMarkedText);
+        [v insertText:@"中文" replacementRange:NSMakeRange (NSNotFound, 0)];
+        key (w, @"j", 38, ctrl);
+        break;
+      case 15:
+        key (w, @"p", 35, 0);
+        break;
+      case 16:
+        key (w, @"\r", 36, 0);
+        break;
+      case 17:
+        if (![v.string isEqualToString:@"中文"]) return;
+        REQUIRE (!v.hasMarkedText);
+        key (w, @"\r", 36, 0);
+        break;
+      case 18:
+        if (![v.string hasSuffix:@" 中文标识 中文标识"]) return;
+        REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (v.string.length, 0)));
+        key (w, @"x", 7, ctrl);
+        key (w, @"u", 32, 0);
+        break;
+      case 19:
+        if (![v.string hasSuffix:@" 中文标识 中"]) return;
+        key (w, @"x", 7, ctrl);
+        key (w, @"u", 32, 0);
+        break;
+      default:
+        if (![v.string isEqualToString:@"😀 squareLocal sqaaabz"]) return;
+        REQUIRE (!w.documentEdited);
+        NSLog (@"Chinese completion filter, preview, restored query and grouped undo passed");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

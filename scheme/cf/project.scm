@@ -3,7 +3,8 @@
   (export make-project)
   (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf lsp-completion) (cf lsp-edit) (cf lsp-hierarchy) (cf lsp-position) (cf lsp-protocol) (only (cf runtime) buffer-value) (cf json) (cf recovery) (cf files) (cf literal)
           (cf navigator) (cf tasks) (cf ssh) (cf remote) (only (cf tools) tool-text) (cf git) (cf orderless)
-          (cf regexp) (cf project-index) (cf project-replace) (cf server) (cf debugger))
+          (cf regexp) (cf project-index) (cf project-replace) (cf server) (cf debugger)
+          (only (cf arguments) current-prefix-argument))
 
   (define builtins
     (delay (list-sort string<? (map symbol->string (environment-symbols (scheme-environment))))))
@@ -295,12 +296,13 @@
           (error 'lsp "Definition file has unsynchronized changes"))
         (jump! i (lsp-offset (text i) row column) #f)
         (remember-position! old)))
-    (define (complete! result p local)
+    (define (complete! result p local resume force-picker?)
       (define here (position))
       (define server-items (if result (server-completions view (current-mode) p result) '()))
-      (complete-at-point! view (if local "completion-at-point" "language-server-complete")
-        (append server-items (or local '())) prompt choose pick
-        (lambda () (equal? here (position)))))
+      (resume
+        (lambda (ctx)
+          (complete-at-point! ctx view (if local "completion-at-point" "language-server-complete")
+            (append server-items (or local '())) (lambda () (equal? here (position))) force-picker?))))
     (define (completion-at-point resume)
       (define-values (p m) (selection))
       (when (and m (not (= p m))) (error 'complete "Clear selection before completing"))
@@ -310,8 +312,10 @@
                (server 'ready-for? (if (native-here) (remote-root) (root-of))
                        (current-mode) (workspace 'id (focused))))
           (language 'completion resume #t)
-          (complete! #f p (suggestions 'at-point p))))
+          (complete! #f p (suggestions 'at-point p) resume (current-prefix-argument))))
     (define (language op resume . combined)
+      ;; The reply runs in a fresh command, after the prefix has expired.
+      (define force-picker? (current-prefix-argument))
       (define native? (native-here))
       (define root (if native? (remote-root) (root-of)))
       (define format? (memq op '(formatting rangeFormatting)))
@@ -370,7 +374,8 @@
                        (error 'lsp "No formatting changes"))
                      (review "Server formatting" (json-object "changes" (json-object (uri path) result))))
                     ((eq? op 'completion)
-                     (complete! result p (and (pair? combined) (suggestions 'at-point p))))
+                     (complete! result p (and (pair? combined) (suggestions 'at-point p))
+                                resume force-picker?))
                     (else (visit-language-result op result pick
                             (if native? ssh-location server-jump) path)))))))))
     (define (current-dir) (or (project-override) (workspace 'directory (focused))))
