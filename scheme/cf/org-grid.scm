@@ -4,7 +4,7 @@
 (library (cf org-grid)
   (export org-grid grid-data grid-height grid-width grid-first grid-marked?
           grid-ref grid-param grid-reference grid-destinations grid-target grid-field
-          org-table-named-source org-directive org-formula-split)
+          org-table-named-source org-table-index-ids! org-directive org-formula-split)
   (import (chezscheme) (cf org-outline) (cf org-properties) (only (cf org-calc) calc-digit?))
   (define (trim s) (trim-right (trim-left s)))
   (define (org-directive row prefix)
@@ -69,33 +69,60 @@
       (make-grid lines width (list->vector (append hs (list height))) cols params named marked?
                  (or (find (lambda (x) (< 0 x height)) hs) 0))))
 
-  ;; NAME and entry ID references are deliberately confined to this
-  ;; document. A reference cannot cause a filesystem or network read.
-  (define (org-table-named-source rows name parse)
+  ;; Only heading IDs participate in cross-buffer table lookup. An
+  ;; unrelated duplicate should not break a different reference.
+  (define (org-table-index-ids! index rows)
+    (do ((i 0 (+ i 1))) ((= i (vector-length rows)) index)
+      (when (positive? (row-level (vector-ref rows i)))
+        (let ((id (org-entry-value rows i "ID" #f)))
+          (when (and id (positive? (string-length id)))
+            (hashtable-set! index id
+              (if (hashtable-contains? index id) 'duplicate (cons rows i))))))))
+
+  (define (table-at? rows i)
+    (and (< i (vector-length rows))
+         (let ((r (vector-ref rows i)))
+           (and (not (row-literal? r)) (org-table-line? (row-body r))))))
+  (define (read-table rows start parse)
+    (let loop ((i start) (out '()))
+      (if (table-at? rows i)
+          (begin
+            (when (> (- (org-pos rows (+ i 1)) (org-pos rows start)) 1048576)
+              (error 'org "Referenced table too large"))
+            (loop (+ i 1) (cons (parse (vector-ref rows i)) out)))
+          (and (pair? out) (list->vector (reverse out))))))
+
+  ;; A local label takes precedence over an ID, regardless of document
+  ;; order. The optional resolver supplies data only for explicit formula
+  ;; calculations. Babel receives the current document alone.
+  (define (org-table-named-source rows name parse . resolver)
     (define n (vector-length rows))
-    (define (row i) (vector-ref rows i))
-    (define (table? i) (and (< i n) (not (row-literal? (row i))) (org-table-line? (row-body (row i)))))
-    (define (read-table start)
-      (let loop ((i start) (out '()))
-        (if (table? i)
-            (begin
-              (when (> (- (row-start (row i)) (row-start (row start))) 1048576)
-                (error 'org "Referenced table too large"))
-              (loop (+ i 1) (cons (parse (row i)) out)))
-            (and (pair? out) (list->vector (reverse out))))))
+    (define (first-table source j)
+      (cond ((or (= j (vector-length source)) (positive? (row-level (vector-ref source j)))) #f)
+            ((table-at? source j) (read-table source j parse))
+            (else (first-table source (+ j 1)))))
+    (define (entry)
+      (let ((hit (if (pair? resolver) ((car resolver) name)
+                     (hashtable-ref (org-table-index-ids! (map-names) rows) name #f))))
+        (cond ((not hit) #f)
+              ((eq? hit 'duplicate) (error 'org "Duplicate table entry ID" name))
+              (else (or (first-table (car hit) (+ (cdr hit) 1))
+                        (error 'org "No table in ID entry" name))))))
     (let loop ((i 0))
-      (and (< i n)
-        (let ((r (row i)))
-          (or (and (equal? name (or (org-directive r "#+NAME:") (org-directive r "#+TBLNAME:")))
+      (if (= i n) (entry)
+          (let* ((r (vector-ref rows i))
+                 (label (or (org-directive r "#+NAME:") (org-directive r "#+TBLNAME:"))))
+            (cond ((and (pair? resolver) label (string-ci=? name label))
+                   (first-table rows (+ i 1)))
+                  ;; Babel names are exact and require an affiliated table.
+                  ((and (null? resolver) (equal? name label))
                    (let skip ((j (+ i 1)))
-                     (and (< j n)
-                          (if (or (org-directive (row j) "#+CAPTION:") (org-directive (row j) "#+ATTR_"))
-                              (skip (+ j 1)) (read-table j)))))
-              (and (> (row-level r) 0) (equal? (org-entry-value rows i "ID" #f) name)
-                   (let find ((j (+ i 1)))
-                     (and (< j n) (zero? (row-level (row j)))
-                          (if (table? j) (read-table j) (find (+ j 1))))))
-              (loop (+ i 1)))))))
+                     (cond ((>= j n) (entry))
+                           ((or (org-directive (vector-ref rows j) "#+CAPTION:")
+                                (org-directive (vector-ref rows j) "#+ATTR_"))
+                            (skip (+ j 1)))
+                           (else (or (read-table rows j parse) (loop (+ i 1)))))))
+                  (else (loop (+ i 1))))))))
 
   ;; Return first corner, optional second corner and first unconsumed
   ;; character. An unqualified relative hline is measured from the result.

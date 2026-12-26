@@ -239,7 +239,8 @@
       (values first last (get-output-string out) (+ first point) (+ hi 1))))
 
   (define (org-table-edit ctx rows i p op)
-    (with-formula-debugger ctx (lambda () (edit! ctx rows i p op))))
+    (with-formula-context ctx (lambda () (edit! ctx rows i p op))
+                          (memq op '(calculate calculate-all iterate))))
   (define (edit! ctx rows i p op)
     (define formula? (and (memq op '(calculate calculate-all iterate)) (org-formula-line? (vector-ref rows i))))
     (define above

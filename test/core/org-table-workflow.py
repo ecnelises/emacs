@@ -98,6 +98,81 @@ with TemporaryDirectory() as t:
             check(undo, original)
     print("Org table formula comparisons passed", len(examples), flush=True)
 
+    # GNU's remote() resolves local labels first, then heading IDs.
+    # Only the explicit Rev command can consult another open buffer.
+    prices = path.with_name("prices.org")
+    other = path.with_name("second.org")
+    source = ("* 价格\n:PROPERTIES:\n:ID: prices-01\n:END:\n\n"
+              "| Name | Qty |\n|---+---|\n| 中文 | 6 |\n| 电 | 9 |\n")
+    prices.write_text(source)
+    cell = "| 2 | | |\n"
+    suffix = "#+TBLFM: $2=vsum(remote(prices-01,@2$2..@>$2))::$3=$2*$1\n"
+    original, expected = cell + suffix, "| 2 | 15 | 30 |\n" + suffix
+    local = "#+NAME: PRICES-01\n\n|X|99|\n\n"
+    direct = "#+TBLFM: $2=remote(prices-01,@1$2)::$3=$2*$1\n"
+    for before, after in ((original, expected), (local + cell + direct, local + "| 2 | 99 | 198 |\n" + direct)):
+        if "ORG_SOURCE" in os.environ:
+            actual = upstream(t, before, r"""(require 'org-id)
+                (let ((org-id-locations (make-hash-table :test 'equal))
+                      (org-id-locations-file (expand-file-name "ids"))
+                      (org-id-track-globally t))
+                  (org-id-add-location "prices-01" (expand-file-name "prices.org"))
+                  (search-forward "#+TBLFM:") (forward-line -1) (search-forward "|")
+                  (org-table-recalculate t) (princ (buffer-string)))""")
+            assert actual == after, (actual, after)
+        with editor(path, before, companions=[prices]) as (send, check):
+            send(b"\x1b>\x10\x03\x03", b"Table recalculated")
+            check(b"", after)
+            check(undo, before)
+        assert prices.read_text() == source
+
+    def visit(p):
+        return b"\x18\x06" + str(p).encode() + b"\r"
+
+    with editor(path, original, companions=[prices]) as (send, check):
+        send(visit(prices) + b"\x1b>\x10\x01\x13" + b"9\r\x02\x00\x06" + b"4", b"| 4 |")
+        send(visit(path) + mx("org-table-iterate-buffer-tables"), b"Buffer tables recalculated")
+        check(b"", "| 2 | 10 | 20 |\n" + suffix)
+        assert prices.read_text() == source
+        check(undo, original)
+        check(visit(prices) + undo, source, prices)
+    combined = source + "\n" + original
+    with editor(path, combined) as (send, check):
+        send(b"\x1b>\x10\x03\x03", b"Table recalculated")
+        check(b"", source + "\n" + expected)
+        check(undo, combined)
+    with editor(path, combined, companions=[prices]) as (send, check):
+        send(b"\x1b>\x10\x03\x03", b"Duplicate table entry ID")
+        check(b"", combined)
+    for documents, error in [
+        ([], b"Unknown named table"),
+        ([prices, other], b"Duplicate table entry ID"),
+        ([other], b"No table in ID entry"),
+    ]:
+        other.write_text("* Empty\n:PROPERTIES:\n:ID: prices-01\n:END:\n"
+                         "#+begin_example\n| 1 | 123 |\n#+end_example\n** Child\n| 1 | 456 |\n")
+        with editor(path, original, companions=documents) as (send, check):
+            send(mx("org-table-recalculate"), error)
+            check(b"", original)
+    other.write_text("#+NAME: prices-01\n| 1 | 3 |\n")
+    with editor(path, original, companions=[other]) as (send, check):
+        send(mx("org-table-iterate"), b"Unknown named table")
+        check(b"", original)
+    with editor(path, original, companions=[prices]) as (send, check):
+        send(visit(prices) + b"\x1b<\x00\x05\x18nn", b"C-x n w to widen")
+        send(b"\x07" + visit(path) + mx("org-table-iterate"), b"Unknown named table")
+        check(b"", original)
+    two = original + "\n| 1 | |\n#+TBLFM: $2=remote(missing,@1$2)\n"
+    with editor(path, two, companions=[prices]) as (send, check):
+        send(mx("org-table-recalculate-buffer-tables"), b"Unknown named table")
+        check(b"", two)
+    auto = "| # | |\n#+TBLFM: $2=remote(prices-01,@2$2)\n"
+    with editor(path, auto, companions=[prices]) as (send, check):
+        send(b"\t", b"Unknown named table")
+        send(b"\x06\x06\r", b"Unknown named table")
+        check(b"", auto)
+    print("Open Org entry IDs, label priority, unsaved prices and source isolation passed", flush=True)
+
     for formula, error in [
         ("$2=remote(missing,@1$2)", b"Unknown named table"),
         ("$2=12::$3=$1/0", b"Division by zero"),

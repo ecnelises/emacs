@@ -662,9 +662,23 @@ Transposition removes hlines and keeps the formulas as written.
 A `!` row names columns, `$` defines parameters, and `^` and `_` name
 fields above and below. `#` rows recalculate on TAB, RET and `C-c C-c`.
 Both `#` and `*` participate in whole-table calculations.
-`$PROP_RATE` reads an inherited property. For another table in the same
-document use `remote(prices,@@#$2)` or `vsum(remote(prices,@2$2..@>$2))`.
-Names and entry IDs are resolved against the buffer. Use
+`$PROP_RATE` reads an inherited property. For another table use
+`remote(prices,@@#$2)` or `vsum(remote(prices,@2$2..@>$2))`.
+A local `#+NAME:` or `#+TBLNAME:` wins, ignoring case. Otherwise use the
+exact `:ID:` of a heading. The first table before the next heading is
+used, skipping literal blocks.
+
+To read a table in another file, keep both local Org buffers open and
+give the source heading a unique ID such as `prices-01`. Press `C-c C-c`
+on `#+TBLFM: $2=vsum(remote(prices-01,@2$2..@>$2))` in the destination.
+This uses the current source text, including unsaved changes. Recalculation
+does not visit files, follow ID locations, read other narrowed buffers
+or cross SSH connections. It rejects ambiguous IDs. Other open sources
+are limited to 16 Mi characters in total, each referenced table to 1 Mi.
+Automatic calculations on TAB and RET and Babel table variables stay
+in the current document.
+
+Use
 `org-table-iterate`, `org-table-recalculate-buffer-tables` or
 `org-table-iterate-buffer-tables` for dependent assignments. Iteration
 is bounded. A non-converging calculation leaves the document intact.

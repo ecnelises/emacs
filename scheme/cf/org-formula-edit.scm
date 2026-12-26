@@ -102,7 +102,7 @@
             (source-slot ctx edit)
             (when (current-prefix-argument)
               (with-buffer id 'org
-                (lambda () (with-formula-debugger ctx (lambda () (calculate sh body text))))))
+                (lambda () (with-formula-context ctx (lambda () (calculate sh body text))))))
             (let-values (((edits point) (replacement sh body (fedit-row edit) (sheet-c sh) text)))
               (ctx 'finish-auxiliary (list (vector id (fedit-stamp edit) edits)) id point)
               ((fedit-restore edit))

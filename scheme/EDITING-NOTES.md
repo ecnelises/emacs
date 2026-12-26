@@ -198,6 +198,16 @@ Org and also fails here. Check live unsaved values, duplicate IDs,
 closed sources, automatic field motion, literal blocks and one undo.
 References must never turn a cell into a filename or a network request.
 
+`core.org-table` now checks these two outputs against GNU Org and
+replays both in the packaged editor. With 9 changed to 4 but unsaved,
+explicit iteration produces 10 and 20. One undo restores the destination.
+The source has its own undo history and the saved file still contains 9.
+Missing and duplicated IDs also leave preceding tables untouched during
+buffer recalculation. The per-command lookup deliberately ignores closed
+files even if an ID location is recorded. For rollback, use local table
+labels and revert the formula context and grid lookup together. No
+profile change is required.
+
 ## Project review gaps, December 26, 2026
 
 At `c36314fdbbe`, daily Release on macOS arm64, only local plan notes and
