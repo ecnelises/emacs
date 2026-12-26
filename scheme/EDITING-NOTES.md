@@ -60,6 +60,17 @@ are inferred. A 30-minute diagnostics replay ran alongside the checks.
 prompt cancellation and ordering. Reverting the wakeup leaves the
 line lookup independent. No profile setting enables the wakeup.
 
+H, high. On `da46f721da4` with just a new PTY probe, open 100,000
+copies of `一🙂line` plus LF in the background. Subscribe on a second
+socket and request `buffer/read` followed by `protocol/hello`. Leave the
+first response unread as soon as it becomes readable. A hello on the
+other socket waits 2,037 ms. The original connection closes after
+8,192 bytes of an incomplete JSON line. The server waits synchronously
+on responses and on each subscriber. Check that the foreground can
+still move point, the peer can reply, and resuming the reader gives
+the exact text, the next reply and a valid state update. Also test
+disconnects, inactivity, repeated subscriptions and large revisions.
+
 F, medium. With the C++ grammar from the boundary test, pass 32,766
 copies of `int value = 42;` followed by LF (524,256 bytes in total) to
 `cf_parse_source` with capacity 131,072. The initial call emits 98,298
