@@ -3,14 +3,31 @@
 ;; Every disk lookup re-reads the file. Reusing an index on an mtime/size
 ;; match would silently miss a same-length edit or a Git checkout.
 (library (cf project-index)
-  (export make-project-index project-source-text project-source-revision project-source-index)
+  (export make-project-index project-source-text project-source-revision project-source-index
+          project-source-mode project-same-language?)
   (import (chezscheme) (only (cf files) load-source-bytes decode-source)
-          (only (cf recovery) content-id) (only (cf syntax) language-index))
+          (only (cf hooks) mode-for-file mode-name)
+          (only (cf recovery) content-id) (only (cf syntax) code-mode? language-index))
 
   (define-record-type project-source
     (fields version text revision-promise (mutable analysis)))
   (define (project-source-revision source)
     (force (project-source-revision-promise source)))
+
+  ;; Search and reviewed reference edits use the same language selection.
+  ;; In particular a #! line can provide the mode of an extensionless file.
+  (define (project-source-mode workspace path slot source)
+    (define (sample)
+      (let* ((entry (force source)) (s (if entry (project-source-text entry) "")))
+        (if (> (string-length s) 65536) (substring s 0 65536) s)))
+    (mode-name
+      (cond (slot (workspace 'mode slot))
+            ((equal? "" (path-extension path)) (mode-for-file path sample))
+            (else (let ((by-name (mode-for-file path)))
+                    (if (code-mode? (mode-name by-name)) (mode-for-file path sample) by-name))))))
+  (define (project-same-language? mode language)
+    (or (eq? mode language)
+        (and (memq mode '(c cpp objc objcpp)) (memq language '(c cpp objc objcpp)))))
 
   ;; A mode rule can change independently of the file bytes. Cache the
   ;; definitions and first issue only, never a query's reference positions.

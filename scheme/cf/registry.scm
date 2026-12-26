@@ -352,6 +352,7 @@
       ("project-find-regexp" "Find Project Regexp" regexp "C-x p g")
       ("project-search" "Search Project by Regexp" regexp)
       ("project-query-replace-regexp" "Query Replace in Project" replace-regexp "C-x p r")
+      ("xref-find-references-and-replace" "Query Replace Identifier References" replace-references "C-x p q")
       ("project-vc-dir" "Project Git Status" git "C-x p v")
       ("project-shell" "Project Shell" terminal "C-x p s")
       ("project-compile" "Compile Project" compile "C-x p c")

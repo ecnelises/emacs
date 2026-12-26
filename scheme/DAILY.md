@@ -1504,6 +1504,7 @@ source lookup.
 | Check source structure | C-x p l or C-c l d | ⌘; |
 | Go to definition | M-. or C-x p . | ⌘, |
 | Find identifier occurrences | M-? | ⌘U |
+| Review replacements of a source identifier | C-x p q | xref-find-references-and-replace |
 | List definitions | C-x p i | ⌘I |
 | Return to previous location | M-, or C-x p , | ⌘Y |
 
@@ -1553,6 +1554,21 @@ preserved. A change on disk since the buffer was read or during a
 review cancels the batch. Compare or revert stale buffers before
 retrying. This also applies to server renames and code actions. Review and save with
 `C-u C-x s`. Native SSH search still uses literal text.
+
+Use `C-x p q` to query-replace references without a server. Accept
+the identifier at point with RET or enter a different one, then give
+its new name. Review each file, line and excerpt with `y`, `n`, `!` or
+`q`. `C-g` cancels the entire review. `C-x u` undoes all accepted changes
+together, including changes in buffers that were already modified.
+
+This uses `M-?`'s case-sensitive source index and the current language
+(C, C++, Objective-C and Objective-C++ share a group). Files with a
+reported syntax error are skipped. A Scheme reader comment or quoted
+datum is excluded. Ruby names keep their `?`, `!`, `@`, `@@` or `$`.
+An extensionless Ruby script can be recognized by its interpreter line.
+Indexing is lexical. It can include unrelated bindings and miss names
+in interpolations or generated code. Inspect matches before using `!`.
+Use `C-c l R` when you need a language server to resolve scopes.
 
 Use a selection or place point on an identifier. One match jumps directly.
 Choose among multiple results with the arrows and Return or cancel with

@@ -467,7 +467,7 @@
             ((project)
              (unless (memq (car args) '(file directory project-dir sidebar sidebar-refresh sidebar-find
                                        sidebar-project sidebar-hidden sidebar-up sidebar-reveal search regexp
-                                       replace-regexp directory-search diagnostics compile test shell git kill-buffers
+                                       replace-regexp replace-references directory-search diagnostics compile test shell git kill-buffers
                                        definition references index back script stop output next-error previous-error
                                        remote-revert remote-disconnect))
                (error 'session "Unknown project action"))
@@ -477,7 +477,7 @@
              (case (car args)
                ((directory) (if (pair? (cdr args)) (pages 'open (cadr args)) (pages 'jump)))
                ((project-dir) (pages 'open (project 'project-dir)))
-               ((replace-regexp) (project 'replace-regexp (lambda (s) (context 'read-key s))))
+               ((replace-regexp replace-references) (project (car args) (lambda (s) (context 'read-key s))))
                (else (apply project args))))
             ((open-path)
              (submit!)
