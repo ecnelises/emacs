@@ -172,6 +172,18 @@ is 3. Check ordinary non-inheriting insert, adjacent and overlapping
 values, multi-edit batches, narrowing, grouped typing, undo, extension
 rollback and unload. Keep file content and syntax overlays independent.
 
+With `c231ea5a786` and `15aedd51472` plus the notes update, run
+`core.chez-ranges`, `core.text-properties`, `core.scopes` and
+`EMACS_CHEZ_PACKAGE_STRESS=1 ctest --preset daily -V -R '^core\.packages$'`.
+The scalar oracle checks 600 sequences of identical emoji, multiple
+edits per batch, joined history and inverse ranges. The package tests
+use 301 Chinese/emoji-compatible lines and a 300-note limit, verify
+intact targets across edits and check removal of properties and keys.
+The updated package passed 120 scan/reload/unload cycles (+31,112 bytes
+of live Chez heap from cycle 20 to 120). Heap deltas vary with collection
+timing. They do not measure process RSS. To roll back, restore the
+package before removing the Scheme API and its native range mapping.
+
 ## Project review gaps, December 26, 2026
 
 At `c36314fdbbe`, daily Release on macOS arm64, only local plan notes and

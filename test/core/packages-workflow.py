@@ -168,6 +168,42 @@ with TemporaryDirectory() as tmp:
         send(b"\x03U", b"Unbound key C-c U")
     print("Bundled packages, asynchronous highlights, links and cleanup passed")
 
+    previous, following = b"\x03\x1bp", b"\x03\x1bn"
+    raw = "top\r\n中文😀 TODO: first\r\n    FIXME: skip\r\n🙂 TODO: last\r\n"
+    with editor(path, raw, config) as (send, check):
+        send(mx("todo-notes-mode"), b"todo-notes-mode on")
+        send(key, b"*Code Notes*")
+        send(b"q", b"Cancelled")
+        send(following, b"Visited TODO:")
+        value("(point)", str(raw.index("TODO:")))
+        send(following, b"Visited FIXME:")
+        value("(point)", str(raw.index("FIXME:")))
+        # Split the middle tag and shift the last one. Navigation follows
+        # intact characters and skips stale fragments in either direction.
+        check(b"\x06X", raw.replace("FIXME:", "FXIXME:"))
+        send(following, b"Visited TODO:")
+        value("(point)", str(raw.rindex("TODO:") + 1))
+        send(following, b"No next note")
+        send(previous, b"Visited TODO:")
+        value("(point)", str(raw.index("TODO:")))
+        send(previous, b"No previous note")
+        check(undo, raw)
+        send(b"\x1b<" + following, b"Visited TODO:")
+        send(following, b"Visited FIXME:")
+        value("""(get-text-property (point) 'todo-notes-tag)""", '"FIXME:"')
+        value("(unload-package! 'notes)", "notes")
+        value("""(get-text-property (point) 'todo-notes-tag)""", "#f")
+        send(following, b"Unbound key C-c M-n")
+    raw = "a😀 TODO: note\n" * 301
+    with editor(path, raw, config) as (send, check):
+        send(mx("todo-notes-mode"), b"todo-notes-mode on")
+        send(key, b"*Code Notes*")
+        send(b"q", b"Cancelled")
+        send(b"\x1b>" + previous, b"Visited TODO:")
+        value("(point)", str(len("a😀 TODO: note\n") * 299 + 3))
+        send(following, b"No next note")
+    print("Package navigation follows 300 notes across Unicode edits and releases properties")
+
     # The old per-load copy of the full mutable environment retained
     # about 120 KiB in Chez per activation, even after a full collection.
     # Measure only after warmup, leaving ample room for evaluator caches.
@@ -185,8 +221,8 @@ with TemporaryDirectory() as tmp:
             send(b"v", b"Visited note")
             value("(reload-package! 'notes)", "notes")
             value("(unload-package! 'notes)", "notes")
-            value("(list (loaded-packages) (overlays-at-point) (commandp 'todo-notes-visit))",
-                  "(() () #f)")
+            value("(list (loaded-packages) (overlays-at-point) (text-properties-at 0) "
+                  "(commandp 'todo-notes-visit) (commandp 'todo-notes-next))", "(() () () #f #f)")
             send(key, b"Unbound key C-c j")
             if n % interval == 0:
                 samples.append(retained_bytes())

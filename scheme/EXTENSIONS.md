@@ -602,8 +602,13 @@ same files first. Reload with `C-c , R`.
 `C-c U` loads the review command on first use. `M-x todo-notes-mode`
 enables `C-c j` locally. It sends the accessible text to local `awk`,
 marks the first 300 lines containing `TODO:` or `FIXME:` and opens
-`*Code Notes*`. Press Return or `v` to visit a hit. Rerun after editing.
-Neither example is enabled by default.
+`*Code Notes*`. Press Return or `v` to visit a hit. In the buffer,
+`C-c M-n` and `C-c M-p` visit the next or preceding intact tag from
+that scan. They use the `todo-notes-tag` character property on the
+first tag per matching line, so editing before a note moves its target.
+Run `C-c j` again to discover new tags or refresh the results page.
+Neither example is enabled by default. If you copied an earlier
+`todo-notes.scm`, replace that copy to get the navigation commands.
 
 | Elisp configuration | Scheme in this fork |
 | --- | --- |
