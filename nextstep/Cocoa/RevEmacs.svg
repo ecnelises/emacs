@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1280 1280">
+  <title>Emacs — Gnu and cursor</title>
+  <rect width="1280" height="1280" fill="#F7EBD5"/>
+  <g fill="#202326" transform="translate(20 28)">
+    <path id="gnu" d="M200 652 H412 C430 652 443 646 461 634 C535 586 590 551 635 532 C650 589 706 610 764 586 C719 590 680 565 661 522 C715 502 775 504 821 532 C747 439 615 548 516 495 C394 430 448 277 645 252 C488 308 473 471 646 443 C761 424 854 421 892 540 L1022 718 C1051 758 994 827 948 820 C958 877 892 881 920 960 C826 875 936 840 891 803 C804 735 756 754 690 890 C690 785 629 708 557 708 H200 Z"/>
+    <circle cx="866" cy="612" r="27" fill="#F7EBD5"/>
+    <path id="line" d="M200 764 H464 V820 H200 Z"/>
+    <rect id="cursor" x="492" y="754" width="76" height="76" fill="#EF4926"/>
+  </g>
+</svg>
