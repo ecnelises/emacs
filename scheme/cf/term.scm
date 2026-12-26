@@ -5,14 +5,16 @@
 ;; buffer where C-s, motion, selection and M-w work on scrollback.
 (library (cf term)
   (export term-commands term-state? term-state-id term-state-mode term-state-exited?
-          open-terminal-buffer! term-char-mode? term-key->bytes term-send! term-paste! term-sync! term-close-buffer!)
+          open-terminal-buffer! open-inferior-buffer! term-char-mode? term-key->bytes
+          term-send! term-paste! term-sync! term-close-buffer!)
   (import (chezscheme) (cf interactive) (cf files) (only (cf terminal) terminal-command)
           (only (cf arguments) current-prefix-argument)
           (only (cf recovery) register-auxiliary-close!)
           (only (cf display-state) store!))
 
   (define-record-type term-state
-    (fields id directory kind (mutable mode) (mutable exited?) (mutable cols) (mutable rows)))
+    (fields id directory kind (mutable mode) (mutable exited?) (mutable cols) (mutable rows)
+            (mutable origin)))
 
   (define (term-char-mode? s)
     (and (term-state? s) (eq? (term-state-mode s) 'char) (not (term-state-exited? s))))
@@ -93,7 +95,8 @@
 
   (define (buffer-name dir kind)
     (let ((base (path-last (if (string? kind) kind dir))))
-      (format "*~a: ~a*" (cond ((string? kind) "debugger") (kind "REPL") (else "term"))
+      (format "*~a: ~a*" (cond ((pair? kind) (car kind)) ((string? kind) "debugger")
+                               (kind "REPL") (else "term"))
               (if (or (not base) (string=? base "")) "/" base))))
 
   (define (canonical-dir path)
@@ -108,7 +111,7 @@
               (and (term-state? s) (not (term-state-exited? s))
                    (equal? (term-state-kind s) kind)
                    (equal? (term-state-directory s) dir))))
-          (iota (ctx 'count))))
+          (ctx 'buffer-order)))
 
   (define (state ctx)
     (let ((s (ctx 'auxiliary)))
@@ -127,26 +130,50 @@
     (open-terminal-buffer! ctx (canonical-dir (ctx 'buffer-directory (ctx 'slot))) #f))
 
   (define (open-terminal-buffer! ctx dir kind)
+    (open! ctx dir kind #f #f))
+
+  (define (open-inferior-buffer! ctx dir mode argv input)
+    (open! ctx dir (cons mode argv) (ctx 'buffer-id (ctx 'slot)) input))
+
+  (define (switch-to-source ctx)
+    (let* ((origin (term-state-origin (state ctx)))
+           (slot (and origin (ctx 'lookup-id origin))))
+      (unless slot (error 'term "No live source buffer"))
+      (ctx 'jump slot #f)
+      "Returned to source"))
+
+  (define (open! ctx dir kind origin input)
+    (define (activate s message)
+      (if origin
+          (begin
+            (term-state-origin-set! s origin)
+            (when input
+              (unless (positive? (term-send! s input)) (error 'term "REPL input queue full")))
+            "REPL   C-c C-z return to source   C-c C-j line mode   C-x k close")
+          message))
     (let* ((unique? (and (current-prefix-argument) #t))
            (existing (and (not unique?) (find-live-term ctx dir kind))))
       (cond
         (existing
-         (ctx 'jump existing #f)
-         "Switched to terminal buffer")
+         (let ((s (ctx 'auxiliary existing)))
+           (ctx 'jump existing #f)
+           (activate s "Switched to terminal buffer")))
         (else
          (let*-values (((cols rows) (values 80 24))
                        ((cwd argv) (terminal-command dir kind))
                        ((id) (start-id cwd cols rows argv (bytevector-length argv))))
            (when (zero? id) (error 'term "Cannot open terminal PTY"))
-           (let ((s (make-term-state id (string->immutable-string dir) kind 'char #f cols rows)))
+           (let ((s (make-term-state id (string->immutable-string dir) kind 'char #f cols rows origin))
+                 (local (if origin (cons '("C-c C-z" . term-switch-to-source) keys) keys)))
              (let-values (((text pt) (term-snapshot id)))
                (parameterize ((auxiliary-directory cwd))
-                 (ctx 'make-auxiliary (buffer-name dir kind) text s keys #t pt 'term))
+                 (guard (e (else (term-close-buffer! s) (raise e)))
+                   (ctx 'make-auxiliary (buffer-name dir kind) text s local #t pt 'term)))
                (ctx 'follow
                  (lambda (fresh)
                    (store! (fresh 'buffer-id (fresh 'slot)) (fresh 'stamp) (fresh 'view 'scope)
                            (term-marks id) '())
-                   "Term char mode   C-c C-j line mode   C-x k close")))))))))
+                   (activate s "Term char mode   C-c C-j line mode   C-x k close"))))))))))
 
   (define (line-mode ctx)
     (let ((s (state ctx)))
@@ -253,6 +280,7 @@
       (cmd "term" "Open an interactive terminal buffer." open-term)
       (cmd "ansi-term" "Open an interactive terminal buffer." open-term)
       (cmd "vterm" "Open an interactive terminal buffer." open-term)
+      (cmd "term-switch-to-source" "Switch back to the source buffer of this REPL." switch-to-source)
       (cmd "term-line-mode" "Switch terminal buffer to read-only line mode." line-mode)
       (cmd "term-char-mode" "Switch terminal buffer to interactive char mode." char-mode)
       (cmd "term-send-interrupt" "Send Ctrl-C to the terminal process." (send-byte 3))

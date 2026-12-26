@@ -165,7 +165,8 @@ with TemporaryDirectory() as tmp:
 
                     # M-x over RPC works; evaluation commands are blocked.
                     for command in ("eval-expression", "run-scheme-script", "racket-run",
-                                    "racket-test", "ocaml-run"):
+                                    "racket-test", "ocaml-run", "run-scheme", "scheme-send-region",
+                                    "racket-send-definition", "ocaml-eval-phrase"):
                         blocked = subprocess.run(
                             [exe, "--rpc", f"--socket={sock}", "command/run",
                              json.dumps({"name": command})],

@@ -164,7 +164,7 @@
 
   (define (editor-formatter! mode . argv) (tool! 'format mode argv))
   (define (editor-runner! mode action . argv)
-    (unless (memq action '(run test)) (error 'editor-runner! "Expected run or test" action))
+    (unless (memq action '(run test repl)) (error 'editor-runner! "Expected run, test or repl" action))
     (tool! action mode argv))
   ;; OpenSSH passes its command through a remote shell. Accept only
   ;; a literal absolute path here, never options or a command line.

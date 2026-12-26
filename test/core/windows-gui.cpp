@@ -472,6 +472,26 @@ wmain (int argc, wchar_t **argv)
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("Failed to close a Markdown source edit");
+  auto source = output / L"交互.scm";
+  std::string program = "(define n 967)\r\n"
+                        "(with-output-to-file \"inferior-ready\" (lambda () (display (+ n 33))))\r\n";
+  std::ofstream (source, std::ios::binary) << program;
+  if (!child.start (argv[1], source.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"交互.scm"); return editor; })
+      || !execute (L"scheme-send-definition") || !answer (IDOK)
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scheme:"); })
+      || !execute (L"term-switch-to-source")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"交互.scm"); })
+      || !execute (L"end-of-buffer") || !execute (L"scheme-send-last-sexp") || !answer (IDOK)
+      || !child.wait ([&] { return contents (output / L"inferior-ready") == "1000"; })
+      || !command (editor, 0, L"&Close buffer")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"交互.scm"); })
+      || contents (source) != program)
+    return failed ("Sending Scheme forms did not preserve the ConPTY session and source");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close the Scheme source");
   auto wide_file = output / L"wide.txt";
   std::string long_line (350, 'x');
   std::ofstream (wide_file, std::ios::binary) << long_line;

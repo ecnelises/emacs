@@ -2,7 +2,7 @@
 ;; Balance the same strings and comments as the mode lexer. Nothing is
 ;; read as Scheme data or evaluated. All offsets are narrowed scalars.
 (library (cf structural)
-  (export structure-commands)
+  (export structure-commands scheme-form-range check-interaction)
   (import (chezscheme) (cf interactive) (cf syntax) (cf arguments)
           (only (cf source) scan-source) (only (cf ocaml) ocaml-word?))
 
@@ -116,6 +116,51 @@
   (define (walk tree p n action)
     (let loop ((p p) (left (abs n)))
       (if (zero? left) p (loop (next tree p (< n 0) action) (- left 1)))))
+
+  ;; Sending a form must not pick up other expressions on its line.
+  ;; Use the motion tokens, including quote prefixes and datum comments,
+  ;; without reading user data into the editor's Scheme environment.
+  (define (scheme-form-range mode text p last?)
+    (define tree (parse mode text))
+    (define v (structure-tokens tree))
+    (define i (index v p last?))
+    (define (top t)
+      (if (token-parent t) (top (token-parent t)) t))
+    (define a
+      (cond (last? (next tree p #t 'sexp))
+            ((zero? (vector-length v)) (error 'sexp "No expression"))
+            (else
+             (let ((j (if (and (> i 0)
+                               (or (= i (vector-length v))
+                                   (and (= p (token-end (vector-ref v (- i 1))))
+                                        (< p (token-start (vector-ref v i))))))
+                          (- i 1) i)))
+               (token-start (top (vector-ref v j)))))))
+    (define b (next tree a #f 'sexp))
+    (when (and last? (> b p)) (error 'sexp "Move past the expression first"))
+    ;; The reader sees the language name after #lang as a separate
+    ;; atom. It is part of the declaration, never an expression.
+    (when (eq? mode 'racket)
+      (let loop ((i (line-start text a)))
+        (cond ((and (< i a) (char-whitespace? (string-ref text i))) (loop (+ i 1)))
+              ((and (<= (+ i 5) a) (string=? (substring text i (+ i 5)) "#lang")
+                    (char-whitespace? (string-ref text (+ i 5))))
+               (error 'repl "Choose a form below #lang")))))
+    (cons a b))
+
+  (define (check-interaction mode text)
+    (define tree (parse mode text))
+    (define issue (structure-issue tree))
+    (define tokens (structure-tokens tree))
+    (when issue (error 'repl (cdr issue)))
+    (when (zero? (vector-length tokens)) (error 'repl "No expression"))
+    (when (eq? mode 'racket)
+      (vector-for-each
+        (lambda (t)
+          (when (and (not (token-parent t)) (eq? (token-kind t) 'atom)
+                     (string=? (substring text (token-start t) (token-end t)) "#lang"))
+            (error 'repl "Use C-c C-k for a #lang module, or select its body")))
+        tokens)))
 
   (define (line-start s p)
     (let back ((j p)) (if (or (= j 0) (eqv? (string-ref s (- j 1)) #\newline)) j (back (- j 1)))))

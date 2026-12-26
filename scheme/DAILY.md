@@ -1633,6 +1633,43 @@ a window session and runs separately via the check-chez-gui target.
 
 ## Editing in the terminal and Cocoa
 
+### Inferior interpreters
+
+In a local Scheme, Racket or OCaml buffer, `C-c C-z` visits the
+interpreter. Repeat it in the REPL to return to the last source buffer.
+These are ordinary term buffers. Use `C-c C-j` to search the transcript,
+`C-c C-k` to resume typing or `C-x k` to end the session. A prefix
+argument starts another interpreter in the same directory.
+
+| Key | Scheme | Racket | OCaml |
+| --- | --- | --- | --- |
+| `C-c C-z` | `run-scheme` | `racket-repl` | `ocaml-repl` |
+| `C-c C-r` | `scheme-send-region` | `racket-send-region` | `ocaml-eval-region` |
+| `C-c C-d` | `scheme-send-definition` | `racket-send-definition` | `ocaml-eval-phrase` |
+| `C-c C-e` | `scheme-send-last-sexp` | `racket-send-last-sexp` | `ocaml-eval-phrase` |
+
+Sending asks for confirmation and visits the REPL. It runs the current
+buffer text with your account's permissions. Send trusted code at a fresh
+prompt. In Racket and OCaml, `C-M-x` sends the current form and `C-x C-e`
+the preceding one. Scheme retains the live extension commands on those
+two keys. For a Racket module with `#lang`, run the saved file with
+`C-c C-k` or send selected expressions in the REPL's language. OCaml
+inserts a missing `;;` in the input. Use a region for ambiguous phrase
+boundaries. Lines longer than 4095 UTF-8 bytes and terminal control
+characters other than tabs and line endings are rejected.
+
+The defaults use the bundled Chez worker, `racket -qi` and
+`ocaml -noinit`. To port an interpreter setting from Elisp, register
+the program and its arguments separately in your Scheme profile.
+
+```scheme
+(editor-runner! 'ocaml 'repl "ocaml" "-noinit" "-no-version")
+(editor-runner! 'racket 'repl "racket" "-qi")
+```
+
+Sessions are shared by language, directory and program arguments.
+Changes to the command take effect in a separate session.
+
 ### Working on Scheme itself
 
 Use `C-c z z` in a local project to open a persistent Chez REPL with its

@@ -44,6 +44,7 @@
                                                " && exec \"${SHELL:-/bin/sh}\" -i")))
          (spawn (current-directory)
                 (append '("ssh" "-tt" "-e" "none") (cddr (ssh-command host command))))))
+      ((pair? kind) (spawn dir (cdr kind)))
       ((string? kind)
        (let ((path (absolute-path kind)))
          (unless (resolve-program path) (error 'debug "Select an executable file"))
