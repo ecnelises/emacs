@@ -519,11 +519,18 @@
     (let-values (((entry count) (read-command (handlers) pick)))
       (invoke-counted entry count)))
 
+  (define (remapped? key)
+    (with-buffer (id) (major) (lambda () (user-key? key))))
+  (define (save-key)
+    (if (and (workspace 'auxiliary slot) (remapped? "C-x C-s"))
+        (binding-key "C-x" "C-s")
+        (save! #f)))
+
   (define (key-prefix token)
     (let ((full (string-append prefix " " token)) (old prefix))
       (set! prefix #f)
       (cond ((string=? full "C-x C-f") (open-dialog))
-            ((string=? full "C-x C-s") (save! #f))
+            ((and (string=? full "C-x C-s") (not (remapped? full))) (save! #f))
             ((string=? full "C-x C-w") (save! #t))
             ((string=? full "C-x C-c") (quit!))
             ((string=? full "C-x k") (discard-buffer!))
@@ -569,14 +576,14 @@
          (case name
            ((open C-o) (open-dialog))
            ((new C-N) (focus! (workspace 'new)) "")
-           ((save C-s) (save! #f))
+           ((save C-s) (save-key))
            ((save-as C-S) (save! #t))
            ((close-buffer) (discard-buffer!))
            ((C-w)
             ;; A mark, including an empty one, must never dismiss the
             ;; buffer. Give explicit Scheme bindings precedence too.
             (let-values (((p m) (selection)))
-              (if (or m (argument 'active?) (with-buffer (id) (major) (lambda () (user-key? "C-w"))))
+              (if (or m (argument 'active?) (remapped? "C-w"))
                   (binding-key #f token) (discard-buffer!))))
            ((commands) (set! prefix #f) (commands))
            ((undo C-z C-/ C-_) (if (argument 'active?) (binding-key #f "C-x u") (result! 'undo)))

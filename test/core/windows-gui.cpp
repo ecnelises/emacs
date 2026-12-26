@@ -233,12 +233,16 @@ wmain (int argc, wchar_t **argv)
     }) && PostMessageW (button, BM_CLICK, 0, 0);
   };
   auto execute = [&] (const wchar_t *name) {
+    HWND input = nullptr;
     if (!command (editor, 1, L"&Commands")
-        || !child.wait ([&] { dialog = child.find (L"#32770", L"M-x"); return dialog; }))
+        || !child.wait ([&] {
+             dialog = child.find (L"#32770", L"M-x");
+             input = dialog ? FindWindowExW (dialog, nullptr, L"Edit", nullptr) : nullptr;
+             return input && IsWindowVisible (input) && IsWindowEnabled (input);
+           }))
       return false;
-    HWND input = FindWindowExW (dialog, nullptr, L"Edit", nullptr);
-    return input && SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (name),
-                                         SMTO_ABORTIFHUNG, 2000, &result) && result
+    return SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (name),
+                                SMTO_ABORTIFHUNG, 2000, &result) && result
            && PostMessageW (dialog, WM_COMMAND, IDOK, 0)
            && child.wait ([&] { return !IsWindow (dialog); });
   };
@@ -451,6 +455,23 @@ wmain (int argc, wchar_t **argv)
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("Failed to close the Markdown file");
+  auto block = output / L"代码.md";
+  std::string original = "~~~ocaml\r\nlet a = 1\r\n~~~\r\n";
+  std::ofstream (block, std::ios::binary) << original;
+  if (!child.start (argv[1], block.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"代码.md"); return editor; })
+      || !execute (L"markdown-edit-code-block")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"Markdown Src ocaml"); })
+      || !PostMessageW (editor, WM_CHAR, L'X', 1) || !command (editor, 0, L"&Save\t")
+      || !PostMessageW (editor, WM_CHAR, L'Y', 1) || !execute (L"markdown-edit-code-block-abort")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"代码.md"); })
+      || contents (block) != original || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (block) == "~~~ocaml\r\nXlet a = 1\r\n~~~\r\n"; }))
+    return failed ("Save did not apply just the requested source edits to Markdown");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close a Markdown source edit");
   auto wide_file = output / L"wide.txt";
   std::string long_line (350, 'x');
   std::ofstream (wide_file, std::ios::binary) << long_line;

@@ -3,7 +3,7 @@
 ;; in buffer order, with heading names available to list-definitions.
 (library (cf document-syntax)
   (export document-styles markdown-styles diff-hunk? diff-file?)
-  (import (chezscheme) (only (cf source) find-string code-block-language)
+  (import (chezscheme) (only (cf source) find-string)
           (cf git-todo) (cf markdown-blocks) (cf markdown-links))
 
   (define (starts? line tag)
@@ -84,13 +84,6 @@
     (define (at i) (and (< i n) (string-ref s i)))
     (define (skip i b ch)
       (if (and (< i b) (eqv? (at i) ch)) (skip (+ i 1) b ch) i))
-    (define (language j b)
-      (let spaces ((i j))
-        (if (and (< i b) (char-whitespace? (at i))) (spaces (+ i 1))
-            (let token ((k i))
-              (cond ((> (- k i) 32) #f)
-                    ((or (= k b) (char-whitespace? (at k))) (code-block-language (substring s i k)))
-                    (else (token (+ k 1))))))))
     ;; Scan contiguous source as one fragment, including internal line
     ;; endings. Only the lexical state survives across screen boundaries.
     (define (flush limit)
@@ -148,7 +141,7 @@
         (else (inline i b))))
     (define (block kind a i j b data)
       (case kind
-        ((open) (set! mode (and code (zero? data) (language j b))) (set! inner #f))
+        ((open) (set! mode (and code (zero? data) (markdown-language s j b))) (set! inner #f))
         ((close) (flush a) (set! mode #f) (set! inner #f)))
       (cond ((and mode (eq? kind 'code)) (unless body (set! body a)))
             (emit (style kind a i j b data))))

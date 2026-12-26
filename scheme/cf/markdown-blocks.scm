@@ -2,11 +2,11 @@
 ;; Line and marker offsets are Unicode scalars. A fence can span any
 ;; number of redisplay windows or editing checkpoints.
 (library (cf markdown-blocks)
-  (export markdown-blocks markdown-headings advance-markdown markdown-return
+  (export markdown-blocks markdown-headings advance-markdown markdown-return markdown-language
           md-heading-row md-heading-start md-heading-level md-heading-title
           md-heading-end md-heading-suffix md-heading-setext?
           md-item-start md-item-end md-item-check md-item-body md-item-quote?)
-  (import (chezscheme) (only (cf source) find-string))
+  (import (chezscheme) (only (cf source) find-string code-block-language))
 
   (define-record-type md-heading
     (fields row start level title end suffix setext?))
@@ -20,6 +20,18 @@
     (if (and (< a b) (space? (string-ref s (- b 1)))) (trim s a (- b 1)) b))
   (define (run s a b c)
     (if (and (< a b) (char=? c (string-ref s a))) (run s (+ a 1) b c) a))
+
+  ;; Only the first language tag can select a built-in mode. Ignore
+  ;; attributes and never turn an info string into a library name.
+  (define (markdown-language s a b)
+    (let* ((p (indent s a b))
+           (class? (and (<= (+ p 2) b) (string=? (substring s p (+ p 2)) "{.")))
+           (i (if class? (+ p 2) p)))
+      (let token ((k i))
+        (cond ((> (- k i) 32) #f)
+              ((or (= k b) (space? (string-ref s k)) (and class? (char=? (string-ref s k) #\})))
+               (code-block-language (substring s i k)))
+              (else (token (+ k 1)))))))
 
   (define (list-item s i end quote-at)
     (define (at k) (and (< k end) (string-ref s k)))

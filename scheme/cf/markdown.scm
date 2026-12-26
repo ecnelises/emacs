@@ -3,7 +3,7 @@
 (library (cf markdown)
   (export markdown-commands)
   (import (chezscheme) (cf interactive) (cf markdown-blocks)
-          (only (cf markdown-links) markdown-link-index) (cf markdown-visit)
+          (only (cf markdown-links) markdown-link-index) (cf markdown-visit) (cf markdown-src)
           (only (cf runtime) mode-default-key! editor-buffer-id))
 
   (define (fail message) (error 'markdown message))
@@ -276,6 +276,7 @@
       (bind session-command (string-append "C-c C-s " key) (string-append "insert-" name) doc proc))
     (mode-default-key! 'markdown "C-c C-x C-b" 'markdown-toggle-gfm-checkbox)
     (append
+      (markdown-source-commands)
       (markdown-link-commands bind (make-index markdown-link-index))
       (map motion
         '(("C-c C-n" next "next-visible-heading" "Move to the next Markdown heading.")

@@ -530,9 +530,22 @@ an ATX or Setext heading.
 
 Fences tagged `scheme`, `racket`, `ocaml`, `python`, `cpp` and other
 recognized source languages use the same syntax colors as the editor.
-Language tags affect display only. Definitions in examples stay out of
-the heading index. Quoted and unrecognized blocks use a single code face.
-See the [Markdown keys](KEYS.md#markdown-and-gfm) for formatting and tasks.
+Definitions in examples stay out of the heading index. Quoted and
+unrecognized blocks use a single code face in Markdown.
+
+Place point anywhere in a closed fence and use `C-c '` to edit its
+contents in a separate buffer. Tags such as `racket`, `scm`, `ocaml`
+and `{.ocaml}` choose a built-in source mode. An unknown tag selects
+Fundamental mode. No language tag starts a program. Use `C-x C-s` to
+apply the current edits to the Markdown buffer and continue editing.
+Finish with `C-c '` or `C-c C-c`. Use `C-c C-k` to discard unapplied
+changes. Save the parent separately to write its file.
+
+Each apply is one undo step. The editor preserves quote prefixes and
+line endings, and lengthens the fence if your code could close it.
+If the parent changed while you were editing, the source buffer stays
+open so you can copy the code out. See the
+[Markdown keys](KEYS.md#markdown-and-gfm) for formatting and tasks.
 
 `M-n` and `M-p` visit links outside code, including inline images,
 references and web addresses. `C-c C-j` jumps between a reference

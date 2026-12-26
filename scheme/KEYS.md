@@ -392,6 +392,9 @@ pane or `M-x metal-mode` to toggle the renderer.
 | `C-c C-s b` / `i` / `s` | Bold, italic or strikethrough |
 | `C-c C-s c` / `C` | Inline code or a fenced block with an optional language |
 | `C-c C-s l` / `I` | Link or image with the selection as its label |
+| `C-c '` | Edit the current fenced block in its language mode |
+| `C-x C-s` inside the block editor | Apply changes to Markdown and keep editing |
+| `C-c '` or `C-c C-c` / `C-c C-k` | Finish the edit / discard changes since the last apply |
 
 The task command adds checkboxes to ordinary items when there are no
 tasks in the selection. A mixed selection of tasks is checked together.
