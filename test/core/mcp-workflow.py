@@ -75,6 +75,30 @@ with TemporaryDirectory() as tmp:
         err, rsrch = call_tool("search_project", {"query": "line [a-z]+", "regexp": True})
         assert not err and len(rsrch["matches"]) == 2, rsrch
 
+        # Offsets count scalars. An empty first line still resets the column.
+        source = "\n查找😀\r\n#;(define skip 0)\r\n(define α 1) (define β 2)\r\n(define γ 3)"
+        (root / "positions.scm").write_bytes(source.encode())
+        err, lines = call_tool("read_document", {"path": "positions.scm", "end_line": 2})
+        assert not err and lines["total_lines"] == 5 and lines["text"] == "\n查找😀\r\n", lines
+        err, lines = call_tool("read_document", {"path": "positions.scm", "start_line": 5})
+        assert not err and lines["text"] == "(define γ 3)", lines
+        err, lines = call_tool("read_document", {"path": "positions.scm", "start_line": 5, "end_line": 4})
+        assert err and "end_line" in lines, lines
+        err, defs = call_tool("list_symbols", {"path": "positions.scm"})
+        assert not err and defs["symbols"] == [
+            {"name": name, "line": line, "offset": source.index(name)}
+            for name, line in (("α", 4), ("β", 4), ("γ", 5))
+        ], defs
+        err, hits = call_tool("search_project", {"query": "查找"})
+        assert not err and hits["matches"] == [
+            {"path": "positions.scm", "line": 2, "column": 1, "snippet": "查找😀"}], hits
+        (root / "long.txt").write_text("首😀\n" + "x" * 10000 + "目标" * 3 + "y" * 8000)
+        err, hits = call_tool("search_project", {"query": "目标", "max_results": 2})
+        assert not err and [h["column"] for h in hits["matches"]] == [10001, 10003], hits
+        for hit in hits["matches"]:
+            assert len(hit["snippet"]) == 240 and hit["line"] == 2 and "目标" in hit["snippet"]
+            assert hit["snippet"].startswith("…") and hit["snippet"].endswith("…")
+
         # Atomic multi-file edit (including two disjoint edits in b.txt) with save: true.
         err, applied = call_tool("apply_edits", {
             "save": True,

@@ -2,7 +2,7 @@
 ;; Span coordinates are Unicode scalars. No project code is evaluated.
 (library (cf syntax)
   (export code-mode? c-modes c-source-mode c-structure comment-start syntax-literals
-          language-index language-name-at analyze-source syntax-styles
+          language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window)
   (import (chezscheme) (cf source) (cf document-syntax))
 
@@ -437,6 +437,13 @@
                         (list->vector (reverse spans)) (reverse defs) (reverse refs) issue)))
 
   (define (analyze-source mode s) (scan-syntax mode s #t #f))
+  ;; Command status and clients need symbols and the backend, but never
+  ;; color the source. Keep the same issue and definition coordinates.
+  (define (source-outline mode s)
+    (if (memq mode '(scheme racket))
+        (let-values (((defs refs issue) (scheme-index s #f)))
+          (make-syntax-data "Scheme" '#() defs refs issue))
+        (scan-syntax mode s #f #f)))
   (define (language-index mode s needle)
     (if (memq mode '(scheme racket)) (scheme-index s needle)
         (let ((data (scan-syntax mode s #f needle)))

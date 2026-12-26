@@ -71,6 +71,10 @@ def check_symbols(proc, root):
         path.write_bytes(text.encode())
         params = {"path": str(path)}
         rev = call(proc, 100, "buffer/open", params)["result"]["revision"]
+        lines = call(proc, 102, "buffer/read", dict(params, end_line=2))
+        assert lines["result"]["text"] == "; 中文 😀\r\n#;(define ignored 0)\r\n"
+        lines = call(proc, 103, "buffer/read", dict(params, start_line=n + 3, end_line=n + 3))
+        assert lines["result"]["text"] == f"(define item-{n-1} {n-1})\r\n"
         elapsed = []
         for _ in range(5 if bench else 1):
             start = time.perf_counter_ns()

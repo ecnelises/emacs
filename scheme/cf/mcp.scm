@@ -5,7 +5,7 @@
 ;; Scheme evaluation. Never writes diagnostics to stdout.
 (library (cf mcp)
   (export mcp-serve!)
-  (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax)
+  (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax) (cf source-lines)
           (cf buffer-regexp) (cf hooks) (cf budget) (only (cf source) find-string))
 
   (define (str? x) (string? x))
@@ -46,47 +46,20 @@
           (slash-path (substring full (string-length prefix) (string-length full)))
           full)))
 
-  (define (line-of text offset)
-    (let ((limit (min offset (string-length text))))
-      (let loop ((i 0) (line 1))
-        (cond ((>= i limit) line)
-              ((char=? (string-ref text i) #\newline) (loop (+ i 1) (+ line 1)))
-              (else (loop (+ i 1) line))))))
-
-  (define (count-lines text)
-    (let ((n (string-length text)))
-      (if (zero? n) 0
-          (let loop ((i 0) (lines 1))
-            (cond ((>= i n) lines)
-                  ((char=? (string-ref text i) #\newline)
-                   (loop (+ i 1) (if (= (+ i 1) n) lines (+ lines 1))))
-                  (else (loop (+ i 1) lines)))))))
-
-  (define (slice-lines text start-line end-line)
-    (let ((n (string-length text)))
-      (let loop ((i 0) (line 1) (from #f) (to n))
-        (cond ((>= i n)
-               (if from (substring text from n) ""))
-              ((and (not from) (= line start-line))
-               (if (and end-line (= line end-line))
-                   (let ((eol (or (find-string text "\n" i) n)))
-                     (substring text i (min n (+ eol 1))))
-                   (loop (+ i 1) (if (char=? (string-ref text i) #\newline) (+ line 1) line) i to)))
-              ((char=? (string-ref text i) #\newline)
-               (cond ((and from end-line (= line end-line))
-                      (substring text from (+ i 1)))
-                     (else (loop (+ i 1) (+ line 1) from to))))
-              (else (loop (+ i 1) line from to))))))
-
-  (define (line-snippet text offset)
-    (let* ((start (let loop ((i (max 0 (- offset 1))))
-                    (cond ((<= i 0) 0)
-                          ((char=? (string-ref text i) #\newline) (+ i 1))
-                          (else (loop (- i 1))))))
-           (end (or (find-string text "\n" offset) (string-length text)))
-           (s (substring text start end)))
-      (values (line-of text offset) (+ 1 (- offset start))
-              (if (> (string-length s) 240) (string-append (substring s 0 239) "…") s))))
+  ;; Keep the hit in view without materializing an entire minified line.
+  (define (line-snippet text locate offset)
+    (let*-values (((line start) (locate offset))
+                  ((column) (+ 1 (- offset start)))
+                  ((left?) (> column 239)) ((a) (if left? (- offset 119) start))
+                  ((n) (string-length text)) ((limit) (+ a (if left? 239 240))))
+      (let loop ((i a))
+        (cond ((or (= i n) (char=? (string-ref text i) #\newline)
+                   (and (char=? (string-ref text i) #\return) (< (+ i 1) n)
+                        (char=? (string-ref text (+ i 1)) #\newline)))
+               (values line column (string-append (if left? "…" "") (substring text a i))))
+              ((= i limit)
+               (values line column (string-append (if left? "…" "") (substring text a (- i 1)) "…")))
+              (else (loop (+ i 1)))))))
 
   (define (sandbox-environment)
     (copy-environment
@@ -168,11 +141,12 @@
       (let* ((path (resolve-safe root (field args "path")))
              (slot (ensure-open! path))
              (text (view 'visible slot))
-             (start (field args "start_line"))
-             (end (field args "end_line"))
-             (body (if (or (int? start) (int? end))
-                       (slice-lines text (if (int? start) (max 1 start) 1) (and (int? end) end))
-                       text)))
+             (start (let ((s (field args "start_line"))) (and (int? s) s)))
+             (end (let ((e (field args "end_line"))) (and (int? e) e)))
+             (body (cond ((and start (< start 1)) (fail "start_line must be >= 1"))
+                         ((and end (< end (or start 1))) (fail "end_line must be >= start_line"))
+                         ((or start end) (slice-lines text (or start 1) end))
+                         (else text))))
         (json-object
           "path" (relative-path root path)
           "mode" (symbol->string (mode-name (workspace 'mode slot)))
@@ -191,13 +165,9 @@
             "path" (relative-path root path)
             "mode" (symbol->string mode)
             "revision" (content-id text)
-            "symbols" (list->vector
-                        (map (lambda (d)
-                               (json-object
-                                 "name" (cdr d)
-                                 "offset" (car d)
-                                 "line" (line-of text (car d))))
-                             defs))
+            "symbols" (map-definition-lines text defs
+                        (lambda (d line)
+                          (json-object "name" (cdr d) "offset" (car d) "line" line)))
             "issue" (if issue
                         (json-object "offset" (car issue) "message" (cdr issue))
                         'null)))))
@@ -217,14 +187,14 @@
               (let* ((slot (find-open path))
                      (text (if slot (view 'visible slot) (guard (c (else #f)) (load-source path)))))
                 (when (and text (<= (string-length text) 2097152))
-                  (let loop ((pos 0))
+                  (let loop ((pos 0) (locate (make-line-locator text)))
                     (when (and (< found limit) (<= pos (string-length text)))
                       (let ((at (if re?
                                     (let ((r (regexp-find query text pos (string-length text) #f)))
                                       (and r (car r)))
                                     (find-string text query pos))))
                         (when at
-                          (let-values (((ln col snip) (line-snippet text at)))
+                          (let-values (((ln col snip) (line-snippet text locate at)))
                             (set! hits (cons (json-object
                                                "path" (relative-path root path)
                                                "line" ln
@@ -233,7 +203,7 @@
                                              hits))
                             (set! found (+ found 1)))
                           (let ((next (+ at (max 1 (if re? 1 (string-length query))))))
-                            (loop next))))))))))
+                            (loop next locate))))))))))
           (walk-files 500))
         (json-object "query" query "matches" (list->vector (reverse hits)))))
 

@@ -4,7 +4,7 @@
 ;; requests beginning with '{' are routed here.
 (library (cf protocol)
   (export protocol-handle! protocol-state-notification)
-  (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax) (cf orderless)
+  (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax) (cf source-lines) (cf orderless)
           (cf buffer-regexp) (cf hooks) (cf cells) (only (cf source) find-string))
 
   (define (str? x) (string? x))
@@ -101,29 +101,6 @@
                     (let-values (((width glyph next) (cell s i x)))
                       (loop next (+ x width))))))))))
 
-  (define (line-of text offset)
-    (let ((limit (min offset (string-length text))))
-      (let loop ((i 0) (line 1))
-        (cond ((>= i limit) line)
-              ((char=? (string-ref text i) #\newline) (loop (+ i 1) (+ line 1)))
-              (else (loop (+ i 1) line))))))
-
-  (define (slice-lines text start-line end-line)
-    (let ((n (string-length text)))
-      (let loop ((i 0) (line 1) (from #f))
-        (cond ((>= i n)
-               (if from (substring text from n) ""))
-              ((and (not from) (= line start-line))
-               (if (and end-line (= line end-line))
-                   (let ((eol (or (find-string text "\n" i) n)))
-                     (substring text i (min n (+ eol 1))))
-                   (loop (+ i 1) (if (char=? (string-ref text i) #\newline) (+ line 1) line) i)))
-              ((char=? (string-ref text i) #\newline)
-               (if (and from end-line (= line end-line))
-                   (substring text from (+ i 1))
-                   (loop (+ i 1) (+ line 1) from)))
-              (else (loop (+ i 1) line from))))))
-
   (define (buffer-info workspace focused slot)
     (let* ((text (workspace 'buffer-text slot))
            (untitled? (workspace 'untitled? slot)))
@@ -209,8 +186,8 @@
                     (text (workspace 'buffer-text slot))
                     (size (string-length text))
                     (untitled? (workspace 'untitled? slot))
-                    (start-line (let ((v (field params "start_line"))) (and (int? v) v)))
                     (end-line (let ((v (field params "end_line"))) (and (int? v) v)))
+                    (start-line (let ((v (field params "start_line"))) (if (int? v) v (and end-line 1))))
                     (start-off (let ((v (field params "start"))) (and (int? v) v)))
                     (end-off (let ((v (field params "end"))) (and (int? v) v)))
                     (slice (cond
@@ -329,22 +306,17 @@
                     (mode (mode-name (workspace 'mode slot)))
                     (text (workspace 'buffer-text slot))
                     (untitled? (workspace 'untitled? slot))
-                    (backend (syntax-backend (analyze-source mode text))))
-               (let-values (((defs refs issue) (language-index mode text #f)))
-                 (values
-                   (ok-response req-id
-                     (json-object
-                       "path" (if untitled? "" (workspace 'path slot))
-                       "revision" (content-id text)
-                       "backend" (or backend "none")
-                       "symbols" (list->vector
-                                   (map (lambda (d)
-                                          (json-object
-                                            "name" (cdr d)
-                                            "kind" "definition"
-                                            "line" (line-of text (car d))))
-                                        defs))))
-                   #t #f))))
+                    (outline (source-outline mode text)))
+               (values
+                 (ok-response req-id
+                   (json-object
+                     "path" (if untitled? "" (workspace 'path slot))
+                     "revision" (content-id text)
+                     "backend" (syntax-backend outline)
+                     "symbols" (map-definition-lines text (syntax-definitions outline)
+                                 (lambda (d line)
+                                   (json-object "name" (cdr d) "kind" "definition" "line" line)))))
+                 #t #f)))
 
             ((string=? method "session/state")
              (let* ((i (cur-focused))

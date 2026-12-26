@@ -39,7 +39,7 @@
                           (else ""))))
         (if (> size 524288)
             (format "~a~a   Narrow to 512K characters for full analysis" mode paint)
-            (let* ((data (analyze-source mode (ctx 'view 'visible))) (issue (syntax-issue data)))
+            (let* ((data (source-outline mode (ctx 'view 'visible))) (issue (syntax-issue data)))
               (format "~a ~a   ~a definitions   ~a~a" (syntax-backend data) mode
                       (length (syntax-definitions data)) (if issue (cdr issue) "No syntax issues") paint))))))
 
