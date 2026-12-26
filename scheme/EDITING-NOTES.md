@@ -120,6 +120,17 @@ switching buffers, closing the source and collecting the Scheme heap.
 Retaining a view must never retain write permission for a later command.
 Check that taking a view of a long file does not copy its entire text.
 
+The regression now reads `after:old/new` and `later:old`. A read-only
+handle shares the native draft. A per-command identity gates commits
+and never captures the workspace. `core.chez-native` exercises 300
+simultaneous handles over 1 Mi characters with less than 4 MiB of Chez
+allocation for taking them. After a full collection, six ordinary
+queries drained the released handles. `core.extensions` verifies delayed
+hashing, Unicode selection, line queries, widening, a process callback,
+undo, close and stale writes. Keep `(cf native)`, `(cf interactive)`
+and `(cf model)` together on rollback. Existing commands that read
+through an old view to see their own writes must request a fresh one.
+
 ## Client and parser latency, December 26, 2026
 
 F/H, high. On macOS arm64 with the daily Release app at `e008ad26fe9`

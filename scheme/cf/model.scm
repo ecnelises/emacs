@@ -70,16 +70,14 @@
     (max (selection-point s) (or (selection-mark s) (selection-point s))))
 
   (define-record-type view
-    (fields document stamp lazy-revision size scope selection ctx))
+    (fields document stamp lazy-revision size scope selection reader key))
 
   (define (current-view)
-    (let* ((c (ctx!))
-           (doc (slot->document c (c 'slot)))
-           (stamp (c 'stamp))
-           (size (c 'view 'size))
-           (scope (c 'view 'scope))
-           (sel (let-values (((p m) (c 'selection))) (make-selection p m))))
-      (make-view doc stamp (delay (content-id (c 'view 'visible))) size scope sel c)))
+    (let* ((c (ctx!)) (doc (slot->document c (c 'slot))))
+      (let-values (((reader key) (c 'snapshot))
+                   ((p m) (c 'selection)))
+        (make-view doc (c 'stamp) (delay (string->immutable-string (content-id (reader 'visible))))
+                   (c 'view 'size) (c 'view 'scope) (make-selection p m) reader key))))
 
   (define (view-revision v)
     (unless (view? v) (error 'view "Expected a view"))
@@ -89,11 +87,11 @@
     (unless (view? v) (error 'view "Expected a view"))
     (unless (and (fixnum? from) (fixnum? to) (<= 0 from to (view-size v)))
       (error 'view "Invalid range" from to))
-    ((view-ctx v) 'view 'read from to))
+    ((view-reader v) 'read from to))
 
   (define (view-string v)
     (unless (view? v) (error 'view "Expected a view"))
-    ((view-ctx v) 'view 'visible))
+    ((view-reader v) 'visible))
 
   (define (view-selection-text v)
     (unless (view? v) (error 'view "Expected a view"))
@@ -105,13 +103,13 @@
     (unless (view? v) (error 'view "Expected a view"))
     (unless (and (fixnum? offset) (<= 0 offset (view-size v)))
       (error 'view "Invalid offset" offset))
-    ((view-ctx v) 'view 'line-at offset))
+    ((view-reader v) 'line-at offset))
 
   (define (view-line-range v line)
     (unless (view? v) (error 'view "Expected a view"))
     (unless (and (fixnum? line) (>= line 0))
       (error 'view "Invalid line number" line))
-    ((view-ctx v) 'view 'line-range line))
+    ((view-reader v) 'line-range line))
 
   (define-record-type (transaction new-transaction transaction?)
     (fields base (mutable edits) (mutable next-point) (mutable next-mark)
@@ -165,10 +163,11 @@
   (define (transaction-commit! tx)
     (check-open-tx! tx)
     (let* ((v (transaction-base tx))
-           (c (view-ctx v)))
-      (unless (and (= (c 'stamp) (view-stamp v))
+           (c (ctx!)))
+      (unless (and (c 'owns-snapshot? (view-key v) (document-id (view-document v)))
+                   (= (c 'stamp) (view-stamp v))
                    (= (c 'view 'scope) (view-scope v)))
-        (error 'transaction "Stale view: document changed since snapshot"))
+        (error 'transaction "Stale view: command, document or restriction changed"))
       (let* ((sorted (list-sort (lambda (x y) (< (vector-ref x 0) (vector-ref y 0)))
                                 (transaction-edits tx)))
              (new-size (fold-left

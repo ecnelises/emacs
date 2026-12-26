@@ -512,8 +512,19 @@ uncommitted transaction `tx` (automatically protected by the engine budget and
 | `(ctx 'selection)` | `(view-selection v)` / `(current-selection)` |
 | `(ctx 'apply ...)` | `(transaction-replace! tx a b s)` + `(transaction-commit! tx)` |
 
-`transaction-commit!` checks the base snapshot's `stamp` and `scope`, rejects
-overlapping edits, sorts edits descending, and applies them as one undo step.
+Views retain the original visible text, line coordinates, selection and
+revision even if the command edits the buffer, widens it or closes it.
+The text shares storage with the document until it changes. Keep only
+views you need, since retaining old views keeps their text alive. Query
+a new `(current-view)` to see edits made after taking the snapshot.
+
+`transaction-commit!` checks the originating command, buffer, `stamp` and
+`scope`. Non-overlapping replacements use the original coordinates and
+one undo step. A view saved for later reading grants no write access to
+a later command, even after undo. For a `run-process!` callback, compare
+the saved view with a fresh one and start a new transaction on the fresh
+view. The callback already checks document identity, revision, restriction
+and selection before invocation.
 
 ## Advising an interactive Scheme command
 

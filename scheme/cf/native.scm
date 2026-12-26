@@ -62,6 +62,37 @@
       (list->vector (map (lambda (i) (bytevector-u64-native-ref out i))
                          (if offset? '(0 8 16 24) '(16 24))))))
 
+  ;; A snapshot owns one reference to a copy-on-write draft. Only the
+  ;; reader escapes. It cannot widen the draft or keep an editor alive.
+  ;; Reap on the editor thread, never from a collector or native worker.
+  (define snapshots (make-guardian))
+  (define retained 0)
+  (define reaped-at -1)
+  (define (reap-snapshots!)
+    (when (and (positive? retained) (not (= reaped-at (collections))))
+      (let loop ((remaining 64))
+        (when (positive? remaining)
+          (when (with-interrupts-disabled
+                  (cond ((snapshots) =>
+                         (lambda (d)
+                           (release d)
+                           (set! retained (- retained 1))
+                           #t))
+                        (else (set! reaped-at (collections)) #f)))
+            (loop (- remaining 1)))))))
+
+  (define (snapshot-reader d)
+    (define (reader op . args)
+      (case op
+        ((read) (read-range d (car args) (cadr args)))
+        ((visible) (read-range d 0 (size d)))
+        ((line-at line-range) (line-info d (car args) (eq? op 'line-at)))
+        (else (error 'snapshot "Expected a read-only text query"))))
+    (with-interrupts-disabled
+      (snapshots reader (share d))
+      (set! retained (+ retained 1)))
+    reader)
+
   (define (edits! d edits)
     (vector-for-each
      (lambda (e)
@@ -344,7 +375,8 @@
           entries))
       (define (undo-id) (history-token history))
       (define (ready)
-        (unless (and live current (not busy)) (error 'native "closed or busy editor")))
+        (unless (and live current (not busy)) (error 'native "closed or busy editor"))
+        (reap-snapshots!))
       (define (text i . limit)
         (ready)
         (let ((d (vector-ref (car current) i)))
@@ -605,6 +637,8 @@
                (let ((direct (change-start d previous)))
                  (if (negative? direct) (or (prefix #t) (prefix #f) 0) direct))))
             ((size) (size d))
+            ((snapshot) (snapshot-reader d))
+            ((snapshot-count) retained)
             ((to-utf16 from-utf16)
              (let ((at (car args)))
                (unless (and (fixnum? at) (>= at 0)) (error 'view "invalid offset"))
@@ -836,4 +870,5 @@
         (lambda ()
           (set! live #f)
           (when current (drop current))
+          (reap-snapshots!)
           (history-cleanup! history))))))

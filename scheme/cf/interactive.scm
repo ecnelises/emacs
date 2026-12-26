@@ -42,6 +42,7 @@
     (define (dispatch entry count . click)
       (let* ((i (focused)) (spec (car entry)) (name (vector-ref spec 0))
              (mode (workspace 'mode i)) (live? #t) (applied? #f))
+        (define snapshot-key #f)
         (define (submit!)
           (when applied? (error 'session "Already submitted an edit"))
           (set! applied? #t))
@@ -509,6 +510,15 @@
             ((jump)
              (submit!)
              (apply project 'visit args))
+            ;; Views may outlive the command. Keep its identity separate
+            ;; from the context closure and its edit authority.
+            ((snapshot)
+             (unless (= i (focused)) (error 'view "Buffer changed during command"))
+             (unless snapshot-key (set! snapshot-key (box #f)))
+             (values (view 'snapshot) snapshot-key))
+            ((owns-snapshot?)
+             (and snapshot-key (eq? snapshot-key (car args)) (= i (focused))
+                  (eq? (workspace 'id i) (cadr args))))
             ((view)
              (unless (memq (car args) '(read visible line-at line-range size scope))
                (error 'session "Expected a text query"))

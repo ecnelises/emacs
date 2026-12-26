@@ -96,6 +96,49 @@
     (same (view 'line-at 3) '#(1 2 3 3))
     (view 'widen)
     (same (view 'line-at 4) '#(1 2 4 5))))
+
+;; Keep a restricted reader past edits, widening and disposal of the
+;; original workspace. Only its visible text should be reachable.
+(let ((reader
+        (call-with-editor-view commands '#("🍎a\r\nz")
+          (lambda (run text selection undo redo switch view)
+            (view 'seek 4 1)
+            (view 'narrow)
+            (let ((snapshot (view 'snapshot)))
+              (view 'widen)
+              (view 'seek 0 #f)
+              (run "insert-text" "x")
+              (same (view 'visible) "x🍎a\r\nz")
+              snapshot)))))
+  (collect (collect-maximum-generation))
+  (same (reader 'visible) "a\r\n")
+  (same (reader 'line-at 3) '#(1 2 3 3))
+  (same (reader 'line-range 0) '#(0 3))
+  (same (reader 'read 0 2) "a\r")
+  (fails (lambda () (reader 'read 0 4 #t)))
+  (fails (lambda () (reader 'widen))))
+
+(call-with-editor-view commands (vector (make-string 1048576 #\a))
+  (lambda (run text selection undo redo switch view)
+    (define (retain)
+      (let* ((start (sstats-bytes (statistics)))
+             (snapshots (list->vector (map (lambda (i) (view 'snapshot)) (iota 300))))
+             (allocated (- (sstats-bytes (statistics)) start)))
+        ;; An accidental whole-buffer copy would take over a gigabyte.
+        (unless (< allocated 4194304) (error 'test "Snapshot allocation" allocated))
+        (collect (collect-maximum-generation))
+        (same (view 'snapshot-count) 300)
+        (view 'seek 1 #f)
+        (run "insert-text" "b")
+        (same (view 'read 0 2) "ab")
+        (vector-for-each (lambda (s) (same (s 'read 0 2) "aa")) snapshots)))
+    (collect (collect-maximum-generation))
+    (same (view 'snapshot-count) 0)
+    (retain)
+    (collect (collect-maximum-generation))
+    ;; The reaper bounds its work on each call.
+    (do ((i 0 (+ i 1))) ((= i 6)) (view 'size))
+    (same (view 'snapshot-count) 0)))
 ;; Redisplay may reuse the prefix only for adjacent versions of this
 ;; document in the same restriction, in both directions through undo.
 (call-with-editor-view commands '#("📝\r\nline" "other")

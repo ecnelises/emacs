@@ -371,6 +371,65 @@ with TemporaryDirectory() as tmp:
                       (transaction-commit! tx))""", b"Transaction already committed")
     print("Extension processes, cancellation, revision guards and callback rollback passed")
 
+    # A retained typed view is data. Its command's write authority expires.
+    views = r"""
+    (import (cf extensions))
+    (define saved-view #f)
+    (define restricted #f)
+    (define original-id #f)
+    (define-editor-command (view-change v tx) "Keep original"
+      (set! saved-view v)
+      (set! original-id (view-revision (current-view)))
+      (transaction-replace! tx 0 3 "new\n")
+      (transaction-commit! tx)
+      (let ((fresh (current-view)))
+        (unless (and (string=? (view-selection-text v) "old")
+                     (string=? (view-string v) "old文😀\nline")
+                     (string=? (view-string fresh) "new\n文😀\nline")
+                     (not (string=? original-id (view-revision fresh))))
+          (error 'test "View changed with the document"))
+        (format "snapshot:~a/~a" (view-read v 0 3) (view-read fresh 0 3))))
+    (define-interactive (view-check ctx) "Read original"
+      (collect (collect-maximum-generation))
+      (unless (and (string=? original-id (view-revision saved-view))
+                   (string=? (document-name (view-document saved-view)) "source.scm")
+                   (equal? (view-line-at saved-view 5) '#(0 2 0 6))
+                   (equal? (view-line-range saved-view 1) '#(6 10))
+                   (equal? (view-read saved-view 3 5) "文😀")
+                   (equal? (view-selection-text saved-view) "old"))
+        (error 'test "Stale line, selection or revision"))
+      "Snapshot verified")
+    (define-interactive (view-write ctx) "Reject stale writer"
+      (let ((tx (make-transaction saved-view)))
+        (transaction-insert! tx 0 "unsafe")
+        (transaction-commit! tx)))
+    (define-editor-command (view-limit v tx) "Keep narrow view"
+      (set! restricted v) "Kept restriction")
+    (define-interactive (view-async ctx) "Read in a process callback"
+      (run-process! '("cat") "old"
+        (lambda (text)
+          (unless (and (positive? (view-scope restricted)) (equal? text (view-string restricted))
+                       (guard (c (else #t)) (view-read restricted 0 4) #f))
+            (error 'test "Restriction lost after widening"))
+          "Asynchronous snapshot verified")))"""
+    other.write_text("other")
+    with editor(source, "old文😀\nline", extra=views, companions=[other]) as (send, check):
+        first_three = b"\x1b<\x00" + b"\x06" * 3
+        send(first_three + b"\x1bxview-change\r", b"snapshot:old/new")
+        send(b"\x1bxview-check\r", b"Snapshot verified")
+        check(b"", "new\n文😀\nline")
+        check(undo, "old文😀\nline")
+        send(b"\x1bxview-write\r", b"Stale view")
+        check(b"", "old文😀\nline")
+        send(b"\x07" + first_three + b"\x18nn", b"C-x n w to widen")
+        send(b"\x1bxview-limit\r", b"Kept restriction")
+        send(b"\x18nw\x1bxview-async\r", b"Asynchronous snapshot verified")
+        send(b"\x18k", b"Buffer closed")
+        send(b"\x1bxview-check\r", b"Snapshot verified")
+        send(b"\x1bxview-write\r", b"Stale view")
+        check(b"", "other", other)
+    print("Typed views kept immutable text after edits, widening, collection and close", flush=True)
+
     # Exercise the exact extension shipped in the bundle with no private imports.
     (root / "review.scm").write_bytes((scheme / "review.scm").read_bytes())
     other.write_text("other")
