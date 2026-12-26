@@ -154,6 +154,24 @@ source in an Org `cpp` block stale. Check all four against fresh
 analysis after disabling, switching and restoring an absolute path,
 including a return to the same buffer after visiting a second one.
 
+## Extension metadata on text
+
+D, medium. On `6ec1f12f73b` (daily Release on macOS arm64), an async
+package can name a set of overlays, but cannot attach independent
+metadata to the characters. Editing anywhere inside an overlay removes
+the whole mark. A single enclosing changed region also loses untouched
+text between two edits. The package stress test passes 120 cycles
+without this feature (live heap +353,256 bytes between cycles 20 and 120).
+
+GNU Emacs 31.1 `-Q`, offsets translated to zero-based scalars. Start with
+`a中🙂bcd`, mark [1,4) with `task=one`, and `insert` X at 2. The property
+survives on [1,2) and [3,5), with a hole for X. Using `insert-and-inherit`
+instead marks X too. Put `task=two` on [2,4) and delete that interval.
+The two remaining runs of `one` meet at 2 and the next change from 1
+is 3. Check ordinary non-inheriting insert, adjacent and overlapping
+values, multi-edit batches, narrowing, grouped typing, undo, extension
+rollback and unload. Keep file content and syntax overlays independent.
+
 ## Project review gaps, December 26, 2026
 
 At `c36314fdbbe`, daily Release on macOS arm64, only local plan notes and
