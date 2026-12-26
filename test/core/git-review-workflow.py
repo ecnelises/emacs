@@ -90,3 +90,70 @@ with TemporaryDirectory(prefix="rev-git-review-") as tmp:
         assert index() == b"side\n" and path.read_text() == "live\n"
         send(b"q", b"Cancelled")
     print("Same-status worktree and index races, refresh, confirmation and partial staging passed")
+
+    # One merge exercises both a short diff3 conflict and a modify/delete.
+    attributes = root / ".gitattributes"
+    override = root / ".git" / "info" / "attributes"
+    attributes.write_text("*.txt conflict-marker-size=3\n*.note conflict-marker-size=10\n")
+    removed = root / "z-deleted.txt"
+    for file in (path, removed):
+        file.write_text("base\n")
+    git("add", "--", path.name, attributes.name, removed.name)
+    git("commit", "-qm", "common")
+    git("config", "merge.conflictStyle", "diff3")
+    git("switch", "-qc", "topic")
+    path.write_text("theirs\n")
+    removed.unlink()
+    git("commit", "-qam", "theirs")
+    git("switch", "-q", "main")
+    for file in (path, removed):
+        file.write_text("mine\n")
+    git("commit", "-qam", "ours")
+    try:
+        git("merge", "--no-edit", "topic")
+    except subprocess.CalledProcessError as error:
+        assert error.returncode == 1
+    conflict = path.read_text()
+    assert conflict.startswith("<<< HEAD\nmine\n||| ") and "\nbase\n===\ntheirs\n>>> topic\n" in conflict
+    unmerged = git("ls-files", "-u", "-z")
+    assert unmerged.count(b"\0") == 5
+    resolve = mx("git-mark-resolved")
+    with editor(path, conflict, **isolated) as (send, check):
+        send(resolve, b"Resolve remaining conflict markers")
+        send(b"\x18g", b"Unmerged")
+        send(b"s", b"Resolve remaining conflict markers")
+        send(b"q", b"Cancelled")
+        assert git("ls-files", "-u", "-z") == unmerged
+        check(mx("smerge-keep-base"), "base\n")
+        check(b"\x18u", conflict)
+        check(mx("smerge-keep-lower"), "theirs\n")
+        send(resolve, b"Type yes")
+        override.write_text("*.txt conflict-marker-size=9\n")
+        send(b"yes\r", b"Conflict marker setting changed")
+        assert git("ls-files", "-u", "-z") == unmerged
+        override.unlink()
+        # Replacing a single unmerged stage keeps both porcelain and
+        # the cached raw diff identical. The stage list must still match.
+        send(resolve, b"Type yes")
+        status = git("status", "--porcelain")
+        oid = git("rev-parse", "HEAD:" + path.name).strip()
+        subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=root, check=True,
+                       input=b"100644 " + oid + b" 3\t" + path.name.encode() + b"\0",
+                       env=dict(HOME=str(home), **isolated))
+        assert git("status", "--porcelain") == status
+        send(b"yes\r", b"Git state changed")
+        assert git("ls-files", "-u", "-z").count(b"\0") == 5
+        send(b"\x18g", b"Unmerged")
+        send(b"syes\r", b"Staged resolution")
+        assert index() == b"theirs\n"
+        send(b"q", b"Cancelled")
+    assert git("status", "--porcelain", "--", removed.name).startswith(b"UD ")
+    with editor(removed, "mine\n", **isolated) as (send, check):
+        send(resolve + b"yes\r", b"Staged resolution")
+        assert not git("ls-files", "-u")
+        assert git("show", ":" + removed.name) == b"mine\n"
+    example = "<<<<<<< A\ntext\n=======\nexample\n>>>>>>> B\n"
+    wide = "<<<<<<<<<< HEAD\n" + example + "==========\nother\n>>>>>>>>>> topic\n"
+    with editor(root / "example.note", wide, **isolated) as (send, check):
+        check(mx("smerge-keep-upper"), example)
+    print("Custom merge markers, diff3 sides, attribute and unmerged index races, modify/delete passed")

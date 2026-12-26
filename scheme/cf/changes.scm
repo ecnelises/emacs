@@ -3,10 +3,24 @@
 ;; characters including a missing final newline when moving a hunk.
 (library (cf changes)
   (export snapshot snapshot-text line-count line-position line-slice change-script
-          three-way-changes merge-text conflict-text fragment-eol)
+          three-way-changes merge-text conflict-text fragment-eol conflict-marker-width conflict-marker-size?)
   (import (chezscheme))
   (define compare (foreign-procedure "cf_diff_ranges" (u8* size_t u8* size_t int u8* size_t) int))
   (define-record-type (source make-source source?) (fields (immutable text snapshot-text) positions))
+  (define (conflict-marker-size? n configured)
+    ;; A repository may deliberately use longer markers in files that
+    ;; already contain ordinary seven-column conflict examples.
+    (and n (if (or (not configured) (= configured 7)) (>= n 7) (= n configured))))
+  (define (conflict-marker-width s p q include-malformed?)
+    (and (< p q)
+         (let ((c (string-ref s p)))
+           (and (memv c '(#\< #\| #\= #\>))
+                (let loop ((i (+ p 1)))
+                  (cond ((or (= i q) (char-whitespace? (string-ref s i))) (- i p))
+                        ((char=? (string-ref s i) c) (loop (+ i 1)))
+                        ;; During staging also reject a long marker
+                        ;; accidentally joined to its label while editing.
+                        (else (and include-malformed? (>= (- i p) 7) (- i p)))))))))
   (define (snapshot text)
     (define n (string-length text))
     (when (> n 33554432) (error 'diff "Input exceeds 32M characters"))

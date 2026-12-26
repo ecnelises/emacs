@@ -3,7 +3,7 @@
 ;; only in binary Git output with a caller-supplied record schema.
 (library (cf git-repo)
   (export git-root git-run git-argv git-string git-fields git-lines git-check! git-here git-file
-          git-object? git-head index-state git-metadata repo-path checked-path)
+          git-object? git-head index-state git-metadata repo-path checked-path git-marker-size)
   (import (chezscheme) (cf files) (cf tools) (only (cf source) find-string)
           (only (cf git-query) git-program git-root?))
 
@@ -93,6 +93,18 @@
   (define (git-object? s)
     (and (string? s) (memv (string-length s) '(40 64))
          (for-all (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list s))))
+  (define (git-marker-size root name)
+    (define attr "conflict-marker-size")
+    (define fields (git-fields root (list "check-attr" "-z" attr "--" name)))
+    (unless (and (= (length fields) 3) (equal? (car fields) name) (equal? (cadr fields) attr))
+      (error 'git "Invalid conflict marker attribute response"))
+    (let ((value (caddr fields)))
+      (cond ((member value '("unspecified" "set" "unset")) 7)
+            ((and (<= 1 (string-length value) 10)
+                  (for-all (lambda (c) (char<=? #\0 c #\9)) (string->list value))
+                  (<= 1 (string->number value) 2147483647))
+             (string->number value))
+            (else (error 'git "Invalid conflict-marker-size. Check Git attributes")))))
   (define (git-head root)
     (let ((s (git-lines root '("rev-parse" "--verify" "HEAD"))))
       (unless (and (pair? s) (git-object? (car s))) (error 'git "Missing Git revision"))

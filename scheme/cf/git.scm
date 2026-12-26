@@ -3,7 +3,9 @@
 ;; editor owns matching, selection, disk checks and jump history.
 (library (cf git)
   (export magit-commands git-status git-root git-write git-next)
-  (import (chezscheme) (cf special) (cf interactive) (cf files) (cf recovery) (cf navigator) (cf git-query) (cf orderless) (cf git-repo) (cf git-patch))
+  (import (chezscheme) (cf special) (cf interactive) (cf files) (cf recovery) (cf navigator)
+          (cf git-query) (cf orderless) (cf git-repo) (cf git-patch)
+          (only (cf changes) conflict-marker-width conflict-marker-size?))
 
   (define (description ch)
     (case ch
@@ -78,12 +80,12 @@
   (define (unmerged? item)
     (let ((x (change-index item)) (y (change-tree item)))
       (or (eqv? x #\U) (eqv? y #\U) (and (eqv? x y) (memv x '(#\A #\D))))))
-  (define (check-resolved! path)
+  (define (check-resolved! path width)
     (let ((port (open-string-input-port (or (load-source path) (error 'git "Save the resolution first")))))
       (let loop ()
         (let ((s (get-line port)))
           (unless (eof-object? s)
-            (when (exists (lambda (marker) (prefix? marker s)) '("<<<<<<<" "|||||||" "=======" ">>>>>>>"))
+            (when (conflict-marker-size? (conflict-marker-width s 0 (string-length s) #t) width)
               (error 'git "Resolve remaining conflict markers before staging"))
             (loop))))))
   (define (can-stage? item)
@@ -243,6 +245,7 @@
       (let* ((item (if (pair? selected) (cdar selected)
                        (ctx 'pick (if stage? "Stage file" "Unstage file") (orderless-filter candidates))))
              (name (change-path item)) (path (repo-path root name))
+             (width (and (eq? op 'resolve) (git-marker-size root name)))
              (rename? (and (not stage?) (eqv? (change-index item) #\R)))
              (paths (if rename? (list name (change-old item)) (list name)))
              (before (begin (check-scope! rows paths) (and stage? (regular-file-stamp path)))))
@@ -250,9 +253,11 @@
           (unless (equal? before (hashtable-ref (review-stamps review) item 'invalid))
             (error 'git "File changed. Refresh Git status"))
           (check-buffer-path! ctx path #f before)
-          (when (eq? op 'resolve) (check-resolved! (checked-path root name)))
-          (unless (eq? (not before) (eqv? (change-tree item) #\D))
-            (error 'git "File changed. Refresh Git status")))
+          ;; In UD and DU the letters describe the two sides of the
+          ;; merge. A saved resolution can exist even for a deleted side.
+          (if width (check-resolved! (checked-path root name) width)
+              (unless (eq? (not before) (eqv? (change-tree item) #\D))
+                (error 'git "File changed. Refresh Git status"))))
         (unless (ctx 'confirm
                   (format "~a~a ~s?"
                           (if (and (can-stage? item) (can-unstage? item))
@@ -263,6 +268,8 @@
           (error 'git "Cancelled"))
         (values (append (if stage? '("add" "--") '("reset" "-q" "--")) paths)
                 (lambda ()
+                  (when (and width (not (= width (git-marker-size root name))))
+                    (error 'git "Conflict marker setting changed. Review again"))
                   (when (and stage? (not (equal? before (regular-file-stamp path))))
                     (error 'git "File changed. Refresh Git status"))))))
     (git-check! root)
@@ -358,9 +365,12 @@
                 (ctx 'pick (if index? "Index diff" "Worktree diff") (orderless-filter lines))
                 "Magit status"))
              ((commit) (write! 'commit (cons displayed item)))
+             ((stage)
+              (when (or index? (not (or (can-stage? item) (unmerged? item))))
+                (error 'magit "Select a matching change first"))
+              (write! (if (unmerged? item) 'resolve 'stage) (cons displayed item)))
              (else
-              (unless (if (eq? op 'stage) (and (not index?) (can-stage? item))
-                          (and index? (can-unstage? item)))
+              (unless (and index? (can-unstage? item))
                 (error 'magit "Select a matching change first"))
               (write! op (cons displayed item))))))))
     (define (action name doc op)

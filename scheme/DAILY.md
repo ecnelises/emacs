@@ -1117,7 +1117,13 @@ Branch changes require clean, widened buffers and a clean tracked
 worktree. `git-stash` saves tracked changes including the index.
 `git-stash-apply` restores the selected entry and retains the stash.
 `C-x v m` can fast-forward or prepare a merge for review. Resolve
-conflicts with Smerge, save and use `git-mark-resolved` on each file.
+conflicts with Smerge, save and use `git-mark-resolved` on each file
+or `s` on its **Unmerged** row in `C-x g`. Git attributes can specify
+`conflict-marker-size`, including short markers or longer ones around
+literal examples. Check the saved file before confirming. The editor
+refuses remaining markers, changed attributes or a changed unmerged
+index. For a modify/delete conflict you can stage a saved resolution.
+Use Git directly if you intend to remove the path.
 Use Git in a terminal to abort a merge or to finish complex operations.
 
 Network operations are explicit. `git-fetch` fetches branches from a
