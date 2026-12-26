@@ -400,14 +400,17 @@ exec "$HELPER" "$mode"
 
     if shutil.which("c++", path=env["PATH"]):
         problem = src / "problem.cpp"
-        problem.write_text("int answer() {\n  return missing;\n}\n")
-        command = "c++ -std=c++17 -fsyntax-only src/problem.cpp"
+        clang = shutil.which("clang++", path=env["PATH"])
+        comment = "/* 你😀 */ " if clang else ""
+        code = "int answer() {\n  " + comment + "return missing;\n}\n"
+        problem.write_text(code)
+        command = ("clang++" if clang else "c++") + " -std=c++17 -fsyntax-only src/problem.cpp"
         with editor(source, "local", override, initial=url(sample)[:-1].decode(),
                     greeting=b"Opened native SSH file", **env) as (send, _):
             remote_build(command)
             send(next_error, b"Remote diagnostic  src/problem.cpp:2:")
-            send(b"\x01\x0b  return 42;" + save, b"Saved SSH file")
-            assert problem.read_text() == "int answer() {\n  return 42;\n}\n"
+            send(b"\x04" * len("missing") + b"42" + save, b"Saved SSH file")
+            assert problem.read_text() == code.replace("missing", "42")
             send(b"\x18pc", f"[{command}]".encode())
             send(b"\r", b"Type yes")
             send(b"yes\r", b"Remote BUILD exited 0", seconds=12)

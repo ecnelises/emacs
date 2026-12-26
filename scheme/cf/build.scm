@@ -1,8 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf build)
-  (export make-build build-offset step-build-location
+  (export make-build build-offset build-column-unit step-build-location
           (rename (lines build-output-lines) (location build-location)))
-  (import (chezscheme) (only (cf hooks) project-commands))
+  (import (chezscheme) (only (cf hooks) project-commands) (only (cf cells) cell)
+          (only (cf runtime) buffer-value))
 
   (define launch (foreign-procedure "cf_job_start" (string string) int))
   (define job-read (foreign-procedure "cf_job_poll" (string u8* int) int))
@@ -61,11 +62,19 @@
     (define drive? (and (< (+ start 2) n) (char<=? #\a (char-downcase (string-ref line start)) #\z)
                         (char=? #\: (string-ref line (+ start 1)))
                         (memv (string-ref line (+ start 2)) '(#\/ #\\))))
+    ;; Xcode logs begin with a date and a clock. Don't interpret the
+    ;; minutes and seconds as a location in a file called "YYYY-MM-DD HH".
+    (define (timestamp? i)
+      (and (= i 13) (>= n 19)
+           (or (= n 19) (memv (string-ref line 19) '(#\. #\space #\tab)))
+           (after 4 "-") (after 7 "-") (or (after 10 " ") (after 10 "T")) (after 16 ":")
+           (for-all (lambda (j) (char<=? #\0 (string-ref line j) #\9))
+                    '(0 1 2 3 5 6 8 9 11 12 14 15 17 18))))
     (or (let loop ((i (if drive? (+ start 3) start)))
           (and (< i n)
                (case (string-ref line i)
                  ((#\:) (let ((row (number (+ i 1) ":")))
-                          (and (> i start) row
+                          (and (> i start) row (not (timestamp? i))
                                (let ((col (or (number (cdr row) ":") (number (cdr row) #f))))
                                  (list (substring line start i) (car row) (if col (car col) 1))))))
                  ((#\() (or (msvc i) (loop (+ i 1))))
@@ -89,19 +98,50 @@
              (let* ((next (modulo (+ i step) n)) (loc (location (vector-ref log next))))
                (if (and loc (eligible? loc)) next (loop next (- left 1))))))))
 
-  ;; Locations use one-based lines and scalar columns, clipped before the
-  ;; line ending. Validate before opening a new document or changing focus.
-  (define (build-offset s row col)
-    (let ((n (string-length s)))
-      (let loop ((p 0) (line 1) (column 1))
-        (cond ((and (= line row)
-                    (or (= column col) (= p n) (char=? (string-ref s p) #\newline)
-                        (and (char=? (string-ref s p) #\return) (< (+ p 1) n)
-                             (char=? (string-ref s (+ p 1)) #\newline))))
-               p)
-              ((= p n) (error 'build "Line outside file"))
-              ((char=? (string-ref s p) #\newline) (loop (+ p 1) (+ line 1) 1))
-              (else (loop (+ p 1) line (+ column 1)))))))
+  ;; Record the unit at launch. The user may switch buffers, change
+  ;; settings or run another kind of job before visiting an error.
+  ;; Inspect only a simple executable name. Never evaluate command text.
+  (define (build-column-unit command)
+    (define n (string-length command))
+    (define (driver start)
+      (let skip ((i start))
+        (cond ((= i n) 'scalar)
+              ((char-whitespace? (string-ref command i)) (skip (+ i 1)))
+              (else
+               (let word ((j i))
+                 (if (and (< j n) (not (char-whitespace? (string-ref command j))))
+                     (word (+ j 1))
+                     (let ((tool (path-last (substring command i j))))
+                       (cond ((member tool '("xcrun" "ccache" "sccache" "command" "exec")) (driver j))
+                             ((member tool '("clang" "clang++" "swift" "swiftc" "swift-frontend")) 'utf-8)
+                             (else 'scalar)))))))))
+    (let ((configured (buffer-value 'compilation-column-unit)))
+      (if (eq? configured 'auto) (driver 0) configured)))
+
+  ;; Lines and columns are one-based. Convert only the requested line.
+  ;; Clip to the line ending and never land inside an encoded character.
+  (define (build-offset s row col . units)
+    (define n (string-length s))
+    (define unit (if (null? units) 'scalar (car units)))
+    (define (advance p column)
+      (let ((c (char->integer (string-ref s p))))
+        (case unit
+          ((utf-8) (values (+ p 1) (cond ((< c 128) 1) ((< c 2048) 2) ((< c 65536) 3) (else 4))))
+          ((utf-16) (values (+ p 1) (if (< c 65536) 1 2)))
+          ((display) (let-values (((width glyph end) (cell s p (- column 1)))) (values end width)))
+          (else (values (+ p 1) 1)))))
+    (let line ((p 0) (r 1))
+      (cond
+        ((= r row)
+         (let loop ((p p) (column 1))
+           (if (or (= column col) (= p n) (char=? (string-ref s p) #\newline)
+                   (and (char=? (string-ref s p) #\return) (< (+ p 1) n)
+                        (char=? (string-ref s (+ p 1)) #\newline)))
+               p
+               (let-values (((next width) (advance p column)))
+                 (if (> (+ column width) col) p (loop next (+ column width)))))))
+        ((= p n) (error 'build "Line outside file"))
+        (else (line (+ p 1) (if (char=? (string-ref s p) #\newline) (+ r 1) r))))))
 
   ;; Preserve diagnostic paths in colored output while discarding terminal
   ;; controls. Never emit compiler escape sequences to the host terminal.
@@ -150,6 +190,7 @@
     (define root #f)
     (define active #f)
     (define started #f)
+    (define columns 'scalar)
     (define log '#())
     (define cursor -1)
     (define status "No build output")
@@ -179,8 +220,11 @@
                         (else input))))
         (unless (and cmd (not (memv #\nul (string->list cmd))))
           (error 'build "Enter a shell command"))
-        (set! started (current-time 'time-utc))
-        (when (zero? (launch dir cmd)) (error 'build "Cannot start command"))
+        (let ((unit (if script 'scalar (build-column-unit cmd)))
+              (stamp (current-time 'time-utc)))
+          (when (zero? (launch dir cmd)) (error 'build "Cannot start command"))
+          (set! started stamp)
+          (set! columns unit))
         (set! active kind)
         (unless script (hashtable-set! commands key (cons suggestion cmd)))
         (set! root dir)
@@ -219,7 +263,7 @@
     (define (select i)
       (let* ((line (vector-ref log i)) (loc (location line)))
         (set! cursor i)
-        (when loc (apply visit root started loc))
+        (when loc (visit root started (car loc) (cadr loc) (caddr loc) columns))
         line))
     (lambda (op)
       (case op

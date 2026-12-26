@@ -1613,8 +1613,15 @@ interactive terminal.
 Locations use plain `path:line:column:`, `path:line:`, MSVC's
 `path(line,column):` or `path(line):`, or Chez's `at line N, char M of PATH`
 in exception messages. Windows drive letters are accepted. Use uncolored output
-and root-relative paths. Positions are one-based Unicode scalar offsets.
-Some compilers use byte or display columns and Chez can point just past
+and root-relative paths. Positions start at one. Direct clang, clang++,
+swift, swiftc and swift-frontend invocations use UTF-8 byte columns.
+Simple prefixes like `xcrun` and `ccache` work too. Other commands default
+to Unicode scalars. For builds behind a shell script or Make, set the
+unit in the launching buffer's mode, for example
+`(mode-default! 'cpp 'compilation-column-unit 'utf-8)`. The choices
+are `auto`, `scalar`, `utf-8`, `utf-16` and `display` (terminal cells
+with eight-column tabs). A build keeps its unit until the next run.
+Run Saved Scheme Script always uses scalars. Chez can point just past
 the offending character. The editor rejects outside-root locations,
 dirty targets and files modified after launch. For visited files the
 editor checks the saved text as well as the modification time. For other

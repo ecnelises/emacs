@@ -658,6 +658,7 @@ For changes to subtree and table command names, see [Org](ORG.md).
 | defun with interactive | define-interactive and ctx queries |
 | commandp / call-interactively | `(commandp 'forward-char)` / `(call-interactively 'forward-char -2)` |
 | project-current / project-root | `(project-current)` returns a root path or `#f`, `(project-root)` uses the current project |
+| compilation-error-screen-columns | `(set-default! 'compilation-column-unit 'display)` for terminal cells, `'scalar` for characters, `'utf-8` or `'utf-16` for encoded units |
 | org-capture-templates | `(set-default! 'org-capture-templates ...)` with [Scheme templates](WORKBENCH.md) |
 | global-set-key / local-set-key | global-set-key! / local-set-key! |
 | define-key on a mode map | mode-set-key! or minor-mode-set-key! |

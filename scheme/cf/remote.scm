@@ -2,7 +2,7 @@
 (library (cf remote)
   (export make-remote make-remote-jobs remote-patch remote-results)
   (import (chezscheme) (cf ssh) (cf files) (only (cf hooks) editor-tool)
-          (cf tools) (only (cf build) build-output-lines build-location step-build-location)
+          (cf tools) (only (cf build) build-output-lines build-location build-column-unit step-build-location)
           (only (cf recovery) content-id) (only (cf source) find-string))
 
   (define limit (* 16 1024 1024))
@@ -274,7 +274,7 @@
               (let ((file (substring name i n)))
                 (and (relative? file) (<= (+ (count dir) (count file)) 4096) file)))))))
 
-  (define-record-type report (fields title lines stamp kind command (mutable cursor)))
+  (define-record-type report (fields title lines stamp kind command columns (mutable cursor)))
   (define (make-remote-jobs prompt choose visit)
     (define jobs (make-transport 30 #t))
     ;; Each root remembers its last output and its last build/test. A
@@ -302,7 +302,7 @@
                  (file (and loc (diagnostic-file root loc))))
             (when i (report-cursor-set! result i))
             (cond (file
-                   (visit root stamp file (cadr loc) (caddr loc) line
+                   (visit root stamp file (cadr loc) (caddr loc) (report-columns result) line
                      (lambda () (eq? (last-build root) result))))
                   (line line)
                   (pick? title)
@@ -320,6 +320,7 @@
              (answer (if git? "" (prompt (format "~a  Remote ~a command~a" root op
                                        (if prior (format " [~a]" prior) "")))))
              (input (if (and prior (equal? answer "")) prior answer))
+             (columns (and (not git?) (build-column-unit input)))
              (repeat (and (not git?) (<= (count input) 72)
                           (for-all (lambda (c) (not (memq (char-general-category c) '(Cc Cf Zl Zp))))
                                    (string->list input))
@@ -336,7 +337,7 @@
             (let-values (((code truncated? lines stamp) (job-result bytes)))
               (let* ((status (format "Remote ~a exited ~a~a" kind code
                                      (if truncated? " (truncated)" "")))
-                     (result (make-report status lines (and (not git?) stamp) kind repeat -1))
+                     (result (make-report status lines (and (not git?) stamp) kind repeat columns -1))
                      (build (if git? (last-build root) result)))
                 (forget! root)
                 (set! history (cons (list root result build) history))

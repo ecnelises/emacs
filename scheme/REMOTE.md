@@ -215,8 +215,11 @@ Chez reader errors are parsed from the cleaned output. Paths must be
 project-relative or absolute inside the selected root. Leading `./`
 is allowed. Parent traversal and symlinks below the root are refused.
 Use root-relative paths when a build runs in a subdirectory. Line and
-column numbers start at one and columns count Unicode scalars. A compiler
-using byte offsets or tab-expanded columns may place point nearby.
+column numbers start at one. Each report retains the launching buffer's
+`compilation-column-unit` setting. Direct Clang and Swift builds default
+to UTF-8 bytes, other commands to Unicode scalars. For wrappers, set
+`(mode-default! 'cpp 'compilation-column-unit 'utf-8)` in the profile.
+See the [build instructions](DAILY.md) for other column conventions.
 
 The helper captures the project directory identity and host time at
 launch. Each jump reads the source again, checks metadata and content
