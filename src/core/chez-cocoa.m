@@ -1262,6 +1262,10 @@ create_window (BOOL testing)
     {
       window.ignoresMouseEvents = YES;
       [window orderBack:nil];
+      // AppKit routes posted text through the key window even when
+      // the application is inactive. A second frame needs its own
+      // input context, without ordering it in front of other apps.
+      [window makeKeyWindow];
     }
   else
     {
@@ -1389,8 +1393,11 @@ cf_gui_frame (int operation, int identifier)
           if (operation == 1)
             {
               pendingFrame = 0;
-              if (!testing && !host.window.isKeyWindow)
-                [host.window makeKeyAndOrderFront:nil];
+              if (!host.window.isKeyWindow)
+                {
+                  if (testing) [host.window makeKeyWindow];
+                  else [host.window makeKeyAndOrderFront:nil];
+                }
             }
         }
       return 1;
