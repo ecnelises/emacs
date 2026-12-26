@@ -14,6 +14,7 @@
 @property CGFloat documentLineHeight, documentBaseline;
 @property NSArray<NSFont *> *styleFonts;
 @property BOOL hasStyledText;
+@property BOOL bindPrintableKeys;
 @property NSArray *orgColors;
 @property NSUInteger anchor;
 @property NSTrackingArea *workbenchTracking;
@@ -544,10 +545,12 @@ int cf_gui_scrolled (void)
   return moved;
 }
 
-void cf_gui_input_state (int pane, int readOnly, int cursor, int emphasis)
+void cf_gui_input_state (int pane, int inputMode, int cursor, int emphasis)
 {
   CFCodeView *v = host.panes[@(pane)].documentView;
   if (!v) return;
+  BOOL readOnly = inputMode == 1;
+  v.bindPrintableKeys = inputMode == 2;
   v.cursorStyle = cursor;
   v.emphasizeCaret = emphasis != 0;
   if (!v.hasMarkedText && v.editable != !readOnly)
@@ -2361,7 +2364,7 @@ cf_gui_next (unsigned char *result)
   for (;;)
     @autoreleasepool
       {
-        NSTextView *v = host.view;
+        CFCodeView *v = (CFCodeView *)host.view;
         NSResponder *responder = host.window.firstResponder;
         NSNumber *clicked = nil;
         if (responder != v && [responder isKindOfClass:CFCodeView.class])
@@ -2578,7 +2581,8 @@ cf_gui_next (unsigned char *result)
               }
             if (!host.pendingKey && !command)
               {
-                if (!ctrl && !option && !v.editable && host.window.firstResponder == v)
+                if (!ctrl && !option && host.window.firstResponder == v
+                    && (!v.editable || (v.bindPrintableKeys && !v.hasMarkedText)))
                   {
                     NSString *token = (event.keyCode == 36 || event.keyCode == 76) ? (shift ? @"S-RET" : @"RET")
                       : event.keyCode == 49 ? @"SPC"

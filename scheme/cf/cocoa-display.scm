@@ -166,7 +166,9 @@
       ;; Apply the layout before measuring the viewport. A fold may
       ;; expose headings thousands of physical lines further down.
       (define (layout!)
-        (input-state id (if (buffer-value 'buffer-read-only) 1 0)
+        (input-state id (cond ((buffer-value 'buffer-read-only) 1)
+                              ((buffer-value 'bind-printable-keys) 2)
+                              (else 0))
                      (case (buffer-value 'cursor-type) ((box) 1) ((hbar) 2) (else 0))
                      (if emphasis 1 0))
         (unless same-config?

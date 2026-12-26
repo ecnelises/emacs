@@ -917,8 +917,8 @@
                 (token (if (and first
                                 (member first roots)
                                 (with-buffer (workspace 'id slot) (mode-name (workspace 'mode slot))
-                                  (lambda () (buffer-value 'buffer-read-only))))
-                           (begin (queue-rest! key 1) first)
+                                  printable-keys?))
+                           first
                            (key-token key))))
            (and (or (eq? key 'M-:) (member token roots))
                 ;; C-c and C-x also have host keys outside the registry.
@@ -998,11 +998,13 @@
       ;; keystroke. Give each delimiter the same semantics at any typing
       ;; speed. Bracketed paste comes through as a pair and stays literal.
       (when (and (not arg?) (string? key) (> (string-length key) 1)
-                 (eq? 'org (mode-name (workspace 'mode slot)))
-                 (with-buffer (workspace 'id slot) 'org (lambda () (buffer-value 'org-use-speed-commands)))
-                 (let-values (((p m) (selection)))
-                   (and (= p (vector-ref (view 'line-at p) 2))
-                        (< p (view 'size)) (equal? "*" (view 'read p (+ p 1))))))
+                 (with-buffer (workspace 'id slot) (mode-name (workspace 'mode slot))
+                   (lambda ()
+                     (or (printable-keys?)
+                         (and (eq? 'org (current-major-mode)) (buffer-value 'org-use-speed-commands)
+                              (let-values (((p m) (selection)))
+                                (and (= p (vector-ref (view 'line-at p) 2))
+                                     (< p (view 'size)) (equal? "*" (view 'read p (+ p 1))))))))))
         (queue-rest! key 1)
         (set! key (substring key 0 1)))
       (when (and (not arg?) (string? key) (> (string-length key) 1))
@@ -1058,6 +1060,7 @@
          (dismiss!) (set! message "Completed"))
         ((custom-root key)
          => (lambda (token)
+              (when (string? key) (view 'undo-boundary))
               (let ((result (resolve-key handlers #f token pick)))
                 (if (string? result) (prefix-key result) (invoke result (or (current-prefix-argument) 1))))))
         ((and (string? key)

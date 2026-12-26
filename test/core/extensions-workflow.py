@@ -35,6 +35,23 @@ with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     source, other = root / "source.scm", root / "other.txt"
     other.write_text("other")
+    binding = """(import (cf extensions))
+      (define-interactive (label ctx) "Mark" (insert! "λ"))
+      (mode-set-key! 'scheme "j" 'label)"""
+    with editor(source, "seed", binding) as (send, check):
+        check(b"j", "jseed")
+        check(undo, "seed")
+        lines("code", "(set-local! 'bind-printable-keys #t)")
+        # The first key in this single read is unbound. Each following
+        # command still runs separately and has its own undo boundary.
+        check(b"kjj", "kλλseed")
+        check(undo, "kλseed")
+        check(undo, "kseed")
+        check(undo, "seed")
+        check(b"\x1b[200~kjj\x1b[201~", "kjjseed")
+        check(undo, "seed")
+        lines("code", "(kill-local-variable! 'bind-printable-keys)")
+        check(b"j", "jseed")
     with editor(source, "seed") as (send, check):
         lines("relative", """
             (define-interactive (stamp ctx) "Stamp text" (insert! "λ"))

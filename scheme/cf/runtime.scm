@@ -5,7 +5,7 @@
   (export with-runtime fresh-runtime with-buffer activate-buffer! forget-buffer! clone-buffer-locals! buffer-edit-mode explicit-buffer-modes
           runtime-ref runtime-set! current-major-mode editor-buffer-id
           set-default! mode-default! set-local! kill-local-variable! local-variable?
-          buffer-value with-variable-bindings variable-source variable-names mode-hook!
+          buffer-value with-variable-bindings variable-source variable-names mode-hook! printable-keys?
           minor-modes active-minor-modes mode-enabled? set-mode!
           global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
           binding-layers key-source user-key? user-roots command-roots validate-bindings! effective-commands registered-command
@@ -117,7 +117,7 @@
                    ((display-line-numbers-width) (and (fixnum? value) (<= 1 value 12)))
                    ((python-indent-offset) (and (fixnum? value) (<= 1 value 16)))
                    ((syntax-highlighting electric-indent-mode electric-pair-mode indent-tabs-mode buffer-read-only
-                     python-indent-guess-indent-offset which-key-mode xterm-mouse-mode)
+                     bind-printable-keys python-indent-guess-indent-offset which-key-mode xterm-mouse-mode)
                     (boolean? value))
                    ((which-key-idle-delay) (and (real? value) (<= 0 value 60)))
                    ((org-src-preserve-indentation org-src-tab-acts-natively org-return-follows-link
@@ -461,6 +461,7 @@
                 '(indent-tabs-mode . #f)
                 '(python-indent-guess-indent-offset . #t)
                 '(buffer-read-only . #f)
+                '(bind-printable-keys . #f)
                 '(cursor-type . bar)
                 '(font-weight . regular)
                 '(han-font-weight . regular)
@@ -539,6 +540,8 @@
                                    (vector-ref (car h) 2)))
                 entries)
       (vector->list (hashtable-keys seen))))
+  (define (printable-keys?)
+    (or (buffer-value 'buffer-read-only) (buffer-value 'bind-printable-keys)))
   (define (user-key? key)
     (exists (lambda (layer)
               (exists (lambda (row) (and (<= (string-length key) (string-length (car row)))

@@ -261,6 +261,7 @@ Closing the document releases its local map.
 | electric-pair-mode, electric-indent-mode | Boolean, both enabled by default |
 | indent-tabs-mode | Boolean, initially #f. Controls plain text tab stops |
 | buffer-read-only | Boolean, initially #f except in special mode. Also protects undo and redo |
+| bind-printable-keys | Give bound printable keys priority over self-insertion in an editable buffer. Defaults to `#f`. Read-only buffers already use bindings. |
 | ns-option-modifier | `'meta` (default) or `'none` for native Option text input |
 | mode-line-format | `'auto` or a list of field names and literal strings |
 | variable-pitch-font | Cocoa interface family, follows the main font unless explicitly set |
