@@ -1588,7 +1588,8 @@ source lookup.
 The built-in commands run in Scheme. The nearest `.chez-project`,
 `.projectile` or version-control marker sets the project root. In their
 absence, a package manifest such as `pyproject.toml`, `Cargo.toml`,
-`go.mod`, `package.json` or `CMakeLists.txt` can establish the root.
+`go.mod`, `package.json`, `CMakeLists.txt`, `dune-project` or `dune-workspace`
+can establish the root.
 Without a root marker, the picker searches below the current directory.
 At an unmarked home or filesystem root it lists only the top level.
 Paste a relative path with or without `./` to rank it first.
@@ -1667,6 +1668,25 @@ checked between entries. A plus sign,
 time limit or skipped count means results may be incomplete. For large
 trees, place a closer marker inside the project.
 
+### OCaml
+
+Use `ocaml-mode` for implementations and interfaces. `tuareg-mode` and
+`caml-mode` select the same built-in Scheme mode. The default file rules
+cover .ml, .mli, .mlt, .eliom and .eliomi. Use `'ocaml` for profile
+settings, including replacements for Tuareg hooks. For example, put
+`(editor-server! 'ocaml "ocamllsp")` after `(editor-defaults!)` to
+select the default server explicitly.
+
+TAB indents a line or selection. `C-M-\` reindents a region. `M-;`
+wraps a selection in one nested comment or visits an end-of-line comment.
+`C-c , /` toggles comments on complete lines. The lexical index knows
+about primed names, type parameters, nested comments and quoted strings.
+It includes local bindings and does not resolve scopes. Use `C-c l s`
+for ocamllsp or `C-c l f` for ocamlformat when installed. Dune projects
+offer `dune build` and `dune runtest`. Outside version control the project
+walker skips `_build`. OCaml and Racket Org blocks support fontification,
+source editing and tangling without starting an interpreter.
+
 ### Compile, test and run without compile.el
 
 | Action | Terminal | Cocoa Project menu |
@@ -1720,10 +1740,11 @@ group. Detached children can outlive it. This runner does not emulate an
 interactive terminal.
 
 Locations use plain `path:line:column:`, `path:line:`, MSVC's
-`path(line,column):` or `path(line):`, or Chez's `at line N, char M of PATH`
+`path(line,column):` or `path(line):`, Ruby's `ruby: path:line:`, OCaml's
+`File "path", line N, characters A-B:` and Chez's `at line N, char M of PATH`
 in exception messages. Windows drive letters are accepted. Use uncolored output
 and root-relative paths. Positions start at one. Direct clang, clang++,
-swift, swiftc and swift-frontend invocations use UTF-8 byte columns.
+Swift, Dune and OCaml compiler invocations use UTF-8 byte columns.
 Simple prefixes like `xcrun` and `ccache` work too. Other commands default
 to Unicode scalars. For builds behind a shell script or Make, set the
 unit in the launching buffer's mode, for example

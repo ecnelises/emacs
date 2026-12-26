@@ -232,7 +232,8 @@
             (set! found (cons hit found)))
           (walk-project workspace root recursive?
                         (lambda (p i name) (inspect p i name add!)) skip! check!)
-          (when (and candidates (eq? language 'scheme)) (for-each (lambda (name) (offer! name add!)) (force builtins)))))
+          (when candidates
+            (for-each (lambda (name) (offer! name add!)) (language-completions language builtins)))))
       (let ((summary (format "~a  ~a~a~a" op count (or incomplete? "")
                               (if (> skipped 0) (format "  ~a skipped or incomplete" skipped) ""))))
         (cond

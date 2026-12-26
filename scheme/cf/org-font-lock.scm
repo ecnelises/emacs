@@ -53,7 +53,7 @@
             ((member language '("python" "python3")) 'python)
             ((member language '("js" "javascript")) 'javascript)
             (else (find (lambda (m) (string=? language (symbol->string m)))
-                        '(c rust go swift racket ruby typescript json yaml toml))))))
+                        '(c rust go swift racket ocaml ruby typescript json yaml toml))))))
   (define (source-end text a)
     (let ((limit (min (string-length text) (+ a 65536))))
       (let loop ((i a))

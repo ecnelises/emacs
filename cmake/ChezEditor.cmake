@@ -220,6 +220,9 @@ if(BUILD_TESTING)
   add_test(NAME core.script-job COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/script-job.scm" "${chez_share}" "$<TARGET_FILE:emacs>")
   set_tests_properties(core.script-job PROPERTIES TIMEOUT 30)
+  add_test(NAME core.mode-editing COMMAND "$<TARGET_FILE:emacs>" --script
+    "${PROJECT_SOURCE_DIR}/test/core/mode-editing.scm" "${chez_share}")
+  set_tests_properties(core.mode-editing PROPERTIES TIMEOUT 30)
 endif()
 
 if(BUILD_TESTING AND WIN32)

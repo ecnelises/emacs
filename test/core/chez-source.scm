@@ -11,6 +11,15 @@
 (putenv "CHEZ_EDITOR_GRAMMARS" "")
 (check (not (build-location "2026-12-26 21:55:41.317 xcodebuild[123:456] Warning")))
 (check (equal? (build-location "src/hello world.cpp:3:12: error") '("src/hello world.cpp" 3 12)))
+(check (equal? (build-location "File \"lib/类型.ml\", line 5, characters 0-7:")
+               '("lib/类型.ml" 5 1)))
+(check (equal? (build-location "  File \"C:\\Demo X\\app.ml\", lines 2-3, characters 4-8:")
+               '("C:\\Demo X\\app.ml" 2 5)))
+(check (equal? (build-location "File \"x.mli\", line 3:") '("x.mli" 3 1)))
+(check (not (build-location "File \"x.ml\", line 1, characters -8:")))
+(check (equal? (build-location "ruby: main.rb:3: syntax error") '("main.rb" 3 1)))
+(check (equal? (build-location "ruby.exe: C:\\Demo X\\main.rb:3: syntax error")
+               '("C:\\Demo X\\main.rb" 3 1)))
 (let ((s "a\r\n你😀é!x\r\n"))
   (check (= 6 (build-offset s 2 4) (build-offset s 2 10 'utf-8) (build-offset s 2 5 'utf-16)))
   (check (= 4 (build-offset s 2 6 'utf-8) (build-offset s 2 3 'utf-16)))
@@ -24,7 +33,8 @@
     (with-buffer 'code 'cpp
       (lambda ()
         (for-each (lambda (command) (check (eq? 'utf-8 (build-column-unit command)) command))
-                  '("clang" "/opt/bin/clang++ a.cpp" " xcrun  swiftc a.swift" "ccache clang -c main.c"))
+                  '("clang" "/opt/bin/clang++ a.cpp" " xcrun  swiftc a.swift" "ccache clang -c main.c"
+                    "ocamlc.exe app.ml" "dune build" "ocamlopt -o foo bar.ml"))
         (for-each (lambda (command) (check (eq? 'scalar (build-column-unit command)) command))
                   '("" "make CC=clang" "my-clang" "echo swift" "swift-format"))))))
 ;; Compare independently rendered slices with the same range in a
@@ -58,6 +68,9 @@
   (split 'lisp "#| a #| b\n" "|# foo\n" "|# (defun hello ())\n")
   (split 'xml "<!-- 计划\n" "<root attr=\"x\">\n" "-->\n<tag/>\n")
   (split 'pascal "(* hello\n" "program ignored;\n" "*)\nprogram ok;\n")
+  (split 'ocaml "(* outer (* nested\n" "*) \"ignore *)\n" "still in string\" {tag|\n"
+         "*)|tag} *) let rec\n" "  compute' s = {str|中文😀\n" "let ignored = (\n"
+         "|str}\r\ntype ('a,\n" "'b) pair = 'a * 'b\n")
   (split 'markdown "~~~~python\n" "~~~\n# ignored\n" "~~~~\n# Visible\n"))
 (let ()
   ;; Compare exact string searches and paged reads against a scalar
@@ -165,12 +178,38 @@
 (let-values (((defs refs issue) (language-index 'c "int add(int x) { return x + 1; } // add\n" "add")))
   (check (equal? (map cdr defs) '("add")) defs)
   (check (equal? refs '(4)) refs))
+(let* ((s (string-append "module type S = sig\n  val run' : 'a -> 'a\nend\n"
+                         "type ('a, 'b) pair = 'a * 'b\nexception Missing\n"
+                         "let rec run' x = x and again x = run' x\n"
+                         "let ch = '\\x41' and q = '\\'' and r = ')'\n"
+                         "(* (* let run' = [ *) \"*)\" *) let str = {s|let run' = (|s}\n"))
+       (data (analyze-source 'ocaml s)))
+  (let-values (((defs refs issue) (language-index 'ocaml s "run'")))
+    (check (and (not issue) (code-mode? 'ocaml)) issue)
+    (check (equal? defs (syntax-definitions data)) defs)
+    (check (equal? (map cdr defs) '("S" "run'" "pair" "Missing" "run'" "again" "ch" "q" "r" "str")) defs)
+    (check (= (length refs) 3) refs)
+    (for-each (lambda (i) (check (equal? "run'" (language-name-at 'ocaml s (+ i 4))))) refs))
+  (let-values (((spans issue) (syntax-literals 'ocaml s)))
+    (check (and (not issue) (equal? (map (lambda (v) (vector-ref v 2)) spans) '(2 2 2 3 2))) spans)))
+(for-each
+  (lambda (s)
+    (let ((issue (syntax-issue (analyze-source 'ocaml s))))
+      (check (and issue (= (car issue) 2)) s issue)))
+  '("😀 (* open" "x {abc| |other}" "x \"unterminated" "x [1" "x )"))
 (install-file-hooks!
   (lambda ()
     (development-defaults!)
     (editor-mode! 'python '(".py") "#" 4)
     (editor-mode! 'shell '(".sh") "#" 2)
     (editor-mode! 'scheme '(".scm") ";;" 2)))
+(for-each
+  (lambda (file)
+    (check (eq? 'ocaml (mode-name (mode-for-file file (lambda () "#!/usr/bin/env ocaml\n")))) file)
+    (check (eq? 'ocaml (mode-name (mode-for-file file))) file))
+  '("parser.ml" "Api.mli" "server.eliom" "server.eliomi"))
+(check (equal? (editor-tool 'server 'ocaml) '("ocamllsp")))
+(check (equal? (editor-tool 'format 'ocaml) '("ocamlformat" "--name" "%f" "-")))
 (for-each
   (lambda (sample name)
     (let ((actual (mode-name (mode-for-file "tool.sh" (lambda () sample)))))

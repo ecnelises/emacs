@@ -27,7 +27,8 @@
             (else (loop (path-parent parent) (string-append "../" out))))))
   (define (tangle-links? comments) (member comments '("both" "link" "yes" "noweb")))
   (define comment-styles
-    '((("# " . "") python ruby shell) ((";; " . "") scheme) (("/* " . " */") c css)
+    '((("# " . "") python ruby shell) ((";; " . "") scheme racket) (("/* " . " */") c css)
+      (("(* " . " *)") ocaml)
       (("-- " . "") sql) (("% " . "") latex) (("<!-- " . " -->") html)
       (("// " . "") cpp go rust javascript typescript)))
   (define-record-type site (fields block label anchor enabled? heading from))

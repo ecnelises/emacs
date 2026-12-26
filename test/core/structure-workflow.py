@@ -50,6 +50,11 @@ with TemporaryDirectory() as tmp:
     edit(c, b"\x0e"*3 + cm("e") + b"!", c.replace("}\n\n", "}\n!\n"), "c")
     py = "def foo(x):\n    return x\n\ndef bar():\n    pass\n"
     edit(py, b"\x0e" + cm("e") + b"!", py.replace("\n\n", "\n!\n"), "py")
+    ml = "let foo' n =\n  n + 1\n\nlet bar = foo' 1\n"
+    edit(ml, b"\x0e" + cm("a") + b"!", "!" + ml, "ml")
+    edit(ml, cm("e") + b"!", ml.replace("\n\n", "\n!\n"), "ml")
+    edit("let f x =\nmatch x with\n| Some n -> n\n| None -> 0\n",
+         b"\x18h" + cm("\\"), "let f x =\n  match x with\n  | Some n -> n\n  | None -> 0\n", "ml")
     with editor(root/"bad.scm", "(a]") as (send, check):
         send(cm("k"), b"Unbalanced expression")
         check(b"!", "!(a]")

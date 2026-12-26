@@ -39,7 +39,8 @@
             (else
              (let ((fallback (or manifest
                                  (and (marker? d '("Cargo.toml" "go.mod" "pyproject.toml" "package.json"
-                                                   "CMakeLists.txt" "build.zig" "mix.exs" "Package.swift"))
+                                                   "CMakeLists.txt" "build.zig" "mix.exs" "Package.swift"
+                                                   "dune-project" "dune-workspace"))
                                       d))))
                (if (equal? (path-parent d) d) (values (or fallback dir) (and fallback #t))
                    (loop (path-parent d) fallback)))))))
@@ -81,7 +82,7 @@
           (not (prefix? "." name))))
     (define (descend? path name)
       (and recursive?
-           (or members (not (member name '("out" "build" "target" "node_modules" "vendor"))))
+           (or members (not (member name '("out" "build" "_build" "target" "node_modules" "vendor"))))
            (not (file-exists? (path-build path ".git")))))
     (define (inside? dir)
       (or (equal? dir root)

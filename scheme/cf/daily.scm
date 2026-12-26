@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf daily)
-  (export daily-commands daily-bindings command literal-scanner (rename (comment toggle-line-comment)))
-  (import (chezscheme) (cf peer) (cf editor) (cf lines) (cf literal))
+  (export daily-commands daily-bindings command literal-scanner toggle-block-comment
+          (rename (comment toggle-line-comment)))
+  (import (chezscheme) (cf peer) (cf editor) (cf lines) (cf literal) (only (cf ocaml) ocaml-lex))
 
   ;; Input: active mark or null, followed by command parameters.
   ;; Output: #(point mark-or-empty-vector count), or #() to leave markers alone.
@@ -120,8 +121,53 @@
        views)
       (vector hits)))
 
-  ;; Toggle a common line prefix at each nonblank line's indentation.
+  ;; Comment a whole OCaml region in one operation. Wrapping each line
+  ;; independently could change a string or split an existing comment.
+  (define (toggle-block-comment v p m whole-lines?)
+    (define lo (min p (or m p)))
+    (define hi (max p (or m p)))
+    (define (one-comment? s)
+      (let ((end #f))
+        (and (not (ocaml-lex s (lambda (i j kind)
+                                (when (and (= kind 3) (= i 0)) (set! end j))) #t #f #f))
+             end (= end (string-length s)))))
+    (let*-values (((row count start _) (buffer-line-at v lo))
+                  ((last size _ stop) (buffer-line-at v (max lo (- hi 1))))
+                  ((a) (if whole-lines? start lo))
+                  ((s) (editor-query v 'read a (if whole-lines? stop hi)))
+                  ((n) (string-length s))
+                  ((first) (let loop ((i 0))
+                             (if (and (< i n) (char-whitespace? (string-ref s i))) (loop (+ i 1)) i)))
+                  ((end) (let loop ((i n))
+                           (if (and (> i first) (char-whitespace? (string-ref s (- i 1))))
+                               (loop (- i 1)) i)))
+                  ((body) (substring s first end))
+                  ((remove?) (one-comment? body))
+                  ((x) (+ a first)) ((y) (+ a end))
+                  ((left) (if (and remove? (char=? (string-ref body 2) #\space)) 3 2))
+                  ((right) (if (and remove? (> (- y x) (+ left 2))
+                                    (char=? (string-ref body (- y x 3)) #\space)) 3 2)))
+      (define (adjust pos)
+        (cond ((or (< pos x) (and m (= pos lo x))) pos)
+              ((>= pos y) (+ pos (if remove? (- (+ left right)) 6)))
+              (remove? (max x (- (min pos (- y right)) left)))
+              (else (+ pos 3))))
+      (cond ((= first end) (finish v p m))
+            (else
+             (unless (or remove? (one-comment? (string-append "(* " body " *)")))
+               (error 'comment "Select a complete OCaml expression or comment"))
+             (editor-request v 'submit
+               (if remove?
+                   (vector (vector x (+ x left) "") (vector (- y right) y ""))
+                   (vector (vector x x "(* ") (vector y y " *)"))))
+             (vector (adjust p) (if (and whole-lines? m) (adjust m) '#()) 0)))))
+
   (define (comment v p m args)
+    (if (equal? (vector-ref args 1) "(*") (toggle-block-comment v p m #t)
+        (line-comment v p m args)))
+
+  ;; Toggle a common line prefix at each nonblank line's indentation.
+  (define (line-comment v p m args)
     (let* ((prefix (vector-ref args 1)) (w (string-length prefix))
            (lo (min p (or m p))) (hi (max p (or m p))))
       (define (indent i end)

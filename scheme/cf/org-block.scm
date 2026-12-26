@@ -26,6 +26,7 @@
   (define languages
     '(("python" python "py") ("python3" python "py") ("ruby" ruby "rb")
       ("scheme" scheme "scm") ("chez" scheme "scm") ("chezscheme" scheme "scm")
+      ("ocaml" ocaml "ml") ("racket" racket "rkt")
       ("sh" shell "sh") ("shell" shell "sh") ("bash" shell "sh")
       ("c" c "c") ("cpp" cpp "cpp") ("c++" cpp "cpp") ("rust" rust "rs")
       ("javascript" javascript "js") ("js" javascript "js") ("typescript" typescript "ts")

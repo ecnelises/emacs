@@ -4,8 +4,8 @@
   (export code-mode? c-modes c-source-mode c-structure comment-start syntax-literals
           language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
-          syntax-grammar-directory)
-  (import (chezscheme) (cf source) (cf document-syntax))
+          syntax-grammar-directory language-completions)
+  (import (chezscheme) (cf source) (cf document-syntax) (cf ocaml))
 
   (define-record-type syntax-data (fields backend styles definitions references issue))
   (define syntax-backend syntax-data-backend)
@@ -13,9 +13,16 @@
   (define syntax-issue syntax-data-issue)
   (define syntax-definitions syntax-data-definitions)
 
+  ;; The project picker and idle completion must offer the same defaults.
+  (define (language-completions mode chez)
+    (case mode
+      ((scheme) (force chez))
+      ((ocaml) ocaml-keywords)
+      (else '())))
+
   (define (code-mode? mode)
     (memq mode '(scheme racket elisp lisp conf perl sql xml prog c cpp objc objcpp java csharp idl pike awk
-                 go gomod python rust ruby shell swift javascript
+                 go gomod python rust ruby shell swift javascript ocaml
                  typescript json jsonc yaml typst cmake dockerfile make toml llvm mir tablegen
                  ssh-config asm cperl diff lisp-interaction outline fortran f90 pascal sgml
                  latex plain-tex rst verilog tcl makefile-gmake conf-space js-json)))
@@ -38,7 +45,8 @@
   (define (language-name-at mode s p)
     (define ruby? (eq? mode 'ruby))
     (define (part? i)
-      (let ((c (string-ref s i))) (or (id-char? c) (and ruby? (eqv? c #\@)))))
+      (let ((c (string-ref s i)))
+        (if (eq? mode 'ocaml) (ocaml-word? c) (or (id-char? c) (and ruby? (eqv? c #\@))))))
     (if (lisp-mode? mode) (source-name-at s p mode)
         (let* ((start (if (and ruby? (> p 1) (ruby-suffix? s (- p 1))) (- p 1) p))
                (a (let left ((i start))
@@ -55,7 +63,7 @@
   ;; Cache hits must respect the same profile input as fresh analysis.
   ;; Org uses this key for the programming languages in source blocks.
   (define (syntax-grammar-directory mode)
-    (and (not (lisp-mode? mode)) (not (eq? mode 'markdown))
+    (and (not (lisp-mode? mode)) (not (memq mode '(markdown ocaml)))
          (let ((dir (getenv "CHEZ_EDITOR_GRAMMARS")))
            (and dir (path-absolute? dir) (force parser) dir))))
   (define (parse mode s emit)
@@ -119,9 +127,10 @@
                    (else 7)))))))
     (walk-scheme s observe context))
   (define (lex mode s emit . literals-only)
-    (if (memq mode '(scheme racket))
-        (scheme-lex s emit (pair? literals-only) #f)
-        (lex-other mode s emit (pair? literals-only) #f #f)))
+    (case mode
+      ((scheme racket) (scheme-lex s emit (pair? literals-only) #f))
+      ((ocaml) (ocaml-lex s emit (pair? literals-only) #f #f))
+      (else (lex-other mode s emit (pair? literals-only) #f #f))))
   (define (lex-other mode s emit literals-only? context save)
     (define n (string-length s))
     (define lisp? (lisp-mode? mode))
@@ -405,6 +414,10 @@
   (define (advance-syntax text base previous mode)
     (case mode
       ((scheme racket) (advance-scheme text previous))
+      ((ocaml)
+       (let ((next #f))
+         (ocaml-lex text #f #f previous (lambda (s) (set! next s)))
+         next))
       ((markdown) (markdown-styles text #f previous))
       ((diff dired git-rebase outline rst latex plain-tex) #f)
       (else
@@ -419,6 +432,7 @@
           (set! spans (cons (vector (+ base a) (+ base b) style) spans)))))
     (case mode
       ((scheme racket) (scheme-lex text emit #f context))
+      ((ocaml) (ocaml-lex text emit #f context #f))
       ((markdown) (markdown-styles text emit context))
       ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode text emit))
       (else (lex-other (grammar mode) text emit #f context #f)))

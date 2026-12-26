@@ -3,7 +3,8 @@
 (library (cf indent)
   (export lisp-mode? mode-indent-column org-body-column python-indentation python-line-end)
   (import (chezscheme) (only (cf source) scan-source scheme-closer find-string) (only (cf syntax) c-structure)
-          (only (cf cells) columns) (only (cf org-outline) skip-space starts? trim-right org-list-marker))
+          (only (cf cells) columns) (only (cf ocaml-indent) ocaml-column)
+          (only (cf org-outline) skip-space starts? trim-right org-list-marker))
 
   (define (lisp-mode? mode) (memq mode '(scheme racket elisp lisp lisp-interaction)))
   (define (line-start s end)
@@ -127,6 +128,7 @@
 
   (define (mode-indent-column mode prefix line width)
     (cond ((lisp-mode? mode) (lisp-column mode prefix))
+          ((eq? mode 'ocaml) (ocaml-column prefix line width))
           ((eq? mode 'python) (python-column prefix line width))
           ((eq? mode 'org)
            (let ((before (previous prefix)))
