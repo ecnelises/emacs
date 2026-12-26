@@ -54,7 +54,8 @@
     (for-each (lambda (field)
                 (when (assq id (runtime-ref field))
                   (runtime-set! field (remq (assq id (runtime-ref field)) (runtime-ref field)))))
-              '(locals org-file-settings org-preview-state org-math-images org-clock-overlays local-keys decorations major-modes mark-rings)))
+              '(locals org-file-settings org-preview-state org-math-images org-clock-overlays local-keys
+                decorations text-properties major-modes mark-rings)))
   (define (major name)
     (unless (symbol? name) (error 'major-mode "Expected a mode symbol"))
     name)

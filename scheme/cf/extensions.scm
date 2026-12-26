@@ -8,6 +8,8 @@
           mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook! file-hook! command-hook!
           buffer-value set-local! set-default! mode-default! kill-local-variable! local-variable?
           define-face! overlay-put! overlay-put-ranges! overlay-delete! overlay-clear! overlays-at-point
+          put-text-property! remove-text-property! get-text-property text-properties-at
+          next-single-property-change previous-single-property-change
           point mark region-string buffer-substring insert! replace-region! run-process!
           default-directory project-current project-root project-name project-files project-buffers
           project-known-project-roots
@@ -30,7 +32,7 @@
           transaction-select! transaction-commit!
           extension-commands)
   (import (chezscheme) (only (cf snippets) define-snippet!) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
-          (only (cf proposal) open-proposal!)
+          (only (cf proposal) open-proposal!) (cf text-properties)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks) (cf advice))
 
@@ -87,6 +89,18 @@
   (define (overlay-delete! name) (remove-overlay! (context) name))
   (define (overlay-clear!) (clear-overlays! (context)))
   (define (overlays-at-point) (overlays-at (context) (point)))
+  (define (put-text-property! from to key value) (set-property! (context) from to key value))
+  (define (remove-text-property! from to key) (put-text-property! from to key #f))
+  (define (get-text-property p key) (property-at (context) p key))
+  (define (text-properties-at p) (properties-at (context) p))
+  (define next-single-property-change
+    (case-lambda
+      ((p key) (property-change (context) p key #f #t))
+      ((p key limit) (property-change (context) p key limit #t))))
+  (define previous-single-property-change
+    (case-lambda
+      ((p key) (property-change (context) p key #f #f))
+      ((p key limit) (property-change (context) p key limit #f))))
   (define (region-string)
     (let ((p (point)) (m (mark)))
       (unless (and m (not (= m p))) (error 'region "No active region"))

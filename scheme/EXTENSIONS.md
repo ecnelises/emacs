@@ -402,6 +402,47 @@ Up to 4,096 user overlays can be active. Successful profile reload clears
 them. A failed command discards staged changes. Org folds and language
 diagnostics use their own layers and do not appear in overlays-at-point.
 
+### Character properties
+
+Use character properties to associate Scheme values with the text a
+command inspected. Positions count Unicode scalars from zero in the
+accessible buffer. Ranges include the start and exclude the end.
+
+~~~scheme
+(import (cf extensions))
+(define-interactive (tag-review ctx) "Tag the selection for review"
+  (let ((a (point)) (b (mark)))
+    (unless (and b (not (= a b))) (error 'review "Select some text"))
+    (put-text-property! (min a b) (max a b) 'review 'pending)
+    "Marked for review"))
+~~~
+
+* `(get-text-property p 'review)` returns the effective value on the
+  character at `p`, or `#f`. `(text-properties-at p)` returns an alist.
+  Both accept the end of the buffer, where there is no character.
+* `(next-single-property-change p 'review)` and
+  `(previous-single-property-change p 'review)` find the next boundary
+  strictly beyond `p` in the chosen direction. The backward search
+  starts with the character just before `p`. Pass an optional final
+  limit to stop there. With no change they return that limit or `#f`.
+* `(remove-text-property! a b 'review)` and setting `#f` remove this
+  owner's assignment. The latest assignment wins. Unloading a package
+  reveals any surviving assignment it covered. Failed commands and
+  failed package replacements roll back these changes.
+
+Properties are session metadata local to a buffer. Panes share them.
+An indirect buffer has its own table. Narrowing hides the inaccessible
+intervals. Inserted text has no properties, as with GNU `insert`.
+Surviving characters keep theirs across replacements, disjoint edits,
+undo and redo. Replacing a character with an identical one still drops
+its properties. Metadata never enters a file, the kill ring or undo
+history. Undo cannot recover properties on deleted characters.
+
+Use overlays for visual styles. Keys such as `face`, `read-only` and
+`keymap` have no implicit behavior. Properties alone do not mark a file
+modified or change its revision. A successful profile reload clears them.
+Rebuild the native library and Scheme bundle together to use this API.
+
 ## Asynchronous extension commands
 
 Import `(cf extensions)` in a trusted Scheme profile or evaluate this example
@@ -683,7 +724,7 @@ prefix defaults to `(current-prefix-argument)`.
 
 There is no Elisp runtime or package ABI. This interface covers commands,
 scoped settings, modes, hooks and navigable pages. It has no general
-equivalent of arbitrary text properties, advice, recursive
+equivalent of sticky text properties, arbitrary function advice, recursive
 editing or an Elisp debugger. Existing .el files remain editable as text.
 
 ## Local performance record

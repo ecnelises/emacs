@@ -3,7 +3,7 @@
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile)
   (import (chezscheme) (only (cf arguments) typing-context) (cf edit-history) (cf edit-drafts) (cf decorations) (cf runtime) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
-          (only (cf tools) format-point))
+          (only (cf tools) format-point) (only (cf text-properties) rebase-properties!))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
@@ -23,6 +23,17 @@
   (define peer-position (foreign-procedure "cf_text_peer_position" (void* unsigned-64 int) iptr))
   (define splice (foreign-procedure "cf_text_splice" (void* void* u8*) int))
   (define relocate (foreign-procedure "cf_text_relocate" (void* void* size_t) iptr))
+  (define surviving-ranges (foreign-procedure "cf_text_surviving_ranges" (void* void* u8* size_t) iptr))
+  (define (visit-survivors before after visit)
+    (let loop ((capacity 8))
+      (let* ((out (make-bytevector (* capacity 24))) (count (surviving-ranges before after out capacity)))
+        (cond ((negative? count) (void)) ; Unknown ancestry retains no metadata.
+              ((> count capacity) (loop count))
+              (else
+               (do ((i 0 (+ i 24))) ((= i (* count 24)))
+                 (visit (bytevector-u64-native-ref out i)
+                        (bytevector-u64-native-ref out (+ i 8))
+                        (bytevector-u64-native-ref out (+ i 16)))))))))
   (define edit-bounds (foreign-procedure "cf_text_edit_bounds" (void* void* u8*) void))
   (define change-start (foreign-procedure "cf_text_change_start" (void* unsigned-64) iptr))
   (define join-edits! (foreign-procedure "cf_text_join_edits" (void* void*) void))
@@ -633,7 +644,7 @@
         (set! focus slot))
       (define (track-ranges! next slots)
         (when (and id-at (or (pair? (runtime-ref 'decorations)) (pair? (runtime-ref 'mark-rings))
-                             (pair? (runtime-ref 'tracked-points))))
+                             (pair? (runtime-ref 'tracked-points)) (pair? (runtime-ref 'text-properties))))
           (for-each
             (lambda (i)
               (track-buffer! i (vector-ref (car current) i) (vector-ref next i)))
@@ -646,6 +657,9 @@
           ;; Registers and bookmarks use absolute positions across
           ;; narrowing, widening, grouped typing and history replay.
           (let ((points (runtime-ref 'tracked-points)) (id (id-at i)))
+            (when (pair? (runtime-ref 'text-properties))
+              (rebase-properties! id (stamp before) (stamp after)
+                (lambda (visit) (visit-survivors before after visit))))
             (when (exists (lambda (r) (eq? (cadr r) id)) points)
               (runtime-set! 'tracked-points
                 (map (lambda (r) (if (eq? (cadr r) id) (cons* (car r) id (rebase (cddr r))) r))

@@ -297,6 +297,7 @@
                  (project 'visit (workspace 'lookup target) #f))
                "Visited alternate file"))
             ((absolute-point) (view 'point i))
+            ((accessible-bounds) (view 'bounds i))
             ((private-data) (apply workspace op args))
             ((visit-position)
              (let* ((id (car args)) (path (cadr args)) (pos (caddr args))
