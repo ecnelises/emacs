@@ -27,6 +27,29 @@ All text fixtures use temporary files and isolated editor state.
   above 512 KiB of UTF-8. Measure the active backend, scalar positions
   and editing cost around that boundary before changing parser policy.
 
+## Project review gaps, December 26, 2026
+
+At `c36314fdbbe`, daily Release on macOS arm64, only local plan notes and
+an untracked build directory differed. Use a new temporary directory
+with an empty `.chez-project` marker.
+
+* C/F, high. Visit `main.scm` containing `(define before 1)`. Start
+  `C-x p r before RET after RET`. While the first question is open,
+  change `1` to `2` on disk and restore the original mtime. Typing `!`
+  reports one replacement and leaves `(define after 1)` in the buffer.
+  Disk still contains `(define before 2)`. Reject the whole review on
+  a stale target, including changes to a previously accepted file while
+  answering a later question. Cover closed files and undo separately.
+* F, medium. Put `(define (square x) (* x x))` in one Scheme file and
+  `(square 3) "square" 'square ; square` in another. `M-?` sees the two
+  code references. Project regexp replacement also proposes the literal,
+  quoted data and comment. With no language server, there is no command
+  to apply only the reference matches. Use GNU Emacs 31.1's
+  `xref-find-references-and-replace` as the interaction model. Repeat
+  with Ruby and mixed scripts. Check review, cancel, one undo, stale
+  files and retained local edits. Lexical matches can span unrelated
+  scopes, so keep this action separate from semantic server renames.
+
 ## Parser and paint boundaries, December 26, 2026
 
 Baseline editor `554c75eb323`, daily Release, macOS arm64. Only the PTY
