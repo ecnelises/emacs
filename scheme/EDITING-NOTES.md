@@ -1,5 +1,32 @@
 # Standalone editing experiments
 
+## Follow-up checks, December 26, 2026
+
+Baseline `11d31d5488c`, macOS arm64, daily Release. The local progress
+notes and the pre-existing build directory do not affect this build.
+All text fixtures use temporary files and isolated editor state.
+
+* C, high. In a file containing `!`, bracket-paste and undo each of
+  `one`, `two`, `three` in that order. Type `C-u C-y M-y two RET ?`.
+  The text buffer saves `two?three!` and an Org buffer saves `two?!`.
+  GNU Emacs 31.1 -Q, with the same three kills and `yank-pop` selecting
+  the previous kill, gives `?two!` in both modes. The replacement must
+  remove the entire previous insertion and preserve which end has point.
+  With this ring, `C-u 0 C-y` should insert `one` and `C-u -1 C-y` should
+  insert `two`. Both currently insert `three`. Org also ignores positive
+  counts. Keep the Workbench picker on plain `M-y`.
+* E, medium. Search lines with `M-s L`, filter by two terms and exclude
+  a third. There is no way to take that exact match set into Occur for
+  navigation or editing. Re-entering it as a single regexp changes its
+  meaning. Check more than 200 hits, narrowed views and stale results.
+* D, medium. A package can replace an editor command but cannot compose
+  a wrapper around it or remove just that wrapper. Check independent
+  owners, failed replacement, command errors and unloading out of order.
+* A/F, measurement gap. The short terminal benchmark reports at most
+  100 repetitions per typing scenario. The native parser falls back
+  above 512 KiB of UTF-8. Measure the active backend, scalar positions
+  and editing cost around that boundary before changing parser policy.
+
 ## Scheme packages and project navigation, December 26, 2026
 
 Measured the daily Release build on the same Apple Silicon Mac before
