@@ -136,7 +136,7 @@ target_compile_definitions(hexl PRIVATE HEXL_STANDALONE)
 include(CTest)
 option(EMACS_CHEZ_SLOW_TEST_HOST "Allow slow startup in Chez integration tests" OFF)
 function(chez_pty_timeout name seconds)
-  # A source-only session recompiles all libraries on every launch. Allow
+  # A source-only suite compiles all libraries on its first launch. Allow
   # for this on small builders without changing interactive key deadlines.
   if(EMACS_CHEZ_SLOW_TEST_HOST)
     if(name STREQUAL "core.chez-tty")
