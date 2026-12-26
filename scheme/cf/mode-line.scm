@@ -2,8 +2,8 @@
 ;; The format is data in the scoped environment. Painting a status line
 ;; must not call arbitrary editing procedures during redisplay.
 (library (cf mode-line)
-  (export mode-line-text character-info)
-  (import (chezscheme) (only (cf hooks) mode-name) (only (cf runtime) buffer-value runtime-ref)
+  (export mode-line-text mode-line-name character-info)
+  (import (chezscheme) (only (cf hooks) mode-name) (only (cf runtime) buffer-value runtime-ref word-motion-style)
           (only (cf org-timer-state) timer-label) (only (cf org-clock-data) clock-label clock-duration))
   (define (character-info view p)
     (if (>= p (view 'size)) "End of buffer"
@@ -12,6 +12,12 @@
           (format "U+~a   ~a   ~a UTF-8 ~a"
                   (string-upcase (format "~4,'0x" (char->integer ch)))
                   (char-general-category ch) bytes (if (= bytes 1) "byte" "bytes")))))
+  (define (mode-line-name mode)
+    (let ((label (symbol->string mode)))
+      (case (word-motion-style)
+        ((subword) (string-append label ","))
+        ((superword) (string-append label "²"))
+        (else label))))
   (define (mode-line-text items workspace panes view slot point mark line count column)
     (define (segment field)
       (case field
@@ -20,7 +26,7 @@
         ((modified) (if (buffer-value 'buffer-read-only)
                         (if (workspace 'modified? slot) "RO*" "RO")
                         (if (workspace 'modified? slot) "**" "--")))
-        ((mode) (symbol->string (mode-name (workspace 'mode slot))))
+        ((mode) (mode-line-name (mode-name (workspace 'mode slot))))
         ((scope) (if (zero? (view 'scope)) "" "Narrow"))
         ((position) (format "~a:~a" (+ line 1) (+ column 1)))
         ((percent) (cond ((zero? line) "Top") ((= count (+ line 1)) "End")

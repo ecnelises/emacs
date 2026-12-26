@@ -14,7 +14,7 @@
         (cf orderless) (cf panes) (cf pages) (cf project) (cf lifecycle) (cf isearch)
         (only (cf minibuffer) pick-initial-query pick-initial-index pick-result!)
         (cf kmacro) (cf term) (only (cf terminal) terminal-live? terminal-close-all!)
-        (only (cf proposal) open-proposal!)
+        (only (cf proposal) open-proposal!) (only (cf mode-line) mode-line-name)
         (only (cf coding) electric-key?) (only (cf arguments) self-inserting? current-prefix-argument))
 
 (define open-window (foreign-procedure "cf_desktop_open" () int))
@@ -328,7 +328,9 @@
                      (else ""))
                (if split?
                    (format "~a~a   Ln ~a, Col ~a" name (if dirty? " *" "") (+ line 1) (+ column 1))
-                   (format "~a   ~a   Ln ~a, Col ~a" (workspace 'coding slot) (major) (+ line 1) (+ column 1)))
+                   (format "~a   ~a   Ln ~a, Col ~a" (workspace 'coding slot)
+                           (with-buffer (id) (major) (lambda () (mode-line-name (major))))
+                           (+ line 1) (+ column 1)))
                (cond ((not active?) "") (prefix (string-append prefix " …")) (else message)))))
 
   (define (save! as?)
@@ -629,7 +631,8 @@
        (set! prefix #f)
        (set! selecting? #f)
        (set! native-region? (not (zero? flags)))
-       (let ((word (and (= flags 2) (word-range view (major) value))))
+       (let ((word (and (= flags 2)
+                        (with-buffer (id) (major) (lambda () (word-range view (major) value))))))
          (set! message
            (cond ((and (pages 'page) (zero? flags)) (result! (pages 'click-offset value)))
                  (word (view 'seek (cdr word) (car word)) "")

@@ -6,7 +6,8 @@
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons root (library-directories)))
 (when (file-regular? (path-build root "editor.fasl")) (load (path-build root "editor.fasl")))
-(import (cf native) (cf hooks))
+(import (cf native) (cf hooks) (only (cf motion) word-range)
+        (only (cf runtime) with-buffer mode-enabled? set-mode!))
 (putenv "CHEZ_EDITOR_PROFILE" (path-build root "init.scm"))
 (putenv "CHEZ_EDITOR_STATE" "off")
 (define commands (load-editor-profile root))
@@ -136,6 +137,25 @@
       (check before (text))
       (tab!)
       (check after (text)))))
+
+(example "parts.cpp" "firstHTTPServer cafe\x301;Value"
+  (lambda (run view text bounds undo)
+    (with-buffer 'words 'cpp
+      (lambda ()
+        (set-mode! 'subword-mode #t)
+        (for-each
+          (lambda (pair)
+            (do ((i (car pair) (+ 1 i))) ((= i (cdr pair)))
+              (check pair (word-range view 'cpp i))))
+          '((0 . 5) (5 . 9) (9 . 15) (16 . 21) (21 . 26)))
+        (check #f (word-range view 'cpp 15))
+        (set-mode! 'superword-mode #t)
+        (check #f (mode-enabled? 'subword-mode))
+        (check '(0 . 15) (word-range view 'cpp 8))))
+    (with-buffer 'other 'cpp
+      (lambda ()
+        (check #f (mode-enabled? 'superword-mode))
+        (check '(0 . 15) (word-range view 'cpp 8))))))
 
 (define (enter-markdown command source expected)
   (example "test.md" source

@@ -417,7 +417,7 @@
                                       ((workspace 'modified? slot) "*") (else "-"))
                                 (+ slot 1) (workspace 'count) (panes 'tab-status)
                                 (if (zero? (view 'scope)) "" "Narrow ") (+ line 1) (+ 1 (- display-p start))
-                                (mode-name (workspace 'mode slot))
+                                (setting (lambda () (mode-line-name mode)))
                                 (let ((name (workspace 'name slot)) (file (workspace 'label slot)))
                                   (if (or (workspace 'untitled? slot) (equal? name (path-last file))) file
                                       (string-append name "  " file))))
@@ -470,7 +470,7 @@
     (set! last-click (and (< count 3) (list where now count)))
     (case count
       ((2)
-       (let ((word (word-range view mode p)))
+       (let ((word (with-buffer id mode (lambda () (word-range view mode p)))))
          (cond (word (view 'seek (cdr word) (car word)))
                ((< p (view 'size)) (view 'seek (character-target view p 1) p)))))
       ((3)

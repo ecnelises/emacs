@@ -187,6 +187,13 @@ For Python, the buffer-local `python-indent-offset` and `indent-tabs-mode`
 are ready when mode hooks run. Set `python-indent-guess-indent-offset`
 to `#f` to disable detection.
 
+For the equivalent of enabling `subword-mode` from a mode hook, use
+`(mode-default! 'cpp 'subword-mode #t)`. To move by whole identifiers
+in Scheme, use `(mode-default! 'scheme 'superword-mode #t)`. You can also
+change a single buffer with `(set-mode! 'subword-mode #t)`. The commands
+`global-subword-mode` and `global-superword-mode` set a default, leaving
+more specific choices intact.
+
 ### Imenu indexes
 
 `M-x imenu` and `M-g i` search the accessible part of the buffer.

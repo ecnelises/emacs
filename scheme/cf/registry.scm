@@ -164,6 +164,7 @@
       '(scheme racket))
     (for-each (lambda (name)
                 (mode-default-key! name "TAB" 'c-indent-line-or-region)
+                (mode-default-key! name "C-c C-w" 'subword-mode)
                 (mode-default-key! name "C-M-\\" 'indent-region))
               c-modes)
     (when (and (assq 'conf modes) (assq 'conf-space modes))

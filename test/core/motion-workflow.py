@@ -23,9 +23,9 @@ undo, redo, cancel = b"\x18u", b"\x1b\x1f", b"\x07"
 save, quit_keys = b"\x18\x13", b"\x18\x03"
 
 
-def check(source, keys, expected, hook=""):
+def check(source, keys, expected, hook="", suffix="md"):
     with TemporaryDirectory() as tmp:
-        path = Path(tmp, "例.md")
+        path = Path(tmp, "例." + suffix)
         path.write_bytes(source.encode())
         env = {k: v for k, v in os.environ.items() if not k.startswith("CHEZ_EDITOR_")}
         env.update(HOME=tmp, CHEZ_EDITOR_STATE=str(Path(tmp, "state")), XDG_CONFIG_HOME=tmp)
@@ -94,4 +94,36 @@ log = check("one two", b"\x1b@\x03c" + cancel + right + b"\x1bd\x19", "oneone tw
                  (lambda (name path point)
                    (when (equal? name "kill-word") (error 'test "Reject cut"))))""")
 assert b"Reject cut" in log
+
+# Both directions see the same camel-case and acronym boundaries, even
+# when the uppercase run straddles the word reader's page boundary.
+sub, whole = b"\x1bxsubword-mode\r", b"\x1bxsuperword-mode\r"
+fw, bw = b"\x1bf", b"\x1bb"
+check("parseHTTPServer2Port", sub + b"\x152" + fw + b"!", "parseHTTP!Server2Port")
+check("parseHTTPServer2Port", sub + b"\x1b>\x153" + bw + b"!", "parse!HTTPServer2Port")
+check("getURL2Value", b"\x03\x17" + fw + b"\x1bd", "getValue", suffix="cpp")
+check("oneTwo", sub + b"\x1bt", "Twoone")
+check("getURL2Value", sub + fw + b"\x1bl", "geturl2Value")
+check("fooBar", sub + b"\x1b@!", "!Bar")
+check("élève\u0301ÀParis", sub + fw + b"!", "élève\u0301!ÀParis")
+check("cafe\u0301Test", sub + b"\x1b>" + bw + b"!", "cafe\u0301!Test")
+check("a" * 508 + "HTTPStatus", sub + fw * 2 + b"!", "a" * 508 + "HTTP!Status")
+check("callFoo_bar", sub + whole + fw + b"!", "callFoo_bar!", suffix="c")
+check("callFoo_bar", whole + sub + fw + b"!", "call!Foo_bar", suffix="c")
+check("callFoo_bar", sub + b"\x150" + sub + fw + b"!", "callFoo!_bar", suffix="c")
+check("list->vector xs", whole + fw + b"!", "list->vector! xs", suffix="scm")
+check("string-join* xs", whole + b"\x1bd", " xs", suffix="rkt")
+check("let foo_bar' = x", whole + fw * 2 + b"!", "let foo_bar'! = x", suffix="ml")
+check("user_name", b"\x1bxglobal-superword-mode\r" + fw + b"!", "user_name!", suffix="py")
+check("fooBar_baz", sub + b"\x1bxforward-symbol\r" + bw + b"!", "fooBar_!baz", suffix="cpp")
+check("(call/cc)", b"\x1b>\x1bxbackward-symbol\r!", "(!call/cc)", suffix="scm")
+check("testHTTPCode", sub + b"\x1bxupcase-dwim\r!", "TEST!HTTPCode")
+check("A B C", b"\x18h\x1bxdowncase-dwim\r", "a b c")
+check("one two", b"\x18h\x1bxcapitalize-dwim\r", "One Two")
+check("camelCase", fw + b"!", "camel!Case",
+      "(import (only (cf runtime) mode-default!)) (mode-default! 'markdown 'subword-mode #t)")
+check("camelCase_two", fw + b"!", "camelCase_two!",
+      """(import (only (cf runtime) set-default! mode-default!))
+         (set-default! 'subword-mode #t)
+         (mode-default! 'c 'superword-mode #t)""", suffix="c")
 print("Word, paragraph, CJK selection, narrowing and rejected cut passed")

@@ -6,7 +6,7 @@
           runtime-ref runtime-set! current-major-mode editor-buffer-id
           set-default! mode-default! set-local! kill-local-variable! local-variable?
           buffer-value with-variable-bindings variable-source variable-names mode-hook! printable-keys?
-          minor-modes active-minor-modes mode-enabled? set-mode!
+          minor-modes active-minor-modes mode-enabled? set-mode! word-motion-style
           global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
           binding-layers key-source user-key? user-roots command-roots validate-bindings! effective-commands registered-command
           current-scope scope-procedure scope-track! scope-binding! with-scope unload-scope! loaded-scopes)
@@ -100,7 +100,7 @@
                           (table 'hooks (current-major-mode)))
                 (validate-bindings!))))))))
 
-  (define (minor-modes) (runtime-ref 'minors))
+  (define (minor-modes) (cons* 'subword-mode 'superword-mode (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
     (unless (and (symbol? name)
@@ -470,6 +470,7 @@
                 '(which-key-idle-delay . 0.45)
                 '(electric-indent-mode . #t)
                 '(electric-pair-mode . #t)
+                '(subword-mode . #f) '(superword-mode . #f)
                 '(indent-tabs-mode . #f)
                 '(python-indent-guess-indent-offset . #t)
                 '(buffer-read-only . #f)
@@ -493,11 +494,29 @@
             (else (loop (cdr rest))))))
   (define (mode-enabled? name)
     (unless (memq name (minor-modes)) (error 'mode-enabled? "Unknown minor mode" name))
-    (and (buffer-value name #f) #t))
+    (case name
+      ((subword-mode) (eq? (word-motion-style) 'subword))
+      ((superword-mode) (eq? (word-motion-style) 'superword))
+      (else (and (buffer-value name #f) #t))))
   (define (active-minor-modes) (filter mode-enabled? (minor-modes)))
   (define (set-mode! name enabled?)
     (unless (memq name (minor-modes)) (error 'set-mode! "Unknown minor mode" name))
+    (unless (boolean? enabled?) (error 'set-mode! "Expected a boolean" enabled?))
+    (when enabled?
+      (case name
+        ((subword-mode) (set-local! 'superword-mode #f))
+        ((superword-mode) (set-local! 'subword-mode #f))))
     (set-local! name enabled?))
+  (define (word-motion-style)
+    ;; A local choice wins over a major mode or global preference. An
+    ;; explicit #f masks only that particular mode in the lower layers.
+    (let loop ((rest (settings)) (sub? #t) (super? #t))
+      (and (pair? rest) (or sub? super?)
+           (let ((sub (and sub? (assq 'subword-mode (cdar rest))))
+                 (super (and super? (assq 'superword-mode (cdar rest)))))
+             (cond ((and sub (cdr sub)) 'subword)
+                   ((and super (cdr super)) 'superword)
+                   (else (loop (cdr rest) (and sub? (not sub)) (and super? (not super)))))))))
 
   ;; Store names, never procedures, in maps. Re-defining a command takes
   ;; effect immediately in every map, including inactive buffers.

@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf source)
   (export find-string scan-source scan-scheme-fragment scheme-closer walk-scheme
-          scheme-index source-name-at advance-scheme code-block-language)
+          scheme-index source-name-at scheme-constituent? advance-scheme code-block-language)
   (import (chezscheme) (cf scheme-forms))
 
   ;; A display-only allowlist shared by Org and Markdown. Never turn an
@@ -36,6 +36,7 @@
     (or (not c) (char-whitespace? c)
         (memv c '(#\( #\) #\[ #\] #\" #\| #\; #\' #\x60 #\,))
         (and braces? (memv c '(#\{ #\})))))
+  (define (scheme-constituent? c) (not (separator? c #t)))
   (define (scan-source fetch from n emit . options)
     (scan-tokens fetch from n emit options #f #f))
   (define (scan-scheme-fragment text emit mode comment previous save)

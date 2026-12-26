@@ -116,9 +116,20 @@ Typing `X` replaces the first two words and leaves `X three`. Undo once
 to restore the text and selection. Clear the mark with `C-g`. Movement
 and selection alone preserve the redo history.
 
-Word commands keep combining accents with their base letters. In text
-and Org, an apostrophe stays inside a word. An underscore separates
-words except in Markdown. Han and Latin text have separate word boundaries.
+Word commands keep combining accents with their base letters. By default
+an apostrophe stays inside a word in text, Markdown and Org. An underscore
+separates words except in Markdown. Han and Latin text have separate
+word boundaries.
+
+Use `M-x subword-mode` (`C-c C-w` in C-family modes) to move by parts
+of `parseHTTPServer`. The mode line adds a comma. `M-x superword-mode`
+adds `²` and treats `snake_case`, Scheme's `list->vector` and OCaml's
+`read_file'` as whole words. Enabling either mode disables the other.
+These boundaries apply to movement, selection, word kills, case changes
+and transposition. Use `forward-symbol` or `backward-symbol` for a
+single symbol motion. `upcase-dwim`, `downcase-dwim` and `capitalize-dwim`
+act on the region when active, otherwise on words.
+
 Paragraphs stop at blank lines, Markdown ATX headings and Org headings.
 The sentence selector recognizes adjacent Chinese sentences and closing
 quotes. Sentence and paragraph selection share the focus highlighter's
