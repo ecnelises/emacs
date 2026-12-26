@@ -153,6 +153,7 @@ the test module. No changes to a personal profile are needed.
 python3 test/core/cocoa-bench.py out/daily/revemacs \
   out/daily/libchez_input_probe.so out/daily/share/chez-emacs \
   --case cpp --output cocoa-input.jsonl
+python3 test/core/cocoa-bench.py --summarize cocoa-input.jsonl
 ```
 
 Each of five rounds reverses the order of Metal and AppKit. Each session
@@ -169,6 +170,14 @@ NSApp. Control keeps just the text storage change observer and edit
 checks. Frames adds dispatch and drawing. Full also times Scheme,
 including hooks, style generation, applying attributes and layout setup.
 Heap traffic and collection time include the observer itself.
+
+`--summarize` reads completed sessions without starting an editor. It
+checks the event sequence, renderer, recorded outcomes, round order and
+sample counts. Within a group it also checks the window size, scale,
+maximum screen rate, font size and pacing. Check `rounds` against the
+intended run length after an interruption. `visible_at_end` and
+`asleep_at_end` count sessions at their final sample only. The
+`before_scheme` interval runs from dequeue to the Scheme loop's entry.
 
 Most timestamps are nanoseconds relative to posting that input.
 `post_ns` is relative to the first post. Fields ending in `_ns` other than

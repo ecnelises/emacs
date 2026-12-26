@@ -130,20 +130,36 @@ def run(args, case, profile, level, renderer, trial):
         if proc.returncode or document.read_bytes() != text.encode():
             raise RuntimeError(f"editor failed or changed fixture ({proc.returncode})\n{proc.stderr[-1200:]}")
         values = [json.loads(line[6:]) for line in proc.stdout.splitlines() if line.startswith("INPUT ")]
-        if len(values) != 1 + pairs * 2 or values[0]["metal"] != (renderer == "metal"):
+        if len(values) != 1 + pairs * 2:
             raise ValueError(f"incomplete results for {case} {renderer}\n{proc.stderr[-1200:]}")
         settings, rows = values[0], values[1:]
-        for i, row in enumerate(rows):
-            if row["id"] != i:
-                raise ValueError("unexpected input ID")
-            row["result"] = classify(row, renderer, level)
-        if level != "control" and not any("draw" in row for row in rows):
-            raise ValueError("no observed frame in this session")
-        if (args.require_presentation and renderer == "metal" and level != "control"
-                and not any(row["result"] == "presented" for row in rows[2 * args.warmup:])):
-            raise ValueError(f"no Metal presentation feedback after warmup ({settings})")
-        return dict(case=case, profile=profile, level=level, renderer=renderer, trial=trial,
-                    period_ms=args.period_ms, warmup=args.warmup, settings=settings, inputs=rows)
+        session = dict(case=case, profile=profile, level=level, renderer=renderer, trial=trial,
+                       period_ms=args.period_ms, warmup=args.warmup, pairs=args.pairs,
+                       settings=settings, inputs=rows)
+        validate(session, args.require_presentation)
+        return session
+
+
+def validate(session, require_presentation):
+    renderer, level = session["renderer"], session["level"]
+    rows, warmup = session["inputs"], session["warmup"]
+    if (session["case"] not in FIXTURES or session["profile"] not in PROFILES or level not in LEVELS
+            or renderer not in ("metal", "appkit") or session["settings"]["metal"] != (renderer == "metal")):
+        raise ValueError("unknown fixture, profile, instrumentation level or renderer mismatch")
+    pairs = session.get("pairs", len(rows) // 2 - warmup)
+    if warmup < 0 or pairs < 1 or len(rows) != (pairs + warmup) * 2:
+        raise ValueError("incomplete input pairs")
+    for i, row in enumerate(rows):
+        if row["id"] != i or (i and row["post_ns"] <= rows[i - 1]["post_ns"]):
+            raise ValueError("unexpected input ID or posting order")
+        result = classify(row, renderer, level)
+        if row.setdefault("result", result) != result:
+            raise ValueError("recorded outcome disagrees with frame timings")
+    if level != "control" and not any("draw" in row for row in rows):
+        raise ValueError("no observed frame in this session")
+    if (require_presentation and renderer == "metal" and level != "control"
+            and not any(row["result"] == "presented" for row in rows[2 * warmup:])):
+        raise ValueError("no Metal presentation feedback after warmup")
 
 
 def stats(values):
@@ -158,8 +174,10 @@ def stats(values):
 
 def summarize(group):
     milestones = ("dequeue", "change", "enter", "dispatched", "done", "draw", "appkit_draw",
-                  "offered", "commit", "presented")
-    results = {}
+                  "offered", "commit", "gpu_start", "gpu_end", "presented")
+    results = {"rounds": len(group),
+               "visible_at_end": sum(run["settings"]["visible"] for run in group),
+               "asleep_at_end": sum(run["settings"]["asleep"] for run in group)}
     for i, action in enumerate(("insert", "delete")):
         rows = [row for run in group for row in run["inputs"][2 * run["warmup"] + i::2]]
         times = {key: stats(row[key] for row in rows if row.get(key, 0) > 0)
@@ -167,6 +185,7 @@ def summarize(group):
         if group[0]["level"] == "full":
             for key in ("hook_ns", "syntax_ns", "attributes_ns", "layout_ns"):
                 times[key[:-3]] = stats(row[key] for row in rows)
+            times["before_scheme"] = stats(row["enter"] - row["dequeue"] for row in rows)
             times["scheme"] = stats(row["done"] - row["enter"] for row in rows)
             times["bytes_per_input"] = round(sum(row["bytes"] for row in rows) / len(rows))
             for key in ("gc", "gc_ns", "hooks", "styles"):
@@ -176,14 +195,44 @@ def summarize(group):
     return results
 
 
+def report(results):
+    for spec, group in results.items():
+        summary = dict(zip(("case", "profile", "level", "renderer"), spec))
+        summary.update(summarize(group))
+        print(json.dumps(summary))
+
+
+def replay(path, require_presentation):
+    groups = collections.defaultdict(list)
+    with path.open() as fp:
+        for line in fp:
+            run = json.loads(line)
+            validate(run, require_presentation)
+            spec = tuple(run[key] for key in ("case", "profile", "level", "renderer"))
+            group = groups[spec]
+            if run["trial"] != len(group) + 1:
+                raise ValueError("duplicate or missing round")
+            if group and (run["period_ms"] != group[0]["period_ms"] or run["warmup"] != group[0]["warmup"]
+                          or len(run["inputs"]) != len(group[0]["inputs"])):
+                raise ValueError("cannot pool sessions with different pacing or sample counts")
+            if group and any(run["settings"][k] != group[0]["settings"][k]
+                             for k in ("scale", "max_hz", "width", "height", "point_size")):
+                raise ValueError("cannot pool different display or font settings")
+            group.append(run)
+    if not groups:
+        raise ValueError("no completed sessions")
+    report(groups)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for path in ("editor", "probe", "share"):
-        parser.add_argument(path, type=Path)
-    parser.add_argument("--rounds", type=int, default=5)
-    parser.add_argument("--pairs", type=int, default=200)
-    parser.add_argument("--warmup", type=int, default=6)
-    parser.add_argument("--period-ms", type=float, default=25.0)
+        parser.add_argument(path, type=Path, nargs="?")
+    parser.add_argument("--summarize", type=Path, help="validate and summarize saved JSONL without starting Cocoa")
+    parser.add_argument("--rounds", type=int)
+    parser.add_argument("--pairs", type=int)
+    parser.add_argument("--warmup", type=int)
+    parser.add_argument("--period-ms", type=float)
     parser.add_argument("--visible", action="store_true",
                         help="order the nonactivating test window in front for Metal feedback")
     parser.add_argument("--require-presentation", action="store_true",
@@ -194,6 +243,20 @@ def main():
     parser.add_argument("--profile", choices=PROFILES, action="append")
     parser.add_argument("--output", type=Path, help="new JSONL file including warmups")
     args = parser.parse_args()
+    if args.summarize:
+        if args.visible or any(value is not None for key, value in vars(args).items()
+                               if key not in ("summarize", "require_presentation", "visible")):
+            parser.error("use --summarize on its own or with --require-presentation")
+        try:
+            replay(args.summarize, args.require_presentation)
+        except (ValueError, KeyError, OSError, TypeError) as e:
+            parser.error(str(e))
+        return
+    if not (args.editor and args.probe and args.share):
+        parser.error("supply EDITOR PROBE SHARE to start a run")
+    for key, default in (("rounds", 5), ("pairs", 200), ("warmup", 6), ("period_ms", 25.0)):
+        if getattr(args, key) is None:
+            setattr(args, key, default)
     if not (1 <= args.rounds and 1 <= args.pairs and 0 <= args.warmup
             and args.pairs + args.warmup <= 50000 and 0 <= args.period_ms <= 2000):
         parser.error("invalid sample count or period")
@@ -208,10 +271,7 @@ def main():
                 results[spec].append(result)
                 print(json.dumps(result), file=fp, flush=True)
             cases.reverse()
-    for spec, group in results.items():
-        summary = dict(zip(("case", "profile", "level", "renderer"), spec))
-        summary.update(summarize(group))
-        print(json.dumps(summary))
+    report(results)
 
 
 if __name__ == "__main__":
