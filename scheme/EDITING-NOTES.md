@@ -358,8 +358,8 @@ The uncompiled run of the same workload measured 0.034 ms p95 for
 24 documents and 3.668 ms for the three-pane source case. Syntax
 analysis is shared by visible panes with the same revision. It is
 still synchronous on each edited revision. The million-character
-plain-text case bypasses source analysis. Large code files also
-skip automatic coloring beyond 65,536 accessible characters.
+plain-text case bypasses source analysis. This earlier build skipped
+automatic coloring beyond 65,536 accessible characters.
 
 The 4,096-file chooser opened in 11.49 ms. Warm filtering measured
 1.07 / 1.27 ms p50 / p95. The 20,000-line picker opened in 6.92 ms

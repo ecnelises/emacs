@@ -1,8 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf display)
   (export font-families use-system-fonts! make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
-          org-terminal-window org-window-start workbench-spans theme-appearance theme-rgb theme-tty)
-  (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose)
+          windowed-syntax? display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty)
+  (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose) (cf line-context)
           (only (cf orderless) orderless-filter orderless-exact-filter)
           (only (cf org-font-lock) make-org-fontifier make-org-context))
   (define (workbench-spans layout point)
@@ -131,12 +131,15 @@
 
   ;; Keep tiny positional caches for repeated motion and mirrored panes.
   ;; Never materialize a large document to paint a small viewport.
+  (define (source-mode? mode) (or (code-mode? mode) (eq? mode 'markdown)))
+  (define (windowed-syntax? mode size)
+    (if (eq? mode 'org) (> size 32768) (and (> size 65536) (source-mode? mode))))
   (define (make-styler workspace view)
     (define cache '())
     (lambda (i)
       (let ((mode (mode-name (workspace 'mode i))))
-        (and (or (code-mode? mode) (eq? mode 'markdown)) (buffer-value 'syntax-highlighting)
-             (<= (view 'size) 65536)
+        (and (source-mode? mode) (buffer-value 'syntax-highlighting)
+             (not (windowed-syntax? mode (view 'size)))
              (let* ((key (list (workspace 'id i) (view 'stamp i) (view 'scope) mode))
                     (hit (assoc key cache)))
                (if hit (cdr hit)
@@ -148,32 +151,30 @@
   ;; inside a group reuses the scan. A folded outline can show many groups
   ;; at once, so collect the actual visible groups in both front ends.
   (define (group row) (quotient row 96))
-  (define (org-window-start group) (max 0 (* (- group 2) 96)))
-  (define (org-terminal-window view top bottom folds)
-    (and (> (view 'size) 32768)
-         (let loop ((v top) (out '()))
-           (if (>= v bottom) (reverse out)
-               (let ((g (group (step-line folds v))))
-                 (loop (+ v 1) (if (and (pair? out) (= g (car out))) out (cons g out))))))))
-  (define (org-run fontify view window styles context id stamp scope)
+  (define (display-window-start group) (max 0 (* (- group 2) 96)))
+  (define (display-window top bottom folds)
+    (let loop ((v top) (out '()))
+      (if (>= v bottom) (reverse out)
+          (let ((g (group (step-line folds v))))
+            (loop (+ v 1) (if (and (pair? out) (= g (car out))) out (cons g out)))))))
+  (define (window-styles view window limit render)
     (define (scan first last)
       (let* ((a (vector-ref (view 'line-range first) 0))
              (b (vector-ref (view 'line-range last) 1)))
-        (cond ((<= (- b a) 262144)
-               (fontify (view 'read a b) a styles (context id stamp scope a) view))
+        (cond ((<= (- b a) limit) (render (view 'read a b) a))
               ;; Keep an unusually long line from obscuring other lines.
               ((= first last) '#())
               (else
                (let ((middle (quotient (+ first last) 2)))
                  (vector-append (scan first middle) (scan (+ middle 1) last)))))))
-    (if (not window) (fontify (view 'visible) 0 styles)
+    (if (not window) (render (view 'visible) 0)
         (let ((last (- (vector-ref (view 'line-at 0) 1) 1)))
           ;; Include two groups of context on either side and merge
           ;; overlapping windows before fetching the text.
           (let loop ((groups window) (start #f) (end #f) (out '()))
             (if (null? groups)
                 (apply vector-append (reverse (if start (cons (scan start end) out) out)))
-                (let ((a (org-window-start (car groups)))
+                (let ((a (display-window-start (car groups)))
                       (b (min last (- (* (+ (car groups) 3) 96) 1))))
                   (if (and start (> a (+ end 1)))
                       (loop (cdr groups) a b (cons (scan start end) out))
@@ -181,20 +182,32 @@
   (define (make-decoration-styler workspace view)
     (define cache '())
     (define fontify (make-org-fontifier))
-    (define context (make-org-context view))
+    (define org-context (make-org-context view))
+    (define source-context (make-line-context view advance-syntax))
     (lambda (i data marks items syntax? . windows)
-      (let* ((org? (and syntax? (eq? 'org (mode-name (workspace 'mode i)))))
+      (let* ((mode (mode-name (workspace 'mode i)))
+             (org? (and syntax? (eq? 'org mode)))
              (styles (and org? (runtime-ref 'faces)))
-             (window (and org? (pair? windows) (car windows)))
+             (window (and syntax? (pair? windows) (car windows)))
              (semantic (and syntax? (pair? windows) (pair? (cdr windows)) (cadr windows)))
              (base (if data (syntax-styles data) '#())))
-        (if (and (not org?) (null? marks) (not items) (not semantic)) base
+        (if (and (not org?) (not window) (null? marks) (not items) (not semantic)) base
             (let* ((id (workspace 'id i)) (stamp (view 'stamp i)) (scope (view 'scope))
-                   (k (list id stamp scope (mode-name (workspace 'mode i)) syntax? styles window))
+                   (k (list id stamp scope mode syntax? styles window))
                    (hit (find (lambda (v) (and (equal? k (vector-ref v 0)) (eq? marks (vector-ref v 1))
                                                (eq? items (vector-ref v 2)) (eq? semantic (vector-ref v 4)))) cache)))
               (if hit (vector-ref hit 3)
-                  (let* ((runs (if org? (org-run fontify view window styles context id stamp scope) base))
+                  (let* ((runs
+                           (cond
+                             (org?
+                              (window-styles view window 262144
+                                (lambda (text a)
+                                  (fontify text a styles (org-context id stamp scope a) view))))
+                             (window
+                              (window-styles view window 65536
+                                (lambda (text a)
+                                  (syntax-window mode text a (source-context id stamp scope a mode)))))
+                             (else base)))
                          (spans (merge-spans runs (append marks (diagnostic-spans view items) (or semantic '())))))
                     (set! cache (cons (vector k marks items spans semantic) cache))
                     (when (> (length cache) 8) (set-cdr! (list-tail cache 7) '()))

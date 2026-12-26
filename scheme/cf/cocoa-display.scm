@@ -111,7 +111,7 @@
             (vector-ref (view 'line-at
               (view 'from-utf16 (bytevector-u64-native-ref bounds offset))) 0)))
         (viewport id bounds)
-        (org-terminal-window view (row 0) (+ 1 (row 8)) hidden)))
+        (display-window (row 0) (+ 1 (row 8)) hidden)))
 
     (define (pane-guides id slot inline point focused?)
       (guide-for slot inline point
@@ -184,7 +184,8 @@
 
       (define window
         (begin (layout!)
-               (and org? (> (view 'size) 32768) (visible-groups id folds))))
+               (and (buffer-value 'syntax-highlighting) (windowed-syntax? mode (view 'size))
+                    (visible-groups id folds))))
       (define rectangle (rectangle-columns view point mark))
       (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle semantic))
       (define same-attributes? (and old (equal? attributes (snapshot-attributes old))))
@@ -197,7 +198,7 @@
           ((and same-config? same-buffer? same-folds?)
            (view 'to-utf16
              (min (view 'change-start (cadr prior))
-                  (vector-ref (view 'line-range (org-window-start (car window))) 0))))
+                  (vector-ref (view 'line-range (display-window-start (car window))) 0))))
           (else 0)))
       (unless (and same-layout? same-attributes? (equal? window (snapshot-window old)))
         (send-styles id slot theme marks diagnostics window semantic rectangle focus (preserve))

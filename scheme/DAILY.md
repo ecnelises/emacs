@@ -494,8 +494,8 @@ path's rules. See [custom modes](EXTENSIONS.md#major-modes).
 
 Markdown files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`) use
 `markdown-mode`. The built-in highlighter recognizes headings, lists,
-checkboxes, links, emphasis and inline or fenced code. Automatic
-highlighting applies to buffers of up to 65,536 characters.
+checkboxes, links, emphasis and inline or fenced code. In large buffers,
+the scanner carries the fence character and width across screenfuls.
 
 On visit, a recognized `#!` interpreter takes precedence over the file
 name. This works with direct paths, versioned Python names and forms
@@ -858,9 +858,17 @@ document font for English text committed after CJK input. File names
 and command prompts also restore their font after composition. Use
 `C-x =` on a letter to inspect the actual font name, point size and
 whether the font reports a fixed pitch. Cocoa uses temporary attributes
-for syntax. The first structural issue gets a gutter indicator. Automatic highlighting
-covers accessible source buffers up to 65,536 scalars. Narrow larger
-files to highlight a region. Plain text and larger files remain editable.
+for syntax. Up to 65,536 accessible characters the editor analyzes the
+whole source and marks the first structural issue in the gutter. Above
+that size, the shared Scheme scanner paints visible line groups with
+nearby context. It remembers multiline tokens across groups. Jumping far
+ahead for the first time may require scanning the intervening text.
+Individual lines over 65,536 characters are left uncolored. A single line
+over 262,144 characters can also interrupt multiline context.
+
+`C-c l i` reports the full analysis backend and adds `Scheme viewport`
+when incremental display is active. Window fragments contribute no
+diagnostics. Above 524,288 characters, narrow first for full analysis.
 
 Use `C-c ; t` for palette selection, `C-c ; T` to toggle, `C-c ; n` for
 buffer-local numbers, C-c ; R for relative numbers and C-c ; s for

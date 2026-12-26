@@ -287,7 +287,7 @@
               ((>= cursor (+ top height)) (set! top (+ 1 (- cursor height))))))
       (let* ((stop (min total (+ top height)))
              (syntax? (buffer-value 'syntax-highlighting))
-             (window (and syntax? (eq? (major) 'org) (org-terminal-window view top stop folds)))
+             (window (and syntax? (windowed-syntax? (major) (view 'size)) (display-window top stop folds)))
              (spans (if home (workbench-spans home p)
                         (decorate-spans slot (style-for slot) (project 'debug-spans slot overlays)
                                         (project 'diagnostic-spans slot) syntax? window (project 'semantics slot))))

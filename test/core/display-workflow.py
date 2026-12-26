@@ -13,6 +13,39 @@ def evaluate(form, expected):
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
+    color = b"\x1b[38;5;25mint"
+    toggle = b"\x03;s"
+    source = "int value = 42;\n" * 4096
+    assert len(source) == 65536
+    with editor(root / "threshold.cpp", source) as (send, check):
+        assert color in send(b" ", b"  1:2  ")
+        send(b"\x03li", b"Scheme viewport")
+        assert color not in send(toggle, b"Syntax colors off")
+        assert color in send(toggle, b"Syntax colors on")
+        check(undo, source)
+        assert color in send(b"\x1b>", b"  4097:1  ")
+    # Walk into a comment starting thousands of lines above the visible
+    # group, remove the opener, then undo across the cached checkpoints.
+    source = "/* 😀\n" + "ignored content\n" * 5000 + "int inside;\n*/\nint outside;\n"
+    with editor(root / "distant.cpp", source) as (send, check):
+        def tail():
+            return send(b"\x1b>", b"  5005:1  ")
+
+        frame = tail()
+        assert b"int inside;" in frame and frame.count(color) == 1
+        check(b"\x1b<\x04", source[1:])
+        assert tail().count(color) == 2
+        check(undo, source)
+        frame = tail()
+        assert b"int inside;" in frame and frame.count(color) == 1
+    source = "x" * 1000000 + "\nint after = 42;\n"
+    with editor(root / "one-long-row.cpp", source) as (send, check):
+        send(b"\x03li", b"cpp   Scheme viewport   Narrow to 512K characters")
+        send(toggle, b"Syntax colors off")
+        assert color in send(toggle, b"Syntax colors on")
+        check(b"\x0e ", source.replace("\nint", "\n int"))
+    print("Source colors survive threshold crossings, distant block edits, undo and long lines")
+
     path = root / "daily.org"
     startup = "#+STARTUP: show2levels\r\n* One\r\nbody\r\n** Two\r\n*** Three\r\nend"
     with editor(path, startup) as (send, check):

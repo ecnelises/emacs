@@ -33,11 +33,15 @@
   (define-command syntax-info
     (title "Syntax Information") (keys "C-c l i") (group "Code")
     (run (ctx)
-      (when (> (ctx 'view 'size) 524288) (error 'syntax-info "Narrow to 512K characters first"))
-      (let* ((data (analyze-source (ctx 'mode) (ctx 'view 'visible)))
-             (issue (syntax-issue data)))
-        (format "~a ~a   ~a definitions   ~a" (syntax-backend data) (ctx 'mode)
-                (length (syntax-definitions data)) (if issue (cdr issue) "No syntax issues")))))
+      (let* ((mode (ctx 'mode)) (size (ctx 'view 'size))
+             (paint (cond ((not (buffer-value 'syntax-highlighting)) "   Colors off")
+                          ((windowed-syntax? mode size) "   Scheme viewport")
+                          (else ""))))
+        (if (> size 524288)
+            (format "~a~a   Narrow to 512K characters for full analysis" mode paint)
+            (let* ((data (analyze-source mode (ctx 'view 'visible))) (issue (syntax-issue data)))
+              (format "~a ~a   ~a definitions   ~a~a" (syntax-backend data) mode
+                      (length (syntax-definitions data)) (if issue (cdr issue) "No syntax issues") paint))))))
 
   (define language-commands
     '(("language-server-start" "Connect Language Server" start "C-c l s")
