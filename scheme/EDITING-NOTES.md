@@ -27,6 +27,46 @@ All text fixtures use temporary files and isolated editor state.
   above 512 KiB of UTF-8. Measure the active backend, scalar positions
   and editing cost around that boundary before changing parser policy.
 
+## Parser and paint boundaries, December 26, 2026
+
+Baseline editor `554c75eb323`, daily Release, macOS arm64. Only the PTY
+harness, local plan notes and pre-existing build directory differed.
+The C++ grammar was built from tree-sitter-cpp v0.23.4 (`f41e1a0`).
+Run the following with an absolute, trusted grammar directory.
+
+```sh
+python3 test/core/interaction-bench.py --embedded out/daily/revemacs out/daily/share/chez-emacs \
+  --boundaries --grammar-dir "$GRAMMARS" --idle 0.2 --output cpp.jsonl
+```
+
+Each trial opens a C++ file with Chinese and emoji, asks for syntax
+information, indents a return statement, checks its saved bytes, undoes,
+then inserts and deletes at the beginning of the file. Five launches per
+row, 1,000 samples per edit direction. Times in milliseconds end at the
+PTY response. Syntax information may reuse a tree previously built for
+painting. The two columns on the left are the sizes before insertion.
+
+| Scalars | UTF-8 bytes | Full analysis | Info p50 | Tab p50 | Insert p95 | Delete p95 |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 65,535 | 65,542 | Tree-sitter | 3.77 | 0.20 | 4.05 | 4.09 |
+| 65,536 | 65,543 | Tree-sitter | 3.65 | 0.20 | 0.18 | 3.26 |
+| 65,537 | 65,544 | Tree-sitter | 9.14 | 0.22 | 0.16 | 0.14 |
+| 524,280 | 524,287 | Tree-sitter | 71.98 | 0.23 | 0.19 | 0.18 |
+| 524,281 | 524,288 | Tree-sitter | 71.04 | 0.22 | 0.18 | 0.18 |
+| 524,282 | 524,289 | Scheme | 13.66 | 0.23 | 0.11 | 0.11 |
+
+* High. Type at 65,536 characters. The entire buffer loses syntax
+  highlighting. Backspace restores it. Large buffers need bounded
+  redisplay work, independent of full-buffer analysis.
+* Medium. After one successful C++ parse in a process, passing a missing
+  or relative grammar directory to the native parser still succeeds.
+  Verify the directory on every request and fall back on a miss.
+* Medium. With tree-sitter-ruby v0.23.1 and tree-sitter-swift 0.7.1,
+  `def sum(a)` and `func sum(_ a: Int)` disappear from definitions.
+  Verify definitions, references, incremental edits and scalar offsets
+  with real modules. The native C++ spans also omit primitive types and
+  character literals.
+
 ## Scheme packages and project navigation, December 26, 2026
 
 Measured the daily Release build on the same Apple Silicon Mac before

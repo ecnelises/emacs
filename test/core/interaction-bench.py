@@ -56,6 +56,9 @@ except ImportError:
 SHOW = b"\x1b[?25h"
 CASES = ("blank", "scheme", "scheme-plain", "three", "long", "buffers",
          "cpp", "cpp-diagnostics", "large-cpp", "large-scheme", "org")
+BOUNDARIES = {f"cpp-{unit}-{position}": (size + delta, unit == "512k")
+              for unit, size in (("64k", 65536), ("512k", 524288))
+              for position, delta in (("below", -1), ("edge", 0), ("above", 1))}
 
 
 def fixture(root, case):
@@ -83,11 +86,17 @@ def fixture(root, case):
             (root / ".chez-project").touch()
             program, stub = map(lambda arg: json.dumps(str(arg)), (sys.executable, Path(__file__).resolve()))
             profile = f"""(editor-server! 'cpp {program} {stub} "--diagnostics")"""
+    if case in BOUNDARIES:
+        size, byte_limit = BOUNDARIES[case]
+        suffix, content = "cpp", "int answer() {\nreturn 42;\n}\n// 中文 😀\n"
+        left = size - (len(content.encode()) if byte_limit else len(content))
+        line = "int value = 42;\n"
+        content += line * (left // len(line)) + " " * (left % len(line))
     return root / ("bench." + suffix), content, extras, profile
 
 
 def trial(case, round_id, args):
-    from editor_pty import editor
+    from editor_pty import editor, save, undo
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         path, content, companions, profile = fixture(root, case)
@@ -102,8 +111,9 @@ def trial(case, round_id, args):
             if proc:
                 row["rss_samples"].append([len(row["insert_ns"]), proc.memory_info().rss])
 
+        env = {"CHEZ_EDITOR_GRAMMARS": str(args.grammar_dir)} if args.grammar_dir else {}
         with editor(path, content, profile, size=(30, 140), companions=companions,
-                    on_spawn=spawned) as (send, check):
+                    on_spawn=spawned, **env) as (send, check):
             def response(keys, wanted=None):
                 start = time.perf_counter_ns()
                 frame = send(keys, SHOW, 15)
@@ -122,6 +132,24 @@ def trial(case, round_id, args):
             response(b"")
             row["launch_ns"] = time.perf_counter_ns() - launched[1]
             proc = psutil.Process(launched[0]) if psutil else None
+            if case in BOUNDARIES:
+                row["scalars"] = len(content)
+                row["bytes"] = len(content.encode())
+                start = time.perf_counter_ns()
+                status = send(b"\x03li", SHOW, 15)
+                row["syntax_info_ns"] = time.perf_counter_ns() - start
+                row["backend"] = next((b for b in ("Tree-sitter", "Scheme")
+                                       if (b + " cpp   ").encode() in status), None)
+                if row["backend"] is None:
+                    raise RuntimeError("syntax-info did not report a C++ backend")
+                response(b"\x0e", b"  2:1  ")
+                row["indent_ns"] = response(b"\t", b"  2:3  ")
+                send(save, b"Saved")
+                response(b"")
+                if path.read_bytes() != content.replace("return", "  return", 1).encode():
+                    raise RuntimeError("Incorrect indentation")
+                response(undo)
+                response(b"\x10", b"  1:1  ")
             if case == "three":
                 for key in (b"\x183", b"\x03ws"):
                     send(b"\x07" + key, b"C-x o other pane")
@@ -184,6 +212,10 @@ def summarize(rows):
                       extra_frames=sum(r["other_frames"] for r in runs),
                       diagnostic_batches=sum(r["replies"] for r in runs))
         samples = [b for r in runs for _, b in r["rss_samples"]]
+        if case in BOUNDARIES:
+            result["backends"] = sorted({r["backend"] for r in runs})
+            result["syntax_info"] = describe([r["syntax_info_ns"] for r in runs])
+            result["indent"] = describe([r["indent_ns"] for r in runs])
         idle = [r["idle_cpu_pct"] for r in runs if "idle_cpu_pct" in r]
         if idle:
             result["idle_cpu_pct"] = idle
@@ -198,7 +230,9 @@ def main():
     parser.add_argument("--embedded", nargs=2, metavar=("EXE", "SHARE"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--summarize", type=Path)
-    parser.add_argument("--case", dest="cases", action="append", choices=CASES)
+    parser.add_argument("--case", dest="cases", action="append", choices=CASES + tuple(BOUNDARIES))
+    parser.add_argument("--boundaries", action="store_true", help="all six C++ parser and paint boundaries")
+    parser.add_argument("--grammar-dir", type=Path, help="absolute directory of trusted Tree-sitter modules")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--pairs", type=int, default=200)
     parser.add_argument("--duration", type=float, default=0, help="seconds per trial, replaces --pairs")
@@ -212,7 +246,11 @@ def main():
         parser.error("start with --embedded EXE SHARE and supply --output")
     if min(args.rounds, args.pairs) < 1 or min(args.duration, args.idle, args.rate) < 0:
         parser.error("invalid sample count, interval or rate")
-    cases = list(args.cases or CASES)
+    if args.grammar_dir and (not args.grammar_dir.is_absolute() or not args.grammar_dir.is_dir()):
+        parser.error("--grammar-dir requires an absolute directory")
+    cases = list(args.cases or ()) + (list(BOUNDARIES) if args.boundaries else [])
+    if not cases:
+        cases = list(CASES)
     rows = []
     with args.output.open("x") as log:
         for r in range(args.rounds):
