@@ -263,6 +263,7 @@ if(BUILD_TESTING AND UNIX)
     chez_workflow(git git --embedded)
     chez_workflow(language language --embedded)
     chez_workflow(completion completion --embedded)
+    chez_workflow(consult consult --embedded)
     chez_workflow(code-actions code-actions --embedded)
     chez_workflow(debug debug --embedded)
     add_custom_target(check-emacs-debug

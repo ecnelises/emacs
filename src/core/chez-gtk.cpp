@@ -688,6 +688,9 @@ struct Dialog
         case GDK_KEY_Page_Up: d->select (d->index () - 10); break;
         case GDK_KEY_Page_Down: d->select (d->index () + 10); break;
         case GDK_KEY_Tab: d->respond (complete_pick); break;
+        case GDK_KEY_j:
+          if (e->state & (GDK_MOD1_MASK | GDK_SHIFT_MASK | GDK_SUPER_MASK)) return false;
+          [[fallthrough]];
         case GDK_KEY_Return:
           if (!(e->state & GDK_CONTROL_MASK)) return false;
           d->respond (literal_pick);

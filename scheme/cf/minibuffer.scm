@@ -2,8 +2,33 @@
 ;; Terminal and AppKit supply text input and render one window of matches.
 ;; Keep paths separate from display labels, including on mouse selection.
 (library (cf minibuffer)
-  (export read-path remote-path-completer make-confirmation read-key-menu)
+  (export read-path remote-path-completer make-confirmation read-key-menu
+          make-pick-state pick-query pick-action? pick-initial-query pick-initial-index pick-result!)
   (import (chezscheme))
+
+  ;; Keep a query and an index only for the lifetime of a command. A
+  ;; caller can visit a preview or an action menu and resume its picker.
+  ;; Only an explicit alternate accept asks for actions. A mouse click
+  ;; and a regular Return still choose the target directly.
+  (define-record-type (pick-state new-pick-state pick-state?)
+    (fields (mutable query pick-query set-query!)
+            (mutable index pick-index set-index!)
+            (mutable action? pick-action? set-action!)))
+  (define (make-pick-state) (new-pick-state "" 0 #f))
+  (define (state options)
+    (and (pair? options) (pick-state? (car options)) (car options)))
+  (define (pick-initial-query options)
+    (cond ((state options) => pick-query) (else "")))
+  (define (pick-initial-index options query n)
+    (let ((i (cond ((state options) => pick-index) ((pair? options) (car options)) (else #f))))
+      (if (and (fixnum? i) (<= 0 i) (< i n) (equal? query (pick-initial-query options))) i 0)))
+  (define (pick-result! options input targets index action?)
+    (let ((s (state options)))
+      (when s
+        (set-query! s input)
+        (set-index! s index)
+        (set-action! s action?)))
+    (vector-ref targets index))
 
   ;; Destructive commands must ask for fresh input, even during macro playback.
   (define (make-confirmation read)

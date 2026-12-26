@@ -728,10 +728,11 @@
                 (let ((token (if (char? ch) (string ch) (key-token ch))))
                   (unless token (error 'describe-key "Invalid key"))
                   (loop (string-append sequence " " token))))))))
-    (let update ((query "") (cursor 0))
+    (let update ((query (pick-initial-query capture))
+                 (cursor (string-length (pick-initial-query capture))))
       (let-values (((labels values hits) (search query)))
         (let ((n (vector-length labels)))
-          (let loop ((i 0) (redraw #t))
+          (let loop ((i (pick-initial-index capture query n)) (redraw #t))
             (when redraw
               (let ((label (format "~a ~a/~a~a  Filter: " title (if (zero? n) 0 (+ i 1)) hits
                                    (if (> hits n) (format " (first ~a)" n) ""))))
@@ -740,7 +741,7 @@
               (workspace (if (eq? key 'idle) 'idle 'tick))
               (cond
                 ((memv key '(7 cancel eof)) (error 'pick "Cancelled"))
-                ((list-click key i n) => (lambda (k) (vector-ref values k)))
+                ((list-click key i n) => (lambda (k) (pick-result! capture query values k #f)))
                 ((and (positive? n) (wheel key))
                  => (lambda (d) (loop (max 0 (min (- n 1) (+ i d))) #t)))
                 ((and literal (eqv? key 10) (not (string=? query ""))) (literal query))
@@ -752,7 +753,7 @@
                       (not (memv key '(idle 10 13 127 up down)))
                       (key-token key))
                  (inspect key))
-                ((and (> n 0) (memv key '(10 13))) (vector-ref values i))
+                ((and (> n 0) (memv key '(10 13))) (pick-result! capture query values i (eqv? key 10)))
                 ((and (> n 0) (memv key '(16 up backtab 14 down 9)))
                  (loop (modulo (+ i (if (memv key '(16 up backtab)) -1 1)) n) #t))
                 ((edit-field query cursor key)

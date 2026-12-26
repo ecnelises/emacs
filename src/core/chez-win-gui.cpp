@@ -586,7 +586,8 @@ struct Picker
       action = msg.wParam == 'P' ? previous_pick : next_pick;
     else if (msg.message != WM_KEYDOWN) return false;
     else if (msg.wParam == VK_TAB && !(GetKeyState (VK_SHIFT) < 0)) action = complete_pick;
-    else if (msg.wParam == VK_RETURN && GetKeyState (VK_CONTROL) < 0) action = literal_pick;
+    else if ((msg.wParam == VK_RETURN || (msg.wParam == 'J' && GetKeyState (VK_SHIFT) >= 0))
+             && GetKeyState (VK_CONTROL) < 0) action = literal_pick;
     else if (msg.wParam == VK_UP || msg.wParam == VK_DOWN || msg.wParam == VK_PRIOR || msg.wParam == VK_NEXT)
       SendMessageW (list, WM_KEYDOWN, msg.wParam, msg.lParam);
     else return false;

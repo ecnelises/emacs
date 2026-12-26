@@ -1137,6 +1137,22 @@ jump and C-g in the terminal or Escape on Cocoa to cancel. C-p, C-n and
 C-u move up, move down and clear the terminal filter. Point stays put
 until you choose. M-, or ⌘Y returns to the previous location.
 
+In `M-s l` or `M-s L`, press `C-j` for line actions. Use `p` to preview
+nearby lines, `o` to visit in another window, `w` to copy the line
+without its newline or `e` to export all matches to `*Occur*`. Use `b`
+or select **Back to results** in a preview to resume the same query
+and highlighted candidate. On GTK and Windows, Ctrl+Return also opens
+actions. Confirm the action letter with Return on those hosts.
+
+Export keeps the complete Orderless query, including exclusions and
+matches on buffer names or line numbers. The picker displays at most
+200 results. Occur accepts up to 10,000. In Occur use `g` to search the
+same buffers again, `RET` to visit a hit or `e` to edit the text after
+each prefix. Keep the prefixes and number of lines. Apply with
+`C-c C-c` or cancel with `C-c C-k`. One undo reverses the whole edit,
+including changes across buffers. Editing is disabled for results
+from narrowed or auxiliary buffers. Save the source files explicitly.
+
 Try `M-x s-t-b RET` for `switch-to-buffer`. `TAB` completes a common
 prefix or the selected name. `M-p` and `M-n` recall previous names and
 return to the draft. `M-X` narrows the list to mode commands and local

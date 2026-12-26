@@ -104,7 +104,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  input=b'(insert-text "relocated")\n(show)\n(quit)\n', capture_output=True)
     assert b'"relocated"' in result.stdout, result
     if embedded:
-        for name in ("extensions", "scopes", "packages", "completion", "dabbrev", "kmacro",
+        for name in ("extensions", "scopes", "packages", "completion", "consult", "dabbrev", "kmacro",
                      "structure", "special", "navigation", "display", "org", "org-lifecycle",
                      "buffers", "editing"):
             run([sys.executable, root / f"test/core/{name}-workflow.py", *tty],

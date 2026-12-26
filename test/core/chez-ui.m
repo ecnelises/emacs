@@ -251,7 +251,19 @@ checkEditingUI (void)
     if (++attempts > 80) { NSLog (@"Editing UI timeout at %d: %@", step, bar.string); exit (2); }
     if (!w || ![w.firstResponder isKindOfClass:NSTextView.class]) return;
     NSTextView *v = (NSTextView *)w.firstResponder;
-    if (!ready (v)) return;
+    if (step >= 5 && step <= 7)
+      {
+        NSView *mini = find (w.contentView, @"ChezMinibufferView");
+        if (!mini || !v.isFieldEditor) return;
+        // A key menu is drawn by AppKit, with native button rows.
+        if (step == 7)
+          {
+            if (![[mini valueForKey:@"keyMenu"] boolValue]) return;
+            REQUIRE ([[[mini valueForKey:@"prompt"] stringValue] containsString:@"Line actions"]);
+          }
+        else if (!ready (mini)) return;
+      }
+    else if (v.isFieldEditor || !ready (v)) return;
     switch (step)
       {
       case 0:
@@ -280,6 +292,28 @@ checkEditingUI (void)
         break;
       case 4:
         if (![v.string hasSuffix:@"sqaaabz"]) return;
+        key (w, @"F", 3, NSEventModifierFlagCommand | NSEventModifierFlagShift);
+        break;
+      case 5:
+        [v insertText:@"😀 square" replacementRange:v.selectedRange];
+        break;
+      case 6:
+        if (![v.string isEqualToString:@"😀 square"]) return;
+        key (w, @"j", 38, ctrl);
+        break;
+      case 7:
+        if (v.string.length) return;
+        key (w, @"e", 14, 0);
+        break;
+      case 8:
+        if (![v.string hasPrefix:@"input.c:1: "]) return;
+        REQUIRE ([v.string hasSuffix:@"😀 squareLocal sqaaabz"]);
+        key (w, @"q", 12, 0);
+        break;
+      case 9:
+        if (![v.string isEqualToString:@"😀 squareLocal sqaaabz"]) return;
+        REQUIRE (v.selectedRange.location == v.string.length);
+        NSLog (@"Consult filter and Occur export preserved text and UTF-16 caret");
         key (w, @"x", 7, ctrl);
         key (w, @"s", 1, ctrl);
         break;

@@ -169,7 +169,7 @@ leaves the last working commands in place.
 | `C-c C-c` | Toggle the checkbox or task at point. |
 | `C-c C-t` | Cycle TODO, DONE and no keyword on the enclosing heading. |
 | `C-c $` / `C-c C-x $` | Archive at the Org location / group by year and month. |
-| `M-s l` / `M-s L` | Filter lines in this buffer or all open buffers. |
+| `M-s l` / `M-s L` | Filter lines in this buffer or all open buffers. Use `C-j` for line actions and `C-j e` to export all matches to Occur. |
 | `M-g i` | Choose a definition or Org heading. |
 | `M-s p` | Toggle context previews for lines, definitions and agenda entries. |
 
