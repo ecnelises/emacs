@@ -2,6 +2,7 @@
 #pragma once
 
 #include "chez-win.h"
+#include "chez-desktop.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wrl/client.h>
@@ -11,15 +12,46 @@
 #include <vector>
 
 namespace rev::win {
+class EditorSurface;
+
+// One Direct2D device per native window. Each pane has its own font,
+// glyph layouts, selections and horizontal scroll position.
+class Canvas : public desktop::Panes<EditorSurface>
+{
+  friend class EditorSurface;
+  Microsoft::WRL::ComPtr<ID2D1Factory> d2d;
+  Microsoft::WRL::ComPtr<IDWriteFactory> fonts;
+  Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> target;
+  Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
+  Microsoft::WRL::ComPtr<IDWriteTextFormat> ui, heading, title, action;
+  Microsoft::WRL::ComPtr<ID2D1Bitmap> logo;
+  float dpi = 96;
+  bool create_target (HWND window);
+  void load_logo ();
+
+public:
+  bool initialize ();
+  std::string font_families () const;
+  float logical (LONG value) const { return float (value) * 96 / dpi; }
+  D2D1_SIZE_F dimensions (HWND window) const;
+  void resized (HWND window);
+  void dpi_changed (HWND window, UINT value);
+  void paint (HWND window);
+};
+
 class EditorSurface
 {
+  friend class Canvas;
   using Layout = Microsoft::WRL::ComPtr<IDWriteTextLayout>;
-  struct Row
+  struct Span { DWRITE_TEXT_RANGE range; unsigned color; bool background; };
+  struct Row : desktop::RowSource
   {
-    size_t from, line_end;
     std::wstring text;
     std::vector<UINT32> units;
+    std::vector<Span> spans;
     Layout shape;
+    bool decorated = false;
+    float width = 0;
 
     size_t end () const { return from + units.size () - 1; }
     UINT32 at (size_t scalar) const;
@@ -27,49 +59,54 @@ class EditorSurface
   };
   struct Run { Layout shape; UINT32 cursor, length; };
 
-  Microsoft::WRL::ComPtr<ID2D1Factory> d2d;
-  Microsoft::WRL::ComPtr<IDWriteFactory> fonts;
-  Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> target;
-  Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> brush;
-  Microsoft::WRL::ComPtr<IDWriteTextFormat> font, ui, heading;
-  std::vector<Row> rows, staged;
+  Canvas &canvas;
+  std::array<Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>, 19> inks;
+  Microsoft::WRL::ComPtr<IDWriteTextFormat> font;
+  std::vector<Row> rows;
+  desktop::RowBatch<Row> staged;
   std::wstring name, path, mode, message, composition;
   std::wstring font_family;
   float font_size = 0;
-  float row_height = 24, dpi = 96, offset_x = 0, space_width = 8;
+  float row_height = 24, offset_x = 0, space_width = 8;
   UINT32 ime_cursor = 0;
-  size_t top = 0, total = 1, point = 0;
+  size_t total = 1, point = 0, current_line = 0;
   int64_t mark = -1;
-  bool modified = false, numbers = true;
-  std::array<uint32_t, 6> colors {0x33383e, 0xf7f7f7, 0x245b8f, 0xdce8f3, 0x626b73, 0x707880};
+  int numbers = 1, cursor_type = 0;
+  bool modified = false;
+  desktop::Palette colors;
 
   Layout layout (const std::wstring &s) const;
-  bool create_target (HWND window);
+  void paint_header (float width);
+  void paint_welcome ();
+  void paint_pane (HWND window, bool selected);
+  void decorate (Row &row);
   void fill (D2D1_RECT_F rect, D2D1_COLOR_F color);
   void label (std::wstring_view s, IDWriteTextFormat *format, D2D1_RECT_F rect,
               D2D1_COLOR_F color, bool right = false);
   float gutter () const;
   float text_left () const { return gutter () + 14; }
-  D2D1_SIZE_F dimensions (HWND window) const;
   std::optional<size_t> caret_row () const;
   Run display_run (const Row &row, bool focused) const;
   float text_x (IDWriteTextLayout *shape, UINT32 offset, UINT32 length) const;
+  void reveal_caret ();
+  void draw_range (const Row &row, UINT32 start, UINT32 end, float y, D2D1_COLOR_F color);
   void draw_selection (const Row &row, float y, float width);
 
 public:
-  bool initialize ();
-  bool appearance (const wchar_t *family, int size, bool line_numbers, int theme, const uint8_t *rgb);
-  void resized (HWND window);
-  void dpi_changed (HWND window, UINT value);
-  std::pair<unsigned, unsigned> viewport (HWND window) const;
+  desktop::Bounds box;
+  explicit EditorSurface (Canvas &owner) : canvas (owner) {}
+  bool appearance (const wchar_t *family, int size, int weight, int line_numbers, int cursor,
+                   int theme, const uint8_t *rgb);
+  unsigned viewport () const;
   void begin_rows ();
-  void add_row (size_t from, size_t end, std::string_view text);
-  void publish_rows (size_t first, size_t count);
-  void update (HWND window, size_t at, int64_t anchor, bool reveal, bool dirty,
+  void add_row (size_t line, size_t from, size_t end, std::string_view text,
+                const uint8_t *faces, size_t count, bool folded);
+  void publish_rows (size_t count);
+  void pan (float steps);
+  void update (HWND window, size_t at, int64_t anchor, size_t line, bool reveal, bool dirty,
                std::wstring title, std::wstring location, std::wstring details, std::wstring status);
   void set_composition (HWND window, std::wstring text, UINT32 cursor);
-  void paint (HWND window);
-  std::optional<size_t> hit (HWND window, POINT p) const;
-  std::optional<RECT> caret (HWND window) const;
+  std::optional<size_t> hit (double x, double y) const;
+  std::optional<RECT> caret () const;
 };
 }

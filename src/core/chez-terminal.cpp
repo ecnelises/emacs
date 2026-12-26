@@ -124,6 +124,10 @@ struct Terminal {
     Attributes attributes;
     if (!attributes.set (PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, console, sizeof console)) return false;
     STARTUPINFOEXW startup {};
+    // Explicit empty handles let the console host initialize all three
+    // streams from this ConPTY. Otherwise CreateProcess can copy the
+    // editor's redirected input (including EOF) into the child.
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.lpAttributeList = attributes.list;
     return child.start (program, command_line (args.data ()), dir, startup, false, 0);
 #elif defined POSIX_SPAWN_SETSID

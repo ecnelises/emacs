@@ -41,20 +41,25 @@ struct Child
     if (process && WaitForSingleObject (process.value, 0) == WAIT_TIMEOUT)
       TerminateProcess (process.value, 1);
   }
-  bool start (const wchar_t *editor, const wchar_t *path)
+  bool launch (const wchar_t *editor, const std::wstring &args, DWORD flags, WORD show)
   {
     PROCESS_INFORMATION result {};
     STARTUPINFOW startup {};
     startup.cb = sizeof startup;
     startup.dwFlags = STARTF_USESHOWWINDOW;
-    startup.wShowWindow = SW_SHOWNOACTIVATE;
-    auto line = quote_argument (editor) + L" --gui -Q " + quote_argument (path);
-    if (!CreateProcessW (editor, line.data (), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+    startup.wShowWindow = show;
+    auto line = quote_argument (editor) + args;
+    if (!CreateProcessW (editor, line.data (), nullptr, nullptr, FALSE, flags,
                          nullptr, nullptr, &startup, &result)) return false;
     process.reset (result.hProcess);
     CloseHandle (result.hThread);
     pid = result.dwProcessId;
     return true;
+  }
+  bool start (const wchar_t *editor, const wchar_t *path, bool explicit_gui = false)
+  {
+    return launch (editor, (explicit_gui ? L" --gui -Q -- " : L" -Q -- ") + quote_argument (path),
+                   CREATE_NO_WINDOW, SW_SHOWNOACTIVATE);
   }
   template<class Test> bool wait (Test test, DWORD timeout = 6000) const
   {
@@ -110,18 +115,60 @@ failed (const char *message)
   std::fprintf (stderr, "%s\n", message);
   return 1;
 }
+
+// A shortcut with -nw must create a usable terminal even though the
+// desktop supplied none. Read the actual screen, not a redirected pipe.
+bool
+desktop_terminal (const wchar_t *editor, const wchar_t *file)
+{
+  Child child;
+  if (!child.launch (editor, L" -nw -Q -- " + quote_argument (file), 0, SW_HIDE)
+      || !child.wait ([&] { return AttachConsole (child.pid); }))
+    return false;
+  constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+  if (!child.wait ([&] {
+        Handle screen (CreateFileW (L"CONOUT$", GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr));
+        CONSOLE_SCREEN_BUFFER_INFO info;
+        wchar_t row[128];
+        DWORD count;
+        return screen && GetConsoleScreenBufferInfo (screen.value, &info)
+          && ReadConsoleOutputCharacterW (screen.value, row, 128, {0, info.srWindow.Top}, &count)
+          && std::wstring_view (row, count).find (L"initial") != std::wstring_view::npos;
+      }))
+    return false;
+  Handle input (CreateFileW (L"CONIN$", GENERIC_WRITE, share, nullptr, OPEN_EXISTING, 0, nullptr));
+  INPUT_RECORD keys[2] {};
+  for (auto &event : keys)
+    {
+      event.EventType = KEY_EVENT;
+      event.Event.KeyEvent.bKeyDown = TRUE;
+      event.Event.KeyEvent.wRepeatCount = 1;
+      event.Event.KeyEvent.dwControlKeyState = LEFT_CTRL_PRESSED;
+    }
+  keys[0].Event.KeyEvent.wVirtualKeyCode = 'X';
+  keys[0].Event.KeyEvent.uChar.UnicodeChar = L'\030';
+  keys[1].Event.KeyEvent.wVirtualKeyCode = 'C';
+  keys[1].Event.KeyEvent.uChar.UnicodeChar = L'\003';
+  DWORD count, code;
+  return input && WriteConsoleInputW (input.value, keys, 2, &count) && count == 2
+    && WaitForSingleObject (child.process.value, 6000) == WAIT_OBJECT_0
+    && GetExitCodeProcess (child.process.value, &code) && code == 0;
+}
 }
 
 int
 wmain (int argc, wchar_t **argv)
 {
-  if (argc != 3) return 2;
+  if (argc != 4) return 2;
+  SetThreadDpiAwarenessContext (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   Child child;
   std::filesystem::path file (argv[2]);
   HWND editor = nullptr;
   if (!child.start (argv[1], argv[2])
       || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", file.filename ().c_str ()); return editor; }))
     return failed ("The Windows GUI did not open the Unicode file");
+  if (!GetClassLongPtrW (editor, GCLP_HICON))
+    return failed ("The editor did not load its application icon");
 
   for (wchar_t c : std::wstring_view (L"中文😀"))
     PostMessageW (editor, WM_CHAR, c, 0);
@@ -144,7 +191,7 @@ wmain (int argc, wchar_t **argv)
     return failed ("The command picker did not open");
   HWND input = FindWindowExW (dialog, nullptr, L"Edit", nullptr);
   DWORD_PTR result;
-  if (!input || !SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (L"end-of-buffer"),
+  if (!input || !SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (L"buffer end-of"),
                                       SMTO_ABORTIFHUNG, 2000, &result) || !result)
     return failed ("The command picker did not accept a query");
   PostMessageW (dialog, WM_COMMAND, IDOK, 0);
@@ -155,17 +202,215 @@ wmain (int argc, wchar_t **argv)
       || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; }))
     return failed ("The selected Scheme command did not move to the end of the document");
 
+  PostMessageW (editor, WM_SYSCHAR, L'b', 0);
+  PostMessageW (editor, WM_CHAR, L'?', 0);
+  if (!command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\n?Z"; })
+      || !command (editor, 1, L"&Undo"))
+    return failed ("Meta-b did not move back one word");
+  PostMessageW (editor, WM_SYSCHAR, L'<', 0);
+  PostMessageW (editor, WM_SYSCHAR, L'>', 0);
+  PostMessageW (editor, WM_SYSCHAR, L'b', 0);
+  PostMessageW (editor, WM_SYSCHAR, L'f', 0);
+  PostMessageW (editor, WM_CHAR, L'!', 0);
+  if (!command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ!"; })
+      || !command (editor, 1, L"&Undo") || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; }))
+    return failed ("Meta-f did not move forward to the end of the word");
+  PostMessageW (editor, WM_SYSCHAR, L':', 0);
+  if (!child.wait ([&] { dialog = child.find (L"#32770", L"Eval Scheme"); return dialog; })
+      || !PostMessageW (dialog, WM_COMMAND, IDCANCEL, 0) || !child.wait ([&] { return !IsWindow (dialog); }))
+    return failed ("Meta-colon did not open the Scheme prompt");
+
   if (!command (editor, 0, L"&New buffer")
       || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); }))
     return failed ("The Windows GUI did not create a second buffer");
+  auto click = [&] (int x, int y = 15) {
+    auto dpi = GetDpiForWindow (editor);
+    LPARAM pos = MAKELPARAM (MulDiv (x, dpi, 96), MulDiv (y, dpi, 96));
+    return PostMessageW (editor, WM_LBUTTONDOWN, MK_LBUTTON, pos)
+      && PostMessageW (editor, WM_LBUTTONUP, 0, pos);
+  };
+  auto drag_border = [&] (bool vertical) {
+    RECT box {};
+    if (!GetClientRect (editor, &box)) return false;
+    int dpi = GetDpiForWindow (editor);
+    int x = vertical ? box.right / 2 : MulDiv (100, dpi, 96);
+    int y = vertical ? MulDiv (128, dpi, 96) : (box.bottom + MulDiv (52, dpi, 96)) / 2;
+    if (!PostMessageW (editor, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM (x, y))) return false;
+    for (int i = 0; i < 4; ++i)
+      {
+        (vertical ? x : y) -= MulDiv (40, dpi, 96);
+        if (!PostMessageW (editor, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM (x, y))) return false;
+      }
+    return PostMessageW (editor, WM_LBUTTONUP, 0, MAKELPARAM (x, y)) != FALSE;
+  };
+  if (!click (60) || !child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); }))
+    return failed ("Clicking the file tab did not switch documents");
+  if (!click (260) || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); }))
+    return failed ("Clicking the scratch tab did not switch documents");
   if (!command (editor, 2, file.filename ().c_str ())
       || !child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); }))
     return failed ("The Windows GUI did not switch back to the file buffer");
+  PostMessageW (editor, WM_CHAR, L'?', 0);
+  if (!click (197)
+      || !child.wait ([&] { dialog = child.find (L"#32770", L"Rev Emacs"); return dialog; })
+      || !PostMessageW (GetDlgItem (dialog, IDCANCEL), BM_CLICK, 0, 0)
+      || !child.wait ([&] { return !IsWindow (dialog); })
+      || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ?"; }))
+    return failed ("Cancelling a tab close lost the pending edit");
+  if (!command (editor, 1, L"&Undo") || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; })
+      || !command (editor, 3, L"Split ri&ght")
+      || !command (editor, 3, L"&Next pane")
+      || !click (260) || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); })
+      || !click (100, 68)
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); })
+      || !drag_border (true) || !click (400, 100)
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); })
+      || !command (editor, 3, L"Ba&lance panes") || !click (400, 100)
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); })
+      || !click (610, 68) || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); })
+      || !command (editor, 3, L"&Close pane")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); }))
+    return failed ("Changing, resizing or balancing the side-by-side panes failed");
+  if (!command (editor, 3, L"Split &below") || !command (editor, 3, L"&Next pane")
+      || !command (editor, 2, L"*scratch*")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); })
+      || !click (100, 68)
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); })
+      || !drag_border (false) || !click (100, 275)
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); })
+      || !command (editor, 3, L"&Keep only this pane")
+      || !click (407) || !child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); }))
+    return failed ("Closing a clean tab did not return to the file");
 
+  if (!command (editor, 3, L"Zoom &in") || !command (editor, 3, L"&Reset zoom")
+      || !command (editor, 1, L"&Commands")
+      || !child.wait ([&] { dialog = child.find (L"#32770", L"M-x"); return dialog; }))
+    return failed ("The Windows view menu did not open");
+  input = FindWindowExW (dialog, nullptr, L"Edit", nullptr);
+  if (!input || !SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (L"set-frame-font"),
+                                      SMTO_ABORTIFHUNG, 2000, &result) || !result)
+    return failed ("The picker did not accept the font command");
+  PostMessageW (dialog, WM_COMMAND, IDOK, 0);
+  if (!child.wait ([&] {
+        dialog = child.find (L"#32770", L"Font family");
+        auto list = dialog ? FindWindowExW (dialog, nullptr, L"ListBox", nullptr) : nullptr;
+        return list && SendMessageTimeoutW (list, LB_GETCOUNT, 0, 0, SMTO_ABORTIFHUNG, 2000, &result)
+               && result > 5;
+      }))
+    return failed ("The font picker did not load installed font families");
+  PostMessageW (dialog, WM_COMMAND, IDOK, 0);
+  if (!child.wait ([&] { return !IsWindow (dialog); }))
+    return failed ("Font selection did not close the dialog");
+
+  auto enter = [&] (std::wstring_view line) {
+    for (auto c : line) PostMessageW (editor, WM_CHAR, c, 0);
+    PostMessageW (editor, WM_KEYDOWN, VK_RETURN, 0);
+  };
+  if (!command (editor, 3, L"Project &terminal")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*term:"); }))
+    return failed ("The project terminal did not open in a buffer");
+  enter (LR"(echo ready>"%TEST_OUTPUT_DIR%\shell-ready")");
+  auto output = file.parent_path ();
+  if (!child.wait ([&] { return contents (output / L"shell-ready") == "ready\r\n"; }))
+    return failed ("Terminal keyboard input did not reach the child shell");
+  if (!command (editor, 3, L"Scheme RE&PL")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*REPL:"); }))
+    return failed ("Scheme did not open alongside the existing terminal");
+  enter (LR"((with-output-to-file (path-build (getenv "TEST_OUTPUT_DIR") "repl-ready") (lambda () (display (+ 20 22)))))");
+  if (!child.wait ([&] { return contents (output / L"repl-ready") == "42"; }))
+    return failed ("The embedded executable did not run the Scheme REPL");
+  if (!command (editor, 0, L"&Close buffer")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*term:"); })
+      || !command (editor, 0, L"&Close buffer")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); }))
+    return failed ("Closing the terminal buffers did not restore the document");
   PostMessageW (editor, WM_CLOSE, 0, 0);
   DWORD code;
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("The Windows GUI did not close cleanly");
+  if (!child.start (argv[1], argv[2], true)
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", file.filename ().c_str ()); return editor; }))
+    return failed ("Explicit --gui did not open the same editor");
+  // Reopening remembers the last cursor position on the second line.
+  PostMessageW (editor, WM_KEYDOWN, VK_UP, 0);
+  PostMessageW (editor, WM_KEYDOWN, VK_HOME, 0);
+  PostMessageW (editor, WM_CHAR, L'!', 0);
+  auto answer_close = [&] (int id) {
+    if (!PostMessageW (editor, WM_CLOSE, 0, 0)
+        || !child.wait ([&] { dialog = child.find (L"#32770", L"Rev Emacs"); return dialog; }))
+      return false;
+    HWND button = GetDlgItem (dialog, id);
+    return button && PostMessageW (button, BM_CLICK, 0, 0);
+  };
+  if (!answer_close (IDCANCEL) || !child.wait ([&] { return !IsWindow (dialog); })
+      || contents (file) != "中文!😀initial\r\nZ" || !IsWindow (editor))
+    return failed ("Cancelling close did not keep the unsaved document open");
+  if (!answer_close (IDYES) || WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code
+      || contents (file) != "!中文!😀initial\r\nZ")
+    return failed ("Save on close lost edits");
+  auto wide_file = output / L"wide.txt";
+  std::string long_line (350, 'x');
+  std::ofstream (wide_file, std::ios::binary) << long_line;
+  if (!child.start (argv[1], wide_file.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"wide.txt"); return editor; }))
+    return failed ("Cannot open a wide line");
+  PostMessageW (editor, WM_MOUSEHWHEEL, MAKEWPARAM (0, 16 * WHEEL_DELTA), 0);
+  if (!click (126, 69) || !PostMessageW (editor, WM_CHAR, L'!', 0)
+      || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] {
+        auto text = contents (wide_file);
+        auto at = text.find ('!');
+        return at != text.npos && at >= 60 && text.erase (at, 1) == long_line;
+      }))
+    return failed ("Horizontal wheel motion and mouse hit testing disagree");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close the wide file");
+  // Model Explorer, which has no parent console to pass to the editor.
+  // Windows 11 24H2 added the policy alongside AllocConsoleWithOptions.
+  if (GetConsoleCP () && !FreeConsole ()) return failed ("Could not detach the test host");
+  bool policy = GetProcAddress (GetModuleHandleW (L"kernel32.dll"), "AllocConsoleWithOptions") != nullptr;
+  if (policy && (!child.launch (argv[1], L" --script " + quote_argument (argv[3]), 0, SW_HIDE)
+                 || WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+                 || !GetExitCodeProcess (child.process.value, &code) || code))
+    return failed ("Launching from the desktop allocated a console before the editor started");
+  if (!child.launch (argv[1], L"", 0, policy ? SW_SHOWNOACTIVATE : SW_HIDE)
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"*scratch*"); return editor; }))
+    return failed ("Launching without arguments did not open scratch");
+  // On older Windows hide the console during the test, then show the
+  // editor. Current Windows must show the GUI on its own.
+  if (!policy && !IsWindowVisible (editor)) ShowWindowAsync (editor, SW_SHOWNOACTIVATE);
+  if (!child.wait ([&] { return IsWindowVisible (editor); }))
+    return failed ("The empty scratch window did not become visible");
+  RECT rect {};
+  GetClientRect (editor, &rect);
+  int dpi = GetDpiForWindow (editor);
+  int x = MulDiv (rect.right, 48, dpi);
+  int y = MulDiv (rect.bottom, 48, dpi) + 16;
+  if (x >= 200 && y >= 225)
+    {
+      if (!click (x, y) || !child.wait ([&] { dialog = child.find (L"#32770", L"M-x"); return dialog; })
+          || !PostMessageW (dialog, WM_COMMAND, IDCANCEL, 0) || !child.wait ([&] { return !IsWindow (dialog); }))
+        return failed ("Cannot launch commands from the empty scratch buffer");
+    }
+  PostMessageW (editor, WM_CHAR, L'a', 0);
+  if (!child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch* *"); })
+      || !command (editor, 1, L"&Undo")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch* —"); }))
+    return failed ("The welcome actions interfered with scratch editing");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close the empty scratch buffer");
+  if (!desktop_terminal (argv[1], argv[2]))
+    return failed ("A shortcut with -nw did not display the file or accept C-x C-c");
   return 0;
 }

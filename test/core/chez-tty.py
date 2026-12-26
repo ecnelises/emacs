@@ -57,14 +57,14 @@ class Screen:
 
 
 @contextlib.contextmanager
-def editor(*paths, crash=False, greeting=b"C-x C-s save"):
+def editor(*paths, crash=False, greeting=b"C-x C-s save", launch=None, env=None):
     master, slave = pty.openpty()
     try:
         tty = Screen(master)
         tty.resize(12, 90)
         original = termios.tcgetattr(slave)
-        with subprocess.Popen([*command, *paths], stdin=slave, stdout=slave,
-                              stderr=slave) as child:
+        with subprocess.Popen([*(launch or command), *paths], stdin=slave, stdout=slave,
+                              stderr=slave, env=env) as child:
             try:
                 tty.expect(greeting, startup_timeout)
                 yield tty
@@ -95,6 +95,13 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ["HOME"] = tmp  # Keep the default ~/org agenda out of this fixture.
     os.environ.pop("CHEZ_EDITOR_PROFILE", None)
     os.environ["CHEZ_EDITOR_STATE"] = str(Path(tmp, "state"))
+    if embedded and sys.platform != "darwin":
+        # Simulate a login over SSH even on a developer's desktop.
+        env = dict(os.environ, GDK_BACKEND="x11")
+        for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+            env.pop(name, None)
+        with editor(launch=[chez, "-Q"], env=env) as tty:
+            tty.send(quit_keys)
     # One descriptor supplies nested prefixes, live key help and M-x.
     profile = Path(tmp, "my-keys.scm")
     source = Path(tmp, "keys.txt")
@@ -1360,7 +1367,11 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"compile running on disk")
         tty.expect(b"compile exited 0")
         assert lib.read_text() == "first\n中!ab\n"
+        # Simulate filesystems where this quick rewrite gets the same
+        # timestamp. The visited source still has a saved revision.
+        previous_stat = lib.stat()
         lib.write_text("changed")
+        os.utime(lib, ns=(previous_stat.st_atime_ns, previous_stat.st_mtime_ns))
         tty.send(proj + b"n")
         tty.expect(b"Source changed after launch")
         tty.send(quit_keys)

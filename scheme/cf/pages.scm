@@ -262,8 +262,15 @@
     (define (help? name)
       (member name '("describe-mode" "describe-key" "describe-variable" "describe-function" "where-is"
                      "describe-command" "apropos-command" "list-command-history")))
+    ;; Window commands operate on the layout. They must not edit or
+    ;; dispose of a read-only page shown in another pane.
+    (define (pane-command? name)
+      (member name '("split-window" "split-window-below" "split-window-right"
+                     "other-window" "delete-window" "delete-other-windows"
+                     "balance-windows" "winner-undo" "winner-redo")))
     (define (allowed? name)
       (or (not (page-active?))
+          (pane-command? name)
           (agenda-command name)
           (help? name)
           (and (current-special)
@@ -294,7 +301,7 @@
                  (and h (> (vector-length (car h)) 4) (equal? (vector-ref (car h) 4) "Modes"))))
           (and (eq? (active) 'home)
                (member name '("workbench-search" "workbench-project-terminal"
-                              "ielm" "dired-sidebar-toggle-sidebar" "workbench-sidebar"
+                              "ielm" "scheme-repl" "dired-sidebar-toggle-sidebar" "workbench-sidebar"
                               "workbench-github-dispatch" "workbench-freshrss"
                               "workbench-project-search" "workbench-project-compile"
                               "project-switch-project" "projectile-switch-project" "project-find-dir" "project-find-regexp" "project-shell"
@@ -354,8 +361,8 @@
         ((and (eq? (active) 'home) (> (vector-length (car entry)) 4)
               (equal? (vector-ref (car entry) 4) "Modes"))
          (invoke-from-origin entry count))
-        ;; Buffer cycling leaves the current page alive in its slot.
-        ((member name '("next-buffer" "previous-buffer")) (invoke entry count))
+        ((or (pane-command? name) (member name '("next-buffer" "previous-buffer")))
+         (invoke entry count))
         ;; Capture chooses its own destination. The restricted renderer
         ;; context cannot open it or start a draft there.
         ((member name '("ibuffer" "list-buffers" "org-capture" "org-capture-today"))

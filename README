@@ -6,8 +6,10 @@ Emacs 31 development fork (qcf/evolution-31)
 --------------------------------------------
 
 The default editor embeds Chez Scheme and uses the C++23 text core.
-The terminal and Cocoa share the same Scheme commands and
-workspace without an Emacs Lisp evaluator, Lisp libraries or dump.
+The terminal, Cocoa, Win32 and GTK interfaces share the same Scheme
+commands and workspace without an Emacs Lisp evaluator, Lisp libraries
+or dump. Run revemacs to open a window or revemacs -nw to edit in the
+current terminal. Both entry points use the same executable and profile.
 See scheme/DAILY.md for key bindings, configuration and migration.
 Use M-: for trusted live Scheme or M-x ielm for a transcript. C-M-x
 evaluates the definition at point. Use C-h k to inspect a key and C-h m
@@ -17,15 +19,28 @@ SSH support from the historical Metal and remote experiments.
 
 Use CMake 3.25+, Ninja, C/C++23 and a matching Chez installation.
 The daily preset looks for out/local/chezscheme/10.4.1/bin/chez or a
-Chez on PATH.  Set -DEMACS_CHEZ_EXECUTABLE=/path/to/chez and, for
+Chez on PATH (chez, chezscheme or a source install named scheme).
+Set -DEMACS_CHEZ_EXECUTABLE=/path/to/chez and, for
 split installations, -DEMACS_CHEZ_MACHINE=/path/to/machine with
-scheme.h, libkernel.a, liblz4.a, libz.a, petite.boot and chez.boot.
+scheme.h, libkernel.a, liblz4.a, libz.a, petite.boot and chez.boot
+(or scheme.boot). If the installation omits the Chez LICENSE and NOTICE,
+set -DEMACS_CHEZ_NOTICES=/path/to/chez-source before packaging.
 
     cmake --preset daily
     cmake --build --preset daily
     ctest --preset daily
+    out/daily/revemacs notes.txt
     out/daily/revemacs -nw notes.txt
-    out/daily/revemacs --gui notes.txt
+
+On Linux and other non-Apple Unix systems, install pkg-config and the
+GTK 3.24 development files before configuring to include the GTK window.
+The editor opens in the terminal when built without GTK or when GTK
+cannot connect to a display. Use --gui to require a window, or configure with
+-DEMACS_CHEZ_GTK=OFF for a build without the GTK runtime dependency.
+Use the daily preset in place of the former terminal and cocoa presets.
+Run cmake --build --preset daily --target package to make a relocatable
+Unix archive. Keep bin and share together. On a desktop, add the install
+prefix's bin to PATH and its share to XDG_DATA_DIRS to find the launcher.
 
 On macOS with Python 3 and the Chez distribution notices, the daily
 build also creates "out/daily/Rev Emacs.app" and out/daily/RevEmacs.zip.
@@ -40,28 +55,47 @@ CMake 3.25+ and Ninja. Build Chez Scheme 10.4.1 from the release source
 archive with `build.bat ta6nt /only /exe /MD /keepvs`. Build and install
 the static 8-bit PCRE2 library with Unicode enabled using the same MSVC
 toolchain. Point CMAKE_PREFIX_PATH at the PCRE2 install directory.
+With the Chez source tree in out/deps/csv10.4.1 and PCRE2 installed
+in out/deps/pcre2-install, cmake --preset windows finds both locally.
+For other locations pass the paths explicitly.
+When upgrading an existing Ninja build with a localized MSVC toolchain,
+use cmake --build --preset windows --clean-first once to repopulate
+any missing header dependencies.
 
     cmake --preset windows -DEMACS_CHEZ_EXECUTABLE=C:/chez/ta6nt/bin/ta6nt/scheme.exe -DCMAKE_PREFIX_PATH=C:/pcre2-install
     cmake --build --preset windows
     ctest --preset windows
-    out/windows/revemacs.exe --gui notes.txt
+    out/windows/revemacs.exe notes.txt
     out/windows/revemacs.exe -nw notes.txt
     cmake --install out/windows --prefix out/windows-install
+    cmake --build --preset windows --target package
 
 Keep the installed bin and share directories together. The executable
-uses the Microsoft Visual C++ runtime. Open revemacs-gui.exe from
-Explorer or use revemacs.exe --gui for the Win32 editor window. Use
--nw from a Windows console. Batch and script modes are also
-available. Editor sockets, daemon mode, emacsclient and attach are
-unavailable on Windows. Windows regular expression searches use PCRE2,
+uses the Microsoft Visual C++ runtime. Open revemacs.exe from Explorer
+or a shell for the Win32 editor window. Update shortcuts that used
+revemacs-gui.exe to point directly to revemacs.exe. Add -nw to terminal
+shortcuts and shell aliases. --gui still explicitly requests a window.
+On Windows 11 24H2 and Windows Server 2025 or later, double-clicking
+the editor opens the window without creating a console. Older systems
+may briefly show a console before the editor releases it. With -nw the
+editor uses the current terminal or opens one if launched from a shortcut.
+
+The package target creates a portable ZIP in out/windows. Extract it
+into a fresh folder when upgrading from a two-launcher build.
+Batch and script modes also use revemacs.exe. Editor sockets, daemon
+mode, emacsclient and attach are unavailable on Windows.
+Windows regular expression searches use PCRE2,
 including project searches.
 
-The Windows GUI has one editor pane, native file dialogs, a buffer menu,
-mouse selection, the Windows clipboard and IME composition. Ctrl+O and
-Ctrl+S open and save files, as do C-x C-f and C-x C-s. Ctrl+Tab switches
-open buffers and Alt+X opens the Scheme command picker. The GUI uses
-the profile's theme and primary font settings. DirectWrite supplies font
-fallback when the requested family or a glyph is missing.
+The Windows and GTK interfaces have split panes, native file dialogs,
+file drop, buffer tabs, mouse selection, the system clipboard
+and IME composition. Ctrl+O and Ctrl+S open and save files, as do
+C-x C-f and C-x C-s. Ctrl+Tab switches open buffers and Alt+X opens
+the Scheme command picker. C-x 2 splits below, C-x 3 splits to the right
+and C-x o selects the next pane. Drag a divider to resize panes or
+use C-c w b to balance them. The View menu offers Workbench, a project
+terminal, a Scheme REPL, zoom and theme switching. DirectWrite on
+Windows and Pango on GTK select fonts for missing families or glyphs.
 
 The Windows preset uses the same Scheme profiles and commands. When
 HOME is unset the editor uses USERPROFILE. A personal profile belongs
@@ -114,6 +148,7 @@ Source layout and migration
     scheme/cf/*.scm         Scheme libraries, commands and session services
     scheme/tty.scm          Interactive terminal
     scheme/gui.scm          macOS AppKit
+    scheme/desktop-gui.scm  Windows and GTK
     scheme/native.scm       Batch entry
     src/core/               C++23 core, native adapters and AppKit
     test/core/              Regression and keyboard workflows

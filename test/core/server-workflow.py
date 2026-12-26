@@ -128,7 +128,7 @@ with TemporaryDirectory() as tmp:
         call("--ping", ok=False)
     # A plain file must survive startup, even after an earlier server exited.
     socket_path.write_text("untouched")
-    daemon = [exe, "-nw", "-Q", "--daemon=" + name]
+    daemon = [exe, "-Q", "--daemon=" + name]
     try:
         result = subprocess.run(daemon, cwd=root, env=env, capture_output=True, timeout=8)
         assert result.returncode != 0 and socket_path.read_text() == "untouched", result

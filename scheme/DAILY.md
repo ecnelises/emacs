@@ -19,20 +19,53 @@ call. No external theme package is needed.
 From the checkout, build the native editor with CMake 3.25+, Ninja,
 C and C++23 compilers, zlib, iconv and a matching Chez development installation.
 The preset uses `out/local/chezscheme/10.4.1/bin/chez` if present,
-then looks for `chez` or `chezscheme` on PATH. To select another
+then looks for `chez`, `chezscheme` or a Chez source installation
+named `scheme` on PATH. To select another
 installation add `-DEMACS_CHEZ_EXECUTABLE=/path/to/chez`. Set
 `-DEMACS_CHEZ_MACHINE=/path/to/machine` if the resolved executable
 does not sit beside its `scheme.h`, `libkernel.a`, `liblz4.a`,
-`libz.a`, `petite.boot` and `chez.boot`. Use Python 3 for tests
+`libz.a`, `petite.boot` and `chez.boot` (or `scheme.boot`). Use Python 3 for tests
 and packaging. No dependency download is part of this build.
+When a split installation omits Chez's `LICENSE` and `NOTICE`, configure
+with `-DEMACS_CHEZ_NOTICES=/path/to/chez-source` to include the files
+from the matching release in the application or archive.
 
 ```sh
 cmake --preset daily
 cmake --build --preset daily
 ctest --preset daily
+out/daily/revemacs notes.txt second.txt
 out/daily/revemacs -nw notes.txt second.txt
-out/daily/revemacs --gui notes.txt second.txt
 ```
+
+One editor supports both windowed and terminal sessions. The default
+is a native window on macOS and Windows. On Linux and other Unix
+systems, CMake looks for GTK 3.24 or newer in the GTK 3 series via
+pkg-config. Install the GTK development package before configuring.
+The executable uses a terminal if GTK support is absent or no display
+can be opened. Set `-DEMACS_CHEZ_GTK=OFF` to avoid a GTK dependency.
+
+* `-nw`, `--no-window-system` and `--tty` always select the terminal.
+* `--gui` explicitly requests a window. It reports an error if the build
+  or display cannot provide one.
+* `--batch`, `--script` and `--mcp` run without a window. On Unix,
+  `--daemon` defaults to a detached terminal session even on a desktop.
+* Use `--` before a file name starting with a dash.
+
+Use the `daily` preset in place of the old `terminal` and `cocoa` presets.
+On Windows use the `windows` preset and run
+`out/windows/revemacs.exe`. Point old `revemacs-gui.exe` shortcuts
+at `revemacs.exe` and add `-nw` where a terminal is intended.
+Keep your `init.scm` for both interfaces. To migrate an Elisp setup,
+start with `scheme/init.scm` and follow [Workbench](WORKBENCH.md).
+
+On Windows 11 24H2 and Windows Server 2025 or later, Explorer opens
+the window without allocating a console. The executable embeds the
+[Windows console allocation policy](https://learn.microsoft.com/en-us/windows/console/console-allocation-policy).
+Older systems may briefly show a console before the editor releases it.
+In Command Prompt or PowerShell, `revemacs.exe -nw notes.txt` uses
+the current terminal and returns to the prompt on exit. A desktop
+shortcut with `-nw` opens its own terminal.
 
 On a resource-constrained Linux host, configure with
 `-DEMACS_CHEZ_SLOW_TEST_HOST=ON`, build with `--parallel 1` and run
@@ -40,21 +73,24 @@ On a resource-constrained Linux host, configure with
 process launches, especially when Chez compiles the source libraries
 at each invocation. Normal interactive keystroke deadlines still apply.
 
-The executable embeds Chez, its native editor primitives and, on macOS,
-the Cocoa front end. It loads Scheme sources and two boot images from
+The executable embeds Chez, its native editor primitives and the
+platform's window support. It loads Scheme sources and two boot images from
 `share/chez-emacs`. No Lisp tree, dump, worker, native module or separate
 Chez executable is needed at runtime. Rebuild after editing the bundled
 Scheme files. `make` and `make check` in an unconfigured source tree
 use this preset. To install in a private prefix, run
 `cmake --install out/daily --prefix "$HOME/.local/chez-editor"`
 and keep `bin` and `share` together when moving it.
+On non-Apple Unix, `cmake --build --preset daily --target package`
+creates a tar archive. A GTK install includes `share/applications/revemacs.desktop`
+and its icon. The desktop looks up `revemacs` on PATH. The Windows
+equivalent, `cmake --build --preset windows --target package`, creates
+a ZIP. Extract into a fresh folder to avoid obsolete launchers.
 
-`scheme/run terminal` and `tty` select `-nw`. `cocoa` and `gui`
+`scheme/run [-nw] [FILE ...]` forwards arguments to the daily editor.
+The aliases `scheme/run terminal` and `tty` select `-nw`. `cocoa` and `gui`
 select `--gui`. `native` selects the [batch protocol](#line-oriented-host).
 They use `out/daily/revemacs` when present and otherwise try the module build.
-The `terminal` and `cocoa` presets use the same embedded runtime in their
-own directories. The `cocoa` preset starts a window by default.
-Use `--` before a file name starting with a dash.
 
 When the build finds a matching native Chez compiler it produces
 `editor.fasl` with Chez's own `compile-library`. The installed CLI and
@@ -107,9 +143,13 @@ Chez script run from the repository root.
 (import (cf orderless))
 ```
 
-The checkout contains `scheme/cf/*.scm` libraries. `scheme/tty.scm`,
-`scheme/gui.scm` and `scheme/native.scm` start the PTY, AppKit and batch
-front ends. Installed builds keep these together under `share/chez-emacs`
+The checkout contains `scheme/cf/*.scm` libraries. `scheme/tty.scm`
+starts the terminal, `scheme/gui.scm` starts AppKit, `scheme/desktop-gui.scm`
+starts Win32 or GTK, and `scheme/native.scm` handles batch commands.
+The shared desktop host replaces `scheme/windows-gui.scm`. Extensions
+that called private `cf_win_gui_*` symbols should use the Scheme commands
+or check the new `cf_desktop_*` signatures in the shared host.
+Installed builds keep the relevant files under `share/chez-emacs`
 or `Rev Emacs.app/Contents/Resources`. Edit your profile outside the
 build tree so a rebuild cannot replace it. Preserve an existing
 personal file. With no file it uses the bundled profile. Only load trusted
@@ -397,7 +437,8 @@ to 32 frames share a workspace, with independent tabs, split trees and
 selections. Hidden tabs keep their own point and mark as edits move
 text in a shared buffer. `M-x desktop-save` records local file paths,
 encodings, empty named buffers, frames, tabs, splits and point and mark
-in every tab. `desktop-read` restores them in this session and skips unavailable
+in every tab. Win32 and GTK also record adjusted divider proportions.
+`desktop-read` restores them in this session and skips unavailable
 files. `desktop-remove` forgets the saved layout. `desktop-save-mode`
 enables saving on exit. To restore automatically when starting with no
 files, enable it in your profile. The desktop contains no document text
@@ -411,9 +452,9 @@ other buffers open. Use Git roots or `.chez-project` markers to group files.
 
 Saving a layout is explicit. Under `CHEZ_EDITOR_STATE` the private
 `layout-*/windows` file stores absolute paths in plaintext, the split
-directions and the focused pane. Scratch buffers and files without a
+directions, adjusted proportions and the focused pane. Scratch buffers and files without a
 saved path cannot be recorded. Save files first. A saved layout omits
-text, selections and divider proportions. It does not replace draft
+text and selections. It does not replace draft
 recovery. Restoring from a file in that project reuses open buffers and
 rejects missing files. With `CHEZ_EDITOR_STATE=off` use in-memory history.
 
@@ -1475,18 +1516,75 @@ delay pipe draining. Stop or normal editor exit kills the active process
 group. Detached children can outlive it. This runner does not emulate an
 interactive terminal.
 
-Locations use plain `path:line:column:`, `path:line:` or Chez's
-`at line N, char M of PATH` in exception messages. Use uncolored output
+Locations use plain `path:line:column:`, `path:line:`, MSVC's
+`path(line,column):` or `path(line):`, or Chez's `at line N, char M of PATH`
+in exception messages. Windows drive letters are accepted. Use uncolored output
 and root-relative paths. Positions are one-based Unicode scalar offsets.
 Some compilers use byte or display columns and Chez can point just past
 the offending character. The editor rejects outside-root locations,
-dirty targets and files modified after launch. The timestamp check cannot
-detect a writer that restores the old modification time. The same 2 MiB
-UTF-8 source limit as project search applies.
+dirty targets and files modified after launch. For visited files the
+editor checks the saved text as well as the modification time. For other
+files, a writer that restores the old timestamp can escape detection.
+The same 2 MiB UTF-8 source limit as project search applies.
 
-### Independent Cocoa editor on macOS
+### Win32 and GTK
 
-Run `out/daily/revemacs --gui` with optional local UTF-8 paths.
+Launch with no files to start in `*scratch*`. Click a shortcut to open a
+file, run a command, or visit Workbench, a terminal or a Scheme REPL.
+You can also start typing. The shortcuts disappear on the first edit
+and never become part of your text.
+
+Drop a local file on the editor or use Ctrl+O. Ctrl+S saves, Ctrl+Tab
+switches buffers and Alt+X opens the Scheme command picker. Use
+`C-c W` to open Workbench. Click a tab to switch buffers, or the
+arrows to reach hidden tabs. A dot
+marks unsaved edits. Click × on the active tab to close it. When
+closing, choose whether to save each modified buffer. Cancelling keeps
+unsaved buffers open.
+
+Alt is Meta in the editor. Alt+B and Alt+F move one word. Alt+< and
+Alt+> move to the start and end of the buffer. Alt+: opens the live
+Scheme prompt. Use F10 to reach the menu bar. In a shell buffer,
+ordinary Meta characters go to the child while Alt+X opens commands.
+
+Use `C-x 2` to split below or `C-x 3` to split right. Select a pane
+with the mouse or `C-x o`. Each pane remembers its own point and
+scroll position, even with the same file open in both panes. The
+wheel scrolls the pane under the pointer. Use a horizontal wheel or
+Shift+wheel to pan long lines. The scrollbar follows the
+selected pane.
+
+Drag a divider to change pane sizes. `C-c w b` balances the panes.
+`C-c w u` undoes one layout change, including an entire drag.
+`C-c w r` redoes it. Proportions follow the layout through window
+resizes, buffer switches and session restores. A terminal can reuse
+the same splits in character cells. Cocoa retains its native sizing.
+`C-x 0` removes one pane and `C-x 1` keeps only the current pane.
+Both commands leave the underlying buffers open.
+When the window gets too small to show the layout, the focused pane
+fills the available space until the window grows again.
+
+Use `C-c t` for the project shell and `C-c z z` for a Scheme REPL.
+They run in ordinary terminal buffers. `C-c C-j` switches to read-only
+line mode for selecting output, `C-c C-k` returns to character mode,
+`C-c C-c` interrupts the child and `C-x k` closes the buffer.
+Ctrl+Tab also works while the shell is waiting for input.
+
+Both windows use Scheme highlighting, Org folds and the active profile's
+palette. Win32 uses DirectWrite and GTK uses Pango for text layout.
+`M-x set-frame-font` lists installed fonts and accepts a family followed
+by an optional size such as `Consolas-16`. Use `M-x set-font-weight` to
+adjust weight. Ctrl+plus, Ctrl+minus and Ctrl+0 change or reset zoom.
+Holding Ctrl while scrolling the mouse wheel also changes zoom.
+
+The Windows preset tests the window and terminal separately using the
+same executable. With Xvfb, xauth and xdotool installed, the Unix test
+suite also exercises GTK keyboard input and file editing in a virtual
+display.
+
+### Cocoa on macOS
+
+Run `out/daily/revemacs` with optional local UTF-8 paths.
 A missing file starts empty. For the module build, add `chez_cocoa` to
 the build targets and pass `gui.scm` in place of `tty.scm`.
 

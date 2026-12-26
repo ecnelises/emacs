@@ -3,18 +3,15 @@
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out="$here/../out"
-case ${1:-} in
-    terminal|cocoa|tty|gui|native)
-        if [ -x "$out/daily/revemacs" ]; then
-            case $1 in
-                terminal|tty) mode=-nw ;;
-                cocoa|gui) mode=--gui ;;
-                native) mode=--batch ;;
-            esac
-            shift
-            exec "$out/daily/revemacs" "$mode" "$@"
-        fi ;;
-esac
+editor="$out/daily/revemacs"
+if [ -x "$editor" ]; then
+    case ${1:-} in
+        terminal|tty) shift; set -- -nw "$@" ;;
+        cocoa|gui) shift; set -- --gui "$@" ;;
+        native) shift; set -- --batch "$@" ;;
+    esac
+    exec "$editor" "$@"
+fi
 if [ -z "${EMACS_CHEZ:-}" ]; then
     EMACS_CHEZ="$out/local/chezscheme/10.4.1/bin/chez"
     if [ ! -x "$EMACS_CHEZ" ]; then
@@ -31,5 +28,5 @@ case "${1:-}" in
         case $1 in terminal) script=tty ;; cocoa) script=gui ;; *) script=$1 ;; esac
         shift
         exec "$EMACS_CHEZ" --script "$here/$script.scm" "$out/chez-only/libchez_text.so" "$@" ;;
-    *) echo 'Usage: scheme/run terminal|cocoa|native|tty|gui [FILE ...]' >&2; exit 2 ;;
+    *) echo 'Build the daily editor for scheme/run [-nw] [FILE ...], or use terminal|cocoa|native with a module build.' >&2; exit 2 ;;
 esac

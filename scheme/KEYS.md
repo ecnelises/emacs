@@ -8,6 +8,28 @@ prefixes. To run a named command use `M-x` (⌥X on Cocoa) or ⌘⇧P.
 Use `M-X` for mode-specific commands. Pause after a prefix such as
 `C-x p` for which-key hints. Press `?` to search the entire prefix.
 
+### Win32 and GTK
+
+Use Alt for Meta. The same program starts in a terminal with `-nw`.
+See [desktop editing](DAILY.md#win32-and-gtk) for mouse and menu actions.
+
+| Action | Win32 and GTK |
+| --- | --- |
+| Commands / evaluate Scheme | Alt+X / Alt+: |
+| Open / save / save as | Ctrl+O / Ctrl+S / Ctrl+Shift+S |
+| New buffer / close buffer | Ctrl+Shift+N / Ctrl+W |
+| Next / previous buffer | Ctrl+Tab / Ctrl+Shift+Tab |
+| Find / select all | Ctrl+Shift+F / Ctrl+Shift+A |
+| Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
+| Cut / copy / paste | Shift+Delete / Ctrl+Insert / Ctrl+V |
+| Split below / right / select next pane | C-x 2 / C-x 3 / C-x o |
+| Close pane / keep only current pane | C-x 0 / C-x 1 |
+| Balance / undo layout / redo layout | C-c w b / C-c w u / C-c w r |
+| Workbench / terminal / Scheme REPL | C-c W / C-c t / C-c z z |
+| Zoom in / out / reset | Ctrl+plus / Ctrl+minus / Ctrl+0 |
+
+### Terminal and Cocoa
+
 | Action | Terminal | Cocoa |
 | --- | --- | --- |
 | Offline manuals / editor manual | C-h i / C-h r | C-h i / C-h r |

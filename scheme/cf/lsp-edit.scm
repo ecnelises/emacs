@@ -59,7 +59,7 @@
           (and (not (equal? p (path-parent p))) (not (string-ci=? ".git" (path-last p)))
                (outside-metadata? (path-parent p)))))
     (unless (and (path-absolute? file)
-                 (prefix? (if (equal? root "/") "/" (string-append root "/")) file)
+                 (prefix? (directory-prefix root) file)
                  (outside-metadata? file) (equal? file (absolute-path file))
                  (file-regular? file) (not (file-symbolic-link? file))
                  (let-values (((dir recursive?) (project-root (path-parent file)))) (equal? dir root)))

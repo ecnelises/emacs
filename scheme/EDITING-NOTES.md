@@ -1,5 +1,29 @@
 # Standalone editing experiments
 
+## Visible rows on Win32 and GTK, December 26, 2026
+
+Run `revemacs --script test/core/desktop-rows.scm` in the checkout
+with a graphical build. The fixture submits 32 mixed Latin, Han and
+emoji rows with face ranges, using the same calls as the desktop host.
+Each value is the median elapsed time in milliseconds for 200 updates
+across five Release processes per version. The Windows test used a
+hidden Win32 window. The Debian 13 test used GTK 3.24 and Xvfb in WSL.
+Compare versions on the same backend. The test includes text shaping
+and publishing the rows. It excludes document traversal, input
+processing and screen presentation.
+
+| Update | DirectWrite before | DirectWrite after | Pango before | Pango after |
+| --- | ---: | ---: | ---: | ---: |
+| Edit a row and restyle another | 241 | 26 | 136 | 9 |
+| Scroll by one line | 238 | 17 | 133 | 5 |
+| Replace all visible rows | 237 | 234 | 133 | 134 |
+
+Each pane retains its last visible rows. Reuse requires a matching
+logical line, UTF-8 slice and relative face ranges. After an edit
+above a retained line, the new frame supplies its absolute offsets.
+Changing the font or palette invalidates reuse. Run the
+`core.desktop-rows` test to check these rules without a display.
+
 ## Org reference for Rev Emacs, December 22, 2026
 
 The compatibility target is [GNU ELPA Org 9.8.13](https://elpa.gnu.org/packages/org-9.8.13.tar)

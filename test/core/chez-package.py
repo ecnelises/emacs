@@ -22,8 +22,9 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "lib-src/emacs-remote.cpp", "lib-src/rev-emacsclient.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/RevEmacs.icns",
+                 "etc/revemacs.desktop", "etc/images/icons/hicolor/128x128/apps/revemacs.png",
                  "scheme/PCRE2-LICENCE.md", "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EXTENSIONS.md", "scheme/review.scm", "scheme/EDITING-NOTES.md", "scheme/org-tex.py", "scheme/org-odf.py", "scheme/ssh-file.py", "scheme/babel-python.py", "scheme/babel-ruby.rb", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm", "scheme/mcp.scm", "scheme/attach.scm",
-                 "scheme/gui.scm", "scheme/tty.scm"):
+                 "scheme/gui.scm", "scheme/desktop-gui.scm", "scheme/tty.scm"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
     for name in ("scheme/cf", "src/core"):
@@ -35,8 +36,9 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     for path in (root / data).glob("emoji*.txt"):
         copy2(path, source / data)
     assert not list(source.rglob("*.el"))
+    notices = ["-DEMACS_CHEZ_NOTICES=" + sys.argv[4]] if embedded and len(sys.argv) > 4 else []
     run([cmake, "-S", source, "-B", build, "-DBUILD_TESTING=OFF",
-         "-DCMAKE_BUILD_TYPE=Release", "-DEMACS_CHEZ_EXECUTABLE=" + chez], check=True)
+         "-DCMAKE_BUILD_TYPE=Release", "-DEMACS_CHEZ_EXECUTABLE=" + chez, *notices], check=True)
     target = "daily-editor" if embedded else "package-chez-editor"
     run([cmake, "--build", build, "--target", target, "-j4"], check=True)
     if embedded:

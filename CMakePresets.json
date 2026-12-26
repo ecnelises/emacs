@@ -25,27 +25,16 @@
         "EMACS_BUILD_CHEZ": "ON",
         "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT": "Embedded"
       }
-    },
-    { "name": "terminal", "inherits": "daily" },
-    {
-      "name": "cocoa",
-      "inherits": "daily",
-      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
-      "cacheVariables": { "EMACS_DEFAULT_COCOA": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "daily", "configurePreset": "daily" },
     { "name": "core", "configurePreset": "core" },
-    { "name": "windows", "configurePreset": "windows" },
-    { "name": "terminal", "configurePreset": "terminal" },
-    { "name": "cocoa", "configurePreset": "cocoa" }
+    { "name": "windows", "configurePreset": "windows" }
   ],
   "testPresets": [
     { "name": "daily", "configurePreset": "daily", "output": { "outputOnFailure": true } },
     { "name": "core", "configurePreset": "core", "output": { "outputOnFailure": true } },
-    { "name": "windows", "configurePreset": "windows", "output": { "outputOnFailure": true } },
-    { "name": "terminal", "configurePreset": "terminal", "output": { "outputOnFailure": true } },
-    { "name": "cocoa", "configurePreset": "cocoa", "output": { "outputOnFailure": true } }
+    { "name": "windows", "configurePreset": "windows", "output": { "outputOnFailure": true } }
   ]
 }

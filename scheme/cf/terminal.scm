@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf terminal)
-  (export terminal-open! terminal-live? terminal-resize! terminal-close! terminal-close-all!
+  (export terminal-open! terminal-command terminal-live? terminal-resize! terminal-close! terminal-close-all!
           terminal-grid terminal-input! terminal-poll terminal-draw! terminal-scroll!)
   (import (chezscheme) (cf evaluate) (cf files) (cf ssh) (cf development) (cf terminal-buffers))
   (define start (foreign-procedure "cf_term_start" (string int int u8* size_t) unsigned))
@@ -20,19 +20,23 @@
   (define (terminal-resize! w h)
     (when (zero? (resize w h)) (error 'terminal "Cannot resize PTY")))
   (define (terminal-open! dir w h kind)
+    (if (terminal-buffer? kind)
+        (when (zero? (resume (terminal-buffer-id kind) w h))
+          (error 'terminal "Terminal closed. Refresh the buffer list"))
+        (let-values (((cwd args) (terminal-command dir kind)))
+          (let ((id (start cwd w h args (bytevector-length args))))
+            (when (zero? id) (error 'terminal "Cannot open project PTY"))
+            (register-terminal! id dir kind)))))
+  ;; Both grid terminals and ordinary term buffers launch the same shell,
+  ;; debugger or Scheme worker. Keep the working directory separate from
+  ;; the remote project name and pass arguments without a shell roundtrip.
+  (define (terminal-command dir kind)
     (define (spawn cwd argv)
-      (let* ((program (if (windows-host?) (resolve-program (car argv)) (car argv)))
-             (args (begin
-                     (unless program (error 'terminal "Cannot find executable" (car argv)))
-                     (string->utf8 (apply string-append
-                                     (map (lambda (s) (string-append s "\x0;")) (cons program (cdr argv)))))))
-             (id (start cwd w h args (bytevector-length args))))
-        (when (zero? id) (error 'terminal "Cannot open project PTY"))
-        (register-terminal! id dir kind)))
+      (let ((program (if (windows-host?) (resolve-program (car argv)) (car argv))))
+        (unless program (error 'terminal "Cannot find executable" (car argv)))
+        (values cwd (string->utf8 (apply string-append
+                                   (map (lambda (s) (string-append s "\x0;")) (cons program (cdr argv))))))))
     (cond
-      ((terminal-buffer? kind)
-       (when (zero? (resume (terminal-buffer-id kind) w h))
-         (error 'terminal "Terminal closed. Refresh the buffer list")))
       ((native-ssh-path? dir)
        (when kind (error 'terminal "Start a remote debugger or REPL from the SSH terminal"))
        (let*-values (((host path) (ssh-endpoint dir))

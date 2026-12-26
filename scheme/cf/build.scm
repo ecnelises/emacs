@@ -51,14 +51,25 @@
       (let loop ((i 0))
         (cond ((and (< i n) (char=? (string-ref line i) #\space)) (loop (+ i 1)))
               ((after i "--> ")) (else 0))))
-    (or (let loop ((i start))
+    (define (msvc i)
+      ;; cl.exe emits both path(line) and path(line,column). Ignore
+      ;; parentheses in directory names unless the whole suffix matches.
+      (let* ((row (number (+ i 1) ","))
+             (pos (if row (number (cdr row) ")") (number (+ i 1) ")"))))
+        (and pos (> i start) (or (after (cdr pos) ":") (after (cdr pos) " :"))
+             (list (substring line start i) (if row (car row) (car pos)) (if row (car pos) 1)))))
+    (define drive? (and (< (+ start 2) n) (char<=? #\a (char-downcase (string-ref line start)) #\z)
+                        (char=? #\: (string-ref line (+ start 1)))
+                        (memv (string-ref line (+ start 2)) '(#\/ #\\))))
+    (or (let loop ((i (if drive? (+ start 3) start)))
           (and (< i n)
-               (if (char=? (string-ref line i) #\:)
-                   (let ((row (number (+ i 1) ":")))
-                     (and (> i start) row
-                          (let ((col (or (number (cdr row) ":") (number (cdr row) #f))))
-                            (list (substring line start i) (car row) (if col (car col) 1)))))
-                   (loop (+ i 1)))))
+               (case (string-ref line i)
+                 ((#\:) (let ((row (number (+ i 1) ":")))
+                          (and (> i start) row
+                               (let ((col (or (number (cdr row) ":") (number (cdr row) #f))))
+                                 (list (substring line start i) (car row) (if col (car col) 1))))))
+                 ((#\() (or (msvc i) (loop (+ i 1))))
+                 (else (loop (+ i 1))))))
         ;; Chez reader and expander errors end in "at line N, char M of PATH".
         (and (after 0 "Exception")
              (let loop ((i 9))

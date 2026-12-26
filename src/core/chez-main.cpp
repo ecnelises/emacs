@@ -20,17 +20,47 @@
 #ifdef __APPLE__
 # include <mach-o/dyld.h>
 extern "C" void cf_gui_terminate (void);
+#elif defined CHEZ_GTK
+extern "C" bool cf_gtk_init (const char *icons);
 #endif
 #include "scheme.h"
 
 namespace fs = std::filesystem;
 
 #ifdef _WIN32
+// With the embedded detached policy Explorer starts us without a console.
+// Older Windows releases can still give us a private one. Detach only in
+// that case, keeping a caller's terminal and redirected handles intact.
+static bool
+gui_without_terminal ()
+{
+  if (!GetConsoleCP ()) return true;
+  DWORD processes[2];
+  if (GetConsoleProcessList (processes, 2) != 1 || processes[0] != GetCurrentProcessId ())
+    return false;
+  auto redirect = [] (DWORD stream, FILE *file, const wchar_t *mode) {
+    DWORD flags;
+    if (GetConsoleMode (GetStdHandle (stream), &flags))
+      {
+        FILE *replacement;
+        _wfreopen_s (&replacement, L"NUL", mode, file);
+      }
+  };
+  redirect (STD_INPUT_HANDLE, stdin, L"r");
+  redirect (STD_OUTPUT_HANDLE, stdout, L"w");
+  redirect (STD_ERROR_HANDLE, stderr, L"w");
+  return FreeConsole ();
+}
+
 static void
 bind_console_stream (DWORD stream, int fd, const wchar_t *device, DWORD access)
 {
   DWORD mode;
-  if (GetConsoleMode (GetStdHandle (stream), &mode)) return;
+  // AllocConsole updates the Win32 handles after the CRT has already
+  // initialized the descriptors that Chez uses for terminal output.
+  HANDLE current = GetStdHandle (stream);
+  if (GetConsoleMode (current, &mode) && current == reinterpret_cast<HANDLE> (_get_osfhandle (fd)))
+    return;
   rev::win::Handle console (CreateFileW (device, access, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                         nullptr, OPEN_EXISTING, 0, nullptr));
   if (!console) throw std::runtime_error ("No Windows console is attached. Use a terminal or --batch.");
@@ -277,11 +307,15 @@ usage (std::ostream &out)
          "       revemacs --rpc-stdio [--socket=NAME]\n"
 #endif
          "       revemacs --script FILE [ARG ...]\n"
-         "  -nw, --tty   edit in the current terminal\n"
+         "  -nw, --tty, --no-window-system  edit in the current terminal\n"
 #ifdef _WIN32
-         "  --gui        open the native Windows editor\n"
+         "  --gui        open a native Windows window (default)\n"
+#elif defined __APPLE__
+         "  --gui        open a Cocoa window (default)\n"
+#elif defined CHEZ_GTK
+         "  --gui        open a GTK window (default when a display is available)\n"
 #else
-         "  --gui        open the Cocoa editor on macOS\n"
+         "  This build has no window system. The default is terminal editing.\n"
 #endif
          "  --batch      read line-oriented Scheme editor commands from stdin\n"
          "  --mcp        run the MCP JSON-RPC 2.0 server on stdio\n"
@@ -300,15 +334,16 @@ try
   {
     const auto exe = executable (argv[0]);
     auto dir = exe.parent_path ();
-    const bool bundle = dir.filename () == "MacOS";
+#ifdef __APPLE__
+    const bool bundle = dir.filename () == "MacOS" && dir.parent_path ().filename () == "Contents";
+#else
+    const bool bundle = false;
+#endif
     auto root = bundle ? dir.parent_path () / "Resources" : dir / "share" / "chez-emacs";
     if (!bundle && dir.filename () == "bin" && !fs::is_directory (root))
       root = dir.parent_path () / "share" / "chez-emacs";
-#ifdef EMACS_DEFAULT_COCOA
-    std::string mode = "gui";
-#else
-    std::string mode = bundle ? "gui" : "tty";
-#endif
+    std::string mode;
+    std::string_view display;
     const char *profile = nullptr;
     bool recover = false, server = false, daemon = false;
     bool rpc_oneshot = false, rpc_stdio = false;
@@ -337,8 +372,8 @@ try
           { usage (std::cout); return 0; }
         if (opt == "--script" && i + 1 < argc)
           { script = fs::absolute (input_path (argv[++i])); ++i; break; }
-        if (opt == "-nw" || opt == "--tty") mode = "tty";
-        else if (opt == "--gui") mode = "gui";
+        if (opt == "-nw" || opt == "--tty" || opt == "--no-window-system") display = "tty";
+        else if (opt == "--gui") display = "gui";
         else if (opt == "--batch") mode = "native";
         else if (opt == "--mcp") mode = "mcp";
         else if (opt == "--attach") mode = "attach";
@@ -413,6 +448,32 @@ try
         cf_server_notify_fd (notify);
       }
     if (server) set_env ("REV_EMACS_START_SERVER", server_name.c_str ());
+#endif
+    // Select a window system only for an interactive session. Never open
+    // a display when running a script, serving stdio or starting a TTY daemon.
+    if (script.empty () && mode.empty ())
+      {
+        if (display == "tty" || (display.empty () && daemon))
+          mode = "tty";
+#if defined _WIN32 || defined __APPLE__
+        else mode = "gui";
+#else
+# ifdef CHEZ_GTK
+        else if (cf_gtk_init ((root.parent_path () / "icons").c_str ())) mode = "gui";
+# endif
+        else if (display == "gui")
+          {
+# ifdef CHEZ_GTK
+            std::cerr << "Cannot open a GTK display. Use -nw to edit in a terminal.\n";
+# else
+            std::cerr << "This build has no GUI support. Use -nw or rebuild with GTK 3.\n";
+# endif
+            return 2;
+          }
+        else mode = "tty";
+#endif
+      }
+#ifndef _WIN32
     if (daemon)
       {
         set_env ("REV_EMACS_DAEMON", mode.c_str ());
@@ -424,19 +485,26 @@ try
 #endif
     if (script.empty ())
       {
-#if !defined __APPLE__ && !defined _WIN32
-        if (mode == "gui")
-          { std::cerr << "Cocoa requires macOS\n"; return 2; }
-#endif
         if (recover && (mode == "native" || mode == "mcp" || mode == "attach"))
           { std::cerr << "Recovery requires an interactive editor\n"; return 2; }
 #ifdef _WIN32
         if (mode == "tty")
           {
+            // Shell and ConPTY launches already have their own console.
+            // A desktop shortcut with -nw explicitly asks for one.
+            if (!GetConsoleCP () && !AllocConsole ())
+              throw std::runtime_error ("Cannot open a Windows console for -nw");
             // A child attached to ConPTY may still inherit redirected
             // standard handles. Bind its actual console before Chez boots.
             bind_console_stream (STD_INPUT_HANDLE, 0, L"CONIN$", GENERIC_READ | GENERIC_WRITE);
             bind_console_stream (STD_OUTPUT_HANDLE, 1, L"CONOUT$", GENERIC_READ | GENERIC_WRITE);
+          }
+        else if (mode == "gui" && gui_without_terminal () && argc == 1)
+          {
+            // Double-clicking the executable should not create a workspace
+            // in its installation directory. Preserve all relative file arguments.
+            if (auto home = _wgetenv (L"USERPROFILE"); home && fs::is_directory (home))
+              fs::current_path (home);
           }
 #endif
         if (profile)
@@ -447,8 +515,8 @@ try
             fs::current_path (home);
         set_env ("EMACS_CHEZ", path_string (exe).c_str ());
         script = root / (mode + ".scm");
-#ifdef _WIN32
-        if (mode == "gui") script = root / "windows-gui.scm";
+#if defined _WIN32 || defined CHEZ_GTK
+        if (mode == "gui") script = root / "desktop-gui.scm";
 #endif
         args.push_back ("@embedded");
         if (mode == "attach")

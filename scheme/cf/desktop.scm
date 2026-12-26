@@ -2,8 +2,31 @@
 ;; A desktop is a data-only reference to local documents, never a copy of
 ;; their contents. Draft recovery remains an independent opt-in operation.
 (library (cf desktop)
-  (export make-desktop)
+  (export make-desktop split-tag parse-split)
   (import (chezscheme) (cf json) (cf files) (cf runtime))
+
+  ;; Project layouts and desktop snapshots use the same optional
+  ;; fraction. Unadjusted splits keep their original direction tags.
+  (define (split-tag node right below)
+    (let ((name (if (eq? (car node) 'right) right below)))
+      (if (null? (cdddr node)) name (format "~a ~a" name (cadddr node)))))
+  (define (parse-split s right below)
+    (define (parse name axis)
+      (let ((n (string-length name)) (end (string-length s)))
+        (cond ((string=? s name) (list axis))
+              ((and (<= (+ n 4) end (+ n 12))
+                    (string=? (substring s 0 n) name) (char=? #\space (string-ref s n)))
+               ;; Only accept two small positive decimal integers. Never
+               ;; feed persisted text to the Scheme reader or evaluator.
+               (let loop ((i (+ n 1)) (top #f) (value 0))
+                 (cond ((> value 65535) #f)
+                       ((= i end) (and top (< 0 top value) (list axis (/ top value))))
+                       ((char<=? #\0 (string-ref s i) #\9)
+                        (loop (+ i 1) top (+ (* 10 value) (- (char->integer (string-ref s i)) 48))))
+                       ((and (not top) (char=? #\/ (string-ref s i))) (loop (+ i 1) value 0))
+                       (else #f))))
+              (else #f))))
+    (and (string? s) (or (parse right 'right) (parse below 'below))))
 
   (define (make-desktop workspace view snapshot install!)
     (define previous 'unread)
@@ -44,7 +67,7 @@
             (vector-for-each
               (lambda (node)
                 (unless (> wanted 0) (invalid))
-                (cond ((member node '("right" "below")) (set! wanted (+ 1 wanted)))
+                (cond ((parse-split node "right" "below") (set! wanted (+ 1 wanted)))
                       ((and (array? node 4) (index? (vector-ref node 0))
                             (< (vector-ref node 0) (vector-length docs))
                             (boolean? (vector-ref node 1)) (index? (vector-ref node 2))

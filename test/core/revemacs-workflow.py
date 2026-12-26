@@ -48,9 +48,9 @@ with TemporaryDirectory() as tmp:
 
         # The highlighted candidate fills all 132 cells up to the SGR reset.
         send(mx("set-frame-font"), b"Font family")
-        menu = send(b"menl\t-19\r", b"Cocoa font: Menlo 19 pt")
+        menu = send(b"menl\t-19\r", b"Font: Menlo 19 pt")
         assert re.search(rb"\x1b\[7m> Menlo {125}\x1b\[0m", menu), menu[-500:]
-        send(mx("set-frame-font") + b"Menlo-Regular\r", b"Cocoa font: Menlo-Regular 19 pt")
+        send(mx("set-frame-font") + b"Menlo-Regular\r", b"Font: Menlo-Regular 19 pt")
 
         opened = send(mx("dired-sidebar-toggle-sidebar"), b"2 entries   C-c ; j")
         assert b"src/" in opened and b"sibling.txt" in opened and b"redirect" not in opened

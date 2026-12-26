@@ -534,6 +534,7 @@
           ((remote-start) (and (pair? remote) (car remote)))
           ((remote?) (ssh-path? (document-path (doc (car args)))))
           ((remote-slot) (find-key (car args)))
+          ((local-slot) (find-key (key-of (car args))))
           ((remote-load)
            ;; Remote buffers never enter the local path, lock or draft caches.
            (let ((uri (car args)) (s (cadr args)))

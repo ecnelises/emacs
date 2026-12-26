@@ -1,10 +1,25 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf display)
-  (export font-families make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
-          org-terminal-window org-window-start theme-appearance theme-rgb theme-tty)
+  (export font-families use-system-fonts! make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
+          org-terminal-window org-window-start workbench-spans theme-appearance theme-rgb theme-tty)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose)
           (only (cf orderless) orderless-filter orderless-exact-filter)
           (only (cf org-font-lock) make-org-fontifier make-org-context))
+  (define (workbench-spans layout point)
+    (define spans '())
+    (define (add a b color)
+      (when (< a b) (set! spans (cons (vector a b color) spans))))
+    (for-each
+      (lambda (entry)
+        (let ((kind (vector-ref entry 0)) (a (vector-ref entry 1))
+              (b (vector-ref entry 2)) (end (vector-ref entry 3)))
+          (cond ((and (memv kind '(2 5 6)) (<= a point) (< point end)) (add a end -1))
+                ((= kind 6) (add a b 33))
+                ((= kind 4) (add a end 3))
+                ((memv kind '(0 7)) (add a end (if (= kind 7) 33 32)))
+                (else (add a b 1) (add b end 3)))))
+      (cdr layout))
+    (list->vector (reverse spans)))
   (define (focus-range view p mode)
     (and (focus-mode?)
          (or (focus-bounds view p mode (if (code-mode? mode) 'line (focus-unit)))
@@ -15,10 +30,18 @@
       ((code) (if (code-mode? mode) 1 0))
       ((relative) 2) ((#f) 0) (else 1)))
   (define (gutter? mode) (positive? (gutter-style mode)))
-  ;; Cocoa supplies the installed families. Terminal profiles can still
-  ;; configure a Mac by name or select a common family from this list.
+  ;; A window supplies local font names on demand. Terminal profiles
+  ;; can still configure a desktop by name without opening a display.
   (define font-families
     (make-parameter (lambda () '("IBM Plex Mono" "Menlo" "Monaco" "SF Mono" "Source Code Pro"))))
+  (define (use-system-fonts! installed)
+    (font-families
+      (lambda ()
+        (let ((in (open-input-string (installed))))
+          (let loop ((names '()))
+            (let ((name (get-line in)))
+              (if (eof-object? name) (list-sort string-ci<? names)
+                  (loop (cons name names)))))))))
   (define (size-suffix spec)
     (define n (string-length spec))
     (let loop ((i (- n 1)))
@@ -59,7 +82,7 @@
       (when split
         (set-display-option! 4 size)
         (set-display-option! 6 size)))
-    (format "Cocoa font: ~a ~a pt" family size))
+    (format "Font: ~a ~a pt" family size))
   (define (adjust-display! ctx op)
     (define options (display-options))
     (define (default name index)
@@ -72,7 +95,7 @@
                             (orderless-filter '(("regular" . regular) ("medium" . medium)
                                                 ("semibold" . semibold) ("bold" . bold))))))
          (set-default! 'font-weight weight)
-         (format "Cocoa font weight: ~a" weight)))
+         (format "Font weight: ~a" weight)))
       ((numbers)
        (let ((show? (not (gutter? (ctx 'mode)))))
          (set-local! 'display-line-numbers show?)

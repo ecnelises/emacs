@@ -5,14 +5,14 @@
 ;; buffer where C-s, motion, selection and M-w work on scrollback.
 (library (cf term)
   (export term-commands term-state? term-state-id term-state-mode term-state-exited?
-          term-char-mode? term-send! term-sync! term-close-buffer!)
-  (import (chezscheme) (cf interactive) (cf development) (cf files)
+          open-terminal-buffer! term-char-mode? term-key->bytes term-send! term-paste! term-sync! term-close-buffer!)
+  (import (chezscheme) (cf interactive) (cf files) (only (cf terminal) terminal-command)
           (only (cf arguments) current-prefix-argument)
           (only (cf recovery) register-auxiliary-close!)
           (only (cf display-state) store!))
 
   (define-record-type term-state
-    (fields id directory (mutable mode) (mutable exited?) (mutable cols) (mutable rows)))
+    (fields id directory kind (mutable mode) (mutable exited?) (mutable cols) (mutable rows)))
 
   (define (term-char-mode? s)
     (and (term-state? s) (eq? (term-state-mode s) 'char) (not (term-state-exited? s))))
@@ -57,6 +57,30 @@
            (values (utf8->string (bytevector-truncate! big (min n m)))
                    (bytevector-s32-native-ref cur 0)))))))
 
+  (define (term-key->bytes key)
+    (cond
+      ((string? key) (string->utf8 key))
+      ((integer? key) (bytevector key))
+      ((and (pair? key) (eq? (car key) 'meta))
+       (string->utf8 (string-append "\x1b;" (string (cdr key)))))
+      ((pair? key) (string->utf8 (cdr key)))
+      (else
+       (case key
+         ((up) (string->utf8 "\x1b;[A"))
+         ((down) (string->utf8 "\x1b;[B"))
+         ((right) (string->utf8 "\x1b;[C"))
+         ((left) (string->utf8 "\x1b;[D"))
+         ((home) (string->utf8 "\x1b;[H"))
+         ((end) (string->utf8 "\x1b;[F"))
+         ((page-up) (string->utf8 "\x1b;[5~"))
+         ((page-down) (string->utf8 "\x1b;[6~"))
+         ((delete) (string->utf8 "\x1b;[3~"))
+         ((backtab) (string->utf8 "\x1b;[Z"))
+         ((return) #vu8(13))
+         ((tab) #vu8(9))
+         ((backspace) #vu8(127))
+         (else #f)))))
+
   (define (term-send! s bytes)
     (when (and (term-state? s) (not (term-state-exited? s)) (> (bytevector-length bytes) 0))
       (send-id (term-state-id s) bytes (bytevector-length bytes))))
@@ -67,12 +91,10 @@
       (term-state-mode-set! s 'line)
       (close-id (term-state-id s))))
 
-  (define (encode-argv argv)
-    (string->utf8 (apply string-append (map (lambda (s) (string-append s "\x0;")) argv))))
-
-  (define (buffer-name dir)
-    (let ((base (path-last dir)))
-      (format "*term: ~a*" (if (or (not base) (string=? base "")) "/" base))))
+  (define (buffer-name dir kind)
+    (let ((base (path-last (if (string? kind) kind dir))))
+      (format "*~a: ~a*" (cond ((string? kind) "debugger") (kind "REPL") (else "term"))
+              (if (or (not base) (string=? base "")) "/" base))))
 
   (define (canonical-dir path)
     (let ((p (if (and path (not (ssh-path? path)) (file-directory? path))
@@ -80,10 +102,11 @@
                  (or (getenv "HOME") (current-directory)))))
       (parameterize ((current-directory p)) (current-directory))))
 
-  (define (find-live-term ctx dir)
+  (define (find-live-term ctx dir kind)
     (find (lambda (j)
             (let ((s (ctx 'auxiliary j)))
               (and (term-state? s) (not (term-state-exited? s))
+                   (equal? (term-state-kind s) kind)
                    (equal? (term-state-directory s) dir))))
           (iota (ctx 'count))))
 
@@ -101,22 +124,24 @@
       ("C-c C-y" . term-paste)))
 
   (define (open-term ctx)
-    (let* ((dir (canonical-dir (ctx 'buffer-directory (ctx 'slot))))
-           (unique? (and (current-prefix-argument) #t))
-           (existing (and (not unique?) (find-live-term ctx dir))))
+    (open-terminal-buffer! ctx (canonical-dir (ctx 'buffer-directory (ctx 'slot))) #f))
+
+  (define (open-terminal-buffer! ctx dir kind)
+    (let* ((unique? (and (current-prefix-argument) #t))
+           (existing (and (not unique?) (find-live-term ctx dir kind))))
       (cond
         (existing
          (ctx 'jump existing #f)
          "Switched to terminal buffer")
         (else
-         (let* ((cols 80) (rows 24)
-                (argv (encode-argv (local-shell-argv)))
-                (id (start-id dir cols rows argv (bytevector-length argv) (if unique? 1 0))))
+         (let*-values (((cols rows) (values 80 24))
+                       ((cwd argv) (terminal-command dir kind))
+                       ((id) (start-id cwd cols rows argv (bytevector-length argv) (if unique? 1 0))))
            (when (zero? id) (error 'term "Cannot open terminal PTY"))
-           (let ((s (make-term-state id (string->immutable-string dir) 'char #f cols rows)))
+           (let ((s (make-term-state id (string->immutable-string dir) kind 'char #f cols rows)))
              (let-values (((text pt) (term-snapshot id)))
-               (parameterize ((auxiliary-directory dir))
-                 (ctx 'make-auxiliary (buffer-name dir) text s keys #t pt 'term))
+               (parameterize ((auxiliary-directory cwd))
+                 (ctx 'make-auxiliary (buffer-name dir kind) text s keys #t pt 'term))
                (ctx 'follow
                  (lambda (fresh)
                    (store! (fresh 'buffer-id (fresh 'slot)) (fresh 'stamp) (fresh 'view 'scope)
@@ -145,16 +170,16 @@
         (term-send! s (bytevector b))
         "")))
 
-  (define (paste ctx)
-    (let ((s (state ctx)))
-      (when (term-state-exited? s) (error 'term "Terminal process exited"))
-      (let ((text (ctx 'current-kill)))
-        (when (and (string? text) (positive? (string-length text)))
-          (let ((wrapped (if (positive? (paste-mode-id (term-state-id s)))
-                             (string-append "\x1b;[200~" text "\x1b;[201~")
-                             text)))
-            (term-send! s (string->utf8 wrapped))))
-        "")))
+  (define (term-paste! s text)
+    (when (term-state-exited? s) (error 'term "Terminal process exited"))
+    (when (and (string? text) (positive? (string-length text)))
+      (let ((wrapped (if (positive? (paste-mode-id (term-state-id s)))
+                         (string-append "\x1b;[200~" text "\x1b;[201~")
+                         text)))
+        (term-send! s (string->utf8 wrapped))))
+    "")
+
+  (define (paste ctx) (term-paste! (state ctx) (ctx 'current-kill)))
 
   (define (find-slot-by-id workspace id)
     (let ((n (workspace 'count)))

@@ -16,7 +16,7 @@ printf '(define (answer) 42)' >"$dir/lib.scm"
 printf '(oops ]' >"$dir/bad.scm"
 printf 'other' >"$dir/two"
 if test "$4" = "@embedded"; then
-    # Exercise the production --gui entry. Load the timer exactly once even
+    # Exercise the default GUI entry. Load the timer exactly once even
     # when the keyboard test reloads the profile.
     export CF_TEST_PROBE="$3" CF_TEST_FILE="$dir/two"
     cat "$(dirname "$5")/init.scm" >"$dir/.probe.scm"
@@ -26,7 +26,7 @@ if test "$4" = "@embedded"; then
   (load-shared-object (getenv "CF_TEST_PROBE"))
   ((foreign-procedure "cf_gui_test" (string) void) (getenv "CF_TEST_FILE")))
 EOF
-    "$1" --gui --scheme-init="$dir/.probe.scm" "$dir/one.scm"
+    "$1" --scheme-init="$dir/.probe.scm" "$dir/one.scm"
     test -f "$dir/two.quit"
 else
     "$1" --script "$2/test/core/chez-gui.scm" "$3" "${5:-$2/scheme/gui.scm}" "$4" "$dir/one.scm" "$dir/two"

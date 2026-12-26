@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Rev Emacs
+GenericName=Text Editor
+Comment=Edit text with Rev Emacs
+Exec=revemacs -- %F
+TryExec=revemacs
+Icon=revemacs
+Terminal=false
+StartupNotify=true
+StartupWMClass=Revemacs
+Categories=Development;TextEditor;
+MimeType=text/plain;text/markdown;text/x-org;text/x-scheme;text/x-csrc;text/x-c++src;

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "chez-win-draw.h"
+#include "chez-win-gui-resource.h"
+#include <wincodec.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 
 namespace rev::win {
 namespace {
-constexpr float header = 52, footer = 27, top_padding = 5;
+constexpr float header = desktop::header_height, footer = 27, top_padding = 5;
 
 D2D1_COLOR_F
 blend (D2D1_COLOR_F a, D2D1_COLOR_F b, float opacity)
@@ -29,37 +31,92 @@ EditorSurface::Row::scalar (UINT32 offset) const
 }
 
 bool
-EditorSurface::initialize ()
+Canvas::initialize ()
 {
   if (FAILED (D2D1CreateFactory (D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf ()))
       || FAILED (DWriteCreateFactory (DWRITE_FACTORY_TYPE_SHARED, __uuidof (IDWriteFactory),
                                       reinterpret_cast<IUnknown **> (fonts.GetAddressOf ()))))
     return false;
   auto create = [this] (auto &format, float size, DWRITE_FONT_WEIGHT weight) {
-    return SUCCEEDED (fonts->CreateTextFormat (L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-                                               DWRITE_FONT_STRETCH_NORMAL, size, L"", format.GetAddressOf ()));
+    if (FAILED (fonts->CreateTextFormat (L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                         DWRITE_FONT_STRETCH_NORMAL, size, L"", format.GetAddressOf ())))
+      return false;
+    Microsoft::WRL::ComPtr<IDWriteInlineObject> ellipsis;
+    DWRITE_TRIMMING trim {DWRITE_TRIMMING_GRANULARITY_CHARACTER, L'\\', 1};
+    if (SUCCEEDED (fonts->CreateEllipsisTrimmingSign (format.Get (), ellipsis.GetAddressOf ())))
+      format->SetTrimming (&trim, ellipsis.Get ());
+    return true;
   };
   return create (ui, 12, DWRITE_FONT_WEIGHT_NORMAL)
     && create (heading, 15, DWRITE_FONT_WEIGHT_SEMI_BOLD)
-    && appearance (L"Consolas", 16, true, 0, nullptr);
+    && create (title, 24, DWRITE_FONT_WEIGHT_SEMI_BOLD)
+    && create (action, 14, DWRITE_FONT_WEIGHT_NORMAL);
+}
+
+void
+Canvas::load_logo ()
+{
+  Microsoft::WRL::ComPtr<IWICImagingFactory> factory;
+  if (FAILED (CoCreateInstance (CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS (factory.GetAddressOf ())))) return;
+  auto icon = static_cast<HICON> (LoadImageW (GetModuleHandleW (nullptr), MAKEINTRESOURCEW (ID_GUI_ICON),
+                                             IMAGE_ICON, 128, 128, 0));
+  if (!icon) return;
+  Microsoft::WRL::ComPtr<IWICBitmap> image;
+  HRESULT result = factory->CreateBitmapFromHICON (icon, image.GetAddressOf ());
+  DestroyIcon (icon);
+  if (FAILED (result)) return;
+  Microsoft::WRL::ComPtr<IWICBitmapSource> pixels;
+  if (SUCCEEDED (WICConvertBitmapSource (GUID_WICPixelFormat32bppPBGRA, image.Get (), pixels.GetAddressOf ())))
+    target->CreateBitmapFromWicBitmap (pixels.Get (), logo.GetAddressOf ());
+}
+
+std::string
+Canvas::font_families () const
+{
+  Microsoft::WRL::ComPtr<IDWriteFontCollection> installed;
+  if (FAILED (fonts->GetSystemFontCollection (installed.GetAddressOf (), TRUE))) return {};
+  std::string result;
+  wchar_t locale[LOCALE_NAME_MAX_LENGTH] {};
+  GetUserDefaultLocaleName (locale, LOCALE_NAME_MAX_LENGTH);
+  for (UINT32 i = 0; i < installed->GetFontFamilyCount (); ++i)
+    {
+      Microsoft::WRL::ComPtr<IDWriteFontFamily> family;
+      Microsoft::WRL::ComPtr<IDWriteLocalizedStrings> names;
+      if (FAILED (installed->GetFontFamily (i, family.GetAddressOf ()))
+          || FAILED (family->GetFamilyNames (names.GetAddressOf ())) || !names->GetCount ()) continue;
+      UINT32 index = 0, length;
+      BOOL found = FALSE;
+      if (FAILED (names->FindLocaleName (locale, &index, &found)) || !found)
+        if (FAILED (names->FindLocaleName (L"en-us", &index, &found)) || !found) index = 0;
+      if (FAILED (names->GetStringLength (index, &length)) || !length || length > 256) continue;
+      std::wstring name (length + 1, L'\0');
+      if (FAILED (names->GetString (index, name.data (), length + 1))) continue;
+      name.resize (length);
+      result += utf8 (name);
+      result += '\n';
+    }
+  return result;
 }
 
 bool
-EditorSurface::appearance (const wchar_t *family, int size, bool line_numbers, int theme, const uint8_t *rgb)
+EditorSurface::appearance (const wchar_t *family, int size, int weight, int line_numbers, int cursor,
+                           int theme, const uint8_t *rgb)
 {
+  staged.invalidate ();
   numbers = line_numbers;
-  if (theme && rgb)
-    std::memcpy (colors.data (), rgb, sizeof colors);
-  else
-    colors = {0x33383e, 0xf7f7f7, 0x245b8f, 0xdce8f3, 0x626b73, 0x707880};
-  if (font && font_size == size && font_family == family) return true;
+  cursor_type = cursor;
+  colors.set (theme, rgb);
+  for (size_t i = 0; i < inks.size (); ++i)
+    if (inks[i]) inks[i]->SetColor (D2D1::ColorF (colors[i]));
+  if (font && font_size == size && font_family == family && font->GetFontWeight () == weight) return true;
   Microsoft::WRL::ComPtr<IDWriteFontCollection> installed;
   BOOL exists = FALSE;
   UINT32 index;
-  if (SUCCEEDED (fonts->GetSystemFontCollection (installed.GetAddressOf ())))
+  if (SUCCEEDED (canvas.fonts->GetSystemFontCollection (installed.GetAddressOf ())))
     installed->FindFamilyName (family, &index, &exists);
   Microsoft::WRL::ComPtr<IDWriteTextFormat> next;
-  if (FAILED (fonts->CreateTextFormat (exists ? family : L"Consolas", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+  if (FAILED (canvas.fonts->CreateTextFormat (exists ? family : L"Consolas", nullptr, DWRITE_FONT_WEIGHT (weight),
                                       DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, float (size),
                                       L"", next.GetAddressOf ())))
     return false;
@@ -76,7 +133,6 @@ EditorSurface::appearance (const wchar_t *family, int size, bool line_numbers, i
     }
   font->SetIncrementalTabStop (space_width * 4);
   offset_x = 0;
-  for (auto &row : rows) row.shape = layout (row.text);
   return true;
 }
 
@@ -84,29 +140,29 @@ EditorSurface::Layout
 EditorSurface::layout (const std::wstring &s) const
 {
   Layout shape;
-  fonts->CreateTextLayout (s.data (), UINT32 (s.size ()), font.Get (),
+  canvas.fonts->CreateTextLayout (s.data (), UINT32 (s.size ()), font.Get (),
                            1000000, row_height, shape.GetAddressOf ());
   return shape;
 }
 
 D2D1_SIZE_F
-EditorSurface::dimensions (HWND window) const
+Canvas::dimensions (HWND window) const
 {
   RECT rect {};
   GetClientRect (window, &rect);
-  return {float (rect.right) * 96 / dpi, float (rect.bottom) * 96 / dpi};
+  return {logical (rect.right), logical (rect.bottom)};
 }
 
-std::pair<unsigned, unsigned>
-EditorSurface::viewport (HWND window) const
+unsigned
+EditorSurface::viewport () const
 {
-  auto dims = dimensions (window);
-  return {unsigned (std::clamp (int ((dims.height - header - footer - top_padding) / row_height), 1, 360)),
-          unsigned (std::max (1.0f, (dims.width - text_left ()) / space_width))};
+  int lines = std::clamp (int ((box.height - footer - top_padding) / row_height), 1, 360);
+  int columns = std::clamp (int ((box.width - text_left ()) / space_width), 1, 65535);
+  return unsigned (lines << 16 | columns);
 }
 
 bool
-EditorSurface::create_target (HWND window)
+Canvas::create_target (HWND window)
 {
   if (target) return true;
   RECT rect {};
@@ -119,13 +175,23 @@ EditorSurface::create_target (HWND window)
                                           target.GetAddressOf ())))
     return false;
   if (SUCCEEDED (target->CreateSolidColorBrush (D2D1::ColorF (0), brush.GetAddressOf ())))
-    return true;
+    {
+      // Layout effects hold device-dependent brushes. A recreated target
+      // must replace the old effects before drawing any cached rows.
+      logo.Reset ();
+      for (auto &[id, pane] : visible)
+        {
+          for (auto &ink : pane->inks) ink.Reset ();
+          for (auto &row : pane->rows) row.decorated = false;
+        }
+      return true;
+    }
   target.Reset ();
   return false;
 }
 
 void
-EditorSurface::resized (HWND window)
+Canvas::resized (HWND window)
 {
   if (target)
     {
@@ -141,19 +207,22 @@ EditorSurface::resized (HWND window)
 }
 
 void
-EditorSurface::dpi_changed (HWND window, UINT value)
+Canvas::dpi_changed (HWND window, UINT value)
 {
   dpi = float (value ? value : 96);
   if (target) target->SetDpi (dpi, dpi);
   resized (window);
 }
 
-void EditorSurface::begin_rows () { staged.clear (); }
+void EditorSurface::begin_rows () { staged.begin (); }
 
 void
-EditorSurface::add_row (size_t from, size_t end, std::string_view text)
+EditorSurface::add_row (size_t line, size_t from, size_t end, std::string_view text,
+                        const uint8_t *faces, size_t count, bool folded)
 {
-  Row row {from, end, wide (text)};
+  auto &row = staged.prepare (rows, line, from, end, folded, text, faces, count);
+  if (row.reused ()) return;
+  row.text = wide (text);
   for (UINT32 i = 0; i < row.text.size (); ++i)
     {
       auto &c = row.text[i];
@@ -164,16 +233,50 @@ EditorSurface::add_row (size_t from, size_t end, std::string_view text)
     }
   row.units.push_back (UINT32 (row.text.size ()));
   row.shape = layout (row.text);
-  staged.push_back (std::move (row));
+  if (!row.shape) throw std::runtime_error ("Cannot create text layout");
+  desktop::each_span (faces, count, row.units.size () - 1, [&] (auto a, auto b, auto face) {
+    DWRITE_TEXT_RANGE range {row.units[a], row.units[b] - row.units[a]};
+    if (face & 8) row.shape->SetUnderline (TRUE, range);
+    if (face & 32) row.shape->SetFontWeight (DWRITE_FONT_WEIGHT_BOLD, range);
+    if (face & 64) row.shape->SetFontStyle (DWRITE_FONT_STYLE_ITALIC, range);
+    if (face & 128) row.shape->SetStrikethrough (TRUE, range);
+    auto index = colors.index (face);
+    if (index || (face & 16)) row.spans.push_back ({range, index, bool (face & 16)});
+  });
+  DWRITE_TEXT_METRICS metrics {};
+  if (SUCCEEDED (row.shape->GetMetrics (&metrics))) row.width = metrics.widthIncludingTrailingWhitespace;
 }
 
 void
-EditorSurface::publish_rows (size_t first, size_t count)
+EditorSurface::decorate (Row &row)
 {
-  top = first;
-  total = count;
-  rows.swap (staged);
-  staged.clear ();
+  if (row.decorated) return;
+  for (auto &span : row.spans)
+    if (!span.background)
+      {
+        auto &ink = inks[span.color];
+        if (!ink && FAILED (canvas.target->CreateSolidColorBrush (D2D1::ColorF (colors[span.color]), ink.GetAddressOf ())))
+          return;
+        row.shape->SetDrawingEffect (ink.Get (), span.range);
+      }
+  row.decorated = true;
+}
+
+void
+EditorSurface::publish_rows (size_t count)
+{
+  staged.publish (rows);
+  total = rows.empty () ? count : std::max (count, rows.back ().line + 1);
+  pan (0);
+}
+
+void
+EditorSurface::pan (float steps)
+{
+  float extent = 0;
+  for (auto &row : rows) extent = std::max (extent, row.width);
+  auto limit = std::max (0.0f, extent - (box.width - text_left () - 24));
+  offset_x = std::clamp (offset_x + steps * 5 * space_width, 0.0f, limit);
 }
 
 float
@@ -202,26 +305,32 @@ EditorSurface::text_x (IDWriteTextLayout *shape, UINT32 offset, UINT32 length) c
 }
 
 void
-EditorSurface::update (HWND window, size_t at, int64_t anchor, bool reveal, bool dirty,
+EditorSurface::update (HWND window, size_t at, int64_t anchor, size_t line, bool reveal, bool dirty,
                        std::wstring title, std::wstring location, std::wstring details, std::wstring status)
 {
   point = at;
+  current_line = line;
   mark = anchor;
   modified = dirty;
   name = std::move (title);
   path = std::move (location);
   mode = std::move (details);
   message = std::move (status);
-  if (reveal)
-    if (auto index = caret_row ())
-      {
-        const auto &row = rows[*index];
-        auto x = text_x (row.shape.Get (), row.at (point), UINT32 (row.text.size ()));
-        float width = std::max (1.0f, dimensions (window).width - text_left () - 24);
-        if (x < offset_x) offset_x = std::max (0.0f, x - space_width * 4);
-        if (x > offset_x + width) offset_x = x - width + space_width;
-      }
+  if (reveal) reveal_caret ();
   InvalidateRect (window, nullptr, FALSE);
+}
+
+void
+EditorSurface::reveal_caret ()
+{
+  if (auto index = caret_row ())
+    {
+      auto run = display_run (rows[*index], true);
+      auto x = text_x (run.shape.Get (), run.cursor, run.length);
+      float width = std::max (1.0f, box.width - text_left () - 24);
+      if (x < offset_x) offset_x = std::max (0.0f, x - space_width * 4);
+      if (x > offset_x + width) offset_x = x - width + space_width;
+    }
 }
 
 void
@@ -229,21 +338,22 @@ EditorSurface::set_composition (HWND window, std::wstring text, UINT32 cursor)
 {
   composition = std::move (text);
   ime_cursor = std::min (cursor, UINT32 (composition.size ()));
+  reveal_caret ();
   InvalidateRect (window, nullptr, FALSE);
 }
 
 std::optional<size_t>
-EditorSurface::hit (HWND window, POINT p) const
+EditorSurface::hit (double px, double py) const
 {
-  float y = float (p.y) * 96 / dpi - header - top_padding;
-  if (y < 0 || rows.empty () || float (p.y) * 96 / dpi >= dimensions (window).height - footer)
+  float y = float (py) - top_padding;
+  if (y < 0 || rows.empty () || py >= box.height - footer)
     return std::nullopt;
   auto i = std::min (size_t (y / row_height), rows.size () - 1);
   const auto &row = rows[i];
   if (!row.shape || row.text.empty ()) return row.from;
   BOOL trailing, inside;
   DWRITE_HIT_TEST_METRICS metric;
-  float x = float (p.x) * 96 / dpi - text_left () + offset_x;
+  float x = float (px) - text_left () + offset_x;
   if (FAILED (row.shape->HitTestPoint (x, row_height / 2, &trailing, &inside, &metric)))
     return row.from;
   return row.scalar (metric.textPosition + (trailing ? metric.length : 0));
@@ -273,46 +383,40 @@ EditorSurface::display_run (const Row &row, bool focused) const
 }
 
 std::optional<RECT>
-EditorSurface::caret (HWND window) const
+EditorSurface::caret () const
 {
   auto index = caret_row ();
   if (!index) return std::nullopt;
   auto run = display_run (rows[*index], true);
   auto x = text_left () + text_x (run.shape.Get (), run.cursor, run.length) - offset_x;
-  auto dims = dimensions (window);
-  x = std::clamp (x, 0.0f, dims.width);
-  auto y = header + top_padding + *index * row_height;
-  float scale = dpi / 96;
+  x = box.x + std::clamp (x, 0.0f, float (box.width));
+  auto y = box.y + top_padding + *index * row_height;
+  float scale = canvas.dpi / 96;
   return RECT {LONG (x * scale), LONG (y * scale), LONG (x * scale + 2), LONG ((y + row_height) * scale)};
 }
 
 void
 EditorSurface::fill (D2D1_RECT_F rect, D2D1_COLOR_F color)
 {
-  brush->SetColor (color);
-  target->FillRectangle (rect, brush.Get ());
+  canvas.brush->SetColor (color);
+  canvas.target->FillRectangle (rect, canvas.brush.Get ());
 }
 
 void
 EditorSurface::label (std::wstring_view s, IDWriteTextFormat *format, D2D1_RECT_F rect,
                       D2D1_COLOR_F color, bool right)
 {
-  if (s.empty ()) return;
-  brush->SetColor (color);
+  if (s.empty () || rect.right <= rect.left) return;
+  canvas.brush->SetColor (color);
   format->SetWordWrapping (DWRITE_WORD_WRAPPING_NO_WRAP);
   format->SetTextAlignment (right ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
-  target->DrawText (s.data (), UINT32 (s.size ()), format, rect, brush.Get (), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+  canvas.target->DrawText (s.data (), UINT32 (s.size ()), format, rect, canvas.brush.Get (), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 void
-EditorSurface::draw_selection (const Row &row, float y, float width)
+EditorSurface::draw_range (const Row &row, UINT32 start, UINT32 end, float y, D2D1_COLOR_F color)
 {
-  if (mark < 0 || size_t (mark) == point) return;
-  size_t a = std::min (point, size_t (mark)), b = std::max (point, size_t (mark));
-  if (b <= row.from || a > row.end ()) return;
-  UINT32 start = row.at (a), end = row.at (b);
   float origin = text_left () - offset_x;
-  auto color = D2D1::ColorF (colors[3]);
   if (row.shape && end > start)
     {
       std::array<DWRITE_HIT_TEST_METRICS, 8> hits;
@@ -332,71 +436,185 @@ EditorSurface::draw_selection (const Row &row, float y, float width)
             for (UINT32 i = 0; i < count; ++i) paint (more[i]);
         }
     }
+}
+
+void
+EditorSurface::draw_selection (const Row &row, float y, float width)
+{
+  if (mark < 0 || size_t (mark) == point) return;
+  size_t a = std::min (point, size_t (mark)), b = std::max (point, size_t (mark));
+  if (b <= row.from || a > row.end ()) return;
+  UINT32 start = row.at (a), end = row.at (b);
+  auto color = D2D1::ColorF (colors[3]);
+  draw_range (row, start, end, y, color);
   if (b > row.end () && row.end () == row.line_end)
     {
-      float x = origin + text_x (row.shape.Get (), end, UINT32 (row.text.size ()));
+      float x = text_left () - offset_x + text_x (row.shape.Get (), end, UINT32 (row.text.size ()));
       if (x < width) fill ({x, y, std::min (x + space_width, width), y + row_height}, color);
     }
 }
 
 void
-EditorSurface::paint (HWND window)
+EditorSurface::paint_header (float width)
 {
-  if (!create_target (window)) return;
-  auto dims = target->GetSize ();
+  auto ink = D2D1::ColorF (colors[0]), paper = D2D1::ColorF (colors[1]);
+  auto accent = D2D1::ColorF (colors[2]);
+  auto muted = blend (ink, paper, 0.25f);
+  auto edge = blend (paper, ink, 0.14f);
+  auto chrome = blend (paper, ink, 0.045f);
+  fill ({0, 0, width, header}, chrome);
+  fill ({0, header - 1, width, header}, edge);
+  auto dot = [&] (float x, float y) {
+    canvas.brush->SetColor (accent);
+    canvas.target->FillEllipse (D2D1::Ellipse ({x, y}, 3, 3), canvas.brush.Get ());
+  };
+  bool strip = canvas.tabs.each (int (width), [&] (const desktop::Tabs::Item &it) {
+    float a = float (it.left), b = float (it.right);
+    constexpr float h = desktop::Tabs::height;
+    if (it.direction)
+      {
+        label (it.direction < 0 ? L"‹" : L"›", canvas.heading.Get (), {a + 9, 4, b, h}, accent);
+        return;
+      }
+    if (it.active)
+      {
+        fill ({a, 0, b, h}, paper);
+        fill ({a, 0, b, 2}, accent);
+        label (L"×", canvas.heading.Get (), {b - 19, 4, b, h}, muted);
+      }
+    fill ({b - 1, 0, b, h}, edge);
+    if (it.tab.dirty) dot (a + 13, 15);
+    label (wide (it.tab.name), canvas.heading.Get (),
+           {a + (it.tab.dirty ? 22 : 10), 5, b - (it.active ? desktop::Tabs::close_width : 8), h},
+           it.active ? ink : muted);
+  });
+  if (!strip)
+    {
+      if (modified) dot (17, path.empty () ? 25.0f : 18.0f);
+      float title_x = modified ? 28 : 16;
+      label (name, canvas.heading.Get (), {title_x, path.empty () ? 16.0f : 7.0f, width - 12, header}, ink);
+    }
+  label (path, canvas.ui.Get (), {16, 31, width - 12, header}, muted);
+}
+
+void
+EditorSurface::paint_welcome ()
+{
+  const auto &start = canvas.welcome;
+  auto ink = D2D1::ColorF (colors[0]), paper = D2D1::ColorF (colors[1]);
+  auto accent = D2D1::ColorF (colors[2]);
+  auto muted = blend (ink, paper, .25f);
+  auto edge = blend (paper, ink, .12f);
+  float x = float (start.x), y = float (start.y), right = x + start.width;
+  if (!canvas.logo) canvas.load_logo ();
+  if (canvas.logo)
+    canvas.target->DrawBitmap (canvas.logo.Get (), {x, y, x + 64, y + 64});
+  float text = x + (canvas.logo ? 80 : 10);
+  label (L"Rev Emacs", canvas.title.Get (), {text, y + 2, right, y + 38}, ink);
+  label (L"Start typing or choose an action.", canvas.action.Get (), {text, y + 37, right, y + 64}, muted);
+  y += start.heading;
+  int i = 0;
+  for (auto &link : start.links)
+    {
+      bool over = start.hover == i++;
+      if (over) fill ({x, y, right, y + start.step}, blend (paper, accent, .1f));
+      fill ({x, y, right, y + 1}, edge);
+      label (wide (link.title), canvas.action.Get (), {x + 12, y + 9, right - 100, y + start.step}, over ? accent : ink);
+      label (wide (link.shortcut), canvas.ui.Get (), {right - 100, y + 11, right - 12, y + start.step}, accent, true);
+      y += start.step;
+    }
+  fill ({x, y, right, y + 1}, edge);
+}
+
+void
+EditorSurface::paint_pane (HWND window, bool selected)
+{
+  D2D1_SIZE_F dims {float (box.width), float (box.height)};
   auto ink = D2D1::ColorF (colors[0]), paper = D2D1::ColorF (colors[1]);
   auto accent = D2D1::ColorF (colors[2]);
   auto muted = blend (ink, paper, 0.25f);
   auto edge = blend (paper, ink, 0.14f);
   auto chrome = blend (paper, ink, 0.045f);
   auto active = caret_row ();
-  float bottom = std::max (header, dims.height - footer);
-  target->BeginDraw ();
-  target->Clear (paper);
-  fill ({0, 0, dims.width, header}, chrome);
-  fill ({0, header - 1, dims.width, header}, edge);
+  float bottom = std::max (0.0f, dims.height - footer);
+  fill ({0, 0, dims.width, dims.height}, paper);
   fill ({0, bottom, dims.width, dims.height}, chrome);
   fill ({0, bottom, dims.width, bottom + 1}, edge);
-  if (modified)
-    {
-      brush->SetColor (accent);
-      target->FillEllipse (D2D1::Ellipse ({17, path.empty () ? 25.0f : 18.0f}, 3, 3), brush.Get ());
-    }
-  float title_x = modified ? 28 : 16;
-  label (name, heading.Get (), {title_x, path.empty () ? 16.0f : 7.0f, dims.width - 12, header}, ink);
-  label (path, ui.Get (), {16, 31, dims.width - 12, header}, muted);
-  label (mode, ui.Get (), {14, bottom + 6, message.empty () ? dims.width - 14 : dims.width * 0.50f, dims.height}, ink);
-  label (message, ui.Get (), {dims.width * 0.50f + 4, bottom + 6, dims.width - 14, dims.height}, accent, true);
+  if (selected && canvas.visible.size () > 1)
+    fill ({0, bottom, dims.width, bottom + 2}, accent);
+  label (mode, canvas.ui.Get (), {14, bottom + 6, message.empty () ? dims.width - 14 : dims.width * 0.50f, dims.height}, ink);
+  label (message, canvas.ui.Get (), {dims.width * 0.50f + 4, bottom + 6, dims.width - 14, dims.height}, accent, true);
 
   float left = text_left (), origin = left - offset_x;
-  if (numbers) fill ({0, header, gutter (), bottom}, chrome);
+  if (numbers) fill ({0, 0, gutter (), bottom}, chrome);
   for (size_t i = 0; i < rows.size (); ++i)
     {
-      float y = header + top_padding + float (i) * row_height;
+      float y = top_padding + float (i) * row_height;
       if (y >= bottom) break;
-      const auto &row = rows[i];
-      bool focused = active && *active == i;
+      auto &row = rows[i];
+      decorate (row);
+      bool focused = selected && active && *active == i;
       if (focused)
         fill ({numbers ? gutter () : 0, y, dims.width, std::min (bottom, y + row_height)},
               blend (paper, ink, 0.045f));
       if (numbers)
-        label (std::to_wstring (top + i + 1), ui.Get (),
+        label (std::to_wstring (desktop::line_label (numbers, row.line, current_line)), canvas.ui.Get (),
                {0, y + 4, gutter () - 9, std::min (bottom, y + row_height)},
                focused ? accent : muted, true);
-      target->PushAxisAlignedClip ({left, y, dims.width, std::min (bottom, y + row_height)}, D2D1_ANTIALIAS_MODE_ALIASED);
-      draw_selection (row, y, dims.width);
+      bool more = origin + row.width > dims.width || row.end () < row.line_end;
+      float edge_y = std::min (bottom, y + row_height);
+      if (offset_x > 0 && row.width > 0)
+        label (L"‹", canvas.ui.Get (), {left - 11, y + 4, left, edge_y}, accent);
+      if (more)
+        label (L"›", canvas.ui.Get (), {dims.width - 11, y + 4, dims.width, edge_y}, accent);
+      canvas.target->PushAxisAlignedClip ({left, y, dims.width - (more ? 14 : 0), edge_y},
+                                         D2D1_ANTIALIAS_MODE_ALIASED);
+      for (auto &span : row.spans)
+        if (span.background)
+          draw_range (row, span.range.startPosition, span.range.startPosition + span.range.length,
+                      y, D2D1::ColorF (colors[span.color], .27f));
+      if (!focused || composition.empty ()) draw_selection (row, y, dims.width);
       auto run = display_run (row, focused);
-      brush->SetColor (ink);
+      canvas.brush->SetColor (ink);
       if (run.shape)
-        target->DrawTextLayout ({origin, y + 2}, run.shape.Get (), brush.Get (),
+        canvas.target->DrawTextLayout ({origin, y + 2}, run.shape.Get (), canvas.brush.Get (),
                                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+      if (row.folded)
+        {
+          float x = origin + text_x (run.shape.Get (), run.length, run.length) + 4;
+          label (L"…", canvas.ui.Get (), {x, y + 4, x + 24, y + row_height}, accent);
+        }
       if (focused && GetFocus () == window)
         {
           float x = origin + text_x (run.shape.Get (), run.cursor, run.length);
-          fill ({x, y + 2, x + 1.5f, y + row_height - 2}, accent);
+          if (cursor_type == 1)
+            fill ({x, y + 2, x + space_width, y + row_height - 2}, D2D1::ColorF (colors[2], .38f));
+          else if (cursor_type == 2)
+            fill ({x, y + row_height - 3, x + space_width, y + row_height - 1}, accent);
+          else fill ({x, y + 2, x + 1.5f, y + row_height - 2}, accent);
         }
+      canvas.target->PopAxisAlignedClip ();
+    }
+  if (selected && canvas.welcome.visible && composition.empty ()) paint_welcome ();
+}
+
+void
+Canvas::paint (HWND window)
+{
+  if (!focused || !create_target (window)) return;
+  auto &colors = focused->colors;
+  target->BeginDraw ();
+  target->Clear (blend (D2D1::ColorF (colors[1]), D2D1::ColorF (colors[0]), .25f));
+  focused->paint_header (target->GetSize ().width);
+  for (auto &[id, surface] : visible)
+    {
+      const auto &box = surface->box;
+      target->SetTransform (D2D1::Matrix3x2F::Translation (float (box.x), float (box.y)));
+      target->PushAxisAlignedClip ({0, 0, float (box.width), float (box.height)}, D2D1_ANTIALIAS_MODE_ALIASED);
+      surface->paint_pane (window, surface.get () == focused);
       target->PopAxisAlignedClip ();
     }
+  target->SetTransform (D2D1::Matrix3x2F::Identity ());
   if (target->EndDraw () == D2DERR_RECREATE_TARGET)
     {
       brush.Reset ();

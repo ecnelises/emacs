@@ -69,12 +69,12 @@ with tempfile.TemporaryDirectory(prefix="palette ") as tmp:
         assert b"\x1b[48;2;253;246;227m" in screen
         screen = step(b"\x1bxload-theme\rsystem\r", b"Theme system")
         assert b"\x1b[38;5;5mdef" in screen
-        step(b"\x1bxset-font-weight\rsemibold\r", b"Cocoa font weight: semibold")
+        step(b"\x1bxset-font-weight\rsemibold\r", b"Font weight: semibold")
         font = b"\x1bxset-frame-font\r"
-        step(font + b"IBM Plex Mono-18\r", b"Cocoa font: IBM Plex Mono 18 pt")
+        step(font + b"IBM Plex Mono-18\r", b"Font: IBM Plex Mono 18 pt")
         step(font + b"Menlo-99\r", b"optional size from 9 to 42")
-        step(font + b"\r", b"Cocoa font: IBM Plex Mono 18 pt")
-        step(font + b"Menlo-Regular\r", b"Cocoa font: Menlo-Regular 18 pt")
+        step(font + b"\r", b"Font: IBM Plex Mono 18 pt")
+        step(font + b"Menlo-Regular\r", b"Font: Menlo-Regular 18 pt")
         step(b"\x1bxtext-scale-increase\r", b"Font size 19")
         step(b"\x1bxtext-scale-reset\r", b"Font size 18")
     with session(root, source, CONFIG_THEME="solarized-dark") as step:

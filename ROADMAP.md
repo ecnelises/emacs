@@ -7,6 +7,11 @@ was retired in `c38c4275605`. Status here describes the executable that
 ships. For keys and migration see [Daily](scheme/DAILY.md),
 [Workbench](scheme/WORKBENCH.md) and [Live extensions](scheme/EXTENSIONS.md).
 
+The same `revemacs` executable selects Cocoa, Win32 or GTK when
+available. Pass `-nw` for terminal editing. Windows and GTK share the
+Scheme desktop command loop, buffer tabs and split panes. The Cocoa
+display and Metal measurements below are specific to macOS.
+
 ### P0 · Display and Metal
 
 The default Cocoa renderer uses a Metal compute pipeline for outline

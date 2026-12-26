@@ -67,7 +67,7 @@
   ;; fall back to a visibly marked directory listing, but a failed query
   ;; must never broaden a search or replacement.
   (define (walk-project workspace root recursive? visit skip! check! . fallback)
-    (define prefix (if (equal? root "/") "/" (string-append root "/")))
+    (define prefix (directory-prefix root))
     (define open (make-hashtable string-hash string=?))
     (define picker? (pair? fallback))
     (define members
@@ -94,7 +94,7 @@
                                     (= (info dir scratch) 2) (descend? dir name))))
                      (hashtable-set! dirs dir ok?)
                      ok?)))))
-    (define (relative path) (substring path (string-length prefix) (string-length path)))
+    (define (relative path) (slash-path (substring path (string-length prefix) (string-length path))))
     (define (walk-dir d)
       (let ((files (guard (c (else (skip!) '())) (directory-list d))))
         (for-each
@@ -122,7 +122,7 @@
         (vector-for-each
           (lambda (name)
             (check!)
-            (let ((p (path-build root name)))
+            (let ((p (path-build root (native-path name))))
               (when (and (not (path-absolute? name)) (not (hashtable-contains? open p))
                          (inside? (path-parent p)) (= (info p scratch) 1))
                 (visit p #f name))))
@@ -225,9 +225,6 @@
   (define-record-type sidebar-tree (fields root rows indices reveal))
   (define (sidebar-index tree path)
     (and tree path (hashtable-ref (sidebar-tree-indices tree) path #f)))
-  (define (directory-prefix path)
-    (if (equal? path "/") "/" (string-append path "/")))
-
   ;; Publish a complete snapshot after navigation. Redisplay only reads it.
   (define (make-sidebar current-dir pick visit)
     (define tree #f)

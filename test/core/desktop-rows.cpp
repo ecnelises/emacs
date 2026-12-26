@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "chez-desktop.h"
+#include <cstdlib>
+
+namespace {
+struct Row : rev::desktop::RowSource
+{
+  // Model a non-copyable native text layout.
+  std::unique_ptr<int> layout;
+};
+
+void
+check (bool value)
+{
+  if (!value) std::abort ();
+}
+}
+
+int
+main ()
+{
+  rev::desktop::RowBatch<Row> batch;
+  std::vector<Row> visible;
+  int layouts = 0;
+  auto add = [&] (size_t line, size_t from, std::string_view text, int face, bool folded = false) {
+    uint32_t span[] = {0, 1, uint32_t (face)};
+    auto &row = batch.prepare (visible, line, from, from + 10, folded, text,
+                               reinterpret_cast<const uint8_t *> (span), 1);
+    if (!row.reused ()) row.layout = std::make_unique<int> (++layouts);
+  };
+  batch.begin ();
+  add (0, 0, "a", 7);
+  add (1, 11, "汉字", 2);
+  add (7, 77, "style", 1);
+  add (8, 88, "old", 3);
+  batch.publish (visible);
+  check (layouts == 4);
+
+  // Simulate an interrupted redraw. Reading the old frame is still safe.
+  batch.begin ();
+  add (1, 12, "汉字", 2);
+  check (*visible[1].layout == 2 && visible[1].from == 11);
+  batch.begin ();
+  add (1, 13, "汉字", 2, true);
+  add (7, 79, "style", 5);
+  add (8, 90, "new", 3);
+  add (9, 101, "new", 3);
+  batch.publish (visible);
+  check (layouts == 7 && visible.size () == 4);
+  check (*visible[0].layout == 2 && visible[0].from == 13 && visible[0].line_end == 23 && visible[0].folded);
+  check (*visible[1].layout == 5 && *visible[2].layout == 6 && *visible[3].layout == 7);
+
+  batch.begin ();
+  add (0, 0, "before", 1);
+  add (1, 10, "汉字", 2);
+  batch.publish (visible);
+  check (layouts == 8 && *visible[1].layout == 2 && !visible[1].folded);
+  // A font or palette change must invalidate even an exact match.
+  batch.invalidate ();
+  batch.begin ();
+  add (1, 10, "汉字", 2);
+  batch.publish (visible);
+  check (layouts == 9 && *visible[0].layout == 9);
+  batch.begin ();
+  batch.publish (visible);
+  check (visible.empty ());
+}

@@ -27,7 +27,7 @@
       (fail "Invalid path"))
     (let* ((joined (if (path-absolute? raw) raw (path-build root raw)))
            (p (absolute-path joined))
-           (prefix (if (equal? root "/") "/" (string-append root "/"))))
+           (prefix (directory-prefix root)))
       (unless (and (>= (string-length p) (string-length prefix))
                    (string=? prefix (substring p 0 (string-length prefix))))
         (fail "Path outside workspace root"))
@@ -40,10 +40,10 @@
       p))
 
   (define (relative-path root full)
-    (let ((prefix (if (equal? root "/") "/" (string-append root "/"))))
+    (let ((prefix (directory-prefix root)))
       (if (and (>= (string-length full) (string-length prefix))
                (string=? prefix (substring full 0 (string-length prefix))))
-          (substring full (string-length prefix) (string-length full))
+          (slash-path (substring full (string-length prefix) (string-length full)))
           full)))
 
   (define (line-of text offset)

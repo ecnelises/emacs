@@ -94,6 +94,14 @@ java/emacs.keystore binary
 Makefile.in diff=make
 *[-.]sh diff=shell
 *.texi diff=texinfo
+
+# These entry points also run from a Windows checkout mounted in WSL.
+# A CR in the interpreter line prevents the kernel from starting /bin/sh.
+scheme/run text eol=lf diff=shell
+scheme/chez text eol=lf diff=shell
+scheme/chez-edit text eol=lf diff=shell
+test/core/chez-*.sh text eol=lf
+etc/revemacs.desktop text eol=lf
 #
 # Diff hunk header special-case file names.
 admin/build-configs diff=perl

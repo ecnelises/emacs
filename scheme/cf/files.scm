@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf files)
   (export load-text load-source save-text load-bytes save-bytes absolute-path ssh-path? native-ssh-path?
-          load-coded save-coded coding-name encode-text file-version)
+          load-coded save-coded coding-name encode-text file-version
+          native-path slash-path directory-prefix)
   (import (chezscheme))
   (define save (foreign-procedure "cf_file_save" (string int u8* size_t u8* size_t) int))
 
@@ -11,6 +12,18 @@
   (define (ssh-path? path)
     (or (native-ssh-path? path)
         (and (string? path) (>= (string-length path) 6) (string=? (substring path 0 6) "ssh://"))))
+  ;; Git and file URIs use slash separators. Keep filesystem comparisons
+  ;; in the spelling returned by current-directory. On Unix a backslash
+  ;; can be part of a literal file name.
+  (define (separators path from to)
+    (if (char=? (directory-separator) #\/) path
+        (let ((s (string-copy path)))
+          (do ((i 0 (+ i 1))) ((= i (string-length s)) s)
+            (when (char=? (string-ref s i) from) (string-set! s i to))))))
+  (define (native-path path) (separators path #\/ #\\))
+  (define (slash-path path) (separators path #\\ #\/))
+  (define (directory-prefix path) (path-build (native-path path) ""))
+
   ;; Resolve the parent only. Guarded writes check the last component.
   (define (absolute-path path)
     (when (ssh-path? path) (error 'file "This operation needs a local file"))

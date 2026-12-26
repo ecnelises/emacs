@@ -1,33 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "chez-win-draw.h"
+#include "chez-desktop.h"
 #include "chez-win-gui-resource.h"
 #include <windowsx.h>
 #include <imm.h>
 #include <shobjidl.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <climits>
 #include <cstring>
 #include <cwchar>
-#include <deque>
 #include <memory>
 
 namespace {
 using namespace rev::win;
+using namespace rev::desktop;
 using Microsoft::WRL::ComPtr;
 
 constexpr wchar_t window_class[] = L"RevEmacs.Editor";
-enum EventKind { idle, insert, key, point, scroll, refresh, quit, buffer };
 enum Menu { file_new = 100, file_open, file_save, file_save_as, file_close, file_quit,
             edit_undo, edit_redo, edit_cut, edit_copy, edit_paste, edit_select_all, edit_commands,
+            edit_find, view_workbench, view_terminal, view_repl, view_larger, view_smaller, view_reset, view_theme,
+            view_below, view_right, view_other, view_delete, view_only, view_balance,
             first_buffer = 1000, last_buffer = 9999 };
-struct Event
-{
-  EventKind kind;
-  std::string text {};
-  int64_t value = 0;
-  int64_t flags = 0;
-};
 
 struct ImeContext
 {
@@ -37,13 +33,11 @@ struct ImeContext
   ~ImeContext () { if (value) ImmReleaseContext (window, value); }
 };
 
-struct Window
+struct Window : Input
 {
   HWND hwnd = nullptr;
   HMENU buffers = nullptr;
-  EditorSurface surface;
-  std::deque<Event> events;
-  std::string payload;
+  Canvas canvas;
   std::wstring caption;
   wchar_t high = 0;
   bool has_com = false, dragging = false, composing = false;
@@ -57,15 +51,14 @@ struct Window
     if (old_dpi) SetThreadDpiAwarenessContext (old_dpi);
   }
 
-  void action (const char *name, int flags = 0) { events.push_back ({key, name, 0, flags}); }
   bool open ();
   void menu (UINT command);
   LRESULT message (UINT msg, WPARAM wp, LPARAM lp);
 
   void place_ime ()
   {
-    if (GetFocus () != hwnd) return;
-    auto rc = surface.caret (hwnd);
+    if (GetFocus () != hwnd || !canvas.focused) return;
+    auto rc = canvas.focused->caret ();
     if (!rc) return;
     SetCaretPos (rc->left, rc->top);
     ImeContext context (hwnd);
@@ -88,6 +81,8 @@ struct Window
 
   void composition (HIMC context, LPARAM flags)
   {
+    if (!canvas.focused) return;
+    auto &surface = *canvas.focused;
     auto get = [context] (DWORD index) {
       LONG bytes = ImmGetCompositionStringW (context, index, nullptr, 0);
       if (bytes <= 0 || bytes % sizeof (wchar_t)) return std::wstring {};
@@ -123,15 +118,9 @@ struct Window
     else events.push_back ({insert, utf8 ({chars + 1, 1})});
   }
 
-  void mouse (LPARAM lp, int flags)
+  void mouse (LPARAM lp, int flags, bool drag = false)
   {
-    if (auto at = surface.hit (hwnd, {GET_X_LPARAM (lp), GET_Y_LPARAM (lp)}))
-      {
-        Event event {point, {}, int64_t (*at), flags};
-        if (flags == 1 && !events.empty () && events.back ().kind == point && events.back ().flags == 1)
-          events.back () = std::move (event);
-        else events.push_back (std::move (event));
-      }
+    canvas.mouse (canvas.logical (GET_X_LPARAM (lp)), canvas.logical (GET_Y_LPARAM (lp)), flags, drag, *this);
   }
 };
 
@@ -158,21 +147,23 @@ Window::open ()
   old_dpi = SetThreadDpiAwarenessContext (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   auto result = CoInitializeEx (nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
   has_com = SUCCEEDED (result);
-  if (!surface.initialize ()) return false;
+  if (!canvas.initialize ()) return false;
   HINSTANCE instance = GetModuleHandleW (nullptr);
   WNDCLASSW cls {};
   cls.style = CS_DBLCLKS;
   cls.hInstance = instance;
   cls.hCursor = LoadCursorW (nullptr, IDC_IBEAM);
-  cls.hIcon = LoadIconW (nullptr, IDI_APPLICATION);
+  cls.hIcon = LoadIconW (instance, MAKEINTRESOURCEW (ID_GUI_ICON));
   cls.lpfnWndProc = window_proc;
   cls.lpszClassName = window_class;
   if (!RegisterClassW (&cls) && GetLastError () != ERROR_CLASS_ALREADY_EXISTS) return false;
   HMENU bar = CreateMenu (), file = CreatePopupMenu (), edit = CreatePopupMenu ();
+  HMENU view = CreatePopupMenu ();
   buffers = CreatePopupMenu ();
   AppendMenuW (bar, MF_POPUP, reinterpret_cast<UINT_PTR> (file), L"&File");
   AppendMenuW (bar, MF_POPUP, reinterpret_cast<UINT_PTR> (edit), L"&Edit");
   AppendMenuW (bar, MF_POPUP, reinterpret_cast<UINT_PTR> (buffers), L"&Buffers");
+  AppendMenuW (bar, MF_POPUP, reinterpret_cast<UINT_PTR> (view), L"&View");
   AppendMenuW (file, MF_STRING, file_new, L"&New buffer\tCtrl+Shift+N");
   AppendMenuW (file, MF_STRING, file_open, L"&Open…\tCtrl+O");
   AppendMenuW (file, MF_STRING, file_save, L"&Save\tCtrl+S");
@@ -188,7 +179,24 @@ Window::open ()
   AppendMenuW (edit, MF_STRING, edit_paste, L"&Paste\tCtrl+V");
   AppendMenuW (edit, MF_STRING, edit_select_all, L"Select &All\tCtrl+Shift+A");
   AppendMenuW (edit, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW (edit, MF_STRING, edit_find, L"&Find…\tCtrl+Shift+F");
   AppendMenuW (edit, MF_STRING, edit_commands, L"&Commands…\tAlt+X");
+  AppendMenuW (view, MF_STRING, view_workbench, L"&Workbench\tC-c W");
+  AppendMenuW (view, MF_STRING, view_terminal, L"Project &terminal\tC-c t");
+  AppendMenuW (view, MF_STRING, view_repl, L"Scheme RE&PL\tC-c z z");
+  AppendMenuW (view, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW (view, MF_STRING, view_below, L"Split &below\tC-x 2");
+  AppendMenuW (view, MF_STRING, view_right, L"Split ri&ght\tC-x 3");
+  AppendMenuW (view, MF_STRING, view_other, L"&Next pane\tC-x o");
+  AppendMenuW (view, MF_STRING, view_delete, L"&Close pane\tC-x 0");
+  AppendMenuW (view, MF_STRING, view_only, L"&Keep only this pane\tC-x 1");
+  AppendMenuW (view, MF_STRING, view_balance, L"Ba&lance panes\tC-c w b");
+  AppendMenuW (view, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW (view, MF_STRING, view_larger, L"Zoom &in\tCtrl++");
+  AppendMenuW (view, MF_STRING, view_smaller, L"Zoom &out\tCtrl+-");
+  AppendMenuW (view, MF_STRING, view_reset, L"&Reset zoom\tCtrl+0");
+  AppendMenuW (view, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW (view, MF_STRING, view_theme, L"Toggle light or &dark");
   auto scale = GetDpiForSystem ();
   auto window = CreateWindowExW (0, window_class, L"Rev Emacs", WS_OVERLAPPEDWINDOW | WS_VSCROLL,
                                 CW_USEDEFAULT, CW_USEDEFAULT, MulDiv (1000, scale, 96),
@@ -198,7 +206,8 @@ Window::open ()
       DestroyMenu (bar);
       return false;
     }
-  surface.dpi_changed (hwnd, GetDpiForWindow (hwnd));
+  canvas.dpi_changed (hwnd, GetDpiForWindow (hwnd));
+  DragAcceptFiles (hwnd, TRUE);
   ShowWindow (hwnd, SW_SHOWNORMAL);
   return true;
 }
@@ -221,6 +230,20 @@ Window::menu (UINT command)
     case edit_paste: action ("paste"); break;
     case edit_select_all: action ("select-all"); break;
     case edit_commands: action ("commands"); break;
+    case edit_find: action ("find"); break;
+    case view_workbench: action ("workbench"); break;
+    case view_terminal: action ("terminal"); break;
+    case view_repl: action ("repl"); break;
+    case view_below: action ("C-x 2"); break;
+    case view_right: action ("C-x 3"); break;
+    case view_other: action ("C-x o"); break;
+    case view_delete: action ("C-x 0"); break;
+    case view_only: action ("C-x 1"); break;
+    case view_balance: action ("C-c w b"); break;
+    case view_larger: action ("s-="); break;
+    case view_smaller: action ("s--"); break;
+    case view_reset: action ("s-0"); break;
+    case view_theme: action ("s-L"); break;
     default:
       if (command >= first_buffer && command <= last_buffer)
         events.push_back ({buffer, {}, int64_t (command - first_buffer)});
@@ -257,6 +280,20 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
     case WM_CLOSE:
       events.push_back ({quit});
       return 0;
+    case WM_DROPFILES:
+      {
+        auto drop = reinterpret_cast<HDROP> (wp);
+        struct Finish { HDROP h; ~Finish () { DragFinish (h); } } finish {drop};
+        auto count = DragQueryFileW (drop, 0xffffffff, nullptr, 0);
+        for (UINT i = 0; i < count; ++i)
+          {
+            auto n = DragQueryFileW (drop, i, nullptr, 0);
+            std::wstring file (n + 1, L'\0');
+            if (n && DragQueryFileW (drop, i, file.data (), n + 1) == n)
+              events.push_back ({open_path, utf8 ({file.data (), n})});
+          }
+        return 0;
+      }
     case WM_NCDESTROY:
       {
         auto old = std::exchange (hwnd, nullptr);
@@ -273,14 +310,14 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
     case WM_DPICHANGED:
       {
         const auto &rect = *reinterpret_cast<RECT *> (lp);
-        surface.dpi_changed (hwnd, HIWORD (wp));
+        canvas.dpi_changed (hwnd, HIWORD (wp));
         SetWindowPos (hwnd, nullptr, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
                       SWP_NOACTIVATE | SWP_NOZORDER);
         events.push_back ({refresh});
         return 0;
       }
     case WM_SIZE:
-      surface.resized (hwnd);
+      canvas.resized (hwnd);
       if (wp != SIZE_MINIMIZED) events.push_back ({refresh});
       return 0;
     case WM_ERASEBKGND: return 1;
@@ -288,7 +325,7 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
       {
         PAINTSTRUCT paint;
         BeginPaint (hwnd, &paint);
-        try { surface.paint (hwnd); }
+        try { canvas.paint (hwnd); }
         catch (...) { EndPaint (hwnd, &paint); return 0; }
         EndPaint (hwnd, &paint);
         return 0;
@@ -306,35 +343,101 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND:
       menu (LOWORD (wp));
       return 0;
+    case WM_SETCURSOR:
+      if (LOWORD (lp) == HTCLIENT)
+        {
+          POINT p;
+          if (GetCursorPos (&p) && ScreenToClient (hwnd, &p))
+            {
+              auto x = canvas.logical (p.x), y = canvas.logical (p.y);
+              auto divider = canvas.divider_at (x, y);
+              bool link = !composing && canvas.welcome.hit (x, y) >= 0;
+              if (divider.id || link || y < header_height)
+                {
+                  auto shape = divider.id ? (divider.vertical ? IDC_SIZEWE : IDC_SIZENS)
+                                          : (link ? IDC_HAND : IDC_ARROW);
+                  SetCursor (LoadCursorW (nullptr, shape));
+                  return TRUE;
+                }
+            }
+        }
+      break;
     case WM_LBUTTONDOWN:
       SetFocus (hwnd);
+      if (canvas.tabs.click (int (canvas.logical (GET_X_LPARAM (lp))), int (canvas.logical (GET_Y_LPARAM (lp))),
+                             int (canvas.dimensions (hwnd).width), *this)) return 0;
+      if (!composing && canvas.welcome.click (canvas.logical (GET_X_LPARAM (lp)),
+                                             canvas.logical (GET_Y_LPARAM (lp)), *this)) return 0;
       dragging = true;
       SetCapture (hwnd);
+      if (canvas.start_drag (canvas.logical (GET_X_LPARAM (lp)), canvas.logical (GET_Y_LPARAM (lp)), *this))
+        return 0;
       mouse (lp, (wp & MK_SHIFT) != 0);
       return 0;
     case WM_LBUTTONDBLCLK:
+      if (canvas.divider_at (canvas.logical (GET_X_LPARAM (lp)), canvas.logical (GET_Y_LPARAM (lp))).id)
+        return 0;
       mouse (lp, 2);
       return 0;
     case WM_MOUSEMOVE:
-      if (dragging && (wp & MK_LBUTTON)) mouse (lp, true);
+      if (dragging && (wp & MK_LBUTTON)) mouse (lp, 1, true);
+      else if (canvas.welcome.visible)
+        {
+          int hover = canvas.welcome.hit (canvas.logical (GET_X_LPARAM (lp)), canvas.logical (GET_Y_LPARAM (lp)));
+          if (hover != std::exchange (canvas.welcome.hover, hover))
+            {
+              TRACKMOUSEEVENT track {sizeof track, TME_LEAVE, hwnd, 0};
+              TrackMouseEvent (&track);
+              InvalidateRect (hwnd, nullptr, FALSE);
+            }
+        }
+      return 0;
+    case WM_MOUSELEAVE:
+      if (std::exchange (canvas.welcome.hover, -1) >= 0) InvalidateRect (hwnd, nullptr, FALSE);
       return 0;
     case WM_LBUTTONUP:
-      if (dragging) ReleaseCapture ();
+      if (dragging)
+        {
+          canvas.resize_drag (canvas.logical (GET_X_LPARAM (lp)), canvas.logical (GET_Y_LPARAM (lp)), *this);
+          canvas.divider = {};
+          dragging = false;
+          if (GetCapture () == hwnd) ReleaseCapture ();
+        }
       return 0;
     case WM_CAPTURECHANGED:
+      canvas.divider = {};
       dragging = false;
       return 0;
+    case WM_MOUSEHWHEEL:
     case WM_MOUSEWHEEL:
       {
+        POINT p {GET_X_LPARAM (lp), GET_Y_LPARAM (lp)};
+        ScreenToClient (hwnd, &p);
+        auto *surface = canvas.at (canvas.logical (p.x), canvas.logical (p.y));
+        if (!surface) surface = canvas.focused;
+        if (!surface) return 0;
+        if (msg == WM_MOUSEHWHEEL || (GET_KEYSTATE_WPARAM (wp) & (MK_SHIFT | MK_CONTROL)) == MK_SHIFT)
+          {
+            auto delta = float (GET_WHEEL_DELTA_WPARAM (wp)) / WHEEL_DELTA;
+            surface->pan (msg == WM_MOUSEHWHEEL ? delta : -delta);
+            place_ime ();
+            InvalidateRect (hwnd, nullptr, FALSE);
+            return 0;
+          }
         wheel += GET_WHEEL_DELTA_WPARAM (wp);
         int turns = wheel / WHEEL_DELTA;
         wheel %= WHEEL_DELTA;
+        if (GET_KEYSTATE_WPARAM (wp) & MK_CONTROL)
+          {
+            if (turns) action (turns > 0 ? "s-=" : "s--");
+            return 0;
+          }
         UINT lines = 3;
         SystemParametersInfoW (SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
         if (turns)
           {
-            auto steps = lines == WHEEL_PAGESCROLL ? surface.viewport (hwnd).first : lines;
-            events.push_back ({scroll, {}, -int64_t (turns) * steps});
+            auto steps = lines == WHEEL_PAGESCROLL ? surface->viewport () >> 16 : lines;
+            events.push_back ({scroll, {}, -int64_t (turns) * steps, surface->box.id});
           }
         return 0;
       }
@@ -359,17 +462,36 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
         return 0;
       }
     case WM_SYSKEYDOWN:
-      if (!composing && wp == 'X') { action ("commands"); return 0; }
-      if (!composing && wp == 'W') { action ("copy"); return 0; }
+      if (!composing && wp >= VK_LEFT && wp <= VK_DOWN)
+        {
+          meta (special_key (wp), false, GetKeyState (VK_SHIFT) < 0);
+          return 0;
+        }
       break;
     case WM_SYSCHAR:
-      if (wp == 'x' || wp == 'X' || wp == 'w' || wp == 'W') return 0;
-      break;
+      {
+        // Use translated characters for M-:, M-< and punctuation on
+        // non-US keyboards. Alt+Space still opens the system menu.
+        if (composing) break;
+        bool shift = GetKeyState (VK_SHIFT) < 0;
+        if (wp == VK_RETURN) meta ("RET", false, shift);
+        else if (wp == VK_BACK) meta ("DEL", false, false);
+        else if (!meta_character (uint32_t (wp), false, shift)) break;
+        return 0;
+      }
     case WM_KEYDOWN:
       {
         bool ctrl = GetKeyState (VK_CONTROL) < 0, shift = GetKeyState (VK_SHIFT) < 0;
         bool altgr = ctrl && GetKeyState (VK_RMENU) < 0;
         if (composing || wp == VK_PROCESSKEY || altgr) break;
+        if (ctrl && GetKeyState (VK_MENU) < 0)
+          {
+            if (wp >= 'A' && wp <= 'Z') meta_character (uint32_t (wp), true, shift);
+            else if (wp >= VK_LEFT && wp <= VK_DOWN) meta (special_key (wp), true, shift);
+            else if (wp == VK_SPACE) meta ("SPC", true, false);
+            else break;
+            return 0;
+          }
         if (wp == VK_INSERT && (ctrl || shift)) { action (ctrl ? "copy" : "paste"); return 0; }
         if (wp == VK_DELETE && shift) { action ("cut"); return 0; }
         if (wp == VK_SPACE && ctrl) { action ("mark"); return 0; }
@@ -398,7 +520,7 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
       }
     case WM_IME_ENDCOMPOSITION:
       composing = false;
-      surface.set_composition (hwnd, {}, 0);
+      if (canvas.focused) canvas.focused->set_composition (hwnd, {}, 0);
       return 0;
     case WM_IME_CHAR:
     case WM_CHAR:
@@ -417,19 +539,6 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
   return DefWindowProcW (hwnd, msg, wp, lp);
 }
 
-std::string_view
-bytes (const uint8_t *s, size_t size)
-{
-  return {size ? reinterpret_cast<const char *> (s) : "", size};
-}
-
-struct Dialog
-{
-  std::wstring title, result;
-  std::vector<std::wstring> choices;
-  int picked = -1;
-};
-
 std::wstring
 input_text (HWND input)
 {
@@ -440,62 +549,65 @@ input_text (HWND input)
   return result;
 }
 
-void
-filter_choices (HWND dialog, const Dialog &data)
+struct Dialog
 {
-  auto text = input_text (GetDlgItem (dialog, ID_GUI_INPUT));
-  auto list = GetDlgItem (dialog, ID_GUI_RESULTS);
-  SendMessageW (list, WM_SETREDRAW, FALSE, 0);
-  SendMessageW (list, LB_RESETCONTENT, 0, 0);
-  for (size_t i = 0; i < data.choices.size (); ++i)
-    {
-      const auto &label = data.choices[i];
-      if (!text.empty () && FindNLSStringEx (LOCALE_NAME_INVARIANT, FIND_FROMSTART | NORM_IGNORECASE,
-          label.c_str (), int (label.size ()), text.c_str (), int (text.size ()), nullptr, nullptr, nullptr, 0) < 0)
-        continue;
-      auto row = SendMessageW (list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM> (label.c_str ()));
-      if (row >= 0) SendMessageW (list, LB_SETITEMDATA, row, LPARAM (i));
-    }
-  SendMessageW (list, LB_SETCURSEL, 0, 0);
-  SendMessageW (list, WM_SETREDRAW, TRUE, 0);
-  InvalidateRect (list, nullptr, TRUE);
-}
+  std::wstring title, result;
+};
 
 INT_PTR CALLBACK
 dialog_proc (HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
 try
 {
-  auto *data = reinterpret_cast<Dialog *> (GetWindowLongPtrW (dialog, DWLP_USER));
   if (msg == WM_INITDIALOG)
     {
-      data = reinterpret_cast<Dialog *> (lp);
       SetWindowLongPtrW (dialog, DWLP_USER, lp);
-      SetWindowTextW (dialog, data->title.c_str ());
-      SendDlgItemMessageW (dialog, ID_GUI_INPUT, EM_SETLIMITTEXT, 8192, 0);
-      if (!data->choices.empty ()) filter_choices (dialog, *data);
+      SetWindowTextW (dialog, reinterpret_cast<Dialog *> (lp)->title.c_str ());
       return TRUE;
     }
-  if (msg != WM_COMMAND || !data) return FALSE;
-  if (LOWORD (wp) == IDCANCEL)
-    { EndDialog (dialog, IDCANCEL); return TRUE; }
-  if (LOWORD (wp) == ID_GUI_INPUT && HIWORD (wp) == EN_CHANGE && !data->choices.empty ())
-    { filter_choices (dialog, *data); return TRUE; }
-  if (LOWORD (wp) == IDOK || (LOWORD (wp) == ID_GUI_RESULTS && HIWORD (wp) == LBN_DBLCLK))
-    {
-      if (data->choices.empty ()) data->result = input_text (GetDlgItem (dialog, ID_GUI_INPUT));
-      else
-        {
-          auto list = GetDlgItem (dialog, ID_GUI_RESULTS);
-          auto row = SendMessageW (list, LB_GETCURSEL, 0, 0);
-          if (row < 0) return TRUE;
-          data->picked = int (SendMessageW (list, LB_GETITEMDATA, row, 0));
-        }
-      EndDialog (dialog, IDOK);
-      return TRUE;
-    }
-  return FALSE;
+  if (msg != WM_COMMAND || (LOWORD (wp) != IDOK && LOWORD (wp) != IDCANCEL)) return FALSE;
+  if (LOWORD (wp) == IDOK)
+    reinterpret_cast<Dialog *> (GetWindowLongPtrW (dialog, DWLP_USER))->result
+      = input_text (GetDlgItem (dialog, ID_GUI_INPUT));
+  EndDialog (dialog, LOWORD (wp));
+  return TRUE;
 }
 catch (...) { EndDialog (dialog, IDCANCEL); return TRUE; }
+
+// Keep the dialog alive between Scheme queries. Candidate order and
+// identity are determined by the same matcher as in the terminal.
+struct Picker
+{
+  HWND hwnd = nullptr;
+  std::optional<PickerAction> action;
+
+  bool shortcut (const MSG &msg, HWND list)
+  {
+    if (msg.message == WM_SYSKEYDOWN && (msg.wParam == 'P' || msg.wParam == 'N'))
+      action = msg.wParam == 'P' ? previous_pick : next_pick;
+    else if (msg.message != WM_KEYDOWN) return false;
+    else if (msg.wParam == VK_TAB && !(GetKeyState (VK_SHIFT) < 0)) action = complete_pick;
+    else if (msg.wParam == VK_RETURN && GetKeyState (VK_CONTROL) < 0) action = literal_pick;
+    else if (msg.wParam == VK_UP || msg.wParam == VK_DOWN || msg.wParam == VK_PRIOR || msg.wParam == VK_NEXT)
+      SendMessageW (list, WM_KEYDOWN, msg.wParam, msg.lParam);
+    else return false;
+    return true;
+  }
+};
+Picker picker;
+
+INT_PTR CALLBACK
+picker_proc (HWND dialog, UINT msg, WPARAM wp, LPARAM)
+{
+  if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD (wp) == IDCANCEL)) picker.action = cancel_pick;
+  else if (msg != WM_COMMAND) return FALSE;
+  else if (LOWORD (wp) == ID_GUI_INPUT && HIWORD (wp) == EN_CHANGE) picker.action = edit_pick;
+  else if (LOWORD (wp) == IDOK || (LOWORD (wp) == ID_GUI_RESULTS && HIWORD (wp) == LBN_DBLCLK))
+    picker.action = accept_pick;
+  else return FALSE;
+  // A synchronous WM_SETTEXT can arrive while the message pump is waiting.
+  PostMessageW (dialog, WM_NULL, 0, 0);
+  return TRUE;
+}
 
 class Clipboard
 {
@@ -509,7 +621,7 @@ public:
 
 extern "C" {
 int
-cf_win_gui_open () noexcept
+cf_desktop_open () noexcept
 try
 {
   auto window = std::make_unique<Window> ();
@@ -519,10 +631,10 @@ try
 }
 catch (...) { return 0; }
 
-void cf_win_gui_close () { editor.reset (); }
+void cf_desktop_close () { editor.reset (); }
 
 int
-cf_win_gui_next (uint8_t *fields) noexcept
+cf_desktop_next (uint8_t *fields, unsigned timeout) noexcept
 try
 {
   while (editor->events.empty ())
@@ -530,91 +642,118 @@ try
       MSG message;
       if (!PeekMessageW (&message, nullptr, 0, 0, PM_REMOVE))
         {
-          if (MsgWaitForMultipleObjectsEx (0, nullptr, 100, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+          if (MsgWaitForMultipleObjectsEx (0, nullptr, timeout, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
             return idle;
           continue;
         }
       if (message.message == WM_QUIT) return quit;
+      // Consume zoom shortcuts before TranslateMessage can enqueue
+      // printable WM_CHAR events on an international keyboard.
+      if (message.hwnd == editor->hwnd && message.message == WM_KEYDOWN && !editor->composing
+          && GetKeyState (VK_CONTROL) < 0 && GetKeyState (VK_MENU) >= 0)
+        {
+          auto key = message.wParam;
+          if (key == VK_OEM_PLUS || key == VK_ADD) { editor->action ("s-="); continue; }
+          if (key == VK_OEM_MINUS || key == VK_SUBTRACT) { editor->action ("s--"); continue; }
+          if (key == '0' || key == VK_NUMPAD0) { editor->action ("s-0"); continue; }
+        }
       TranslateMessage (&message);
       DispatchMessageW (&message);
     }
-  auto e = std::move (editor->events.front ());
-  editor->events.pop_front ();
-  editor->payload = std::move (e.text);
-  int64_t words[] = {int64_t (editor->payload.size ()), e.value, e.flags};
-  std::memcpy (fields, words, sizeof words);
-  return e.kind;
+  return editor->take (fields);
 }
 catch (...) { return quit; }
 
 int
-cf_win_gui_payload (uint8_t *out, size_t count)
+cf_desktop_payload (uint8_t *out, size_t count)
 {
-  if (count != editor->payload.size ()) return 0;
-  std::memcpy (out, editor->payload.data (), count);
-  return 1;
+  return editor->copy (out, count);
 }
 
-unsigned
-cf_win_gui_viewport ()
+unsigned cf_desktop_dimensions ()
 {
-  auto [rows, columns] = editor->surface.viewport (editor->hwnd);
-  return (rows << 16) | std::min (columns, 65535U);
+  auto size = editor->canvas.dimensions (editor->hwnd);
+  return dimensions (int (size.width), int (size.height));
 }
 
-int
-cf_win_gui_appearance (const char *font, int size, int numbers, int theme, const uint8_t *colors) noexcept
-try { return editor->surface.appearance (wide (font).c_str (), size, numbers, theme, colors); }
+int cf_desktop_arrange (unsigned focus, const uint8_t *rects, size_t count) noexcept
+try { return editor->canvas.arrange (focus, rects, count, editor->canvas); }
 catch (...) { return 0; }
 
-void cf_win_gui_begin_rows () { editor->surface.begin_rows (); }
+void cf_desktop_pane (unsigned id) { editor->canvas.current = editor->canvas.find (id); }
+unsigned cf_desktop_viewport (unsigned id)
+{
+  auto *surface = editor->canvas.find (id);
+  return surface ? surface->viewport () : (24u << 16) | 80;
+}
+
+const char *
+cf_desktop_font_families () noexcept
+try { editor->payload = editor->canvas.font_families (); return editor->payload.c_str (); }
+catch (...) { return ""; }
 
 int
-cf_win_gui_row (size_t from, size_t end, const uint8_t *s, size_t size) noexcept
-try { editor->surface.add_row (from, end, bytes (s, size)); return 1; }
+cf_desktop_appearance (const char *font, int size, int weight, int numbers,
+                       int cursor, int theme, const uint8_t *colors) noexcept
+try { return editor->canvas.current->appearance (wide (font).c_str (), size, weight, numbers, cursor, theme, colors); }
+catch (...) { return 0; }
+
+void cf_desktop_begin_rows () { editor->canvas.current->begin_rows (); }
+
+int
+cf_desktop_row (size_t line, size_t from, size_t end, const uint8_t *s, size_t size,
+                const uint8_t *faces, size_t count, int folded) noexcept
+try { editor->canvas.current->add_row (line, from, end, bytes (s, size), faces, count, folded); return 1; }
 catch (...) { return 0; }
 
 void
-cf_win_gui_rows (size_t top, size_t total)
+cf_desktop_rows (size_t top, size_t total)
 {
-  editor->surface.publish_rows (top, total);
+  auto &canvas = editor->canvas;
+  canvas.current->publish_rows (total);
+  if (canvas.current != canvas.focused) return;
   SCROLLINFO info {sizeof info, SIF_RANGE | SIF_PAGE | SIF_POS};
   info.nMax = int (std::min (total ? total - 1 : 0, size_t (INT_MAX - 1)));
   info.nPos = int (std::min (top, size_t (info.nMax)));
-  info.nPage = editor->surface.viewport (editor->hwnd).first;
+  info.nPage = canvas.focused->viewport () >> 16;
   SetScrollInfo (editor->hwnd, SB_VERT, &info, TRUE);
 }
 
 int
-cf_win_gui_present (size_t p, int64_t m, int reveal, int dirty, const char *name, const char *path,
+cf_desktop_present (size_t p, int64_t m, size_t line, int reveal, int dirty, int empty,
+                    const char *name, const char *path,
                     const char *mode, const char *message) noexcept
 try
 {
+  auto &canvas = editor->canvas;
   auto title = wide (name);
+  canvas.current->update (editor->hwnd, p, m, line, reveal, dirty, title, wide (path), wide (mode), wide (message));
+  if (canvas.current != canvas.focused) return 1;
+  canvas.welcome.place (empty, canvas.focused->box);
   auto caption = title + (dirty ? L" * — Rev Emacs" : L" — Rev Emacs");
   if (caption != editor->caption)
     {
       editor->caption = std::move (caption);
       SetWindowTextW (editor->hwnd, editor->caption.c_str ());
     }
-  editor->surface.update (editor->hwnd, p, m, reveal, dirty, std::move (title),
-                          wide (path), wide (mode), wide (message));
   editor->place_ime ();
   return 1;
 }
 catch (...) { return 0; }
 
-int cf_win_gui_composing () { return editor->composing; }
+int cf_desktop_composing () { return editor->composing; }
 
-void cf_win_gui_buffers_begin ()
+void cf_desktop_buffers_begin ()
 {
+  editor->canvas.tabs.clear ();
   while (GetMenuItemCount (editor->buffers) > 0) DeleteMenu (editor->buffers, 0, MF_BYPOSITION);
 }
 
 void
-cf_win_gui_buffer (unsigned slot, const char *name, int selected) noexcept
+cf_desktop_buffer (unsigned slot, const char *name, int selected, int dirty) noexcept
 try
 {
+  editor->canvas.tabs.add (slot, name, selected, dirty);
   if (slot > last_buffer - first_buffer) return;
   std::wstring label;
   for (auto c : wide (name))
@@ -622,21 +761,23 @@ try
       if (c == L'&') label += L'&';
       label += c;
     }
+  if (dirty) label += L"   ●";
   AppendMenuW (editor->buffers, MF_STRING | (selected ? MF_CHECKED : MF_UNCHECKED), first_buffer + slot, label.c_str ());
 }
 catch (...) {}
 
 intptr_t
-cf_win_gui_file (int save, const char *directory, const char *name) noexcept
+cf_desktop_file (int kind, const char *directory, const char *name) noexcept
 try
 {
+  bool save = kind == 1;
   ComPtr<IFileDialog> dialog;
   auto cls = save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog;
   if (FAILED (CoCreateInstance (cls, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS (dialog.GetAddressOf ())))) return -2;
   DWORD options = 0;
   dialog->GetOptions (&options);
   if (FAILED (dialog->SetOptions (options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR
-                                  | (save ? FOS_PATHMUSTEXIST : FOS_FILEMUSTEXIST))))
+                                  | (kind == 2 ? FOS_PICKFOLDERS : save ? FOS_PATHMUSTEXIST : FOS_FILEMUSTEXIST))))
     return -2;
   if (*directory)
     {
@@ -660,13 +801,23 @@ try
 catch (...) { return -2; }
 
 int
-cf_win_gui_confirm (const char *question) noexcept
+cf_desktop_confirm (const char *question) noexcept
 try { return MessageBoxW (editor->hwnd, wide (question).c_str (), L"Rev Emacs",
                            MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDOK; }
 catch (...) { return 0; }
 
+int
+cf_desktop_save_changes (const char *question) noexcept
+try
+{
+  auto answer = MessageBoxW (editor->hwnd, wide (question).c_str (), L"Rev Emacs",
+                             MB_YESNOCANCEL | MB_ICONQUESTION);
+  return answer == IDYES ? 1 : answer == IDNO ? 0 : -1;
+}
+catch (...) { return -1; }
+
 intptr_t
-cf_win_gui_prompt (const char *title) noexcept
+cf_desktop_prompt (const char *title) noexcept
 try
 {
   Dialog data {wide (title)};
@@ -679,28 +830,76 @@ try
 catch (...) { return -1; }
 
 int
-cf_win_gui_pick (const char *title, const uint8_t *labels, size_t size) noexcept
+cf_desktop_pick_begin (const char *title) noexcept
 try
 {
-  Dialog data {wide (title)};
-  auto rest = bytes (labels, size);
-  while (!rest.empty ())
-    {
-      auto end = rest.find ('\0');
-      if (end == rest.npos) return -1;
-      data.choices.push_back (wide (rest.substr (0, end)));
-      rest.remove_prefix (end + 1);
-    }
-  if (data.choices.empty ()) return -1;
-  if (DialogBoxParamW (GetModuleHandleW (nullptr), MAKEINTRESOURCEW (ID_GUI_PICKER),
-                      editor->hwnd, dialog_proc, reinterpret_cast<LPARAM> (&data)) != IDOK)
-    return -1;
-  return data.picked;
+  auto name = wide (title);
+  auto dialog = CreateDialogW (GetModuleHandleW (nullptr), MAKEINTRESOURCEW (ID_GUI_PICKER),
+                               editor->hwnd, picker_proc);
+  if (!dialog) return 0;
+  picker.hwnd = dialog;
+  SetWindowTextW (dialog, name.c_str ());
+  EnableWindow (editor->hwnd, FALSE);
+  ShowWindow (dialog, SW_SHOW);
+  SetFocus (GetDlgItem (dialog, ID_GUI_INPUT));
+  return 1;
 }
-catch (...) { return -1; }
+catch (...) { return 0; }
+
+void
+cf_desktop_pick_end ()
+{
+  EnableWindow (editor->hwnd, TRUE);
+  if (picker.hwnd) DestroyWindow (picker.hwnd);
+  picker = {};
+  SetActiveWindow (editor->hwnd);
+  SetFocus (editor->hwnd);
+}
 
 int
-cf_win_gui_copy (const uint8_t *text, size_t size) noexcept
+cf_desktop_pick (const char *query, const uint8_t *labels, size_t size, int selected, uint8_t *fields) noexcept
+try
+{
+  auto input = GetDlgItem (picker.hwnd, ID_GUI_INPUT);
+  auto list = GetDlgItem (picker.hwnd, ID_GUI_RESULTS);
+  auto text = wide (query);
+  if (input_text (input) != text)
+    {
+      SetWindowTextW (input, text.c_str ());
+      SendMessageW (input, EM_SETSEL, text.size (), text.size ());
+    }
+  SendMessageW (list, WM_SETREDRAW, FALSE, 0);
+  SendMessageW (list, LB_RESETCONTENT, 0, 0);
+  for (auto rest = bytes (labels, size); !rest.empty (); )
+    {
+      auto n = rest.find ('\0');
+      if (n == rest.npos) return cancel_pick;
+      auto label = wide (rest.substr (0, n));
+      if (SendMessageW (list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM> (label.c_str ())) < 0)
+        return cancel_pick;
+      rest.remove_prefix (n + 1);
+    }
+  SendMessageW (list, LB_SETCURSEL, selected, 0);
+  SendMessageW (list, WM_SETREDRAW, TRUE, 0);
+  InvalidateRect (list, nullptr, TRUE);
+  picker.action.reset ();
+  while (!picker.action)
+    {
+      MSG msg;
+      if (GetMessageW (&msg, nullptr, 0, 0) <= 0) return cancel_pick;
+      if (!picker.shortcut (msg, list) && !IsDialogMessageW (picker.hwnd, &msg))
+        {
+          TranslateMessage (&msg);
+          DispatchMessageW (&msg);
+        }
+    }
+  int row = int (SendMessageW (list, LB_GETCURSEL, 0, 0));
+  return editor->picker_reply (fields, *picker.action, row, utf8 (input_text (input)));
+}
+catch (...) { return cancel_pick; }
+
+int
+cf_desktop_copy (const uint8_t *text, size_t size) noexcept
 try
 {
   auto source = wide (bytes (text, size));
@@ -730,7 +929,7 @@ try
 catch (...) { return 0; }
 
 intptr_t
-cf_win_gui_paste () noexcept
+cf_desktop_paste (int crlf) noexcept
 try
 {
   Clipboard clipboard (editor->hwnd);
@@ -743,8 +942,7 @@ try
   struct Unlock { HGLOBAL value; ~Unlock () { GlobalUnlock (value); } } unlock {memory};
   auto end = std::wmemchr (text, 0, capacity);
   if (!end) return -1;
-  editor->payload = utf8 ({text, size_t (end - text)});
-  return intptr_t (editor->payload.size ());
+  return editor->paste (utf8 ({text, size_t (end - text)}), crlf);
 }
 catch (...) { return -1; }
 }
