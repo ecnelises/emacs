@@ -93,7 +93,7 @@
            (ctx 'apply (vector (vector (min p q) (if pair? (+ p 1) (max p q)) "")) (min p q) #f)
            "")))))
 
-  (define (line-edge where)
+  (define (line-edge where extend?)
     (lambda (ctx)
       (define view (reader ctx))
       (let*-values (((p m) (ctx 'selection))
@@ -105,7 +105,7 @@
                     ((end) (line-end view line count a b)))
         (ctx 'move (case where
                      ((start) a) ((end) end)
-                     ((indent) (skip-horizontal view a end 1))) m)
+                     ((indent) (skip-horizontal view a end 1))) (or m (and extend? p)))
         "")))
 
   (define (make-vertical)
@@ -313,9 +313,13 @@
       (counted-command "scroll-other-window-down" "Scroll the other window back." '#("C-M-S-v") (scroll-other -1))
       (counted-command "scroll-up-command" "Scroll forward a screen or a prefix number of lines." '#("C-v") (scroll 1))
       (counted-command "scroll-down-command" "Scroll back a screen or a prefix number of lines." '#("M-v") (scroll -1))
-      (counted-command "move-beginning-of-line" "Move to the start of the line." '#("C-a") (line-edge 'start))
-      (counted-command "move-end-of-line" "Move to the end of the line." '#("C-e") (line-edge 'end))
-      (session-command "back-to-indentation" "Move to the first nonblank character." '#("M-m") (line-edge 'indent))
+      (counted-command "move-beginning-of-line" "Move to the start of the line." '#("C-a") (line-edge 'start #f))
+      (counted-command "move-end-of-line" "Move to the end of the line." '#("C-e") (line-edge 'end #f))
+      (counted-command "select-beginning-of-line" "Extend to the start of the line."
+        '#("S-home") (line-edge 'start #t))
+      (counted-command "select-end-of-line" "Extend to the end of the line."
+        '#("S-end") (line-edge 'end #t))
+      (session-command "back-to-indentation" "Move to the first nonblank character." '#("M-m") (line-edge 'indent #f))
       (session-command "set-mark-command" "Set the mark here." '#("C-SPC") mark)
       (session-command "pop-to-mark-command" "Jump to a previous mark in this buffer." '#() pop-mark)
       (counted-command "delete-char" "Delete forward or remove the region." '#("C-d") (horizontal 1 #t))

@@ -1842,7 +1842,9 @@ ordinary Meta characters go to the child while Alt+X opens commands.
 
 Use `C-x right` and `C-x left` to switch buffers. Ctrl+/ and Ctrl+_
 undo, and Ctrl+Alt+/ redoes. Ctrl+Backspace and Ctrl+Delete cut a
-word. In source modes that support it, `C-M-\` reindents the
+word. Ctrl+Up and Ctrl+Down move by paragraph. Use Ctrl+Home and
+Ctrl+End for the buffer boundaries. In source modes that support it,
+`C-M-\` reindents the
 selection. In Org, Ctrl+Return and Ctrl+Shift+Return insert a heading
 or a TODO after the subtree. Windows keeps Right Alt available for
 AltGr. Desktop shortcuts depend on the active keyboard layout.

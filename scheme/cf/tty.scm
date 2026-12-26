@@ -139,6 +139,20 @@
             ((and (> i start) (char=? #\; (string-ref s i)))
              (loop (+ i 1) (+ i 1) 0 (cons value fields)))
             (else 'idle))))
+  ;; CSI 1;modifier followed by a cursor key. Shift-only arrows have
+  ;; dedicated events for prompts and pages as well as editor bindings.
+  (define (cursor-key s final)
+    (and (= (string-length s) 3) (char=? (string-ref s 0) #\1)
+         (char=? (string-ref s 1) #\;) (char<=? #\2 (string-ref s 2) #\8)
+         (let ((mod (- (char->integer (string-ref s 2)) 50))
+               (name (case final ((65) "up") ((66) "down") ((67) "right") ((68) "left")
+                       ((72) "home") ((70) "end") (else #f))))
+           (and name
+                (if (and (zero? mod) (<= 65 final 68))
+                    (vector-ref '#(shift-up shift-down shift-right shift-left) (- final 65))
+                    (string->symbol
+                      (string-append (vector-ref '#("S-" "M-" "M-S-" "C-" "C-S-" "C-M-" "C-M-S-") mod)
+                                     name)))))))
   (define (escape)
     (let ((b (byte 50)))
       (cond ((eqv? b 119) 'copy)
@@ -196,6 +210,7 @@
                                 ((member key '("13;4u" "27;4;13~")) 'M-S-RET)
                                 ((member key '("13;5u" "27;5;13~")) 'C-RET)
                                 ((member key '("13;6u" "27;6;13~")) 'C-S-RET)
+                                ((member key '("127;5u" "8;5u" "27;5;127~" "27;5;8~")) 'C-DEL)
                                 ((member key '("127;6u" "8;6u" "27;6;127~" "27;6;8~")) 'C-S-DEL)
                                 ((member key '("46;5u" "27;5;46~")) 'C-.)
                                 ((member key '("43;5u" "43;6u" "61;6u" "27;5;43~" "27;6;43~" "27;6;61~")) 'C-+)
@@ -213,24 +228,16 @@
                                    (if (and (fixnum? code) (<= 97 code 122))
                                        (string->symbol (string-append "C-M-" (string (integer->char code))))
                                        'cancel)))
-                                ((member key '("1;2A" "1;2B" "1;2C" "1;2D"
-                                               "1;3A" "1;3B" "1;3C" "1;3D"
-                                               "1;4A" "1;4B" "1;4C" "1;4D"))
-                                 (let ((group (- (char->integer (string-ref key 2)) 50))
-                                       (arrow (- (char->integer (string-ref key 3)) 65)))
-                                   (vector-ref '#(shift-up shift-down shift-right shift-left
-                                                   M-up M-down M-right M-left
-                                                   M-S-up M-S-down M-S-right M-S-left)
-                                               (+ (* group 4) arrow))))
-                                ((equal? key "1;6C") 'C-S-right)
-                                ((equal? key "1;6D") 'C-S-left)
+                                ((cursor-key s b) => values)
+                                ((equal? key "3;5~") 'C-delete)
                                 ((equal? key "Z") 'backtab)
                                 ((equal? key "5~") 'page-up)
                                 ((equal? key "6~") 'page-down)
                                 ((equal? key "3~") 'delete)
                                 ((equal? key "A") 'up) ((equal? key "B") 'down)
                                 ((equal? key "C") 'right) ((equal? key "D") 'left)
-                                ((equal? key "H") 'home) ((equal? key "F") 'end)
+                                ((member key '("H" "1~" "7~")) 'home)
+                                ((member key '("F" "4~" "8~")) 'end)
                                 (else 'cancel))))
                        (else (loop (if (< (string-length s) 32)
                                        (string-append s (string (integer->char b))) "invalid"))))))))))

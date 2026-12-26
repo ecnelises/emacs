@@ -80,7 +80,23 @@ check("prefix alpha beta suffix", right + extend + b"C" + extend + b"C\x18nn\x1b
       "prefix beta suffix")
 check("w" * 10000 + " _3", right + extend + b"DX", "X _3")
 
+# Control and Control+Shift have their own bindings. In particular
+# Ctrl+Left on a Markdown heading must leave its level alone.
+check("## one two", b"\x1b[1;5F\x1b[1;5D!", "## one !two")
+check("one two three", b"\x1b[1;5C\x1b[1;6CX", "oneX three")
+check("one two three", b"\x1b[1;5F\x1b[1;6DX", "one two X")
+check("one two", b"\x1b[3;5~X", "X two")
+check("one two", b"\x1b[1;5F\x1b[127;5uX", "one X")
+check("one\r\ntwo", b"\x06\x1b[1;2FX", "oX\r\ntwo")
+check("one\r\ntwo", b"\x1b[4~\x1b[1;2HX", "X\r\ntwo")
+check("one\r\ntwo", b"\x0e\x1b[1;6HX", "Xtwo")
+check("one\r\ntwo", b"\x06\x1b[1;6FX", "oX")
+check("one\r\ntwo", b"\x1b[1;5F\x1b[1;5HX", "Xone\r\ntwo")
+check("(a (b c)) x", b"\x1b[1;7C!", "(a (b c))! x", suffix="scm")
+check("(a (b c)) x", b"\x1b[1;7B\x1b[1;7A!", "!(a (b c)) x", suffix="scm")
+
 text = "one\r\ntwo\r\n \t\r\n# Heading\r\nlast."
+check(text, b"\x1b[1;5B\x1b[1;6AX", "X\r\n \t\r\n# Heading\r\nlast.")
 check(text, down + extend + b"AX", "X\r\n \t\r\n# Heading\r\nlast.")
 check(text, down + down + extend + b"BX", "one\r\ntwo\r\n \t\r\n# HeadingX")
 check(text, b"\x1b>" + up + b"!", "one\r\ntwo\r\n \t\r\n# Heading\r\n!last.")

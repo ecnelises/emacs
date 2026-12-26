@@ -195,18 +195,32 @@
       (word-toggle 'superword-mode 'subword-mode #t "Use Superword mode by default.")
       (counted-command "forward-symbol" "Move to the end of a symbol." '#() (move-symbol #f))
       (counted-command "backward-symbol" "Move to the start of a symbol." '#() (move-symbol #t))
-      (counted-command "backward-word" "Previous word start" '#("M-left" "M-b") (move 'word #t #f))
-      (counted-command "forward-word" "Next word end" '#("M-right" "M-f") (move 'word #f #f))
-      (counted-command "backward-paragraph" "Previous paragraph start" '#("M-up" "M-{") (move 'paragraph #t #f))
-      (counted-command "forward-paragraph" "Next paragraph end" '#("M-down" "M-}") (move 'paragraph #f #f))
-      (counted-command "select-backward-word" "Extend to previous word" '#("M-S-left") (move 'word #t #t))
-      (counted-command "select-forward-word" "Extend to next word" '#("M-S-right") (move 'word #f #t))
-      (counted-command "select-backward-paragraph" "Extend to previous paragraph" '#("M-S-up") (move 'paragraph #t #t))
-      (counted-command "select-forward-paragraph" "Extend to next paragraph" '#("M-S-down") (move 'paragraph #f #t))
-      (session-command "beginning-of-buffer" "Beginning of accessible text" '#("M-<") (move 'buffer #t #f))
-      (session-command "end-of-buffer" "End of accessible text" '#("M->") (move 'buffer #f #f))
-      (counted-command "kill-word" "Cut to end of word" '#("M-d") (kill #f))
-      (counted-command "backward-kill-word" "Cut to start of word" '#("M-DEL") (kill #t))
+      (counted-command "backward-word" "Previous word start"
+        '#("M-left" "M-b" "C-left") (move 'word #t #f))
+      (counted-command "forward-word" "Next word end"
+        '#("M-right" "M-f" "C-right") (move 'word #f #f))
+      (counted-command "backward-paragraph" "Previous paragraph start"
+        '#("M-up" "M-{" "C-up") (move 'paragraph #t #f))
+      (counted-command "forward-paragraph" "Next paragraph end"
+        '#("M-down" "M-}" "C-down") (move 'paragraph #f #f))
+      (counted-command "select-backward-word" "Extend to previous word"
+        '#("M-S-left" "C-S-left") (move 'word #t #t))
+      (counted-command "select-forward-word" "Extend to next word"
+        '#("M-S-right" "C-S-right") (move 'word #f #t))
+      (counted-command "select-backward-paragraph" "Extend to previous paragraph"
+        '#("M-S-up" "C-S-up") (move 'paragraph #t #t))
+      (counted-command "select-forward-paragraph" "Extend to next paragraph"
+        '#("M-S-down" "C-S-down") (move 'paragraph #f #t))
+      (session-command "beginning-of-buffer" "Beginning of accessible text"
+        '#("M-<" "C-home") (move 'buffer #t #f))
+      (session-command "end-of-buffer" "End of accessible text"
+        '#("M->" "C-end") (move 'buffer #f #f))
+      (session-command "select-beginning-of-buffer" "Extend to beginning of accessible text"
+        '#("C-S-home") (move 'buffer #t #t))
+      (session-command "select-end-of-buffer" "Extend to end of accessible text"
+        '#("C-S-end") (move 'buffer #f #t))
+      (counted-command "kill-word" "Cut to end of word" '#("M-d" "C-delete") (kill #f))
+      (counted-command "backward-kill-word" "Cut to start of word" '#("M-DEL" "C-DEL") (kill #t))
       (counted-command "upcase-word" "Uppercase the next word." '#("M-u") (convert-case string-upcase #f))
       (counted-command "downcase-word" "Lowercase the next word." '#("M-l") (convert-case string-downcase #f))
       (counted-command "capitalize-word" "Capitalize the next word." '#("M-c") (convert-case string-titlecase #f))

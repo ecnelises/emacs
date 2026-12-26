@@ -210,6 +210,12 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 contents("中文!😀initial")
                 keys("ctrl+z", "ctrl+s")
                 contents("中文!😀initial\r\nZ")
+                keys("ctrl+Home", "ctrl+Right", "ctrl+shift+Right", "x", "ctrl+s")
+                contents("中文x\r\nZ")
+                keys("ctrl+z", "ctrl+End", "shift+Home", "y", "ctrl+s")
+                contents("中文!😀initial\r\ny")
+                keys("ctrl+z", "ctrl+s")
+                contents("中文!😀initial\r\nZ")
                 # The GTK input method must see the Unicode start chord,
                 # keep the preedit transient, and commit exactly one edit.
                 keys("ctrl+End", "ctrl+shift+u", "4", "e", "2", "d", "Return", "ctrl+s")

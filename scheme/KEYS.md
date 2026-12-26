@@ -72,6 +72,16 @@ while the region is active. Ctrl+Insert copies either kind of selection.
 | Transpose neighboring words | M-t | `transpose-words` |
 | Undo and redo | C-x u / C-M-_ | ⌘Z / ⌘⇧Z or C-x u / C-M-_ |
 
+On Win32, GTK and terminals that send modified cursor keys, Ctrl with
+Left or Right moves by word. Ctrl with Up or Down moves by paragraph.
+Add Shift to extend the selection. Ctrl+Home and Ctrl+End move to the
+edges of accessible text. Shift+Home and Shift+End extend to a line
+edge. Ctrl+Delete and Ctrl+Backspace cut a word.
+
+Ctrl+Meta with Left or Right steps over expressions. Ctrl+Meta with
+Up or Down leaves or enters a list. Major modes can override these
+bindings. In Org, Ctrl+Shift with Left or Right changes TODO workflows.
+
 ## Shared editing commands
 
 | Keys | Effect |
