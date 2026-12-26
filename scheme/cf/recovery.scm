@@ -2,6 +2,7 @@
 (library (cf recovery)
   (export open-workspace content-id milliseconds expand-path register-auxiliary-close!)
   (import (chezscheme) (cf runtime) (cf files) (cf hooks) (cf recentf)
+          (cf uniquify)
           (only (cf whitespace) whitespace-edits whitespace-text)
           (only (cf display-state) initialize-org-display!)
           (only (cf tools) milliseconds save-formatter format-edit format-point))
@@ -26,7 +27,8 @@
   (define-record-type (document new-document document?)
     (fields id (mutable label) path key handle dir untitled? directory (mutable original) (mutable name)
             (mutable draft) (mutable saved) (mutable written)
-            (mutable coding) (mutable output) (mutable version) (mutable unconfirmed)))
+            (mutable coding) (mutable output) (mutable version) (mutable unconfirmed)
+            (mutable parts)))
   ;; One in-memory SSH write per document. Never put its payload in the
   ;; local recovery store or treat sending a request as an acknowledgement.
   (define-record-type remote-write (fields stamp text))
@@ -35,7 +37,9 @@
   (define (make-document id label path key handle dir untitled? directory original name draft saved written . codec)
     (let ((coding (if (pair? codec) (car codec) "UTF-8")))
       (new-document id label path key handle dir untitled? directory original name draft saved written
-                    coding coding 'unseen #f)))
+                    coding coding 'unseen #f
+                    (and (not untitled?)
+                         (uniquify-parts (if (ssh-path? path) path (absolute-path path)))))))
 
   (define (expand-path s)
     (when (or (zero? (string-length s)) (memv #\nul (string->list s)))
@@ -136,6 +140,18 @@
       (let loop ((label name) (n 2))
         (if (named label except) (loop (format "~a<~a>" name n) (+ n 1))
             (string->immutable-string label))))
+    ;; Names share a single namespace across buffers. Use the global
+    ;; option even when a mode changes its own buffer-local settings.
+    (define (uniquify! . force)
+      (define setting (assq 'uniquify-buffer-name-style (runtime-ref 'defaults)))
+      (define style (if setting (cdr setting) uniquify-default))
+      (define (entry i)
+        (let ((d (doc i))) (or (document-parts d) (document-label d))))
+      ;; With Uniquify disabled keep the numbers assigned on creation,
+      ;; even if the first buffer in the group has been killed.
+      (when (or style (pair? force))
+        (let ((labels (uniquify-names style (list->vector (map entry indices)))))
+          (for-each (lambda (i) (document-label-set! (doc i) (vector-ref labels i))) indices))))
     (define (check-label label)
       (unless (and (string? label) (not (for-all char-whitespace? (string->list label)))
                    (not (exists (lambda (c) (eq? 'Cc (char-general-category c))) (string->list label))))
@@ -183,6 +199,7 @@
               (view (view 'append (or base "") (initial-point d))))
         (vector-set! docs i d)
         (set! indices next)
+        (when (and view (document-parts d)) (uniquify!))
         (when (and base (not (document-untitled? d)) (not (ssh-path? path))) (history 'record path))
         i))
     (define (open! raw view expected . codec)
@@ -555,6 +572,7 @@
                     (vector-set! docs i next))))))
           ;; Ownership has transferred. A cleanup or notification failure
           ;; must never release the new lock or mark the new file dirty.
+          (uniquify!)
           (dynamic-wind void
             (lambda ()
               (guard (c (else (error 'save-as "File saved but old draft cleanup failed")))
@@ -684,12 +702,15 @@
              (format "Major mode: ~a" (mode-name mode))))
           ((path) (document-path (doc (car args))))
           ((name) (document-label (doc (car args))))
+          ((uniquify) (uniquify! #t))
           ((directory) (default-directory (doc (car args))))
           ((rename)
            (let ((i (car args)) (name (cadr args)))
              (check-label name)
              (when (and (named name i) (not (caddr args))) (error 'buffer "Buffer name in use"))
              (document-label-set! (doc i) (unique-label name i))
+             (document-parts-set! (doc i) #f)
+             (uniquify!)
              (document-label (doc i))))
           ((label)
            (let ((d (doc (car args))))
@@ -774,6 +795,7 @@
                (vector-set! docs n #f)
                (set! indices remaining)
                (when last? (document-label-set! (doc 0) "*scratch*"))
+               (uniquify!)
                next)))
           ((dirty?) (dirty? (car args)))
           ((modified?) (dirty? (view 'base-buffer (car args))))
@@ -821,7 +843,8 @@
                  (let* ((d (doc i)) (id (document-id d)) (old (assq id (car args)))
                         (mode (and old (assq (cdr old) modes))) (path (document-path d)))
                    (activate! i path 'reload (and mode (cdr mode)))))
-               indices)))
+               indices)
+             (uniquify! #t)))
           ((save-as)
            (let ((i (car args)) (destination (expand-path (cadr args))))
              (schedule-save (list i) destination (caddr args)
@@ -873,5 +896,6 @@
       (error 'open "Choose a single SSH file without --recover"))
     (if (null? initial) (scratch! #f recover?)
         (for-each (lambda (path) (open! path #f #f)) initial))
+    (uniquify!)
     (values (list->vector (map (lambda (i) (or (document-original (doc i)) "")) indices))
             attach)))

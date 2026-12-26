@@ -280,6 +280,8 @@
         (session-command "rename-buffer" "Rename a buffer without changing its file. C-u allows a suffix." '#()
           (lambda (ctx)
             (string-append "Buffer renamed: " (ctx 'rename-buffer (ctx 'prompt "Rename buffer: ")))))
+        (session-command "uniquify-all-buffers" "Refresh file names using uniquify-buffer-name-style." '#()
+          (lambda (ctx) (ctx 'uniquify)))
         (session-command "kill-current-buffer" "Close the current buffer." '#()
           (lambda (ctx) 'kill-buffer))
         (session-command "switch-to-buffer-other-window" "Show an existing or new buffer in another window."

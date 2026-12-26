@@ -252,11 +252,16 @@ A missing original or a change on disk can still stop the write. Use
 Type `C-x b notes RET` to switch to `notes` or create an empty buffer
 in Fundamental mode. The name belongs to this session. No file is
 visited, even for a name such as `notes.org`. Use `C-x C-s` to choose
-a file on first save. Duplicate file basenames get suffixes such as
-`<2>`. Press `C-x b RET` to go back to the last buffer. Use `C-x C-b`
-for a list of live buffers. In profiles binding `consult-buffer`
-to `C-x b`, `RET` accepts the selected match and `C-j` uses the typed
-name even when there are partial matches.
+a file on first save. Press `C-x b RET` to go back to the last buffer.
+Use `C-x C-b` for a list of live buffers. In profiles binding
+`consult-buffer` to `C-x b`, `RET` accepts the selected match and
+`C-j` uses the typed name even when there are partial matches.
+
+Files with the same basename get the shortest distinct directory suffix.
+For example, `one/src/main.ml` and `two/src/main.ml` appear as
+`main.ml<one/src>` and `main.ml<two/src>`. Closing one shortens the
+other name. A name chosen with `M-x rename-buffer` stays fixed.
+See [Uniquify](EXTENSIONS.md#uniquify) for other styles.
 
 `C-x C-b` opens or refreshes `*Ibuffer*`. It includes its own buffer,
 `*Workbench*` once opened with `C-c W`, and other auxiliary buffers.

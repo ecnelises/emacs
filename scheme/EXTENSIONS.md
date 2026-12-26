@@ -207,6 +207,31 @@ change a single buffer with `(set-mode! 'subword-mode #t)`. The commands
 `global-subword-mode` and `global-superword-mode` set a default, leaving
 more specific choices intact.
 
+### Uniquify
+
+The global `uniquify-buffer-name-style` controls names in the switcher,
+Ibuffer and the mode line. File paths and recovery keys stay unchanged.
+Use `set-default!` in your profile in place of Elisp `setq`. Reload
+the profile or call `M-x uniquify-all-buffers` after a live change.
+
+| Scheme value | Example with a shared `src` directory name |
+| --- | --- |
+| `'post-forward-angle-brackets` (default) | `main.ml<one/src>` |
+| `'forward` | `one/src/main.ml` |
+| `'post-forward` | `main.ml\|one/src` |
+| `'reverse` | `main.ml\src\one` |
+| `#f` | `main.ml`, `main.ml<2>` |
+
+A custom formatter receives a basename and a list of directory
+components in path order. Return one display name.
+
+```scheme
+(import (only (cf extensions) set-default!))
+(set-default! 'uniquify-buffer-name-style
+  (lambda (base dirs)
+    (format "~a (~a)" base (car dirs))))
+```
+
 ### Imenu indexes
 
 `M-x imenu` and `M-g i` search the accessible part of the buffer.

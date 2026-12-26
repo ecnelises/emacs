@@ -372,10 +372,15 @@ void test() {
     (root / "sub").mkdir()
     other = root / "sub/notes.txt"
     other.write_text("sibling")
-    with editor(path, "main") as (send, check):
+    numeric = "(import (only (cf extensions) set-default!)) (set-default! 'uniquify-buffer-name-style #f)"
+    with editor(path, "main", numeric) as (send, check):
         send(find + b"sub/notes.txt\r", b"2/2")
         send(switch + b"notes.txt\r", b"1/2")
         send(switch + b"notes.txt<2>\r", b"2/2")
         check(b"!", "!sibling", other)
         assert path.read_text() == "main"
+        send(switch + b"notes.txt\r", b"1/2")
+        send(b"\x18k", b"Buffer closed")
+        send(switch, b"notes.txt<2>")
+        send(cancel, b"Cancelled")
     print("Duplicate basenames disambiguated by buffer name")

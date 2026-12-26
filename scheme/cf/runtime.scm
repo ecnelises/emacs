@@ -10,7 +10,9 @@
           global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
           binding-layers key-source user-key? user-roots command-roots validate-bindings! effective-commands registered-command
           current-scope scope-procedure scope-track! scope-binding! with-scope unload-scope! loaded-scopes)
-  (import (chezscheme) (cf scope) (cf hooks) (cf org-icalendar-options) (only (cf indent) python-indentation) (only (cf org-startup) org-startup-modes))
+  (import (chezscheme) (cf scope) (cf hooks) (cf org-icalendar-options)
+          (only (cf uniquify) uniquify-style? uniquify-default)
+          (only (cf indent) python-indentation) (only (cf org-startup) org-startup-modes))
 
   (define (unload-scope! name)
     (unless (symbol? name) (error 'extension "Expected an extension symbol" name))
@@ -116,6 +118,7 @@
                    ((fill-column) (and (fixnum? value) (<= 1 value 100000)))
                    ((compilation-column-unit) (memq value '(auto scalar utf-8 utf-16 display)))
                    ((fill-prefix) (or (not value) (string? value)))
+                   ((uniquify-buffer-name-style) (uniquify-style? value))
                    ((imenu-create-index-function)
                     (or (not value) (and (procedure? value) (bitwise-bit-set? (procedure-arity-mask value) 1))))
                    ((imenu-generic-expression)
@@ -331,6 +334,7 @@
           (cons 'profile icalendar-defaults)
           (list 'profile (cons 'display-line-numbers (vector-ref (display-options) 1))
                 '(display-line-numbers-width . 1)
+                (cons 'uniquify-buffer-name-style uniquify-default)
                 '(imenu-create-index-function . #f)
                 '(imenu-generic-expression)
                 '(delete-trailing-lines . #t)

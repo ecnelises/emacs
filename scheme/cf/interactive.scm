@@ -502,6 +502,7 @@
                (project 'visit j #f)
                (workspace 'name j)))
             ((rename-buffer) (submit!) (workspace 'rename i (car args) (current-prefix-argument)))
+            ((uniquify) (submit!) (workspace 'uniquify) "Updated file buffer names")
             ((visit-other)
              (submit!)
              (project 'window 'other-buffer (car args))
