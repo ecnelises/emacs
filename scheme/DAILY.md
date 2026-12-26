@@ -567,9 +567,17 @@ To opt into trusted grammar modules, start the editor with an absolute
 `libtree-sitter-python.dylib` there on macOS or use the `.so` suffix
 on Linux. Grammars execute native code. The editor never searches a
 visited project for them. The last tree per language supports incremental
-reparsing. Missing modules, incompatible grammars, input above 512 KiB
+reparsing within the configured directory. Switching to an empty or
+invalid directory cannot select an earlier directory's parser. Restart
+after replacing a module in place. Missing modules, incompatible grammars,
+input above 512 KiB of UTF-8
 or more than 131,072 spans use the Scheme scanner. Check the backend for
 the current buffer with `C-c l i`.
+
+To exercise installed C++, Ruby and Swift modules, set
+`EMACS_TEST_GRAMMAR_DIR` to a trusted absolute directory and run
+`ctest --preset daily -V -R '^core\.chez-grammar$'`. The log lists each
+tested module. Without that variable the test checks the fallback only.
 
 | Action | Terminal | Cocoa Code menu |
 | --- | --- | --- |

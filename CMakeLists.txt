@@ -218,6 +218,12 @@ if(BUILD_TESTING)
     add_test(NAME core.chez-source COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-source.scm" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/scheme")
+    add_test(NAME core.chez-grammar COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
+      "${PROJECT_SOURCE_DIR}/test/core/chez-grammar.scm" "$<TARGET_FILE:chez_text>"
+      "${PROJECT_SOURCE_DIR}/scheme")
+    if(NOT chez_has_treesitter)
+      set_property(TEST core.chez-grammar APPEND PROPERTY ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")
+    endif()
     add_test(NAME core.chez-changes COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-changes.scm" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/scheme")

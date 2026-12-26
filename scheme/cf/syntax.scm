@@ -44,18 +44,21 @@
     (let ((dir (getenv "CHEZ_EDITOR_GRAMMARS")))
       (and dir (path-absolute? dir) (not (lisp-mode? mode)) (force parser)
            (<= (string-length s) 524288)
-           (let* ((bytes (string->utf8 s)) (sz (bytevector-length bytes))
-                  (capacity (min 131072 (+ 16 (string-length s))))
-                  (out (make-bytevector (* 12 capacity)))
-                  (n ((force parser) dir (case mode
-                                           ((shell) "bash") ((csharp) "c_sharp")
-                                           ((objcpp) "cpp") (else (symbol->string mode)))
-                       bytes sz out capacity)))
-             (and (>= n 0)
-                  (do ((i 0 (+ i 12))) ((= i (* 12 n)) #t)
-                    (emit (bytevector-u32-native-ref out i)
-                          (bytevector-u32-native-ref out (+ i 4))
-                          (bytevector-u32-native-ref out (+ i 8)))))))))
+           (let* ((bytes (string->utf8 s)) (sz (bytevector-length bytes)))
+             ;; Avoid allocating a span table for an over-budget UTF-8
+             ;; input. The editor and output positions count scalars.
+             (and (<= sz 524288)
+                  (let* ((capacity (min 131072 (+ 16 (string-length s))))
+                         (out (make-bytevector (* 12 capacity)))
+                         (language (case mode
+                                     ((shell) "bash") ((csharp) "c_sharp")
+                                     ((objcpp) "cpp") (else (symbol->string mode))))
+                         (n ((force parser) dir language bytes sz out capacity)))
+                    (and (>= n 0)
+                         (do ((i 0 (+ i 12))) ((= i (* 12 n)) #t)
+                           (emit (bytevector-u32-native-ref out i)
+                                 (bytevector-u32-native-ref out (+ i 4))
+                                 (bytevector-u32-native-ref out (+ i 8)))))))))))
 
   (define keywords
     '("and" "as" "async" "await" "begin" "break" "case" "catch" "class" "cond" "const"

@@ -8,8 +8,9 @@
 #include <cstring>
 #include <dlfcn.h>
 #include <map>
+#include <memory>
 #include <string>
-#include <vector>
+#include <string_view>
 
 namespace {
 using namespace std::literals;
@@ -32,7 +33,11 @@ struct Grammar
   void *library = nullptr;
   TSParser *parser = nullptr;
   TSTree *tree = nullptr;
+  const std::string directory;
   std::string previous;
+  explicit Grammar (const char *dir) : directory (dir) {}
+  Grammar (const Grammar &) = delete;
+  Grammar &operator= (const Grammar &) = delete;
   ~Grammar ()
   {
     if (tree) ts_tree_delete (tree);
@@ -40,20 +45,15 @@ struct Grammar
     if (library) dlclose (library);
   }
 
-  bool open (const std::string &name, const char *dir)
+  bool open (const std::string &name)
   {
-    if (parser) return true;
-    if (!dir || *dir != '/' || name.empty () || name.size () > 40
-        || name.find_first_not_of ("abcdefghijklmnopqrstuvwxyz_") != name.npos)
-      return false;
-    auto file = std::string (dir) + "/libtree-sitter-" + name;
+    auto file = directory + "/libtree-sitter-" + name;
 #ifdef __APPLE__
     file += ".dylib";
 #else
     file += ".so";
 #endif
-    if (!library)
-      library = dlopen (file.c_str (), RTLD_LOCAL | RTLD_NOW);
+    library = dlopen (file.c_str (), RTLD_LOCAL | RTLD_NOW);
     if (!library) return false;
     using Factory = const TSLanguage *(*) ();
     auto language = reinterpret_cast<Factory> (dlsym (library, ("tree_sitter_" + name).c_str ()));
@@ -71,6 +71,8 @@ struct Grammar
   bool parse (Bytes text)
   {
     if (tree && previous == text) return true;
+    // Keep the tree and source in sync even on allocation failure.
+    std::string source (text);
     if (tree)
       {
         size_t start = 0, a = previous.size (), b = text.size ();
@@ -85,31 +87,72 @@ struct Grammar
     auto next = ts_parser_parse_string (parser, tree, text.data (), text.size ());
     if (tree) ts_tree_delete (tree);
     tree = next;
-    previous = text;
+    previous.swap (source);
     return tree;
   }
 };
 
+Grammar *
+grammar_for (const char *dir, const char *language)
+{
+  if (!dir || *dir != '/' || !language) return nullptr;
+  Bytes name (language);
+  if (name.empty () || name.size () > 40
+      || name.find_first_not_of ("abcdefghijklmnopqrstuvwxyz_") != name.npos)
+    return nullptr;
+  // A live profile may change the trusted directory. Never reuse a
+  // parser from a different one, even when the replacement fails to load.
+  // Keep only successful loads and one tree per language per thread.
+  static thread_local std::map<std::string, std::unique_ptr<Grammar>> grammars;
+  auto it = grammars.find (language);
+  if (it != grammars.end () && it->second->directory == dir)
+    return it->second.get ();
+  auto candidate = std::make_unique<Grammar> (dir);
+  if (!candidate->open (language)) return nullptr;
+  return (grammars[language] = std::move (candidate)).get ();
+}
+
 int
-kind (TSNode node, const char *field)
+kind (TSNode node, const TSTreeCursor &cursor)
 {
   Bytes t = ts_node_type (node);
   if (ts_node_is_missing (node) || t == "ERROR") return 6;
   if (t.find ("comment") != t.npos) return 3;
+  if (t == "primitive_type" || t == "sized_type_specifier") return 1;
   if (t == "string" || t == "string_literal" || t == "template_string"
-      || t == "raw_string_literal" || t == "character_literal") return 2;
+      || t == "raw_string_literal" || t == "character_literal" || t == "char_literal"
+      || t == "line_str_text" || t == "multi_line_str_text") return 2;
   if (t == "number" || t == "integer" || t == "float" || t == "number_literal"
-      || t == "true" || t == "false" || t == "null" || t == "none") return 4;
+      || t == "integer_literal" || t == "real_literal" || t == "boolean_literal"
+      || t == "hex_literal" || t == "oct_literal" || t == "bin_literal"
+      || t == "true" || t == "false" || t == "null" || t == "none" || t == "nil") return 4;
   if (t == "identifier" || t == "type_identifier" || t == "property_identifier"
-      || t == "field_identifier" || t == "variable_name")
+      || t == "field_identifier" || t == "variable_name" || t == "namespace_identifier"
+      || t == "simple_identifier" || t == "constant")
     {
-      if (field)
+      if (auto field = ts_tree_cursor_current_field_name (&cursor))
         {
-          Bytes parent = ts_node_type (ts_node_parent (node));
+          auto owner = ts_node_parent (node);
+          Bytes parent = ts_node_type (owner);
           if (("name"sv == field && (parent.ends_with ("_definition") || parent.ends_with ("_declaration")
-                                     || parent == "variable_declarator" || parent == "type_spec"))
+                                     || parent == "variable_declarator" || parent == "type_spec"
+                                     || parent == "method" || parent == "singleton_method"
+                                     || parent == "class" || parent == "module"
+                                     || parent == "class_specifier" || parent == "struct_specifier"
+                                     || parent == "union_specifier" || parent == "enum_specifier"))
               || ("declarator"sv == field && parent == "function_declarator"))
             return 5;
+          if (("bound_identifier"sv == field && parent == "pattern")
+              || ("name"sv == field && parent == "qualified_identifier"))
+            {
+              auto outer = ts_node_parent (owner);
+              if (!ts_node_is_null (outer))
+                {
+                  Bytes container = ts_node_type (outer);
+                  if (container == "property_declaration" || container == "function_declarator")
+                    return 5;
+                }
+            }
         }
       return 7;
     }
@@ -125,28 +168,31 @@ cf_parse_source (const char *dir, const char *language, const char *bytes,
 #ifdef CHEZ_TREESITTER
 try
   {
-    static std::map<std::string, Grammar> grammars;
-    if (length > 512 * 1024) return -1;
-    auto &grammar = grammars[language];
-    if (!grammar.open (language, dir) || !grammar.parse ({bytes, length})) return -1;
-    std::vector<uint32_t> offsets (length + 1);
-    for (size_t i = 0; i < length; ++i)
-      offsets[i + 1] = offsets[i] + ((bytes[i] & 0xc0) != 0x80);
-    auto cursor = ts_tree_cursor_new (ts_tree_root_node (grammar.tree));
+    if (length > 512 * 1024 || !bytes || (!out && capacity)) return -1;
+    auto grammar = grammar_for (dir, language);
+    if (!grammar || !grammar->parse ({bytes, length})) return -1;
+    // Emitted subtrees do not overlap. Convert their ordered boundaries
+    // in one pass without allocating an offset table for every byte.
+    uint32_t byte = 0, scalar = 0;
+    auto offset = [&] (uint32_t end) {
+      while (byte < end) scalar += (bytes[byte++] & 0xc0) != 0x80;
+      return scalar;
+    };
+    auto cursor = ts_tree_cursor_new (ts_tree_root_node (grammar->tree));
     int count = 0;
     for (;;)
       {
         TSNode node = ts_tree_cursor_current_node (&cursor);
-        int k = kind (node, ts_tree_cursor_current_field_name (&cursor));
+        int k = kind (node, cursor);
         if (k)
           {
-            if (size_t (count) >= capacity)
+            auto a = ts_node_start_byte (node), b = ts_node_end_byte (node);
+            if (size_t (count) >= capacity || a < byte || a > b || b > length)
               {
                 count = -1;
                 break;
               }
-            uint32_t row[] = {offsets[ts_node_start_byte (node)],
-                              offsets[ts_node_end_byte (node)], uint32_t (k)};
+            uint32_t row[] = {offset (a), offset (b), uint32_t (k)};
             std::memcpy (out + count++ * sizeof row, row, sizeof row);
           }
         if (!k && ts_tree_cursor_goto_first_child (&cursor)) continue;
