@@ -360,6 +360,7 @@
 
   (define (replace! a b s) (run "gui-edit" a b s) "")
   (define (insert! s committed?)
+    (record-insert! s (not committed?))
     (let-values (((p m) (selection)))
       (let ((a (min p (or m p))) (b (max p (or m p))))
         (cond (committed? (replace! a b s))
@@ -566,6 +567,7 @@
            (else (binding-key #f token)))))))
 
   (define (handle event n value flags)
+    (unless (memv event '(0 1)) (take-repeat! #f))
     (set! reveal? (not (memv event '(0 4 5 10 11))))
     (unless (memv event '(0 11)) (set! resize-pane #f))
     (case event
@@ -588,7 +590,10 @@
        (let ((s (payload n)))
          (set! selecting? #f)
          (set! message
-           (cond ((and prefix (= (string-length s) 1)) (key-prefix (if (string=? s " ") "SPC" s)))
+           (cond ((take-repeat! (and (zero? flags) (not prefix) (not (pages 'page))
+                                     (not (active-terminal)) (equal? s "z")))
+                  => (lambda (request) (view 'undo-boundary) (result! request)))
+                 ((and prefix (= (string-length s) 1)) (key-prefix (if (string=? s " ") "SPC" s)))
                  ((active-terminal) => (lambda (term) (term-send! term (string->utf8 s)) ""))
                  ((and (pages 'page) (= (string-length s) 1))
                   (result! (pages 'key (string-ref s 0))))

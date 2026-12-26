@@ -337,6 +337,7 @@ pane or `M-x metal-mode` to toggle the renderer.
 | C-x r w / f / B | Store window configuration, file or buffer, then use C-x r j |
 | C-x r m / b / l | Set, visit or list named bookmarks |
 | C-x ( / C-x ) / C-x e | Start, finish or play a keyboard macro |
+| C-x z, then z | Repeat the last command or insertion, keeping the prefix count |
 | F3 / F4 | Start or insert a counter / finish and run |
 | C-x C-k r / n | Run on selected lines / name the macro for M-x |
 | C-x C-k TAB / C-c | Insert counter / set counter from a prefix |

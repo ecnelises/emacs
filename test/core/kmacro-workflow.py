@@ -37,3 +37,22 @@ with TemporaryDirectory() as tmp:
         check(start + b"\x15" + prefix + b"\t" + end + replay, "XXXXXX04")
         check(prefix + b"\x10" + replay, "XXXXXX04XXX")
         check(start + "北京".encode() + end + replay, "XXXXXX04XXX北京北京")
+
+    # GNU 31.1 -Q. A burst of input is still a sequence of ordinary
+    # keystrokes. The repeat prefix survives idle but ends on any other key.
+    repeat = b"\x18z"
+    with editor(path, "") as (send, check):
+        check(b"abc" + repeat + b"zz!z", "abcccc!z")
+        check(b"a\x153" + repeat + b"z!", "abcccc!zaaaaaaa!")
+        check(b"\x153a" + repeat + b"z!", "abcccc!zaaaaaaa!aaaaaaaaa!")
+    with editor(path, "abcd") as (send, check):
+        send(b"\x04" + repeat, b"z repeat again")
+        check(b"z!", "!d")
+    with editor(path, "") as (send, check):
+        check(b"x" + repeat + cancel + b"z", "xxz")
+        check(b"p" + repeat + b"\x1b[200~zzz\x1b[201~", "xxzppzzz")
+    with editor(path, "a") as (send, check):
+        # An interrupted repeat must not keep consuming the next z.
+        send(b"\x06" + repeat, b"Repeat stopped")
+        check(b"z", "az")
+    print("Repeated insert, command, argument, cancellation and literal paste passed")

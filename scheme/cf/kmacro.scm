@@ -4,8 +4,9 @@
 ;; are relative to point and prompt replies are consumed in order.
 (library (cf kmacro)
   (export kmacro-commands record-command! record-insert! macro-input
-          recording? abort-macro! playback? play-macro! macro-request?)
-  (import (chezscheme) (cf interactive) (cf arguments) (cf runtime))
+          recording? abort-macro! playback? play-macro! macro-request? repeat-active? take-repeat!)
+  (import (chezscheme) (cf interactive) (cf arguments) (cf runtime)
+          (only (cf dabbrev) end-expansion!))
 
   (define recording #f)
   (define ring '())
@@ -14,9 +15,16 @@
   (define playback (make-parameter #f))
   (define (recording?) (and recording #t))
   (define (playback?) (and (playback) #t))
-  (define (abort-macro!) (set! recording #f))
-  (define (macro-request? item)
-    (and (vector? item) (= 4 (vector-length item)) (eq? (vector-ref item 0) 'macro)))
+  (define repeat-request #f)
+  (define (repeat-active?) (and repeat-request #t))
+  ;; Consume the transient binding on the next real event. Idle turns
+  ;; never cancel it. A successful repeat arms it again with the same count.
+  (define (take-repeat! z?)
+    (let ((saved repeat-request))
+      (set! repeat-request #f)
+      (and z? saved)))
+  (define (abort-macro!) (set! recording #f) (set! repeat-request #f))
+  (define-record-type macro-request (fields events count first-row repeat?))
   (define (record! event size)
     (when (and recording (not (playback?)))
       (set! recording-size (+ recording-size size))
@@ -27,7 +35,12 @@
   ;; The last command or insertion, for C-x z. Kept outside recording.
   (define last-event #f)
   (define (record-insert! text electric?)
-    (unless (playback?) (set! last-event (list 'insert text electric?)))
+    (end-expansion!)
+    (unless (playback?)
+      ;; A PTY read may coalesce ordinary keystrokes. Repeating the most
+      ;; recent self-insert repeats its last character, not the read buffer.
+      (let ((n (string-length text)))
+        (set! last-event (list 'insert (if (and electric? (> n 1)) (substring text (- n 1) n) text) electric?))))
     (when recording (record! (list 'insert text electric?) (+ 32 (string-length text)))))
   (define (control? name)
     (member name '("kmacro-start-macro" "start-kbd-macro" "kmacro-end-macro" "end-kbd-macro"
@@ -37,6 +50,7 @@
                    "execute-extended-command" "execute-extended-command-for-buffer" "repeat-complex-command"
                    "repeat")))
   (define (record-command! name)
+    (unless (member name '("complete-symbol" "dabbrev-expand" "repeat")) (end-expansion!))
     (when (and (not (playback?)) (not (control? name)))
       (set! last-event (list name (current-prefix-argument) (universal-prefix?))))
     (when (and recording (not (playback?)) (not (control? name)))
@@ -75,10 +89,10 @@
       (abort-macro!)
       (when (null? seq) (error 'kmacro "Empty keyboard macro"))
       (set! ring (cons seq (if (< (length ring) 16) ring (list-head ring 15))))))
-  (define (request seq count rows)
+  (define (request seq count rows . repeat)
     (when (or (playback?) recording) (error 'kmacro "Cannot nest keyboard macros"))
     (unless (<= 0 count 100000) (error 'kmacro "Invalid repetition count"))
-    (vector 'macro seq count rows))
+    (make-macro-request seq count rows (and (pair? repeat) (car repeat))))
   (define (end ctx)
     (finish!)
     (let ((n (ctx 'argument)))
@@ -122,14 +136,18 @@
         (invoke entry count)))
     (define (insert! text electric?)
       (parameterize ((self-inserting? electric?)) (run "insert-text" text)))
-    (define seq (vector-ref request 1))
-    (define count (vector-ref request 2))
-    (define first (vector-ref request 3))
+    (define seq (macro-request-events request))
+    (define count (macro-request-count request))
+    (define first (macro-request-first-row request))
     (define (position)
       (let-values (((p m) (selection))) (list (view 'slot) p (view 'stamp (view 'slot)))))
     (define (line-count) (vector-ref (view 'line-at 0) 1))
     (define fuel 100000)
-    (define (finished n) (format "Keyboard macro ran ~a time~a" n (if (= n 1) "" "s")))
+    (define (finished n)
+      (if (macro-request-repeat? request)
+          (begin (set! repeat-request request) "Repeated   z repeat again")
+          (format "Keyboard macro ran ~a time~a" n (if (= n 1) "" "s"))))
+    (set! repeat-request #f)
     (call/cc
       (lambda (stop)
         (let times ((n 0) (row first))
@@ -160,8 +178,10 @@
                          ;; in GNU, so it only ends an unbounded run.
                          (when (equal? old (position))
                            (cond ((member op '("next-line" "previous-line" "forward-char" "backward-char"))
-                                  (stop (format "Keyboard macro stopped in run ~a: ~a reached the buffer edge"
-                                                (+ n 1) op)))
+                                  (stop (if (macro-request-repeat? request)
+                                            (format "Repeat stopped. ~a reached the buffer edge" op)
+                                            (format "Keyboard macro stopped in run ~a: ~a reached the buffer edge"
+                                                    (+ n 1) op))))
                                  ((and (zero? count) (member op '("forward-word" "backward-word")))
                                   (stop (finished (+ n 1)))))))))
                     (step)))))
@@ -176,7 +196,7 @@
       (cmd "repeat" "Repeat the most recent command or insertion."
         (lambda (ctx)
           (unless last-event (error 'repeat "No command to repeat"))
-          (request (list last-event) (max 1 (ctx 'argument)) #f)) "C-x z")
+          (request (list last-event) (max 1 (ctx 'argument)) #f #t)) "C-x z")
       (cmd "kmacro-start-macro" "Begin a keyboard macro." start "C-x (")
       (cmd "start-kbd-macro" "Begin a keyboard macro." start)
       (cmd "kmacro-end-macro" "Finish the current keyboard macro." end "C-x )")

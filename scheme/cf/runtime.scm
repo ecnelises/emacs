@@ -132,7 +132,9 @@
     (define (control? c) (eq? 'Cc (char-general-category c)))
     (unless (and (symbol? name)
                  (case name
-                   ((auto-revert-mode global-auto-revert-mode desktop-save-mode case-fold-search) (boolean? value))
+                   ((auto-revert-mode global-auto-revert-mode desktop-save-mode case-fold-search
+                     dabbrev-check-other-buffers dabbrev-case-replace) (boolean? value))
+                   ((dabbrev-case-fold-search) (or (boolean? value) (eq? value 'case-fold-search)))
                    ((auto-revert-interval) (and (real? value) (<= 0.1 value 3600)))
                    ((fill-column) (and (fixnum? value) (<= 1 value 100000)))
                    ((fill-prefix) (or (not value) (string? value)))
@@ -471,6 +473,9 @@
                 '(global-auto-revert-mode . #f)
                 '(auto-revert-interval . 1)
                 '(case-fold-search . #t)
+                '(dabbrev-case-fold-search . case-fold-search)
+                '(dabbrev-case-replace . #t)
+                '(dabbrev-check-other-buffers . #t)
                 '(fill-column . 70)
                 '(auto-fill-mode . #f)
                 '(abbrev-mode . #f)

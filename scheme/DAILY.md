@@ -307,10 +307,25 @@ Type part of a command name to filter as you go. An exact name ranks
 first. Press Return on an empty prompt to browse commands or enter
 `2 duplicate` to pass a count. The names omit `chez-edit-`.
 For a `"selection"` argument an empty response uses the active region.
-Completion takes a prefix of up to 128 scalars at the end of an identifier
+`M-/` in a source buffer takes a prefix of up to 128 scalars at the end of an identifier
 in a source buffer. It adds Chez exports to Scheme project definitions,
 deduplicates names and inserts the chosen suffix as one undoable edit.
 This is lexical completion. Imports and local scope are not resolved.
+
+In text and Org, `M-/` runs `dabbrev-expand`. Repeating it searches earlier
+words nearest first, then later words and other small open files in the
+same mode. When there are no more choices the original prefix returns.
+Each change takes one undo. A different motion ends the cycle. Searches
+read at most 262,144 characters on each side and another 262,144 across
+eligible peers. Use `(set-default! 'dabbrev-check-other-buffers #f)` to
+stay in the current buffer. Matching follows `case-fold-search` by default.
+Set `dabbrev-case-fold-search` to `#f` for exact matching, or set
+`dabbrev-case-replace` to `#f` to keep each match's original spelling.
+
+`C-x z` repeats the last command or insertion. Press `z` again to repeat
+with the same count. Another key, including `C-g`, ends the sequence.
+If a character or line motion reaches a buffer edge and cannot move,
+repeat stops and the next `z` inserts text. Pasted text stays literal.
 
 Save As requires a new destination. It retains point, history and
 navigation identity. Save All checks for unnamed edits, changed disk
