@@ -3,7 +3,7 @@
 ;; in buffer order, with heading names available to list-definitions.
 (library (cf document-syntax)
   (export document-styles markdown-styles diff-hunk? diff-file?)
-  (import (chezscheme) (only (cf source) find-string))
+  (import (chezscheme) (only (cf source) find-string) (cf git-todo))
 
   (define (starts? line tag)
     (and (>= (string-length line) (string-length tag))
@@ -175,6 +175,13 @@
           (define (face k) (when (and k (< a b)) (emit a b k)))
           (case mode
             ((diff) (face (diff-face line)))
+            ((git-rebase)
+             (let ((item (todo-line line)))
+               (cond ((todo? item)
+                      (emit (+ a (todo-start item)) (+ a (todo-end item)) 1)
+                      (emit (+ a (todo-id-start item)) (+ a (todo-id-end item)) 4))
+                     ((eq? item 'comment) (face 3))
+                     ((eq? item 'invalid) (face 6)))))
             ((dired) (dired-line line a emit))
             ((latex plain-tex) (tex-line line a emit))
             ((outline)

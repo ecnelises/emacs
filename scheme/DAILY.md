@@ -1075,6 +1075,30 @@ fetch, pull and push commands. Use `magit-stage-hunk` or
 `magit-unstage-hunk` in a file to start a hunk review. These Scheme
 commands share the existing Git checks and confirmations.
 
+To edit an interactive rebase, give Git a terminal editor that waits
+for you to quit. For example, use the following with the Rev binary
+on your path in a trusted repository.
+
+```sh
+GIT_SEQUENCE_EDITOR='revemacs -nw -Q' git rebase -i HEAD~3
+```
+
+The file `git-rebase-todo` selects `git-rebase-mode`. On a commit line
+use `p`, `r`, `e`, `s`, `f` or `d` for pick, reword, edit, squash, fixup
+or drop. `M-p` and `M-n` move the instruction by one adjacent commit
+line. Each change is one undo. `C-c C-c` checks a simple sequence and
+saves it. Then exit with `C-x C-c` for Git to continue. To cancel, use
+`C-c C-k`, confirm, save the empty file and exit. Quitting without
+saving leaves Git free to run the previous plan.
+
+The editor preserves subjects, comments and abbreviated instructions.
+The checks cover hex object ID syntax, leading folds and dropping all
+commits. Git resolves the IDs. Review plans containing directives such
+as `exec`, `label` or `merge` manually and use `C-x C-s` for an unchecked
+save. Git can run commands in saved plans. To enter the bound letters
+as text, use a bracketed paste or set
+`(mode-default! 'git-rebase 'bind-printable-keys #f)` in your profile.
+
 `C-c g` runs Git in the nearest local worktree. The picker and Git
 commands share executable lookup. On macOS, when Finder supplies only
 the system Git shim, the editor also checks the standard Homebrew paths.

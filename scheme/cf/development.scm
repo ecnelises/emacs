@@ -156,6 +156,8 @@
     (editor-file-mode! 'python (named "BUILD" "BUILD.blade" "BUILD.bpt") "#" 4)
     (editor-file-mode! 'ruby (named "Gemfile" "Rakefile" "Guardfile" "Podfile") "#" 2)
     (editor-file-mode! 'make (named "Makefile" "GNUmakefile" "makefile") "#" 0)
+    (editor-file-mode! 'git-rebase (named "git-rebase-todo") "#" 0)
+    (mode-default! 'git-rebase 'bind-printable-keys #t)
     (editor-file-mode! 'gomod (named "go.mod") "//" 0)
     (editor-mode! 'dockerfile '(".dockerfile") "#" 2)
     (editor-file-mode! 'dockerfile docker? "#" 2)

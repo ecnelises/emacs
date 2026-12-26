@@ -5,7 +5,7 @@
   (export define-command command-group register-editor-commands read-binding binding-picker resolve-key
           which-key-deadline which-key-lines key-prompt-lines)
   (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (only (cf packages) package-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel)
-          (only (cf hooks) registered-modes mode-name mode-indent) (cf editing) (cf document-motion)
+          (only (cf hooks) registered-modes mode-name mode-indent) (cf editing) (cf document-motion) (cf git-rebase)
           (cf file-commands) (cf info) (cf lsp-edit) (cf proposal) (cf lsp-connections) (cf debug-commands) (cf smerge) (cf ediff) (cf directory-edit) (cf dired) (cf term) (cf ibuffer) (cf writing) (cf structural) (cf occur) (cf kmacro) (cf rectangle) (cf registers)
           (only (cf cells) columns) (cf project-commands) (only (cf org-sparse) sparse-active? sparse-next!)
           (only (cf arguments) current-prefix-argument)
@@ -584,6 +584,7 @@
               (map (lambda (cmd) (grouped cmd "Code")) (debug-commands)) (smerge-commands) (ediff-commands) (rectangle-commands)
               (register-commands) (directory-edit-commands) (dired-commands) (term-commands) (ibuffer-commands) (writing-commands) (structure-commands) (occur-commands) (kmacro-commands) (major-mode-commands entries)
               (if (assq 'diff (registered-modes)) (diff-motion-commands) '())
+              (if (assq 'git-rebase (registered-modes)) (git-rebase-commands) '())
               (extension-commands) (package-commands) (scheme-commands) (semantic-commands)
               (if org? (org-bindings) '())
               (if (or org? (assq 'outline (registered-modes)))

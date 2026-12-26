@@ -399,7 +399,7 @@
     (case mode
       ((scheme racket) (advance-scheme text previous))
       ((markdown) (markdown-styles text #f previous))
-      ((diff dired outline rst latex plain-tex) #f)
+      ((diff dired git-rebase outline rst latex plain-tex) #f)
       (else
        (let ((next #f))
          (lex-other (grammar mode) text (lambda (a b k) (void)) #t previous (lambda (s) (set! next s)))
@@ -413,7 +413,7 @@
     (case mode
       ((scheme racket) (scheme-lex text emit #f context))
       ((markdown) (markdown-styles text emit context))
-      ((diff dired outline rst latex plain-tex) (document-styles mode text emit))
+      ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode text emit))
       (else (lex-other (grammar mode) text emit #f context #f)))
     (list->vector (reverse spans)))
 
@@ -431,7 +431,7 @@
       (unless native?
         (case mode
           ((markdown) (markdown-styles s emit))
-          ((diff dired outline rst latex plain-tex) (document-styles mode s emit))
+          ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode s emit))
           (else (set! issue (lex (grammar mode) s emit)))))
       (make-syntax-data (if native? "Tree-sitter" "Scheme")
                         (list->vector (reverse spans)) (reverse defs) (reverse refs) issue)))

@@ -131,7 +131,8 @@
 
   ;; Keep tiny positional caches for repeated motion and mirrored panes.
   ;; Never materialize a large document to paint a small viewport.
-  (define (source-mode? mode) (or (code-mode? mode) (eq? mode 'markdown)))
+  (define (source-mode? mode)
+    (or (code-mode? mode) (eq? mode 'markdown) (eq? mode 'git-rebase)))
   (define (windowed-syntax? mode size)
     (if (eq? mode 'org) (> size 32768) (and (> size 65536) (source-mode? mode))))
   (define (make-styler workspace view)
