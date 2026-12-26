@@ -82,7 +82,8 @@
   (split 'ocaml "(* outer (* nested\n" "*) \"ignore *)\n" "still in string\" {tag|\n"
          "*)|tag} *) let rec\n" "  compute' s = {str|中文😀\n" "let ignored = (\n"
          "|str}\r\ntype ('a,\n" "'b) pair = 'a * 'b\n")
-  (split 'markdown "~~~~python\n" "~~~\n# ignored\n" "~~~~\n# Visible\n"))
+  (split 'markdown "~~~~python\n" "~~~\n# ignored\n" "~~~~\n# Visible\n")
+  (split 'markdown "> ~~~\r\n" "> # ignored\r\n" "> ~~~\r\n  # Here ###\r\n"))
 (let ()
   ;; Compare exact string searches and paged reads against a scalar
   ;; reference, including repeated prefixes and nonzero search starts.
@@ -298,6 +299,14 @@
   (check (equal? (map (lambda (r) (substring text (vector-ref r 0) (vector-ref r 1))) runs)
                  '("#" "标题 😀" "One" "===" "-" "[x]" "**bold**" "_em_" "~~old~~"
                    "[text](url)" "\x60;*code*\x60;" "~~~" "md" "# no heading" "~~~")) runs))
+(let* ((s (string-append "   ## One# ##  \r\n##    ###\r\n#name\n    # code\n"
+                         " > ~~~\n > # literal\nOutside\n---\n"
+                         "\x60;\x60;\x60;wrong\x60;tag\n# Last\n"))
+       (data (analyze-source 'markdown s)))
+  (check (equal? (map cdr (syntax-definitions data)) '("One#" "Outside" "Last")))
+  (for-each (lambda (d)
+              (check (equal? (cdr d) (substring s (car d) (+ (car d) (string-length (cdr d)))))))
+            (syntax-definitions data)))
 (let ((dir (path-build (caddr (command-line)) "cf")))
   (for-each
     (lambda (file)

@@ -137,6 +137,32 @@
       (tab!)
       (check after (text)))))
 
+(define (enter-markdown command source expected)
+  (example "test.md" source
+    (lambda (run view text bounds undo)
+      (view 'seek (view 'size) #f)
+      (run command)
+      (check expected (text))
+      (check (list (string-length expected) #f) (bounds))
+      (undo)
+      (check source (text)))))
+(enter-markdown "markdown-insert-list-item" "intro" "intro\n- ")
+(enter-markdown "markdown-enter-key" "  - [X] 你好" "  - [X] 你好\n  - [ ] ")
+(enter-markdown "newline-indent" "x\r\n> 009) [x] done" "x\r\n> 009) [x] done\r\n> 010) [ ] ")
+(enter-markdown "newline-indent" ">> quote" ">> quote\n>> ")
+(enter-markdown "newline-indent" "> * [ ] " "> ")
+(enter-markdown "newline-indent" "- " "")
+(enter-markdown "newline-indent" "* * *" "* * *\n")
+(enter-markdown "newline-indent" "\r\n" "\r\n\r\n")
+(enter-markdown "newline-indent" "~~~~\n~~~\n- [ ] code" "~~~~\n~~~\n- [ ] code\n")
+(enter-markdown "newline-indent" "~~~\n~~~\n- ok" "~~~\n~~~\n- ok\n- ")
+(example "tasks.md" "- head tail\n"
+  (lambda (run view text bounds undo)
+    (view 'seek 6 #f)
+    (run "markdown-enter-key")
+    (check "- head\n- tail\n" (text))
+    (check '(9 #f) (bounds))))
+
 (reindent "test.ml"
   (string-append "module M = struct\r\ntype 'a t =\r\n| A\r\n| B of 'a\r\n"
                  "let f x =\r\nmatch x with\r\n| A -> 0\r\n| B x ->\r\nx\r\n"

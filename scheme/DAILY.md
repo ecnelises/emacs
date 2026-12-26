@@ -517,9 +517,13 @@ explicit mode while its declaration exists. Save As applies the new
 path's rules. See [custom modes](EXTENSIONS.md#major-modes).
 
 Markdown files (`.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`) use
-`markdown-mode`. The built-in highlighter recognizes headings, lists,
-checkboxes, links, emphasis and inline or fenced code. In large buffers,
-the scanner carries the fence character and width across screenfuls.
+`markdown-mode`. `M-x gfm-mode` selects the same built-in mode.
+With electric indentation enabled, `RET` continues a list or blockquote,
+increments ordered markers and clears the new checkbox. Press it on an
+empty marker to leave the list. `M-RET` starts a list or splits an item.
+The editor and highlighter track the width and nesting of code fences
+so examples in a quoted code block stay literal. Use `M-g i` to jump to
+an ATX or Setext heading.
 
 On visit, a recognized `#!` interpreter takes precedence over the file
 name. This works with direct paths, versioned Python names and forms
