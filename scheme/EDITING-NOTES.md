@@ -184,6 +184,20 @@ of live Chez heap from cycle 20 to 120). Heap deltas vary with collection
 timing. They do not measure process RSS. To roll back, restore the
 package before removing the Scheme API and its native range mapping.
 
+## Live Org table references
+
+G1, medium. At `943d3846f54`, daily Release on macOS arm64, open two
+temporary Org files. In the first put `| 2 | | |` followed by
+`#+TBLFM: $2=vsum(remote(prices-01,@2$2..@>$2))::$3=$2*$1`. In the
+second give a heading ID `prices-01`, a two-column table with one header
+and data values 6 and 9. On the formula line, `C-c C-c` reports an unknown
+table. GNU Emacs 31.1 `-Q` with Org 9.8.13 and the temporary ID location
+registered gives 15 and 30. A local `#+NAME: PRICES-01` with a first
+row value of 99 wins over that ID for `remote(prices-01,@1$2)` in GNU
+Org and also fails here. Check live unsaved values, duplicate IDs,
+closed sources, automatic field motion, literal blocks and one undo.
+References must never turn a cell into a filename or a network request.
+
 ## Project review gaps, December 26, 2026
 
 At `c36314fdbbe`, daily Release on macOS arm64, only local plan notes and
