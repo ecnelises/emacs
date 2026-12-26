@@ -389,7 +389,7 @@
                      (lambda () (pages 'invoke result (or (current-prefix-argument) 1))))))))))
   (define (dispatch action)
     (unless (memv action '(12 61)) (take-repeat! #f))
-    (unless (memv action '(6 12 61)) (view 'undo-boundary))
+    (unless (memv action '(6 12 61 64)) (view 'undo-boundary))
     (unless (memv action '(12 45)) (set! prefix #f))
     (unless (memv action '(12 19 37 45 59)) (argument 'clear))
     (unless (memv action '(12 50 51)) (dismiss!))
@@ -572,6 +572,15 @@
                                (lambda (next) (set! base-handlers next) (sync-commands!))))
   (define (perform action)
     (case action
+      ((64)
+       ;; Plain long-line typing reaches us before the native splice.
+       ;; Keep action 6's hook name, macro behavior and undo grouping.
+       (let-values (((p m) (selection)))
+         (let ((text (payload (field 4))))
+           (record-insert! text #f)
+           (view 'typing "gui-edit" p p text)
+           (set! typed? (automatic-completion?))
+           "")))
       ((61)
        (let* ((text (payload (field 4)))
               (speed (org-speed-entry handlers view selection (workspace 'id slot)

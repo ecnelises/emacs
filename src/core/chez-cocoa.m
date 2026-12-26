@@ -507,6 +507,22 @@ rgb (unsigned value)
                               blue:(value & 255) / 255.0 alpha:1];
 }
 
+static BOOL
+long_input_line (NSString *text, NSUInteger point)
+{
+  // Bound both searches. Look away from the insertion site so a short
+  // line in a large file only examines its adjacent characters.
+  const NSUInteger span = 32768;
+  if (text.length < span || point > text.length) return NO;
+  NSCharacterSet *breaks = NSCharacterSet.newlineCharacterSet;
+  return (point >= span
+          && [text rangeOfCharacterFromSet:breaks options:NSBackwardsSearch
+                                     range:NSMakeRange (point - span, span)].location == NSNotFound)
+    || (text.length - point >= span
+        && [text rangeOfCharacterFromSet:breaks options:0
+                                   range:NSMakeRange (point, span)].location == NSNotFound);
+}
+
 // Let AppKit resolve input methods and key bindings before interpreting
 // newline and tab. Paste and marked-text commits remain literal input.
 @implementation CFCodeView
@@ -963,6 +979,24 @@ void cf_gui_scroll_to (int pane, size_t index)
           host.pendingInput = [s dataUsingEncoding:NSUTF8StringEncoding];
           host.action = host.pendingInput ? (host.numericArgument ? 59 : 61) : -1;
           return;
+        }
+      // NSTextView's ordinary insertText: can scan an entire wrapped
+      // paragraph before returning. Send a plain key through the same
+      // gui-edit command and mirror its splice back into TextKit once.
+      // Keep selection replacements, paste and IME commits with AppKit.
+      NSRange at = self.selectedRange;
+      if (self.editable && s.length == 1 && [s characterAtIndex:0] >= ' ' && [s characterAtIndex:0] <= '~'
+          && !at.length && NSEqualRanges (at, host.lastSelection) && long_input_line (self.string, at.location))
+        {
+          NSEvent *event = NSApp.currentEvent;
+          if (event.type == NSEventTypeKeyDown
+              && !(event.modifierFlags & (NSEventModifierFlagControl | NSEventModifierFlagCommand))
+              && [event.characters isEqualToString:s])
+            {
+              host.pendingInput = [s dataUsingEncoding:NSUTF8StringEncoding];
+              host.action = 64;
+              return;
+            }
         }
     }
   // This is a plain-text editor. A commit may carry a proportional font
@@ -2569,7 +2603,7 @@ cf_gui_next (unsigned char *result)
                     uint64_t index = host.clickOffset;
                     memcpy (result, &index, sizeof index);
                   }
-                else if (action == 59 || action == 61)
+                else if (action == 59 || action == 61 || action == 64)
                   {
                     host.payload = host.pendingInput;
                     host.pendingInput = nil;

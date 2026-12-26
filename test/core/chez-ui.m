@@ -649,6 +649,89 @@ checkOrgColors (void)
   }];
 }
 
+static int observedLongEdits;
+int
+cf_ui_long_edit (void)
+{
+  return ++observedLongEdits;
+}
+
+static void
+checkLongTyping (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    static NSString *original;
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    if (++attempts > 100) { NSLog (@"Long input timeout at %d", step); exit (2); }
+    if (![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    NSTextView *v = (NSTextView *)w.firstResponder;
+    BOOL metal = !getenv ("EMACS_COCOA_METAL");
+    if (v.isFieldEditor || (metal && !ready (v)) || ![v.string hasSuffix:@"\nEnd\n"]) return;
+    if (!metal) REQUIRE (![v valueForKey:@"metalMetrics"]);
+    switch (step)
+      {
+      case 0:
+        original = [v.string copy];
+        REQUIRE (original.length == 1048576 + 5);
+        key (w, @"a", 0, 0);
+        key (w, @"b", 11, 0);
+        key (w, @"c", 8, 0);
+        key (w, @"d", 2, 0);
+        break;
+      case 1:
+        if (observedLongEdits < 4) return;
+        REQUIRE (observedLongEdits == 4 && [v.string hasPrefix:@"abcx"]);
+        REQUIRE (w.documentEdited && NSEqualRanges (v.selectedRange, NSMakeRange (3, 0)));
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 2:
+        if (w.documentEdited) return;
+        REQUIRE ([v.string isEqualToString:original] && v.selectedRange.location == 0);
+        v.selectedRange = NSMakeRange (0, 2);
+        key (w, @"r", 15, 0);
+        break;
+      case 3:
+        if (![v.string hasPrefix:@"rx"]) return;
+        REQUIRE (v.string.length == original.length - 1 && v.selectedRange.location == 1);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 4:
+        if (w.documentEdited) return;
+        REQUIRE ([v.string isEqualToString:original] && NSEqualRanges (v.selectedRange, NSMakeRange (0, 2)));
+        [v setMarkedText:@"zhong" selectedRange:NSMakeRange (5, 0) replacementRange:v.selectedRange];
+        REQUIRE (v.hasMarkedText);
+        [v insertText:@"中😀" replacementRange:NSMakeRange (NSNotFound, 0)];
+        break;
+      case 5:
+        if (![v.string hasPrefix:@"中😀x"]) return;
+        REQUIRE (!v.hasMarkedText && NSEqualRanges (v.selectedRange, NSMakeRange (3, 0)));
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 6:
+        if (w.documentEdited) return;
+        REQUIRE ([v.string isEqualToString:original]);
+        v.selectedRange = NSMakeRange (1048576, 0);
+        key (w, @"a", 0, 0);
+        break;
+      case 7:
+        if (![v.string hasSuffix:@"xa\nEnd\n"]) return;
+        REQUIRE (v.selectedRange.location == 1048577 && v.string.length == original.length + 1);
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      default:
+        if (w.documentEdited) return;
+        REQUIRE ([v.string isEqualToString:original] && v.selectedRange.location == 1048576);
+        NSLog (@"%@ long-line typing, selection replacement, marked input and undo passed", metal ? @"Metal" : @"AppKit");
+        [timer invalidate];
+        key (w, @"q", 12, NSEventModifierFlagCommand);
+      }
+    ++step;
+  }];
+}
+
 static void
 checkSourceUI (void)
 {
@@ -1124,6 +1207,7 @@ cf_ui_test (void)
   if (getenv ("CF_UI_SEQUENCE")) { checkSequenceUI (); return; }
   if (getenv ("CF_UI_COLORS")) { checkSourceColors (); return; }
   if (getenv ("CF_UI_ORG_COLORS")) { checkOrgColors (); return; }
+  if (getenv ("CF_UI_LONG")) { checkLongTyping (); return; }
   if (getenv ("CF_UI_SOURCE")) { checkSourceUI (); return; }
   if (getenv ("CF_UI_ORG_EDIT")) { checkOrgEditingUI (); return; }
   if (getenv ("CF_UI_LSP")) { checkLanguageUI (); return; }

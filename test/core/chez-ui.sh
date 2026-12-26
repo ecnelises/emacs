@@ -6,12 +6,12 @@ dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
 unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT CF_UI_SOURCE CF_UI_SEQUENCE CF_UI_COLORS
-unset CF_UI_ORG_COLORS
+unset CF_UI_ORG_COLORS CF_UI_LONG
 if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
-trap 'rm -f "$dir/capture.org" "$dir/lists.org" "$dir/hints.c" "$dir/input.c" "$dir/window.cpp" "$dir/git-rebase-todo" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$long"; rmdir "$dir/folder" "$dir"' EXIT
+trap 'rm -f "$dir/capture.org" "$dir/lists.org" "$dir/hints.c" "$dir/input.c" "$dir/window.cpp" "$dir/typing.txt" "$dir/git-rebase-todo" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$long"; rmdir "$dir/folder" "$dir"' EXIT
 mkdir "$dir/folder"
 cp "$(dirname "$0")/../../doc/lispintro/cons-3.png" "$dir/folder/preview.png"
 for i in $(seq 1 40); do touch "$dir/folder/row-$i.txt"; done
@@ -59,6 +59,12 @@ cat >>"$dir/.ui.scm" <<'SCM'
   (set-default! 'org-table-header-line-p #t)
   (set-default! 'org-use-speed-commands #t))
 (load-shared-object (getenv "CF_UI_PROBE"))
+(when (getenv "CF_UI_LONG")
+  (let ((observe (foreign-procedure "cf_ui_long_edit" () int)))
+    (command-hook! 'after-command
+      (lambda (name path point)
+        (when (and (equal? name "gui-edit") (= (observe) 4))
+          (error 'test "Reject the fourth typed character"))))))
 ((foreign-procedure "cf_ui_test" () void))
 SCM
 if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then
@@ -76,6 +82,9 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then
   awk 'BEGIN { print "* TODO Intro 中文😀\nBody"; for (i=0; i<10000; i++) print "* TODO 计划 😀\n正文"; print "* TODO LastHeading\nTail" }' > "$dir/lists.org"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_ORG_COLORS=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
   HOME="$dir" XDG_CONFIG_HOME="$dir" EMACS_COCOA_METAL=appkit CF_UI_ORG_COLORS=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+  awk 'BEGIN { for (i=0; i<1048576; i++) printf "x"; print "\nEnd" }' > "$dir/typing.txt"
+  HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_LONG=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/typing.txt"
+  HOME="$dir" XDG_CONFIG_HOME="$dir" EMACS_COCOA_METAL=appkit CF_UI_LONG=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/typing.txt"
   if [ -n "${CHEZ_UI_ONLY_EDIT:-}" ]; then exit 0; fi
 fi
 if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
