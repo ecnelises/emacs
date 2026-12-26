@@ -445,9 +445,9 @@ p95 (const double *samples, NSUInteger count)
   if (!ok)
     {
       _failed = YES;
-      CFFrameTimer skipped = next.timer;
+      CFFrameTimer retired = next.timer;
       next = nil;
-      if (skipped) skipped (CFFrameRetired, CACurrentMediaTime ());
+      if (retired) retired (CFFrameRetired, CACurrentMediaTime ());
       [owner setNeedsDisplay:YES];
     }
   else if (next) [self enqueue];

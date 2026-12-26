@@ -147,6 +147,42 @@ took 0.08 ms and 0.93 ms respectively to that stage. Verify layout and
 the accepted text before changing the input path. These are synthetic
 in-process times. They exclude hardware latency and panel scanout.
 
+### macOS follow-up
+
+`8cd89238331` compares ordered, disjoint foreground runs, bounds stale
+font cleanup and lets TextKit finish font substitution once on loading
+65,536–262,144 UTF-16 units. Underlines, backgrounds, strikes, folds and
+diagnostics keep their full cleanup. Cursor notifications avoid a second
+layout while text storage is editing. `6fc3aed6356` sends plain ASCII
+typing through `gui-edit` before the native splice if a line extends at
+least 32,768 UTF-16 units to either side of point. Selections, paste
+and marked text keep their native paths. Ship `gui.scm` with the matching
+Cocoa executable. Profiles and command hooks need no changes.
+
+Daily Release `f4fdb50c256`, same Mac, font and window as above. Only
+local plan notes and the untracked build directory were outside the
+commit. Run the [input probe](METAL.md) with `--case org --case long
+--rounds 5 --pairs 40 --period-ms 12`. For each row, 200 insertions and
+200 deletions follow six warmup pairs per launch. The table measures
+time from synthetic event post to the end of Scheme dispatch, in ms.
+
+| Input | Renderer | Insert p50 / p95 / p99 | Delete p50 / p95 / p99 |
+| --- | --- | --- | --- |
+| 10,000 headings | Metal | 2.05 / 4.62 / 6.18 | 1.82 / 1.99 / 2.08 |
+| 10,000 headings | AppKit | 2.10 / 4.80 / 5.61 | 1.81 / 2.06 / 2.12 |
+| 1 MiB line | Metal | 1.31 / 4.70 / 9.50 | 0.95 / 1.04 / 1.08 |
+| 1 MiB line | AppKit | 1.30 / 4.27 / 9.22 | 0.93 / 1.07 / 1.08 |
+
+No dispatch exceeded 16 ms. Only 73 of 800 Metal events returned a
+nonzero presentation time. All AppKit events had a draw completion.
+These runs used a shorter period and fewer pairs than the 25 ms,
+200-pair baseline. They verify the fixes under repeated edits. They
+do not establish a precise speedup or a key-to-screen latency.
+Two earlier trials failed validation before the background window
+fixes and are excluded. `check-emacs-ui` also covers a rejected edit,
+grouped undo, composition, mirrored frames, scroll and face changes.
+Revert the two changes independently to restore the previous behavior.
+
 ## Lifetime of typed Scheme views
 
 D, high. Daily Release at `ecf74efaf74` on macOS arm64, with the
