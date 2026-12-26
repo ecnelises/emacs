@@ -3,6 +3,7 @@
 (library (cf markdown)
   (export markdown-commands)
   (import (chezscheme) (cf interactive) (cf markdown-blocks)
+          (only (cf markdown-links) markdown-link-index) (cf markdown-visit)
           (only (cf runtime) mode-default-key! editor-buffer-id))
 
   (define (fail message) (error 'markdown message))
@@ -46,12 +47,12 @@
 
   ;; Cache offsets only. A buffer switch, edit, undo or change of narrowing
   ;; invalidates the index before the next heading command.
-  (define (make-index)
+  (define (make-index scan)
     (let ((last #f) (index #f))
       (lambda (ctx)
         (let ((key (list (editor-buffer-id) (ctx 'stamp) (ctx 'scope))))
           (unless (equal? key last)
-            (set! index (markdown-headings (ctx 'view 'visible)))
+            (set! index (scan (ctx 'view 'visible)))
             (set! last key))
           index))))
   (define (heading-at index p)
@@ -254,7 +255,7 @@
           (change! ctx (list (vector at at (string-append (make-string level #\#) " "))) p #f))))
 
   (define (markdown-commands)
-    (define index (make-index))
+    (define index (make-index markdown-headings))
     (define (bind constructor key action doc proc)
       (let ((name (string-append "markdown-" action)))
         (when key (mode-default-key! 'markdown key name))
@@ -275,6 +276,7 @@
       (bind session-command (string-append "C-c C-s " key) (string-append "insert-" name) doc proc))
     (mode-default-key! 'markdown "C-c C-x C-b" 'markdown-toggle-gfm-checkbox)
     (append
+      (markdown-link-commands bind (make-index markdown-link-index))
       (map motion
         '(("C-c C-n" next "next-visible-heading" "Move to the next Markdown heading.")
           ("C-c C-p" prev "previous-visible-heading" "Move to the previous Markdown heading.")

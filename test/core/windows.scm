@@ -5,7 +5,8 @@
 (library-directories (cons (cadr (command-line)) (library-directories)))
 (import (cf files) (cf development) (cf hooks) (only (cf org-id) org-new-id)
         (only (cf tools) milliseconds tool-wait! save-formatter)
-        (only (cf lsp-protocol) uri uri-path) (only (cf build) build-location))
+        (only (cf lsp-protocol) uri uri-path) (only (cf build) build-location)
+        (only (cf markdown-visit) markdown-local-file))
 
 (define (check ok message)
   (unless ok (error 'windows-test message)))
@@ -26,6 +27,14 @@
 (define file (caddr (command-line)))
 (let* ((local (absolute-path file)) (address (uri local)))
   (check (string=? local (uri-path address)) "LSP lost a drive or a Unicode path")
+  (for-each
+    (lambda (target)
+      (check (equal? local (markdown-local-file local target)) "Markdown lost a native path"))
+    (list address local (slash-path local) ".\\编辑%20😀.txt" "./编辑 😀.txt"))
+  (for-each
+    (lambda (s)
+      (check (guard (c (else #t)) (markdown-local-file local s) #f) "Expected a local Markdown path"))
+    '("C:relative.txt" "%5C%5Chost%5Cshare" "//server/share" "file://elsewhere/test"))
   (check (string=? (substring address 0 8) "file:///") "Expected a local file URI")
   (check (string=? (uri-path "file:///C%3A/projects/a%20b.scm") "C:\\projects\\a b.scm")
          "Could not read an encoded drive letter")

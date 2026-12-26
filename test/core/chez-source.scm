@@ -5,7 +5,7 @@
 (load-shared-object (and (not (equal? (cadr (command-line)) "@embedded")) (cadr (command-line))))
 (import (only (cf build) build-offset build-column-unit build-location)
         (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline) (cf org-startup) (cf org-calendar) (cf org-layout)
-        (cf org-font-lock) (cf org-inline) (cf org-preview) (cf arguments) (cf uri)
+        (cf org-font-lock) (cf org-inline) (cf org-preview) (cf arguments) (cf uri) (cf markdown-links)
         (only (cf runtime) with-buffer fresh-runtime forget-buffer! runtime-ref mode-default!)
         (only (cf imenu) imenu-index)
         (cf org-match) (cf orderless) (cf literal) (cf indent) (cf hooks) (cf development))
@@ -352,6 +352,24 @@
   (check (equal? (map cdr (syntax-definitions data)) '("package" "a.\"b]c\"")))
   (check (= 1 (length (filter (lambda (row) (= (vector-ref row 2) 3))
                               (vector->list (syntax-styles data)))))))
+(let* ((line "[nested [label] \\]](a(b)/c.md#part \"a title\")")
+       (text (string-append "~~~\n[not](here)\n~~~\n\\[escaped](file) " line "\n"
+                            "\x60;\x60;[no](inner \x60; tick)\x60;\x60; ![alt](img\\(1\\).png) [R ef][]\n"
+                            "[Link][R  EF] [r ef] [missing][none] [ignored]\n"
+                            "[r ef]: <file name.md> 'ref title'\n<https://example.invalid/a(b)>\n"
+                            "    [indented](not-a-link)\n> ~~~\n> https://ignored\n> ~~~\n"))
+       (data (markdown-link-index text))
+       (ls (vector->list (md-links data))))
+  (check (equal? (map (lambda (link) (markdown-link-target data link)) ls)
+                 '("a(b)/c.md#part" "img(1).png" "file name.md" "file name.md" "file name.md" #f
+                   "file name.md" "https://example.invalid/a(b)")) ls)
+  (let ((links (filter (lambda (span) (= (vector-ref span 2) #x108))
+                       (vector->list (syntax-styles (analyze-source 'markdown text))))))
+    (check (equal? line (substring text (vector-ref (car links) 0) (vector-ref (car links) 1))) links))
+  (let ((s "# [Title](ignored) **例** ###\nTitle 例\n===\n# Title 例-1\n"))
+    (check (= 0 (markdown-anchor s "title-例")))
+    (check (= (find-string s "Title 例" 1) (markdown-anchor s "title-例-1")))
+    (check (= (find-string s "# Title" 1) (markdown-anchor s "title-例-1-1")))))
 (let* ((text (string-append "# 标题 😀\r\nOne\n===\n- [x] **bold** _em_ ~~old~~ [text](url) "
                             "\x60;*code*\x60;\n~~~md\n# no heading\n~~~\n\\*escaped* a_b_c\n"))
        (data (analyze-source 'markdown text))

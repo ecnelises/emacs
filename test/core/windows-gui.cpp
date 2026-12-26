@@ -434,6 +434,19 @@ wmain (int argc, wchar_t **argv)
       || !command (editor, 0, L"&Save\t")
       || !child.wait ([&] { return contents (tasks) == "!- [x] 中文\r\n- [x] two\r\n- [ ] A"; }))
     return failed ("The kill ring lost a region, its Unicode text or its line endings");
+  auto guide = output / L"参考 文档.md";
+  std::ofstream (guide, std::ios::binary) << "# Guide\r\n## Quick start\r\nbody\r\n";
+  for (wchar_t c : std::wstring_view (L" [go](参考%20文档.md#quick-start)"))
+    PostMessageW (editor, WM_CHAR, c, 1);
+  if (!command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (tasks).ends_with (" [go](参考%20文档.md#quick-start)"); })
+      || !execute (L"markdown-follow-thing-at-point")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", guide.filename ().c_str ()); })
+      || !PostMessageW (editor, WM_CHAR, L'!', 1) || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (guide) == "# Guide\r\n!## Quick start\r\nbody\r\n"; })
+      || !PostMessageW (editor, WM_SYSCHAR, L',', 1)
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", tasks.filename ().c_str ()); }))
+    return failed ("Markdown could not visit a local heading and return to the original file");
   PostMessageW (editor, WM_CLOSE, 0, 0);
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)

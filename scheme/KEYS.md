@@ -381,6 +381,10 @@ pane or `M-x metal-mode` to toggle the renderer.
 | `C-c C-n` / `C-c C-p` | Next or previous heading |
 | `C-c C-f` / `C-c C-b` / `C-c C-u` | Next sibling, previous sibling or parent |
 | `C-c @` | Select the section including subheadings |
+| `M-n` / `M-p` | Move to the next or previous link |
+| `C-c C-o` / `M-,` | Follow a link / return to the previous position |
+| `C-c C-j` | Jump between a reference and its definition |
+| `M-x markdown-copy-link-at-point-as-kill` | Copy the link destination into the kill ring |
 | `M-left` / `M-right` | Promote or demote a heading, move by words in prose |
 | `M-S-left` / `M-S-right` | Shift the whole subtree, extend by words in prose |
 | `C-c C-s 1` through `6` | Make the current line an ATX heading |

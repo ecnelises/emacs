@@ -1,10 +1,31 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Local file addresses used by editor links and language servers.
 (library (cf uri)
-  (export file-uri file-uri-path uri-decode)
+  (export file-uri file-uri-path uri-decode url-end)
   (import (chezscheme) (cf paths) (only (cf source) find-string))
 
   (define windows? (char=? (directory-separator) #\\))
+  ;; Stop at prose punctuation while preserving balanced parentheses in
+  ;; a URL. This recognizes spelling only. Opening has a separate policy.
+  (define (url-end s i limit)
+    (define (start? prefix)
+      (let ((j (+ i (string-length prefix))))
+        (and (<= j limit) (string-ci=? (substring s i j) prefix))))
+    (define (trim j)
+      (if (and (> j i) (memv (string-ref s (- j 1)) '(#\. #\, #\; #\! #\? #\')))
+          (trim (- j 1)) j))
+    (and (< i limit) (memv (string-ref s i) '(#\h #\H #\m #\M))
+         (or (zero? i) (not (char-alphabetic? (string-ref s (- i 1)))))
+         (or (start? "http://") (start? "https://") (start? "mailto:"))
+         (let loop ((j i) (depth 0))
+           (cond ((or (= j limit) (char-whitespace? (string-ref s j))) (trim j))
+                 (else
+                  (case (string-ref s j)
+                    ((#\< #\> #\" #\x60 #\] #\}) (trim j))
+                    ((#\() (loop (+ j 1) (+ depth 1)))
+                    ((#\)) (if (zero? depth) (trim j) (loop (+ j 1) (- depth 1))))
+                    (else (loop (+ j 1) depth))))))))
+
   (define (drive? s)
     (and (>= (string-length s) 3) (char<=? #\a (char-downcase (string-ref s 0)) #\z)
          (char=? #\: (string-ref s 1)) (char=? #\/ (string-ref s 2))))

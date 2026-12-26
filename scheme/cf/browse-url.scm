@@ -2,7 +2,7 @@
 ;; A document can supply a URL, never a program or its arguments.
 (library (cf browse-url)
   (export browse-url-commands browse-url url-kind web-host url-at-point)
-  (import (chezscheme) (cf interactive) (only (cf paths) ssh-path?)
+  (import (chezscheme) (cf interactive) (only (cf paths) ssh-path?) (only (cf uri) url-end)
           (only (cf source) find-string))
 
   (define (starts? s head)
@@ -50,34 +50,13 @@
           ((or (starts? target "https://") (starts? target "http://")) (web-host target) 'web)
           (else #f)))
 
-  ;; Keep balanced parentheses in paths. Ignore surrounding punctuation
-  ;; in ordinary prose, Org angle links and Markdown destinations.
   (define (url-at-point s p)
     (define n (string-length s))
-    (define (start? i)
-      (and (memv (string-ref s i) '(#\h #\H #\m #\M))
-           (or (zero? i) (not (char-alphabetic? (string-ref s (- i 1)))))
-           (exists (lambda (head)
-                     (let ((j (+ i (string-length head))))
-                       (and (<= j n) (string-ci=? (substring s i j) head))))
-                   '("http://" "https://" "mailto:"))))
-    (define (end i depth)
-      (cond ((or (= i n) (char-whitespace? (string-ref s i))) i)
-            (else
-             (case (string-ref s i)
-               ((#\< #\> #\" #\x60 #\] #\}) i)
-               ((#\() (end (+ i 1) (+ depth 1)))
-               ((#\)) (if (zero? depth) i (end (+ i 1) (- depth 1))))
-               (else (end (+ i 1) depth))))))
     (let loop ((i 0))
       (cond ((or (> i p) (= i n)) #f)
-            ((start? i)
-             (let trim ((j (end i 0)))
-               (if (and (> j i) (memv (string-ref s (- j 1)) '(#\. #\, #\; #\! #\? #\')))
-                   (trim (- j 1))
-                   (if (<= p j) (substring s i j) (loop j)))))
+            ((url-end s i n)
+             => (lambda (j) (if (<= p j) (substring s i j) (loop j))))
             (else (loop (+ i 1))))))
-
   (define windows? (char=? (directory-separator) #\\))
   (define shell-open
     (delay (and (foreign-entry? "cf_windows_browse_url")

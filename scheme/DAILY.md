@@ -534,6 +534,18 @@ Language tags affect display only. Definitions in examples stay out of
 the heading index. Quoted and unrecognized blocks use a single code face.
 See the [Markdown keys](KEYS.md#markdown-and-gfm) for formatting and tasks.
 
+`M-n` and `M-p` visit links outside code, including inline images,
+references and web addresses. `C-c C-j` jumps between a reference
+and its definition. Labels ignore case and runs of spaces. Use
+`C-c C-o` to follow a link and `M-,` to return. A link to an existing
+local file resolves relative to the document, including file names
+with escaped parentheses and percent-encoded UTF-8. A fragment such
+as `#quick-start` jumps to a heading. Repeated headings use `-1`,
+`-2` and so on. Use `#L42` for a line number. An open file's unsaved
+edits participate in lookup. Web links ask for confirmation through
+[Browse URL](#opening-urls). Remote files can only jump within the
+same buffer.
+
 On visit, a recognized `#!` interpreter takes precedence over the file
 name. This works with direct paths, versioned Python names and forms
 such as `#!/usr/bin/env -S python3 -u`. The editor only reads the first
