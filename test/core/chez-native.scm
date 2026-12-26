@@ -4,7 +4,9 @@
 (define module (cadr (command-line)))
 (define profile-path (caddr (command-line)))
 (library-directories (cons (path-parent profile-path) (library-directories)))
-(load-shared-object module)
+(load-shared-object (and (not (equal? module "@embedded")) module))
+(putenv "CHEZ_EDITOR_PROFILE" profile-path)
+(putenv "CHEZ_EDITOR_STATE" "off")
 (import (cf native) (cf edit-drafts) (cf edit-history) (cf peer) (cf daily) (cf editor) (cf regexp))
 
 (define (same a b) (unless (equal? a b) (error 'test "mismatch" a b)))

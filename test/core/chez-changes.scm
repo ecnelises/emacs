@@ -2,7 +2,7 @@
 (import (chezscheme))
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons (caddr (command-line)) (library-directories)))
-(load-shared-object (cadr (command-line)))
+(load-shared-object (and (not (equal? (cadr (command-line)) "@embedded")) (cadr (command-line))))
 (import (cf changes))
 (define (check base a b expected conflicts)
   (let-values (((actual count) (merge-text (snapshot base) (snapshot a) (snapshot b))))

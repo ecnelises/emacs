@@ -4,7 +4,7 @@
 (import (chezscheme))
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons (caddr (command-line)) (library-directories)))
-(load-shared-object (cadr (command-line)))
+(load-shared-object (and (not (equal? (cadr (command-line)) "@embedded")) (cadr (command-line))))
 (import (cf syntax) (only (cf source) find-string)
         (only (cf display) make-styler make-decoration-styler)
         (only (cf org-font-lock) make-org-fontifier)

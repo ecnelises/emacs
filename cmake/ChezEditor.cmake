@@ -226,8 +226,15 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND WIN32)
-  add_test(NAME core.chez-source COMMAND "$<TARGET_FILE:emacs>" --script
-    "${PROJECT_SOURCE_DIR}/test/core/chez-source.scm" @embedded "${PROJECT_SOURCE_DIR}/scheme")
+  # The embedded runtime exports the same entry points as chez_text.
+  foreach(probe source grammar changes ranges)
+    add_test(NAME core.chez-${probe} COMMAND "$<TARGET_FILE:emacs>" --script
+      "${PROJECT_SOURCE_DIR}/test/core/chez-${probe}.scm" @embedded "${PROJECT_SOURCE_DIR}/scheme")
+  endforeach()
+  set_tests_properties(core.chez-grammar PROPERTIES ENVIRONMENT "EMACS_TEST_GRAMMAR_DIR=")
+  add_test(NAME core.chez-native COMMAND "$<TARGET_FILE:emacs>" --script
+    "${PROJECT_SOURCE_DIR}/test/core/chez-native.scm" @embedded "${PROJECT_SOURCE_DIR}/scheme/init.scm")
+  set_tests_properties(core.chez-native PROPERTIES TIMEOUT 60)
   add_executable(windows-tty-test test/core/windows-tty.cpp)
   target_compile_features(windows-tty-test PRIVATE cxx_std_23)
   target_include_directories(windows-tty-test PRIVATE src/core)

@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Follow individual characters, independently of the bytes replacing them.
 (import (chezscheme))
-(load-shared-object (cadr (command-line)))
+(load-shared-object (and (not (equal? (cadr (command-line)) "@embedded")) (cadr (command-line))))
 (define create (foreign-procedure "cf_text_new" (u8* size_t) void*))
 (define branch (foreign-procedure "cf_text_branch" (void*) void*))
 (define release (foreign-procedure "cf_text_free" (void*) void))
