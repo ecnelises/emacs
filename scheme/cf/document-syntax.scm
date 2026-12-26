@@ -74,8 +74,9 @@
 
   ;; Keep Markdown a prose mode. Scan inline spans only within a line
   ;; and consume code as one unit, so its contents cannot start markup.
-  (define (markdown-styles s emit)
+  (define (markdown-styles s emit . context)
     (define n (string-length s))
+    (define prior (and (pair? context) (car context)))
     (define (at i) (and (< i n) (string-ref s i)))
     (define (skip i b ch)
       (if (and (< i b) (eqv? (at i) ch)) (skip (+ i 1) b ch) i))
@@ -130,8 +131,8 @@
                           ((and (> j i) (memv (at j) '(#\. #\)))) (+ j 1))
                           (else #f)))))))
         (and j (< j b) (char-whitespace? (at j)) j)))
-    (let loop ((a 0) (fence #f) (width 0))
-      (when (< a n)
+    (let loop ((a 0) (fence (and prior (car prior))) (width (if prior (cdr prior) 0)))
+      (if (>= a n) (and fence (cons fence width))
         (let* ((lf (or (find-string s "\n" a) n)) (b (trim a lf))
                (i (indent a b)) (ch (and (< i b) (at i)))
                (j (if ch (skip i b ch) i)) (w (- j i))
@@ -140,10 +141,10 @@
           (cond
             (fence
              (if (and block? (eqv? ch fence) (>= w width) (= j b))
-                 (begin (emit i b 3) (loop next #f 0))
-                 (begin (when (< a b) (emit a b #x200)) (loop next fence width))))
-            (block? (emit i j 3) (when (< j b) (emit j b #x300)) (loop next ch w))
-            ((not ch) (loop next #f 0))
+                 (begin (when emit (emit i b 3)) (loop next #f 0))
+                 (begin (when (and emit (< a b)) (emit a b #x200)) (loop next fence width))))
+            (block? (when emit (emit i j 3) (when (< j b) (emit j b #x300))) (loop next ch w))
+            ((or (not emit) (not ch)) (loop next #f 0))
             ((and (eqv? ch #\#) (< (- i a) 4) (<= w 6)
                   (or (= j b) (char-whitespace? (at j))))
              (emit i j 1)

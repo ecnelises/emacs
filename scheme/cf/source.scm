@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf source)
-  (export find-string scan-source scheme-closer walk-scheme scheme-index source-name-at)
+  (export find-string scan-source scheme-closer walk-scheme scheme-index source-name-at advance-scheme)
   (import (chezscheme))
 
   (define (find-string s part from)
@@ -20,6 +20,16 @@
         (memv c '(#\( #\) #\[ #\] #\" #\| #\; #\' #\x60 #\,))
         (and braces? (memv c '(#\{ #\})))))
   (define (scan-source fetch from n emit . options)
+    (scan-tokens fetch from n emit options #f #f))
+
+  ;; Display chunks always end at a line start. Retain the open quote
+  ;; or block depth plus datum-comment delimiters, never the source text.
+  (define (advance-scheme text previous)
+    (let ((next #f))
+      (scan-tokens text 0 (string-length text) (lambda (kind a b) (void))
+                   '(scheme) previous (lambda (s) (set! next s)))
+      next))
+  (define (scan-tokens fetch from n emit options previous save)
     (define scheme? (or (null? options) (memq (car options) '(scheme racket))))
     (define (comment a b)
       (when (and (pair? options) (pair? (cdr options)) (cadr options)) ((cadr options) a b)))
@@ -45,7 +55,7 @@
             ((eqv? (at i) #\\) (quoted-end (+ i 2) c))
             (else (quoted-end (+ i 1) c))))
     (define (block-end i depth)
-      (cond ((>= i n) #f)
+      (cond ((>= i n) (remember depth) #f)
             ((and (eqv? (at i) #\#) (eqv? (at (+ i 1)) #\|)) (block-end (+ i 2) (+ depth 1)))
             ((and (eqv? (at i) #\|) (eqv? (at (+ i 1)) #\#))
              (if (= depth 1) (+ i 2) (block-end (+ i 2) (- depth 1))))
@@ -53,7 +63,9 @@
     ;; #; suppresses exactly one datum, including any prefix quotes. A
     ;; number waits for a datum, a character for the end of a list. Each
     ;; nested #; consumes its own datum before the outer one can finish.
-    (define skipped '())
+    (define skipped (if previous (cdr previous) '()))
+    (define (remember open)
+      (when save (save (cons open skipped))))
     (define issue #f)
     (define (complete! b)
       (when (and (pair? skipped) (number? (car skipped)))
@@ -70,13 +82,35 @@
                  (set! issue (cons a "Mismatched delimiter in datum comment"))))
             (else (complete! b))))
     (define (trivia a b) (when (null? skipped) (comment a b)))
-    (let loop ((i from))
+    (define (incomplete-comment)
+      (when (pair? skipped) (comment (car (last-pair skipped)) n)))
+    (define (literal i start delimiter)
+      (let ((end (quoted-end start delimiter)))
+        (cond (end (token 'literal i end) end)
+              (else
+               (remember delimiter)
+               (if (null? skipped) (token 'literal i n) (incomplete-comment))
+               (set! issue (cons i (if (eqv? delimiter #\") "Unterminated string"
+                                       "Unterminated quoted identifier")))
+               n))))
+    (define (block i start depth)
+      (let ((end (block-end start depth)))
+        (trivia i (or end n))
+        (unless end
+          (incomplete-comment)
+          (set! issue (cons i "Unterminated block comment")))
+        (or end n)))
+    (define open (and previous (car previous)))
+    (let loop ((i (cond ((char? open) (literal from from open))
+                        ((number? open) (block from from open))
+                        (else from))))
       (let ((c (at i)) (j (+ i 1)))
         (cond
           (issue issue)
           ((not c)
            (and (pair? skipped)
                 (let ((a (car (last-pair skipped))))
+                  (remember #f)
                   (comment a n)
                   (cons a "Incomplete datum comment"))))
           ((char-whitespace? c) (loop j))
@@ -85,21 +119,18 @@
              (if (or (= k n) (eqv? (at k) #\newline))
                  (begin (trivia i k) (loop k)) (line (+ k 1)))))
           ((memv c '(#\" #\|))
-           (let ((end (quoted-end j c)))
-             (token 'literal i (or end n))
-             (if end (loop end)
-                 (cons i (if (eqv? c #\") "Unterminated string" "Unterminated quoted identifier")))))
+           (loop (literal i j c)))
           ((and (eqv? c #\#) (eqv? (at j) #\|))
-           (let ((end (block-end (+ j 1) 1)))
-             (trivia i (or end n))
-             (if end (loop end) (cons i "Unterminated block comment"))))
+           (loop (block i (+ j 1) 1)))
           ((and (eqv? c #\#) (eqv? (at j) #\\))
            (if (not (at (+ j 1))) (cons i "Incomplete character literal")
                (let ((end (if (char-alphabetic? (at (+ j 1))) (atom-end (+ j 1)) (+ j 2))))
                  (token 'literal i end)
                  (loop end))))
           ((and scheme? (eqv? c #\#) (eqv? (at j) #\;))
-           (set! skipped (cons i skipped))
+           ;; A comment that began in a previous display chunk covers
+           ;; the new chunk from offset zero. Share the delimiter stack.
+           (set! skipped (cons (if save 0 i) skipped))
            (loop (+ j 1)))
           ((or (memv c '(#\( #\[ #\) #\])) (and scheme? (memv c '(#\{ #\}))))
            (token c i j) (loop j))
@@ -126,7 +157,7 @@
 
   ;; Classify atoms once. Display and reference queries have different
   ;; consumers, so neither needs to allocate the other's result lists.
-  (define (walk-scheme s observe)
+  (define (walk-scheme s observe . context)
     (define stack '())
     (define state #f)
     (define quoted? #f)
@@ -162,8 +193,9 @@
            (set! quoted? #t))
          (set! state (and (eq? state 'head) (definition? a b) 'name)))
         (else (set! state #f))))
-    (let ((issue (scan-source s 0 (string-length s) token 'scheme
-                              (lambda (a b) (observe 'comment a b)))))
+    (let ((issue (scan-tokens s 0 (string-length s) token
+                              (list 'scheme (lambda (a b) (observe 'comment a b)))
+                              (and (pair? context) (car context)) #f)))
       (or unexpected issue (and (pair? stack) (cons (cadar stack) "Unclosed delimiter")))))
 
   (define (scheme-index s needle)

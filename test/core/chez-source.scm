@@ -7,6 +7,39 @@
         (cf org-font-lock) (cf org-inline) (cf org-preview) (cf arguments)
         (only (cf runtime) with-buffer fresh-runtime forget-buffer! runtime-ref) (cf org-match) (cf orderless) (cf literal) (cf indent) (cf hooks) (cf development))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
+(putenv "CHEZ_EDITOR_GRAMMARS" "")
+;; Compare independently rendered slices with the same range in a
+;; complete lexical scan. Reuse the same checkpoints in reverse order.
+(let ()
+  (define (split mode . chunks)
+    (define full (analyze-source mode (apply string-append chunks)))
+    (define (verify a b text context)
+      (define expected
+        (filter values
+          (map (lambda (span)
+                 (let ((lo (max a (vector-ref span 0))) (hi (min b (vector-ref span 1))))
+                   (and (< lo hi) (vector lo hi (vector-ref span 2)))))
+               (vector->list (syntax-styles full)))))
+      (define actual (vector->list (syntax-window mode text a context)))
+      (check (equal? expected actual) mode a text expected actual))
+    (let loop ((chunks chunks) (a 0) (prior #f))
+      (unless (null? chunks)
+        (let* ((text (car chunks)) (b (+ a (string-length text)))
+               (next (advance-syntax text a prior mode)))
+          (verify a b text prior)
+          (loop (cdr chunks) b next)
+          (verify a b text prior)))))
+  (split 'cpp "int value; /* 注释😀\n" "int ignored;\n" "*/ auto s = u8R\"tag(\n"
+         "\" )other\" /*\n" ")tag\";\nint next = 1'000;\n")
+  (split 'python "s = \"\"\"中\n" "def ignored():\n" "x\\\"\"\"y\n" "\"\"\"\ndef run():\n")
+  (split 'scheme "#| a #| b\n" "|# (define hidden 1)\n" "|# (define x 2)\n"
+         "#; '(foo #; (bar\n" "42) \"hi\n" "there\" #| hi\n" "|# 0)\n(define y 1)\n"
+         "(define z \"first\n" "last\")\n")
+  (split 'scheme "#; \n" "#; x\n" "y (define z 1)\n#; \"inside\n" "comment\"\n")
+  (split 'lisp "#| a #| b\n" "|# foo\n" "|# (defun hello ())\n")
+  (split 'xml "<!-- 计划\n" "<root attr=\"x\">\n" "-->\n<tag/>\n")
+  (split 'pascal "(* hello\n" "program ignored;\n" "*)\nprogram ok;\n")
+  (split 'markdown "~~~~python\n" "~~~\n# ignored\n" "~~~~\n# Visible\n"))
 (let ()
   ;; Compare exact string searches and paged reads against a scalar
   ;; reference, including repeated prefixes and nonzero search starts.

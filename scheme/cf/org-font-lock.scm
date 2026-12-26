@@ -3,7 +3,7 @@
 ;; it must keep working while a drawer, link or emphasis is half typed.
 (library (cf org-font-lock)
   (export org-faces make-org-fontifier make-org-context)
-  (import (chezscheme) (only (cf org-outline) skip-space starts? find-string)
+  (import (chezscheme) (cf line-context) (only (cf org-outline) skip-space starts? find-string)
           (only (cf syntax) analyze-source syntax-styles))
 
   ;; The low five bits retain the original theme, underline and highlight
@@ -106,62 +106,7 @@
                            (eqv? (string-ref text (+ first 1)) #\+))
                       (transition first lf current) current))))))
 
-  ;; Checkpoints address line starts in a single buffer and restriction.
-  ;; On very large files thin old checkpoints instead of retaining text
-  ;; or allowing unbounded growth. A same-window edit usually needs no
-  ;; prefix reads at all. Unknown ancestry invalidates the whole index.
-  (define (make-checkpoints view)
-    (define stride 16384)
-    (define recent (cons 0 #f))
-    (define marks (make-vector 2048 recent))
-    (define count 1)
-    (define stamp #f)
-    (define (floor-index at)
-      (let loop ((lo 0) (hi count))
-        (if (= (+ lo 1) hi) lo
-            (let ((mid (quotient (+ lo hi) 2)))
-              (if (<= (car (vector-ref marks mid)) at) (loop mid hi) (loop lo mid))))))
-    (define (add! at state)
-      (when (= count (vector-length marks))
-        (set! stride (* stride 2))
-        (set! count (quotient count 2))
-        (do ((i 1 (+ i 1))) ((= i count))
-          (vector-set! marks i (vector-ref marks (* i 2)))))
-      (vector-set! marks count (cons at state))
-      (set! count (+ count 1)))
-    (lambda (version target)
-      (unless (eqv? version stamp)
-        (when stamp
-          (let ((a (view 'change-start stamp)))
-            (set! count (+ 1 (floor-index a)))
-            (when (> (car recent) a) (set! recent (vector-ref marks (- count 1))))))
-        (set! stamp version))
-      (let* ((mark (vector-ref marks (floor-index target)))
-             (best (if (<= (car mark) (car recent) target) recent mark)))
-        (let loop ((a (car best)) (state (cdr best)))
-          (cond ((= a target) (set! recent (cons a state)) state)
-                (else
-                 (let* ((last (car (vector-ref marks (- count 1))))
-                        (extend? (>= target (+ last stride)))
-                        (limit (min target (+ a 65536) (if extend? (+ last stride) target)))
-                        (info (and (< limit target) (view 'line-at limit)))
-                        (b (cond ((not info) target)
-                                 ((> (vector-ref info 2) a) (vector-ref info 2))
-                                 (else (vector-ref (view 'line-range (+ 1 (vector-ref info 0))) 0))))
-                        (next (if (> (- b a) 262144) state (advance (view 'read a b) a state))))
-                   (when (and extend? (>= limit (+ last stride))) (add! b next))
-                   (loop b next))))))))
-
-  (define (make-org-context view)
-    (define buffers '())
-    (lambda (id stamp scope at)
-      (and (positive? at)
-           (let* ((key (cons id scope))
-                  (entry (or (assoc key buffers) (cons key (make-checkpoints view)))))
-             (unless (and (pair? buffers) (eq? (car buffers) entry))
-               (set! buffers (cons entry (remq entry buffers)))
-               (when (> (length buffers) 8) (set-cdr! (list-tail buffers 7) '())))
-             ((cdr entry) stamp at)))))
+  (define (make-org-context view) (make-line-context view advance))
 
   (define (parse-line s state face)
     (define n (string-length s))
