@@ -68,6 +68,14 @@ directory only), use disposable repositories with hooks disabled.
   empty. Keep unmerged stages intact until the conflict is resolved and
   saved. Cover customized widths, changed attributes and diff3.
 
+At `3e5b5d936cf`, with the same build and local differences, open a
+temporary `git-rebase-todo` containing `pick abcd123 First` and
+`pick abcde12 Second` on separate lines. `C-n f` inserts an ordinary
+letter, leaving an invalid `fpick`. G2, medium. Provide a mode to edit
+the plan while Git owns the interactive rebase. Verify a fixup, order,
+abbreviated instructions, barriers, malformed IDs, CRLF, undo and an
+empty plan cancellation. Run Git only on a disposable history.
+
 ## Parser and paint boundaries, December 26, 2026
 
 Baseline editor `554c75eb323`, daily Release, macOS arm64. Only the PTY
