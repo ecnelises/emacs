@@ -7,6 +7,7 @@
 (library-directories (cons root (library-directories)))
 (when (file-regular? (path-build root "editor.fasl")) (load (path-build root "editor.fasl")))
 (import (cf native) (cf hooks) (only (cf motion) word-range)
+        (only (cf arguments) self-inserting?)
         (only (cf whitespace) whitespace-edits whitespace-text)
         (only (cf tools) format-edits-point)
         (only (cf mode-line) mode-line-caption mode-line-guides)
@@ -253,6 +254,27 @@
     (check "let value = (* ] *)\r\n  \r\n" (text))
     (undo)
     (check "let value = (* ] *)\r\n" (text))))
+
+(for-each
+  (lambda (file before after)
+    (example file (string-append before after)
+      (lambda (run view text bounds undo)
+        (define (type! s) (parameterize ((self-inserting? #t)) (run "insert-text" s)))
+        (view 'seek (string-length before) #f)
+        (type! "(")
+        (check (string-append before "(" after) (text))
+        (undo)
+        (view 'seek (view 'size) #f)
+        (type! "[")
+        (check (string-append before after "[]") (text))
+        (undo)
+        (view 'seek 0 (view 'size))
+        (type! "{")
+        (check (string-append "{" before after "}") (text)))))
+  '("notes.scm" "notes.rkt" "test.rkt" "notes.ml" "string.ml")
+  '("(define x 1) ; comment" "#lang racket\r\n#px\"α" "#<<END\nfoo"
+    "(* (* nested *)\n" "let s = {tag|\nbody ")
+  '("\n" "\"\r\n" "\nEND\n" "*)\n" "|tag}\n"))
 
 ;; Do not change spaces in strings or nested comments on either side of
 ;; a very long line. Neither TAB nor RET may start a fresh lexer here.

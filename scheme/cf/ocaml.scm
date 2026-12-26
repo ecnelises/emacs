@@ -2,7 +2,7 @@
 ;; Shared by redisplay, structural navigation and the project index.
 ;; Offsets are scalar positions, including inside comments and quoted strings.
 (library (cf ocaml)
-  (export ocaml-lex ocaml-word? ocaml-keywords)
+  (export ocaml-lex ocaml-word? ocaml-keywords ocaml-literal-at)
   (import (chezscheme) (only (cf source) find-string scheme-closer))
 
   (define ocaml-keywords
@@ -18,6 +18,19 @@
       table))
   (define (ocaml-word? c)
     (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\'))))
+
+  ;; Inside a literal only its actual terminator may be skipped. This
+  ;; includes the final brace in a tagged string and the ')' in '*)'.
+  (define (ocaml-literal-at text state)
+    (define n (string-length text))
+    (define quoted (and state (vector-ref state 1)))
+    (define (ends? c) (and (> n 0) (eqv? (string-ref text (- n 1)) c)))
+    (cond ((eq? quoted #t) #\")
+          ((string? quoted)
+           (let ((k (- (string-length quoted) 1)))
+             (if (and (>= n k) (string=? (substring text (- n k) n) (substring quoted 0 k))) #\} #t)))
+          ((and state (positive? (vector-ref state 0))) (if (ends? #\*) #\) #t))
+          (else (and state (eq? (vector-ref state 2) 'character)))))
 
   ;; A checkpoint carries only the comment depth, current string terminator
   ;; and the pending declaration. In particular, a string *inside* a comment
@@ -134,5 +147,10 @@
                     (number (+ k 1)))
                    (else (set! pending #f) (when (and emit (not literals?)) (emit i k 4)) (loop k)))))
           ((ocaml-word? c)
-           (let ((end (word-end j))) (unless literals? (classify i end)) (loop end)))
+           (let ((end (word-end j)))
+             ;; At point a standalone prime can begin '(' or '"'.
+             ;; A prime ending an identifier or character cannot.
+             (cond ((not literals?) (classify i end))
+                   ((and save (= j n) (eqv? c #\')) (set! pending 'character)))
+             (loop end)))
           (else (punctuation i c) (loop j)))))))

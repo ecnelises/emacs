@@ -4,7 +4,7 @@
 (library (cf editing)
   (export editing-commands character-target line-end column-offset dabbrev-expand)
   (import (chezscheme) (cf arguments) (cf interactive) (cf runtime)
-          (cf decorations) (cf cells) (cf dabbrev) (only (cf coding) matching-pair?))
+          (cf decorations) (cf cells) (cf dabbrev) (only (cf coding) matching-pair? electric-literal))
 
   (define (line-end view row count start limit)
     (cond ((= (+ row 1) count) limit)
@@ -74,7 +74,8 @@
                                   (not (current-prefix-argument)) (= q (- p 1))
                                   (< p (ctx 'view 'size)) (buffer-value 'electric-pair-mode)
                                   (let ((s (ctx 'view 'read q (+ p 1))))
-                                    (matching-pair? (string-ref s 0) (string-ref s 1))))))
+                                    (matching-pair? (string-ref s 0) (string-ref s 1)))
+                                  (not (electric-literal (reader ctx) q)))))
         (cond
           ((not delete?) (ctx 'move (visible-target ctx p q) m) "")
           ((and m (buffer-value 'rectangle-mark-mode #f)) (ctx 'call "delete-rectangle"))

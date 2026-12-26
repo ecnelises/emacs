@@ -166,7 +166,12 @@
           ((eqv? c #\;)
            (let line ((k j))
              (if (or (= k n) (eqv? (at k) #\newline))
-                 (begin (trivia i k) (loop k)) (line (+ k 1)))))
+                 (begin
+                   ;; A prefix ending at point can stop before the LF.
+                   ;; A complete line never carries this state forward.
+                   (when (= k n) (remember 'line-comment))
+                   (trivia i k) (loop k))
+                 (line (+ k 1)))))
           ((memv c '(#\" #\|))
            (loop (literal i j c)))
           ((and (eqv? c #\#) (eqv? (at j) #\|))

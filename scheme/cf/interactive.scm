@@ -3,7 +3,8 @@
   (export read-command switch-buffer make-invoker session-command counted-command session-action? session-action-proc binding command-error
           auxiliary-directory)
   (import (chezscheme) (cf command-reader) (cf runtime) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring)
-          (cf arguments) (cf terminal-buffers) (only (cf recovery) content-id))
+          (cf arguments) (cf terminal-buffers) (only (cf recovery) content-id)
+          (only (cf line-context) current-line-context make-command-context))
 
   ;; Session actions can ask questions and prepare edits. Publish a local
   ;; change or a two-buffer transfer as one command transaction.
@@ -39,6 +40,10 @@
         (effective-commands (base) (workspace 'id j) (mode-name (workspace 'mode j)))))
     (define search (make-anzu-search run workspace view selection focused))
     (define ring (make-kill-ring workspace view selection focused run pick))
+    (define checkpoints (make-command-context view))
+    (define (line-context advance at . settings)
+      (let ((i (focused)))
+        (apply checkpoints (workspace 'id i) (view 'stamp i) (view 'scope i) at advance settings)))
     (define (dispatch entry count . click)
       (let* ((i (focused)) (spec (car entry)) (name (vector-ref spec 0))
              (mode (workspace 'mode i)) (live? #t) (applied? #f))
@@ -562,7 +567,7 @@
             (dynamic-wind
               (lambda () (unless live? (error 'session "Expired action")))
               (lambda ()
-                (parameterize ((current-edit-mode mode))
+                (parameterize ((current-edit-mode mode) (current-line-context line-context))
                   (with-buffer (workspace 'id i) (mode-name mode)
                     (lambda () ((session-action-proc (cdr entry)) context)))))
               (lambda () (set! live? #f)))

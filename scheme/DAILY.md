@@ -589,7 +589,10 @@ evidence the default is four spaces. To override it from Scheme use
 `(set-local! 'python-indent-offset 2)` in the Python buffer. To keep a
 fixed default, use `(mode-default! 'python 'python-indent-offset 4)`.
 The default pair mode inserts matching delimiters, surrounds selections
-and skips an existing closer. Press `C-q` before a literal character.
+and skips an existing closer. In Scheme, Racket and OCaml, typing and
+backspacing inside a comment or string affects one character at a time.
+You can still type over a closing quote or the end of an OCaml comment
+or tagged string. Press `C-q` before a literal character.
 Toggle these behaviors in the current buffer with `M-x electric-pair-mode`
 and `M-x electric-indent-mode`. `M-x indent-tabs-mode` switches plain
 text Tab between spaces and a literal tab. See [keys](KEYS.md).

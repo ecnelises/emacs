@@ -4,7 +4,7 @@
   (export code-mode? c-modes c-source-mode c-structure ocaml-structure comment-start syntax-literals
           language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
-          syntax-grammar-directory language-completions)
+          syntax-grammar-directory language-completions advance-literals literal-at)
   (import (chezscheme) (cf source) (cf scheme-forms) (cf document-syntax) (cf ocaml))
 
   (define-record-type syntax-data (fields backend styles definitions references issue))
@@ -366,6 +366,26 @@
       (lambda (emit) (lex (grammar mode) text emit #t))))
   (define (ocaml-structure text previous save)
     (masked-source text #t (lambda (emit) (ocaml-lex text emit #t previous save))))
+
+  ;; Pair editing needs the literal containing point, without a tree,
+  ;; an index or diagnostics for the incomplete form being typed.
+  (define (advance-literals text base previous mode)
+    (define next #f)
+    (define (save s) (set! next s))
+    (case mode
+      ((ocaml) (ocaml-lex text #f #t previous save))
+      ((scheme racket)
+       (scan-scheme-fragment text (lambda (kind a b) (void)) mode #f previous save)))
+    next)
+  (define (literal-at mode previous text)
+    (let ((state (advance-literals text 0 previous mode)))
+      (case mode
+        ((ocaml) (ocaml-literal-at text state))
+        ((scheme racket)
+         (or (and state (car state))
+             (let ((n (string-length text)))
+               (and (>= n 2) (string=? (substring text (- n 2) n) "#\\")))))
+        (else #f))))
 
   (define (syntax-literals mode text)
     (define spans '())
