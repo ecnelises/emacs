@@ -10,6 +10,13 @@
 (define (check ok message)
   (unless ok (error 'windows-test message)))
 
+(let ((open-url (foreign-procedure "cf_windows_browse_url" (string) int)))
+  ;; Exercise rejection without invoking any registered application.
+  (for-each
+    (lambda (s) (check (zero? (open-url s)) "Expected the native URL handler to reject this input"))
+    '("file:///C:/example.txt" "C:\\test.exe" "custom:command" "https://bad host"
+      "https://example.invalid/\"next" "http://one\\two" "https://one\ntwo")))
+
 (let ((id (org-new-id)))
   (check (and (= (string-length id) 36) (char=? (string-ref id 14) #\4)
               (memv (string-ref id 19) '(#\8 #\9 #\a #\b))

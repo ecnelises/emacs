@@ -1251,6 +1251,19 @@ Switching documents or editing discards a stale result and prevents a
 pending fast-forward. Check Git status after cancellation, as a transfer
 may already have completed.
 
+### Opening URLs
+
+`M-x browse-url-at-point` recognizes HTTP and HTTPS addresses and
+simple `mailto:` links. `M-x browse-url` prompts for a URL. Both show
+the target for confirmation before opening it from a local buffer.
+Remote buffers cannot start a local browser.
+
+Windows uses the registered application, macOS uses `/usr/bin/open`
+and other Unix systems use `/usr/bin/xdg-open`. To choose another
+browser set `CHEZ_EDITOR_BROWSER` to an absolute executable path before
+starting the editor. It receives the URL as one argument. Org also
+honors `CHEZ_EDITOR_ORG_BROWSER` as a more specific override.
+
 ### Reusing copied text
 
 In the terminal, C-c c copies and keeps the selection. C-c x cuts,

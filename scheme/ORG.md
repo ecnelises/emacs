@@ -467,8 +467,8 @@ For additional files set `org-id-extra-files` to a list of paths. Set
 `org-id-link-to-org-use-id` to `#t` to create IDs while storing links
 or to `#f` for file links. The default uses existing IDs.
 
-The default URL opener is `/usr/bin/open` on macOS and `/usr/bin/xdg-open`
-elsewhere. To override it, set `CHEZ_EDITOR_ORG_BROWSER` to an absolute
+Org uses the same [URL opener](DAILY.md#opening-urls) as Browse URL.
+To override it only for Org, set `CHEZ_EDITOR_ORG_BROWSER` to an absolute
 program path before launch. After confirmation, the program receives the
 URL as its sole argument. HTTP hosts use ASCII names without user info.
 

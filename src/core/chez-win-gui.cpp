@@ -676,6 +676,32 @@ catch (...) { return 0; }
 
 void cf_desktop_close () { editor.reset (); }
 
+// Both the terminal and GUI use the user's registered URL handler.
+// No command line is assembled. Scheme validates the host and asks
+// before calling this entry point. Never open a file or shell verb.
+int
+cf_windows_browse_url (const char *url) noexcept
+try
+{
+  auto address = wide (url);
+  if (address.size () > 8192 || address.find_first_of (L" \t\r\n\"\\<>") != std::wstring::npos
+      || (_wcsnicmp (address.c_str (), L"https://", 8) && _wcsnicmp (address.c_str (), L"http://", 7)
+          && _wcsnicmp (address.c_str (), L"mailto:", 7)))
+    return 0;
+  auto result = CoInitializeEx (nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+  SHELLEXECUTEINFOW info {};
+  info.cbSize = sizeof info;
+  info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+  info.hwnd = editor ? editor->hwnd : nullptr;
+  info.lpVerb = L"open";
+  info.lpFile = address.c_str ();
+  info.nShow = SW_SHOWNORMAL;
+  bool opened = ShellExecuteExW (&info) != FALSE;
+  if (SUCCEEDED (result)) CoUninitialize ();
+  return opened;
+}
+catch (...) { return 0; }
+
 int
 cf_desktop_next (uint8_t *fields, unsigned timeout) noexcept
 try
