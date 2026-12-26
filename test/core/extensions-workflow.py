@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Edit via trusted, live Scheme definitions in an isolated embedded editor."""
+from itertools import permutations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -362,10 +363,45 @@ with TemporaryDirectory() as tmp:
         send(b"\x01\x00\x06\x06\x06\x06\x06" + b"\x1bxwrap-brackets\r", b"Wrapped")
         check(b"", "[!seed]🌱")
         check(undo, "!seed🌱")
+        # Intervals are coordinates in the original document. Insertions
+        # exactly at either boundary of a replacement can be added first.
+        for edits in permutations(['(transaction-insert! tx 1 "[")',
+                                   '(transaction-replace! tx 1 5 s)',
+                                   '(transaction-insert! tx 5 "]")']):
+            evaluate(f"""(let* ((tx (make-transaction (current-view))) (s (string-copy "芽😀")))
+                         {' '.join(edits)}
+                         (string-set! s 0 #\\x)
+                         (let ((observed (transaction-edits tx)))
+                           (vector-set! (car observed) 2 "leak")
+                           (set-cdr! observed '()))
+                         (transaction-select! tx 4 2)
+                         (list (transaction-commit! tx) (transaction-committed? tx)
+                               (view-selection-text (current-view))))""", '=> (3 #t "芽😀")'.encode())
+            check(b"", "![芽😀]🌱")
+            check(undo, "!seed🌱")
+        # A second edit in the same command fails even if the first was
+        # selection-only. A rejected submit is consumed but never committed.
+        evaluate("""(let* ((v (current-view)) (tx (make-transaction v)))
+                      (transaction-commit! (make-transaction v))
+                      (transaction-insert! tx 0 "bad")
+                      (let* ((first (guard (c (else (condition-message c))) (transaction-commit! tx)))
+                             (ok? (transaction-committed? tx))
+                             (again (guard (c (else (condition-message c))) (transaction-commit! tx))))
+                        (list first ok? again)))""",
+                 b'=> ("Already submitted an edit" #f "Transaction already submitted")')
+        check(b"", "!seed🌱")
         # Reject overlapping edits and double commit.
         evaluate("""(let* ((v (current-view)) (tx (make-transaction v)))
                       (transaction-replace! tx 0 2 "a")
                       (transaction-replace! tx 1 3 "b"))""", b"Overlapping edit")
+        evaluate("""(let ((tx (make-transaction (current-view))))
+                      (transaction-insert! tx 1 "x")
+                      (transaction-delete! tx 0 2))""", b"Overlapping edit")
+        evaluate("""(let ((tx (make-transaction (current-view))))
+                      (transaction-insert! tx 1 "x")
+                      (transaction-insert! tx 1 "y"))""", b"Overlapping edit")
+        evaluate(r"""(let ((tx (make-transaction (current-view))))
+                      (transaction-insert! tx 1 (string #\x #\nul #\y)))""", b"without NUL")
         evaluate("""(let* ((v (current-view)) (tx (make-transaction v)))
                       (transaction-commit! tx)
                       (transaction-commit! tx))""", b"Transaction already committed")

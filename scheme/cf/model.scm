@@ -112,23 +112,35 @@
     ((view-reader v) 'line-range line))
 
   (define-record-type (transaction new-transaction transaction?)
-    (fields base (mutable edits) (mutable next-point) (mutable next-mark)
-            (mutable has-selection?) (mutable committed?)))
+    (fields base (mutable changes) (mutable next-point) (mutable next-mark)
+            (mutable has-selection?) (mutable state)))
 
   (define (make-transaction v)
     (unless (view? v) (error 'transaction "Expected a view"))
-    (new-transaction v '() #f #f #f #f))
+    (new-transaction v '() #f #f #f 'open))
+
+  (define (transaction-committed? tx) (eq? 'committed (transaction-state tx)))
+
+  ;; A caller can inspect or annotate its own copy of the plan. Text
+  ;; is already immutable and can be shared, unlike the list and vectors.
+  (define (transaction-edits tx) (map vector-copy (transaction-changes tx)))
 
   (define (check-open-tx! tx)
     (unless (transaction? tx) (error 'transaction "Expected a transaction"))
-    (when (transaction-committed? tx) (error 'transaction "Transaction already committed")))
+    (case (transaction-state tx)
+      ((open) (void))
+      ((committed) (error 'transaction "Transaction already committed"))
+      (else (error 'transaction "Transaction already submitted"))))
 
   (define (transaction-replace! tx from to text)
     (check-open-tx! tx)
     (let ((size (view-size (transaction-base tx))))
       (unless (and (fixnum? from) (fixnum? to) (<= 0 from to size))
         (error 'transaction "Invalid edit range" from to))
-      (unless (and (string? text) (not (memv #\nul (string->list text))))
+      (unless (and (string? text)
+                   (let loop ((i 0))
+                     (or (= i (string-length text))
+                         (and (not (char=? (string-ref text i) #\nul)) (loop (+ i 1))))))
         (error 'transaction "Expected text without NUL bytes"))
       (for-each
         (lambda (e)
@@ -136,10 +148,10 @@
             (when (or (and (< from b) (< a to))
                       (and (= from to) (= a b) (= from a)))
               (error 'transaction "Overlapping edit" from to a b))))
-        (transaction-edits tx))
-      (transaction-edits-set! tx
+        (transaction-changes tx))
+      (transaction-changes-set! tx
         (cons (vector from to (string->immutable-string text))
-              (transaction-edits tx)))
+              (transaction-changes tx)))
       tx))
 
   (define (transaction-insert! tx at text)
@@ -161,6 +173,11 @@
       tx))
 
   (define (transaction-commit! tx)
+    ;; At a shared boundary the empty interval precedes the interval
+    ;; consuming text there, regardless of registration order.
+    (define (before? x y)
+      (let ((a (vector-ref x 0)) (b (vector-ref y 0)))
+        (or (< a b) (and (= a b) (< (vector-ref x 1) (vector-ref y 1))))))
     (check-open-tx! tx)
     (let* ((v (transaction-base tx))
            (c (ctx!)))
@@ -168,8 +185,7 @@
                    (= (c 'stamp) (view-stamp v))
                    (= (c 'view 'scope) (view-scope v)))
         (error 'transaction "Stale view: command, document or restriction changed"))
-      (let* ((sorted (list-sort (lambda (x y) (< (vector-ref x 0) (vector-ref y 0)))
-                                (transaction-edits tx)))
+      (let* ((sorted (list-sort before? (transaction-changes tx)))
              (new-size (fold-left
                          (lambda (acc e)
                            (+ acc (- (string-length (vector-ref e 2))
@@ -182,6 +198,8 @@
              (mk (and (transaction-has-selection? tx)
                       (transaction-next-mark tx)
                       (clamp (transaction-next-mark tx)))))
-        (transaction-committed?-set! tx #t)
+        ;; Each command can submit only once, even when apply raises.
+        (transaction-state-set! tx 'submitted)
         (c 'apply (list->vector sorted) pt mk)
+        (transaction-state-set! tx 'committed)
         (length sorted)))))

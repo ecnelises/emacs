@@ -526,6 +526,15 @@ the saved view with a fresh one and start a new transaction on the fresh
 view. The callback already checks document identity, revision, restriction
 and selection before invocation.
 
+An insertion at the start or end of a replacement goes before or after
+the new text, respectively. You may register these edits in any order.
+Two inserts at one offset are ambiguous, so concatenate them first.
+An insert strictly inside a replacement is also an error. Inspecting
+`(transaction-edits tx)` returns a separate list of vectors. Use the
+edit procedures to build the plan. After submitting it, check
+`(transaction-committed? tx)` for success. A failed submission uses up
+the command's single edit attempt.
+
 ## Advising an interactive Scheme command
 
 Register the target first with `define-interactive`, `editor-command!` or

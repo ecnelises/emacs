@@ -147,6 +147,14 @@ via `core.extensions`. Keep the existing rejection of duplicate inserts
 and edits inside replacements. This is a Scheme command issue. No
 keyboard layout or specific display backend is involved.
 
+With the fix, all six orders produce `[A]bc`. Inspecting and modifying
+the copy leaves `Abc` after the separate replacement. The PTY regression
+also brackets an emoji and a CJK character, checks the final selection
+and restores the original bytes with one undo. A failed second submission
+in a single command reports false and cannot be retried. Revert the model
+change to reproduce. Existing extensions using the edit procedures keep
+their interface. See [Typed model API](EXTENSIONS.md#typed-model-api).
+
 ## Losing an SSH save reply
 
 H, high. At `0ad59e1979b`, daily Release on macOS arm64, with the
