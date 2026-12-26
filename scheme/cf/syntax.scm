@@ -5,7 +5,7 @@
           language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
           syntax-grammar-directory language-completions)
-  (import (chezscheme) (cf source) (cf document-syntax) (cf ocaml))
+  (import (chezscheme) (cf source) (cf scheme-forms) (cf document-syntax) (cf ocaml))
 
   (define-record-type syntax-data (fields backend styles definitions references issue))
   (define syntax-backend syntax-data-backend)
@@ -17,6 +17,7 @@
   (define (language-completions mode chez)
     (case mode
       ((scheme) (force chez))
+      ((racket) racket-completions)
       ((ocaml) ocaml-keywords)
       (else '())))
 
@@ -106,13 +107,9 @@
                    "nil" "not" "or" "redo" "rescue" "retry" "return" "self" "super" "then"
                    "true" "undef" "unless" "until" "when" "while" "yield"
                    "__FILE__" "__LINE__" "__ENCODING__")))
-  (define scheme-keywords
-    (keyword-set (append keywords
-                   '("define-record-type" "define-condition-type" "define-syntax-rule" "define/contract"
-                     "case-lambda" "letrec*" "syntax-rules" "let-values" "let*-values" "parameterize" "guard"))))
   (define heads '("class" "def" "defun" "enum" "fn" "func" "function" "interface" "module"
                   "namespace" "struct" "trait" "type"))
-  (define (scheme-lex s emit literals-only? context)
+  (define (scheme-lex mode s emit literals-only? context)
     (define (observe kind a b)
       (case kind
         ((comment) (emit a b 3))
@@ -122,13 +119,12 @@
          (unless literals-only?
            (emit a b
              (cond ((char-numeric? (string-ref s a)) 4)
-                   ((and (< (- b a) 32)
-                         (hashtable-contains? scheme-keywords (substring s a b))) 1)
+                   ((and (eq? kind 'atom) (<= (- b a) 32) (scheme-form mode (substring s a b))) 1)
                    (else 7)))))))
-    (walk-scheme s observe context))
+    (walk-scheme s observe context mode))
   (define (lex mode s emit . literals-only)
     (case mode
-      ((scheme racket) (scheme-lex s emit (pair? literals-only) #f))
+      ((scheme racket) (scheme-lex mode s emit (pair? literals-only) #f))
       ((ocaml) (ocaml-lex s emit (pair? literals-only) #f #f))
       (else (lex-other mode s emit (pair? literals-only) #f #f))))
   (define (lex-other mode s emit literals-only? context save)
@@ -413,7 +409,7 @@
   ;; publishes a diagnostic for a delimiter outside the visible slice.
   (define (advance-syntax text base previous mode)
     (case mode
-      ((scheme racket) (advance-scheme text previous))
+      ((scheme racket) (advance-scheme text previous mode))
       ((ocaml)
        (let ((next #f))
          (ocaml-lex text #f #f previous (lambda (s) (set! next s)))
@@ -431,7 +427,7 @@
         (let ((style (if (and (eq? mode 'markdown) (= k 5)) #x120 k)))
           (set! spans (cons (vector (+ base a) (+ base b) style) spans)))))
     (case mode
-      ((scheme racket) (scheme-lex text emit #f context))
+      ((scheme racket) (scheme-lex mode text emit #f context))
       ((ocaml) (ocaml-lex text emit #f context #f))
       ((markdown) (markdown-styles text emit context))
       ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode text emit))
@@ -462,10 +458,10 @@
   ;; color the source. Keep the same issue and definition coordinates.
   (define (source-outline mode s)
     (if (memq mode '(scheme racket))
-        (let-values (((defs refs issue) (scheme-index s #f)))
+        (let-values (((defs refs issue) (scheme-index s #f mode)))
           (make-syntax-data "Scheme" '#() defs refs issue))
         (scan-syntax mode s #f #f)))
   (define (language-index mode s needle)
-    (if (memq mode '(scheme racket)) (scheme-index s needle)
+    (if (memq mode '(scheme racket)) (scheme-index s needle mode)
         (let ((data (scan-syntax mode s #f needle)))
           (values (syntax-definitions data) (syntax-data-references data) (syntax-issue data))))))

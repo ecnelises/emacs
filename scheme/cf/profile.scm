@@ -7,7 +7,7 @@
 
   (define (editor-defaults!)
     ;; Later suffix rules override earlier ones. Zero keeps literal tabs.
-    (editor-mode! 'scheme '(".ss" ".scm" ".sls" ".sps") ";;" 2)
+    (editor-mode! 'scheme '(".ss" ".scm" ".sls" ".sps" ".sld") ";;" 2)
     (editor-mode! 'elisp '(".el") ";;" 2)
     (editor-mode! 'lisp '(".lisp" ".lsp" ".cl" ".asd") ";;" 2)
     (editor-mode! 'conf '(".conf" ".cfg" ".ini") "#" 0)

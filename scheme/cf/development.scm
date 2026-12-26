@@ -83,7 +83,8 @@
               ((member s '("awk" "gawk" "mawk" "nawk")) 'awk)
               ((member s '("node" "nodejs" "bun")) 'javascript)
               ((member s '("ts-node" "tsx" "deno")) 'typescript)
-              ((member s '("scheme" "chez" "chezscheme" "guile" "gosh" "chicken" "csi")) 'scheme)
+              ((member s '("scheme" "chez" "chezscheme" "guile" "gosh" "chicken" "csi"
+                           "r6rs" "r7rs")) 'scheme)
               ((member s '("racket" "gracket")) 'racket)
               ((member s '("ocaml" "ocamlrun" "utop")) 'ocaml)
               ((member s '("sbcl" "clisp")) 'lisp)
@@ -122,6 +123,15 @@
       (let ((path (resolve-program (caar programs))))
         (cond (path (apply editor-server! mode path (cdar programs)))
               ((pair? (cdr programs)) (loop (cdr programs)))))))
+  (define (racket-header? text)
+    (define start (if (and (positive? (string-length text)) (eqv? (string-ref text 0) #\xfeff)) 1 0))
+    (and (> (string-length text) (+ start 6))
+         (string=? "#lang" (substring text start (+ start 5)))
+         (memv (string-ref text (+ start 5)) '(#\space #\tab))
+         (let skip ((i (+ start 6)))
+           (and (< i (string-length text))
+                (if (memv (string-ref text i) '(#\space #\tab)) (skip (+ i 1))
+                    (not (memv (string-ref text i) '(#\newline #\return #\nul))))))))
   (define (development-defaults!)
     ;; Some variants are opt-in. They should not steal ordinary .pl,
     ;; .json or Makefile visits from the user's configured major mode.
@@ -164,6 +174,9 @@
     (editor-file-mode! 'dockerfile docker? "#" 2)
     (editor-file-mode! 'ssh-config ssh? "#" 2)
     (editor-mode! 'racket '(".rkt" ".rktd" ".rktl" ".scrbl" ".rhm") ";;" 2)
+    (editor-file-mode! 'racket
+      (lambda (path) (member (string-downcase (path-extension path)) '("" "scm" "ss")))
+      ";;" 2 racket-header?)
     (editor-mode! 'ocaml '(".ml" ".mli" ".mlt" ".eliom" ".eliomi") "(*" 2)
     (editor-mode! 'tablegen '(".td") "//" 2)
     (editor-mode! 'llvm '(".ll") ";" 2)

@@ -27,6 +27,10 @@ with TemporaryDirectory() as tmp:
     edit(form, cm("k")+b"\x19", form)
     ignored = "#; '(define hidden [x #\\}]) "
     edit(ignored + "{foo bar} end", cm("f") + b"!", ignored + "{foo bar}! end")
+    for literal in ('#rx#"[()]"', '#hash((key . "value"))', '#&[1 2]', '#vu8(0 1 2)'):
+        edit(literal + " end", cm("f") + b"!", literal + "! end", "rkt")
+    here = "#<<EOF\r\n) unmatched [\r\nEOF"
+    edit(here + "\r\nnext", cm("f") + b"!", here + "!\r\nnext", "rkt")
     edit("{foo bar}", b"\x06" + mx("splice-form"), "foo bar")
     edit("{foo bar", last + b"\r", "{foo bar\n     ")
     edit("{define foo", last + b"\r", "{define foo\n  ", "rkt")

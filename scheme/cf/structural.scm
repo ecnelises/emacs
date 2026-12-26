@@ -3,7 +3,8 @@
 ;; read as Scheme data or evaluated. All offsets are narrowed scalars.
 (library (cf structural)
   (export structure-commands)
-  (import (chezscheme) (cf interactive) (cf syntax) (cf arguments) (only (cf ocaml) ocaml-word?))
+  (import (chezscheme) (cf interactive) (cf syntax) (cf arguments)
+          (only (cf source) scan-source) (only (cf ocaml) ocaml-word?))
 
   (define-record-type token (fields kind start end parent (mutable mate)))
   (define-record-type structure (fields text mode tokens issue))
@@ -20,7 +21,8 @@
   (define (parse mode s)
     (define lisp (lisp? mode))
     (define (word? c) (if (eq? mode 'ocaml) (ocaml-word? c) (atom-char? c lisp)))
-    (define-values (spans problem) (syntax-literals mode s))
+    (define reader? (memq mode '(scheme racket)))
+    (define-values (spans problem) (if reader? (values '() #f) (syntax-literals mode s)))
     (define n (string-length s))
     (define tokens '())
     (define parent #f)
@@ -37,12 +39,31 @@
                       (token-mate-set! t parent)
                       (set! parent (token-parent parent)))
                      (else (issue! a "Mismatched closing delimiter")))))))
-    (let scan ((i 0) (rest spans) (prefix #f))
+    (define (finish)
+      (when parent (issue! (token-start parent) "Unclosed delimiter"))
+      (make-structure s mode (list->vector (reverse tokens)) problem))
+    ;; Keep reader prefixes attached to their datum. In particular,
+    ;; moving over #hash(...), #vu8(...) or a regexp takes one step.
+    (define (scheme-tokens)
+      (define prefix #f)
+      (define (accept k a b)
+        (if (eq? k 'quote) (unless prefix (set! prefix a))
+            (begin
+              (emit k (if (close? k) a (or prefix a)) b)
+              (set! prefix #f))))
+      (let ((issue (scan-source s 0 n accept mode)))
+        (when issue
+          (when (and (pair? tokens) (eq? 'literal (token-kind (car tokens)))
+                     (<= (token-start (car tokens)) (car issue) (- (token-end (car tokens)) 1)))
+            (set! tokens (cons (make-token 'invalid (token-start (car tokens)) n parent #f)
+                               (cdr tokens))))
+          (issue! (car issue) (cdr issue))))
+      (when prefix (issue! prefix "Missing quoted expression"))
+      (finish))
+    (define (scan i rest prefix)
       (let ((c (at i)) (limit (if (pair? rest) (vector-ref (car rest) 0) n)))
         (cond
-          ((>= i n)
-           (when parent (issue! (token-start parent) "Unclosed delimiter"))
-           (make-structure s mode (list->vector (reverse tokens)) problem))
+          ((>= i n) (finish))
           ((= i limit)
            (let* ((span (car rest)) (b (vector-ref span 1)))
              (when (= (vector-ref span 2) 2)
@@ -58,7 +79,8 @@
            (let next ((j (+ i 1)))
              (if (and (< j limit) (word? (at j))) (next (+ j 1))
                  (begin (emit 'atom (or prefix i) j) (scan j rest #f)))))
-          (else (scan (+ i 1) rest #f))))))
+          (else (scan (+ i 1) rest #f)))))
+    (if reader? (scheme-tokens) (scan 0 spans #f)))
 
   ;; The first token ending after point and the last token starting
   ;; before it are found in logarithmic time on repeated motion.

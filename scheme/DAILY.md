@@ -1655,12 +1655,20 @@ Go Back retains 64 locations and restores the selection on an unchanged
 buffer. Widen before visiting a hidden location. Re-run a search if the
 disk version changed during selection.
 
-The Scheme and Racket scanner recognizes `define`, `define-syntax`,
-`define-record-type`, `define-condition-type`, `define-syntax-rule` and
-`define/contract`. References include the definition and can include
-unrelated bindings with the same spelling. Diagnostics report the first
-structural problem per Scheme file. A datum skipped by `#;` contributes
-no names or references.
+Use `scheme-mode` for .ss, .scm, .sls, .sps and .sld files. A leading
+`#lang` selects `racket-mode` in .ss, .scm and extensionless files. In
+a profile, put a more specific `editor-file-mode!` rule after
+`(editor-defaults!)` to override this choice.
+
+The index recognizes Scheme procedures, syntax definitions, multiple
+values, R7RS library names and records. In Racket it also finds structures,
+modules, typed bindings, methods and curried definitions. Quoted data,
+`#;` comments and the contents of here strings do not introduce names.
+Move across reader forms such as `#hash(...)`, `#vu8(...)` and
+`#rx"..."` with `C-M-f` or `C-M-b`. References include the definition
+and can include unrelated bindings with the same spelling. Diagnostics
+report the first structural problem per Scheme file.
+
 Scanning never runs the project's code. This is a lexical check without
 macro expansion, type analysis or compiler diagnostics. Results stop at
 10,000 hits (200 for identifier completion) or a soft 1.5 second budget

@@ -70,6 +70,12 @@
          "#; '(foo #; (bar\n" "42) \"hi\n" "there\" #| hi\n" "|# 0)\n(define y 1)\n"
          "(define z \"first\n" "last\")\n")
   (split 'scheme "#; \n" "#; x\n" "y (define z 1)\n#; \"inside\n" "comment\"\n")
+  (split 'scheme "(define-record-type\n" "  (point make-point\n" "    point?) (fields x y))\n"
+         "'\n" "(define ignored\n" "  (define invalid 2))\n" "(define\n" "(foo x) x)\n")
+  (split 'racket "#lang racket/base\r\n" "(define-values\r\n" " ([x : Integer]\r\n"
+         "  y) (values 1 2))\r\n" "(define message #<<STRING\r\n"
+         "STRING trailing\r\n" "(define ignored 3)\r\n" "STRING\r\n" ")\r\n"
+         "#; #<<END\n" "(fake\n" "END\n" "(struct point (x y))\n")
   (split 'lisp "#| a #| b\n" "|# foo\n" "|# (defun hello ())\n")
   (split 'xml "<!-- 计划\n" "<root attr=\"x\">\n" "-->\n<tag/>\n")
   (split 'pascal "(* hello\n" "program ignored;\n" "*)\nprogram ok;\n")
@@ -140,7 +146,7 @@
   '("(\n]" "😀(let" "a \"b" "#|x" "|name" "#;" "#\\") '(2 1 2 0 0 0 0))
 (for-each
   (lambda (ignored)
-    (let* ((s (string-append ignored " {define {visible x} [visible x]}"))
+    (let* ((s (string-append ignored "\n {define {visible x} [visible x]}"))
            (data (analyze-source 'scheme s)))
       (let-values (((defs refs issue) (scheme-index s "visible")))
         (check (not issue) s issue)
@@ -151,7 +157,32 @@
         (check (and (not issue) (equal? spans (list (vector 0 (string-length ignored) 3)))) s spans))))
   '("#; (define visible \"}\")" "#; #; {one} [two #\\]]" "#;#(visible (define x))"
     "#; #vu8(1 2 3)" "#; '#| ] |# (visible)" "#;#\\}" "#; |visible|"
-    "#; ; unfinished {\n  {visible #; x #| ) |#}" "#;\"a\\\"b\""))
+    "#; ; unfinished {\n  {visible #; x #| ) |#}" "#;\"a\\\"b\""
+    "#;#rx\"[(]\"" "#; #px#\"(foo)\"" "#; #\"a\"" "#;#&visible"
+    "#; #hash((visible . 2))" "#; #s(point 1 2)" "#; #<<END\n(] visible\nEND"))
+(let* ((s (string-append "#lang racket/base\n"
+                         "(module+ test (struct pt (x y)) (define-values (a b) (values 1 2)))\n"
+                         "(define-syntaxes (c d) (values #'a #'b))\n"
+                         "(define/match ((curried x) y) [(_ _) 1])\n"
+                         "(define/public (run x) (run x))\n"
+                         "(define-values ([e : Boolean] [f : String]) (values #t \"ok\"))\n"
+                         "#hash((run . (define hidden 0))) #&run (syntax (define ignored run))\n"
+                         "#<<完毕\r\n完毕!\r\n(unclosed [ { (define run 42)\r\n完毕\r\n"))
+       (expected '("test" "pt" "a" "b" "c" "d" "curried" "run" "e" "f")))
+  (let-values (((defs refs issue) (language-index 'racket s "run")))
+    (check (and (not issue) (= 2 (length refs))) issue refs)
+    (check (equal? expected (map cdr defs)) defs)
+    (check (equal? defs (syntax-definitions (analyze-source 'racket s))))
+    (check (equal? defs (syntax-definitions (source-outline 'racket s))))))
+(let ((s "(define-record-type (pt make-pt pt?) (fields x y))\n(define-values (l r) (values 1 2))"))
+  (let-values (((defs refs issue) (scheme-index s #f)))
+    (check (equal? '("pt" "make-pt" "pt?" "l" "r") (map cdr defs)) defs)))
+(let* ((s (string-append "#<<long\n" (make-string 16384 #\a) "\nlong\n next")) (seen '()))
+  (check (not (scan-source (lambda (a b) (substring s a b)) 0 (string-length s)
+                (lambda (k a b) (set! seen (cons (list k a b) seen))) 'racket)))
+  (check (equal? '((atom 16399 16403) (literal 0 16397)) seen) seen))
+(check (syntax-issue (analyze-source 'racket "#<<END\nunterminated\nEND ")))
+(check (member "for/fold" (language-completions 'racket (delay (error 'test "Unexpected Chez lookup")))))
 (let* ((s (string-append (make-string 8191 #\space) "#; [ignored] {call a\n")))
   (define reads 0)
   (define skipped '())
@@ -204,10 +235,10 @@
   '("😀 (* open" "x {abc| |other}" "x \"unterminated" "x [1" "x )"))
 (install-file-hooks!
   (lambda ()
-    (development-defaults!)
     (editor-mode! 'python '(".py") "#" 4)
     (editor-mode! 'shell '(".sh") "#" 2)
-    (editor-mode! 'scheme '(".scm") ";;" 2)))
+    (editor-mode! 'scheme '(".scm" ".ss") ";;" 2)
+    (development-defaults!)))
 (for-each
   (lambda (file)
     (check (eq? 'ocaml (mode-name (mode-for-file file (lambda () "#!/usr/bin/env ocaml\n")))) file)
@@ -216,6 +247,12 @@
 (check (equal? (editor-tool 'server 'ocaml) '("ocamllsp")))
 (check (equal? (editor-tool 'run 'ocaml) '("ocaml")))
 (check (equal? (editor-tool 'run 'racket) '("racket")))
+(for-each
+  (lambda (path)
+    (check (eq? 'racket (mode-name (mode-for-file path (lambda () "#lang racket/base\n")))) path))
+  '("module.scm" "main.SS" "demo"))
+(check (eq? 'scheme (mode-name (mode-for-file "example" (lambda () "#!r6rs\n")))))
+(check (eq? 'text (mode-name (mode-for-file "plain.txt" (lambda () "#lang racket\n")))))
 (check (equal? (editor-tool 'test 'racket) '("raco" "test")))
 (check (equal? (editor-tool 'format 'ocaml) '("ocamlformat" "--name" "%f" "-")))
 (for-each
