@@ -94,6 +94,32 @@ Both backends passed with Metal validation enabled outside timing runs.
 To roll back, revert the foreground comparison in the Cocoa host. The
 probe and tests can run separately. Scheme profiles need no changes.
 
+## Lifetime of typed Scheme views
+
+D, high. Daily Release at `ecf74efaf74` on macOS arm64, with the
+pre-existing plan notes and untracked build directory. Open a temporary
+file containing `old文😀` and a newline. Define these commands in an
+isolated profile, then run them in order.
+
+```scheme
+(import (cf extensions))
+(define retained #f)
+(define-editor-command (try-change v tx) "Change"
+  (set! retained v)
+  (transaction-replace! tx 0 3 "new")
+  (transaction-commit! tx)
+  (format "after:~a/~a" (view-read v 0 3) (view-read (current-view) 0 3)))
+(define-interactive (try-read ctx) "Read"
+  (format "later:~a" (view-read retained 0 3)))
+```
+
+The packaged PTY returns `after:new/new` and `Expired command context`.
+An immutable view should give `after:old/new` and `later:old`. Its delayed
+revision, selection text and line queries must agree even after narrowing,
+switching buffers, closing the source and collecting the Scheme heap.
+Retaining a view must never retain write permission for a later command.
+Check that taking a view of a long file does not copy its entire text.
+
 ## Client and parser latency, December 26, 2026
 
 F/H, high. On macOS arm64 with the daily Release app at `e008ad26fe9`
