@@ -1,12 +1,13 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; One accessible-buffer index for Imenu, Consult and Scheme extensions.
 (library (cf imenu)
-  (export imenu-index imenu-candidates imenu-command)
+  (export imenu-index imenu-candidates imenu-command imenu-locations)
   (import (chezscheme) (cf interactive) (cf orderless)
           (only (cf runtime) buffer-value with-buffer)
           (only (cf buffer-regexp) regexp-hits)
           (only (cf org-outline) org-index)
-          (only (cf syntax) code-mode? language-index))
+          (only (cf source) scheme-definition-scopes)
+          (only (cf syntax) code-mode? language-index syntax-definitions syntax-grammar-directory))
 
   (define (generic-index text rules)
     (define out '())
@@ -45,19 +46,53 @@
   (define (imenu-index mode text)
     (cond ((indexer mode) => (lambda (proc) (proc text))) (else '())))
 
+  ;; Cache scalar offsets and names only. A user provider always runs on
+  ;; explicit requests, and never runs as a side effect of redisplay.
+  (define cache '())
+  ;; Do not keep an unloaded package and its closed-over state alive.
+  (define providers (make-weak-eq-hashtable))
+  (define (provider-id proc)
+    (or (hashtable-ref providers proc #f)
+        (let ((id (gensym))) (hashtable-set! providers proc id) id)))
+  (define (imenu-locations mode id stamp scope request read-text syntax)
+    (define provider (buffer-value 'imenu-create-index-function #f))
+    (define rules (buffer-value 'imenu-generic-expression '()))
+    (define builtin? (and (not provider) (null? rules)))
+    (define scopes? (and builtin? (memq mode '(scheme racket)) (not (eq? request 'menu))))
+    (define key (list id stamp scope mode scopes?
+                      (cond (provider (provider-id provider))
+                            (builtin? (syntax-grammar-directory mode))
+                            (else (cons (buffer-value 'case-fold-search) rules)))))
+    (define hit (assoc key cache))
+    (define (read-index)
+      (cond (scopes? (scheme-definition-scopes mode (read-text)))
+            ((and syntax builtin?) (list->vector (syntax-definitions syntax)))
+            ((indexer mode) => (lambda (build) (list->vector (build (read-text)))))
+            (else '#())))
+    (define (remember entry)
+      (unless (and (pair? cache) (eq? (car cache) entry))
+        (set! cache (cons entry (if hit (remq hit cache) cache)))
+        (when (> (length cache) 8) (set-cdr! (list-tail cache 7) '())))
+      (cdr entry))
+    (values
+      (cond ((and hit (or (not provider) (eq? request 'display))) (remember hit))
+            ((or (not read-text) (and provider (eq? request 'display))) '#())
+            (else (remember (cons key (read-index)))))
+      scopes?))
+
   ;; A location distinguishes names repeated in one file or on one line.
   ;; Consume the sorted index in one pass, without switching buffers.
   (define (for-each-entry text entries add)
-    (let loop ((rest entries) (i 0) (row 1) (start 0))
-      (unless (null? rest)
-        (let ((p (caar rest)))
+    (let loop ((j 0) (i 0) (row 1) (start 0))
+      (unless (= j (vector-length entries))
+        (let ((p (car (vector-ref entries j))))
           (cond ((= p i)
-                 (add row (+ 1 (- p start)) p (cdar rest))
-                 (loop (cdr rest) i row start))
+                 (add row (+ 1 (- p start)) p (cdr (vector-ref entries j)))
+                 (loop (+ j 1) i row start))
                 ((< p i) (error 'imenu "Source index is out of order"))
                 ((char=? (string-ref text i) #\newline)
-                 (loop rest (+ i 1) (+ row 1) (+ i 1)))
-                (else (loop rest (+ i 1) row start)))))))
+                 (loop j (+ i 1) (+ row 1) (+ i 1)))
+                (else (loop j (+ i 1) row start)))))))
 
   (define (imenu-candidates ctx multi?)
     (define here (ctx 'slot))
@@ -67,9 +102,13 @@
       (let* ((mode (ctx 'buffer-mode slot))
              (build (with-buffer (ctx 'buffer-id slot) mode (lambda () (indexer mode)))))
         (when build
-          (let* ((text (ctx 'visible slot))
-                 (entries (with-buffer (ctx 'buffer-id slot) mode (lambda () (build text))))
-                 (prefix (if multi? (string-append (ctx 'buffer-name slot) ":") "")))
+          (let*-values (((text) (ctx 'visible slot))
+                        ((entries scopes?)
+                         (with-buffer (ctx 'buffer-id slot) mode
+                           (lambda ()
+                             (imenu-locations mode (ctx 'buffer-id slot) (ctx 'stamp slot)
+                               (ctx 'scope slot) 'menu (lambda () text) #f))))
+                        ((prefix) (if multi? (string-append (ctx 'buffer-name slot) ":") "")))
             (for-each-entry text entries
               (lambda (row col p name)
                 (let ((label (format "~a~a:~a  ~a" prefix row col name)))

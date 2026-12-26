@@ -11,6 +11,12 @@
         (cf org-match) (cf orderless) (cf literal) (cf indent) (cf hooks) (cf development))
 (define (check ok . values) (unless ok (apply error 'source "unexpected source index" values)))
 (putenv "CHEZ_EDITOR_GRAMMARS" "")
+(check (equal? (scheme-definition-scopes 'scheme "(define (a p) (define (b p) p) (+ p 1))")
+               '#((0 . "a") (14 . "b") (30 . "a") (39 . #f))))
+(check (equal? (map cdr (vector->list (scheme-definition-scopes 'racket
+                 (string-append "(module+ test\n (define ((q f) x) (f x))\n"
+                                " #; (define ignored 1) '(define hidden 2) #rx\"[)]\")"))))
+               '("test" "q" "test" #f)))
 (fresh-runtime
   (lambda ()
     (mode-default! 'text 'imenu-generic-expression

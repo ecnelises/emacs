@@ -2,9 +2,10 @@
 ;; The format is data in the scoped environment. Painting a status line
 ;; must not call arbitrary editing procedures during redisplay.
 (library (cf mode-line)
-  (export mode-line-text mode-line-name character-info)
+  (export mode-line-text mode-line-name mode-line-caption mode-line-guides character-info)
   (import (chezscheme) (only (cf hooks) mode-name) (only (cf runtime) buffer-value runtime-ref word-motion-style)
-          (only (cf org-timer-state) timer-label) (only (cf org-clock-data) clock-label clock-duration))
+          (only (cf org-timer-state) timer-label) (only (cf org-clock-data) clock-label clock-duration)
+          (only (cf which-func) which-function-label))
   (define (character-info view p)
     (if (>= p (view 'size)) "End of buffer"
         (let* ((s (view 'read p (+ p 1))) (ch (string-ref s 0))
@@ -18,7 +19,16 @@
         ((subword) (string-append label ","))
         ((superword) (string-append label "²"))
         (else label))))
-  (define (mode-line-text items workspace panes view slot point mark line count column)
+  (define (mode-line-caption caption view slot point syntax)
+    (let ((label (which-function-label view slot point syntax 'mode)))
+      (if (string=? label "") caption (string-append caption "  " label))))
+  ;; Cocoa and the TTY can pin up to two lines. Leave existing Org
+  ;; table headers in place when both are occupied.
+  (define (mode-line-guides guides view slot point syntax)
+    (if (and (pair? guides) (pair? (cdr guides))) guides
+        (let ((label (which-function-label view slot point syntax 'header)))
+          (if (string=? label "") guides (cons label guides)))))
+  (define (mode-line-text items workspace panes view slot point mark line count column . syntax)
     (define (segment field)
       (case field
         ((buffer) (workspace 'name slot))
@@ -27,6 +37,7 @@
                         (if (workspace 'modified? slot) "RO*" "RO")
                         (if (workspace 'modified? slot) "**" "--")))
         ((mode) (mode-line-name (mode-name (workspace 'mode slot))))
+        ((which-func) (which-function-label view slot point (and (pair? syntax) (car syntax)) 'mode))
         ((scope) (if (zero? (view 'scope)) "" "Narrow"))
         ((position) (format "~a:~a" (+ line 1) (+ column 1)))
         ((percent) (cond ((zero? line) "Top") ((= count (+ line 1)) "End")
@@ -48,4 +59,4 @@
                    (cond ((string=? value "") s) ((string=? s "") value)
                          (else (string-append s "   " value)))))
                "" (if (eq? items 'auto)
-                      '(modified buffer mode scope position percent selection clock timer tabs buffers) items))))
+                      '(modified buffer mode which-func scope position percent selection clock timer tabs buffers) items))))

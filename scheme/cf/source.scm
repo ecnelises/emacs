@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf source)
   (export find-string scan-source scan-scheme-fragment scheme-closer walk-scheme
-          scheme-index source-name-at scheme-constituent? advance-scheme code-block-language)
+          scheme-index scheme-definition-scopes source-name-at scheme-constituent?
+          advance-scheme code-block-language)
   (import (chezscheme) (cf scheme-forms))
 
   ;; A display-only allowlist shared by Org and Markdown. Never turn an
@@ -214,7 +215,8 @@
   ;; Only immutable parsing state crosses display chunks. The same
   ;; checkpoint can be reused when scrolling back over a definition.
   (define-record-type checkpoint (fields reader stack state quoted?))
-  (define (walk-forms mode s observe previous save)
+  (define (walk-forms mode s observe previous save . boundaries)
+    (define boundary (and (pair? boundaries) (car boundaries)))
     (define stack (if previous (checkpoint-stack previous) '()))
     (define state (and previous (checkpoint-state previous)))
     (define quoted? (and previous (checkpoint-quoted? previous)))
@@ -224,7 +226,9 @@
       (and (<= (- b a) 32)
            (let ((form (scheme-form mode (substring s a b))))
              (case form
-               ((name record names-list simple) form)
+               ((name record names-list simple)
+                (when boundary (boundary 'open stack (vector-ref (car stack) 1)))
+                form)
                ((quoted) (set! quoted? #t) #f)
                (else #f)))))
     (define (token kind a b)
@@ -251,7 +255,8 @@
                   (else 'head)))))
         ((char? kind)
          (if (and (pair? stack) (eqv? (scheme-closer (vector-ref (car stack) 0)) kind))
-             (begin (set! quoted? (vector-ref (car stack) 2))
+             (begin (when boundary (boundary 'close stack b))
+                    (set! quoted? (vector-ref (car stack) 2))
                     (set! state (vector-ref (car stack) 3))
                     (set! stack (cdr stack)))
              (unless unexpected (set! unexpected (cons a "Unexpected closing delimiter")))))
@@ -269,6 +274,30 @@
   (define (walk-scheme s observe . context)
     (walk-forms (if (and (pair? context) (pair? (cdr context))) (cadr context) 'scheme)
                 s observe (and (pair? context) (car context)) #f))
+
+  ;; The definition belongs to its form, not the nested parameter list
+  ;; containing its name. Restore the enclosing name when that form ends.
+  (define (scheme-definition-scopes mode s)
+    (define owners '())
+    (define events '())
+    (define current #f)
+    (define (boundary kind stack offset)
+      (cond ((eq? kind 'open)
+             (set! owners (cons (vector stack offset current) owners)))
+            ((and (pair? owners) (eq? stack (vector-ref (car owners) 0)))
+             (unless (vector-ref (car owners) 1)
+               (set! current (vector-ref (car owners) 2))
+               (set! events (cons (cons offset current) events)))
+             (set! owners (cdr owners)))))
+    (define (observe kind a b)
+      (when (and (eq? kind 'definition) (pair? owners))
+        (let ((at (vector-ref (car owners) 1)))
+          (when at
+            (set! current (substring s a b))
+            (set! events (cons (cons at current) events))
+            (vector-set! (car owners) 1 #f)))))
+    (walk-forms mode s observe #f #f boundary)
+    (list->vector (reverse events)))
 
   (define (scheme-index s needle . mode)
     (define defs '())

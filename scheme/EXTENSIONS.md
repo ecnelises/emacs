@@ -239,6 +239,31 @@ two fixed destinations use the following in a profile.
     (list (cons 0 "Start") (cons (string-length text) "End"))))
 ```
 
+### Which Function
+
+Use the Scheme mode symbols from `editor-mode!` when porting
+`which-func-modes`. For example, translate `scheme-mode` to `scheme`
+and `tuareg-mode` to `ocaml`. A value of `#t` covers all supported modes.
+
+```scheme
+(import (only (cf extensions) set-default! which-function))
+(set-default! 'which-function-mode #t)
+(set-default! 'which-func-modes '(scheme racket ocaml markdown org))
+(set-default! 'which-func-display 'mode-and-header)
+```
+
+Inside an interactive command, `(which-function)` returns the current
+name as a string, or `#f` outside a definition. Scheme and Racket track
+the enclosing defining form. Other modes use the current or preceding
+Imenu entry. The `which-func` field in a custom mode line shows this
+name with brackets. Set `which-func-unknown` to change the empty label.
+
+Automatic indexing is limited to 262144 accessible characters. Set
+`which-func-maxout` to zero to lift that limit. An explicit `M-x
+which-function` can index larger buffers. A custom Imenu procedure
+runs only on explicit requests. After an edit, run `M-x imenu` or
+`M-x which-function` to refresh its cached result.
+
 ## Commands and keymaps
 
 - Define an interactive procedure with define-interactive or call
@@ -340,7 +365,7 @@ replaces live settings, including buffer-local ones made interactively.
 (set-default! 'variable-pitch-font "IBM Plex Sans")
 (mode-default! 'org 'cursor-type 'box)
 (set-default! 'mode-line-format
-  '(modified buffer mode scope position percent selection tabs buffers))
+  '(modified buffer mode which-func scope position percent selection tabs buffers))
 ```
 
 The same list works in Cocoa and Terminal. Use `path` for the full path,

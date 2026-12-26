@@ -312,13 +312,16 @@
                   ;; the final line. Ordinary line motion scrolls one row.
                   ((first) (max 0 (min top cursor (- total 1))))
                   ((provisional) (max first (+ 1 (- cursor (- lines 1)))))
-                  ((guides) (if (and (eq? mode 'org) (> lines 3))
+                  ((table-guides) (if (and (eq? mode 'org) (> lines 3))
                                 (setting
                                   (lambda ()
                                     (guide-for slot inline p
                                       (lambda () (vector-ref (view 'line-range (step-line folds provisional)) 0))
                                       active? available)))
                                 '()))
+                  ((guides) (if (> lines 3)
+                                (setting (lambda () (mode-line-guides table-guides view slot p data)))
+                                table-guides))
                   ((height) (- lines 1 (length guides)))
                   ((next-top) (if (<= total height) 0
                                   (if (> cursor (+ first height))
@@ -417,12 +420,12 @@
                                       ((workspace 'modified? slot) "*") (else "-"))
                                 (+ slot 1) (workspace 'count) (panes 'tab-status)
                                 (if (zero? (view 'scope)) "" "Narrow ") (+ line 1) (+ 1 (- display-p start))
-                                (setting (lambda () (mode-line-name mode)))
+                                (setting (lambda () (mode-line-caption (mode-line-name mode) view slot p data)))
                                 (let ((name (workspace 'name slot)) (file (workspace 'label slot)))
                                   (if (or (workspace 'untitled? slot) (equal? name (path-last file))) file
                                       (string-append name "  " file))))
                         (setting (lambda ()
-                                   (mode-line-text items workspace panes view slot p m line count (- p start)))))
+                                   (mode-line-text items workspace panes view slot p m line count (- p start) data))))
                     (if (= (+ left-edge available) (- (modulo dimensions 65536) 1))
                         (+ available 1) available) active?))))
       (let ((x (if tail? (+ col 2 (columns (view 'read (max (cdr edge) (- p width)) p))) col)))

@@ -104,7 +104,7 @@
   ;; Only user-defined modes belong in the scoped extension registry.
   (define (minor-modes)
     (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
-           'delete-trailing-whitespace-mode (runtime-ref 'minors)))
+           'delete-trailing-whitespace-mode 'which-function-mode (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
     (unless (and (symbol? name)
@@ -134,6 +134,11 @@
                      bind-printable-keys python-indent-guess-indent-offset which-key-mode xterm-mouse-mode)
                     (boolean? value))
                    ((which-key-idle-delay) (and (real? value) (<= 0 value 60)))
+                   ((which-func-modes) (or (eq? value #t) (and (list? value) (for-all symbol? value))))
+                   ((which-func-display) (memq value '(mode header mode-and-header)))
+                   ((which-func-maxout) (and (fixnum? value) (>= value 0)))
+                   ((which-func-unknown) (and (string? value) (< (string-length value) 128)
+                                              (not (exists control? (string->list value)))))
                    ((org-src-preserve-indentation org-src-tab-acts-natively org-return-follows-link
                      org-auto-align-tags org-table-auto-blank-field org-babel-uppercase-example-markers
                      org-table-exit-follow-field-mode-when-leaving-table org-table-header-line-p org-table-formula-debug) (boolean? value))
@@ -293,7 +298,7 @@
                         (and (list? value) (<= (length value) 32)
                              (for-all (lambda (item)
                                         (or (memq item '(buffer path modified mode position percent
-                                                               selection scope tabs buffers encoding clock timer))
+                                                               selection scope tabs buffers encoding clock timer which-func))
                                             (and (string? item) (< (string-length item) 128)
                                                  (not (exists control? (string->list item)))))) value))))
                    (else (and (valid-calendar-option? name value)
@@ -472,6 +477,11 @@
                 '(auto-fill-mode . #f)
                 '(abbrev-mode . #f)
                 '(which-key-mode . #t)
+                '(which-function-mode . #f)
+                '(which-func-modes . #t)
+                '(which-func-display . mode)
+                '(which-func-maxout . 262144)
+                '(which-func-unknown . "")
                 '(xterm-mouse-mode . #t)
                 '(which-key-idle-delay . 0.45)
                 '(electric-indent-mode . #t)

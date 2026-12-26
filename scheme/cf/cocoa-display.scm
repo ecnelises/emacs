@@ -5,6 +5,7 @@
   (export make-cocoa-display)
   (import (chezscheme) (cf runtime) (cf hooks) (cf display) (cf decorations) (cf timing)
           (cf inline) (cf org-inline) (cf org-layout) (cf org-table-guide)
+          (only (cf mode-line) mode-line-guides)
           (cf rectangle) (only (cf syntax) syntax-issue syntax-grammar-directory))
 
   ;; Only text layout and style inputs determine whether spans can be
@@ -159,7 +160,9 @@
       (define active
         (and inline org? (let ((a (vector-ref (view 'line-at point) 2)))
                            (and (inline-line inline a) a))))
-      (define guides (if org? (pane-guides id slot inline point focused?) '()))
+      (define guides
+        (mode-line-guides (if org? (pane-guides id slot inline point focused?) '())
+                          view slot point (and (buffer-value 'which-function-mode) (style-for slot))))
       (define guides-changed? (not (and same-config? (equal? guides (snapshot-guides old)))))
       (define same-folds? (and old (equal? folds (snapshot-folds old))))
       (define same-headings? (and same-config? same-buffer? (eq? headings (snapshot-headings old))))

@@ -615,6 +615,13 @@ the changes to all affected buffers into one undo step.
 
 ### Syntax and indexing
 
+`M-x which-function` reports the current definition or heading.
+`M-x which-function-mode` toggles this label globally. Each pane
+uses its own point and restriction. Choose `mode`, `header` or
+`mode-and-header` for [which-func-display](EXTENSIONS.md#which-function).
+The Win32 and GTK header follows the active pane. On Terminal and
+Cocoa, a two-line Org table guide takes priority over this header.
+
 The project index, references, completion and `M-g i` use the current
 source language. Scheme retains its form scanner. C, C++ and their
 Objective-C counterparts share a

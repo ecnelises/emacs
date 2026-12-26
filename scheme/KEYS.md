@@ -168,6 +168,8 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 Use `M-x imenu` to pick a definition or heading. `M-g i` works with or
 without Consult. With Consult, `M-g I` also searches other open buffers.
 See [custom indexes](EXTENSIONS.md#imenu-indexes) for profile settings.
+Use `M-x which-function` to see the current name or
+[`M-x which-function-mode`](EXTENSIONS.md#which-function) to keep it visible.
 
 | Action | Terminal | Cocoa |
 | --- | --- | --- |

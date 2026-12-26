@@ -14,7 +14,8 @@
         (cf orderless) (cf panes) (cf pages) (cf project) (cf lifecycle) (cf isearch)
         (only (cf minibuffer) pick-initial-query pick-initial-index pick-result!)
         (cf kmacro) (cf term) (only (cf terminal) terminal-live? terminal-close-all!)
-        (only (cf proposal) open-proposal!) (only (cf mode-line) mode-line-name)
+        (only (cf proposal) open-proposal!) (only (cf mode-line) mode-line-name mode-line-caption)
+        (only (cf which-func) which-function-label)
         (only (cf coding) electric-key?) (only (cf arguments) self-inserting? current-prefix-argument))
 
 (define open-window (foreign-procedure "cf_desktop_open" () int))
@@ -278,6 +279,8 @@
                   ((slice) (if (> column 6144) (* 4096 (div (- column 2048) 4096)) 0))
                   ((name) (workspace 'name slot))
                   ((location) (workspace 'path slot))
+                  ((data) (style-for slot))
+                  ((header) (if active? (which-function-label view slot p data 'header) ""))
                   ((dirty?) (workspace 'modified? slot)))
       (unless (equal? (pane-state-appearance s) style)
         (unless (= 1 (apply set-appearance style))
@@ -293,7 +296,7 @@
              (syntax? (buffer-value 'syntax-highlighting))
              (window (and syntax? (windowed-syntax? (major) (view 'size)) (display-window top stop folds)))
              (spans (if home (workbench-spans home p)
-                        (decorate-spans slot (style-for slot) (project 'debug-spans slot overlays)
+                        (decorate-spans slot data (project 'debug-spans slot overlays)
                                         (project 'diagnostic-spans slot) syntax? window (project 'semantics slot))))
              (next (list (id) (view 'stamp slot) (view 'scope) top height slice spans folds active?)))
         (unless (equal? (pane-state-frame s) next)
@@ -320,17 +323,17 @@
                (and active? (not split?) (not prefix) (not dirty?) (= (workspace 'count) 1)
                     (workspace 'untitled? slot) (string=? name "*scratch*") (zero? (view 'size)))
                name
-               (cond ((and location (ssh-path? location)) location)
-                     ((and location (not (workspace 'untitled? slot)))
-                      (native-path (if (path-absolute? location) location
-                                       (path-build (current-directory) location))))
-                     ((> (workspace 'count) 1) (workspace 'directory slot))
-                     (else ""))
-               (if split?
-                   (format "~a~a   Ln ~a, Col ~a" name (if dirty? " *" "") (+ line 1) (+ column 1))
-                   (format "~a   ~a   Ln ~a, Col ~a" (workspace 'coding slot)
-                           (with-buffer (id) (major) (lambda () (mode-line-name (major))))
-                           (+ line 1) (+ column 1)))
+               (let ((path (cond ((and location (ssh-path? location)) location)
+                                 ((and location (not (workspace 'untitled? slot)))
+                                  (native-path (if (path-absolute? location) location
+                                                   (path-build (current-directory) location))))
+                                 ((> (workspace 'count) 1) (workspace 'directory slot))
+                                 (else ""))))
+                 (if (string=? header "") path (string-append header "  " path)))
+               (let ((caption (if split? (string-append name (if dirty? " *" ""))
+                                  (format "~a   ~a" (workspace 'coding slot) (mode-line-name (major))))))
+                 (format "~a   Ln ~a, Col ~a"
+                   (mode-line-caption caption view slot p data) (+ line 1) (+ column 1)))
                (cond ((not active?) "") (prefix (string-append prefix " …")) (else message)))))
 
   (define (save! as?)
