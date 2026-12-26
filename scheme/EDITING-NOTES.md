@@ -27,6 +27,25 @@ All text fixtures use temporary files and isolated editor state.
   above 512 KiB of UTF-8. Measure the active backend, scalar positions
   and editing cost around that boundary before changing parser policy.
 
+## Matching Cocoa input to presentation
+
+A/B, high measurement risk. At `708ab5209c9`, daily Release on macOS
+arm64, with only the existing plan and build directory outside Git,
+open a temporary text file, type and delete a character, then inspect
+`M-x renderer-status`. The direct renderer knows when each drawable
+appears but its summary starts after TextKit generated the frame.
+Repeated samples can include unrelated blinks. The AppKit path has no
+drawable feedback. The PTY harness cannot supply either timestamp.
+
+With the same temporary document and window, match synthetic key
+dispatch, completed edits, Scheme work, first draw of the changed text,
+Metal submission and its own presentation callback. Count overwritten
+frames, absent feedback and zero timestamps separately. Reject a wrong
+renderer, focus or document. Include a control with timing disabled.
+Use anonymous counters and durations only. Run without screenshots,
+readback and graphics validation. Hardware key travel and scanout remain
+outside these measurements.
+
 ## Client and parser latency, December 26, 2026
 
 F/H, high. On macOS arm64 with the daily Release app at `e008ad26fe9`
