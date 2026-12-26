@@ -19,7 +19,7 @@ save, undo, redo, cancel = b"\x18\x13", b"\x18u", b"\x1b\x1f", b"\x07"
 
 @contextmanager
 def editor(path, content, extra="", *, initial=None, greeting=b"C-x C-s save", on_exit=b"",
-           size=(20, 132), **local):
+           size=(20, 132), companions=(), on_spawn=None, **local):
     path.write_bytes(content.encode())
     home = path.parent
     env = dict(HOME=str(home), CHEZ_EDITOR_STATE="off", XDG_CONFIG_HOME=str(home),
@@ -53,9 +53,12 @@ def editor(path, content, extra="", *, initial=None, greeting=b"C-x C-s save", o
 
     try:
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
-        with subprocess.Popen([exe, "-nw", initial or path], stdin=slave, stdout=slave, stderr=slave,
+        started = time.perf_counter_ns()
+        with subprocess.Popen([exe, "-nw", initial or path, *companions], stdin=slave, stdout=slave, stderr=slave,
                               cwd=home, env=env) as child:
             try:
+                if on_spawn:
+                    on_spawn(child.pid, started)
                 send(b"", greeting, int(os.environ.get("CHEZ_TEST_STARTUP_TIMEOUT", 5)))
                 yield send, check
                 closing = send(b"\x18\x03", b"\x1b[?1049l")

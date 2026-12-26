@@ -1,0 +1,231 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Repeatable PTY editing measurements. Never report these as screen latency.
+
+Use --embedded EXE SHARE --output new.jsonl. Each trial has its own
+documents, profile and state. Neither typed text nor paths enter the log.
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+
+def diagnostics():
+    """Publish the same 32 diagnostics on each document synchronization."""
+    rx, tx = sys.stdin.buffer, sys.stdout.buffer
+    items = [dict(message="issue", severity=2,
+                  range=dict(start=dict(line=i, character=0), end=dict(line=i, character=1)))
+             for i in range(32)]
+    while header := rx.readline():
+        size = int(header.split(b":")[1])
+        assert rx.readline() == b"\r\n"
+        request = json.loads(rx.read(size))
+        method = request["method"]
+        if method == "initialize":
+            reply = dict(id=request["id"], result=dict(capabilities={}))
+        elif method in ("textDocument/didOpen", "textDocument/didChange"):
+            doc = request["params"]["textDocument"]
+            reply = dict(method="textDocument/publishDiagnostics",
+                         params=dict(uri=doc["uri"], version=doc["version"], diagnostics=items))
+        elif method == "shutdown":
+            reply = dict(id=request["id"], result=None)
+        elif method == "exit":
+            break
+        else:
+            continue
+        body = json.dumps(dict(jsonrpc="2.0", **reply)).encode()
+        tx.write(f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        tx.flush()
+        if "method" in reply:
+            with open("replies", "ab") as fp:
+                fp.write(b".")
+
+
+if sys.argv[1:] == ["--diagnostics"]:
+    diagnostics()
+    sys.exit()
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
+
+SHOW = b"\x1b[?25h"
+CASES = ("blank", "scheme", "scheme-plain", "three", "long", "buffers",
+         "cpp", "cpp-diagnostics", "large-cpp", "large-scheme", "org")
+
+
+def fixture(root, case):
+    extras = []
+    profile = ""
+    suffix, content = "txt", ""
+    if case in ("scheme", "scheme-plain", "three", "large-scheme"):
+        suffix = "scm"
+        content = "(define (f x) (+ x 1))\n" * (100000 if case == "large-scheme" else 1536)
+        if case == "scheme-plain":
+            profile = "(import (cf extensions)) (set-default! 'syntax-highlighting #f)"
+    if case == "long":
+        content = "x" * 1048576
+    if case == "org":
+        suffix, content = "org", "Notes\n" + "* TODO 计划 😀\n正文\n" * 10000
+    if case == "buffers":
+        for i in range(99):
+            other = root / f"b{i}.txt"
+            other.write_text("notes\n")
+            extras.append(other)
+    if case in ("cpp", "cpp-diagnostics", "large-cpp"):
+        suffix = "cpp"
+        content = "int value = 42;\n" * (100000 if case == "large-cpp" else 1536)
+        if case == "cpp-diagnostics":
+            (root / ".chez-project").touch()
+            program, stub = map(lambda arg: json.dumps(str(arg)), (sys.executable, Path(__file__).resolve()))
+            profile = f"""(editor-server! 'cpp {program} {stub} "--diagnostics")"""
+    return root / ("bench." + suffix), content, extras, profile
+
+
+def trial(case, round_id, args):
+    from editor_pty import editor
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        path, content, companions, profile = fixture(root, case)
+        row = dict(case=case, round=round_id, insert_ns=[], delete_ns=[], other_frames=0,
+                   rss_samples=[], replies=0)
+        launched = []
+
+        def spawned(pid, start):
+            launched.extend((pid, start))
+
+        def sample():
+            if proc:
+                row["rss_samples"].append([len(row["insert_ns"]), proc.memory_info().rss])
+
+        with editor(path, content, profile, size=(30, 140), companions=companions,
+                    on_spawn=spawned) as (send, check):
+            def response(keys, wanted=None):
+                start = time.perf_counter_ns()
+                frame = send(keys, SHOW, 15)
+                while True:
+                    stop = time.perf_counter_ns()
+                    # Horizontal scrolling pins the visual cursor to the
+                    # right edge. Verify the *expected* logical column
+                    # even on warmup so idle repaints cannot invert it.
+                    if wanted is None or wanted in frame:
+                        return stop - start
+                    row["other_frames"] += 1
+                    if stop - start > 15_000_000_000:
+                        raise RuntimeError("Cursor did not reach the expected position")
+                    frame = send(b"", SHOW, 15)
+
+            response(b"")
+            row["launch_ns"] = time.perf_counter_ns() - launched[1]
+            proc = psutil.Process(launched[0]) if psutil else None
+            if case == "three":
+                for key in (b"\x183", b"\x03ws"):
+                    send(b"\x07" + key, b"C-x o other pane")
+                    response(b"")
+            col = 1 + (len(content) if case == "long" else 0)
+            inserted, deleted = (f"  1:{i}  ".encode() for i in (col + 1, col))
+            if case == "long":
+                response(b"\x05", deleted)
+            if case == "cpp-diagnostics":
+                send(b"\x03ls", b"ready  1 documents")
+                send(b"\x03ln", b"Diagnostics 1/32")
+                response(b"")
+                send(b"\x07", b"Cancelled")
+                response(b"")
+            if args.idle and proc:
+                before = proc.cpu_times()
+                start = time.monotonic()
+                time.sleep(args.idle)
+                after = proc.cpu_times()
+                row["idle_cpu_pct"] = round(100 * (after.user + after.system - before.user - before.system)
+                                            / (time.monotonic() - start), 4)
+            for _ in range(6):
+                response(b"v", inserted)
+                response(b"\x7f", deleted)
+            sample()
+            start = time.monotonic()
+            while (time.monotonic() - start < args.duration if args.duration
+                   else len(row["insert_ns"]) < args.pairs):
+                if args.rate:
+                    delay = start + len(row["insert_ns"]) / args.rate - time.monotonic()
+                    if delay > 0:
+                        time.sleep(delay)
+                row["insert_ns"].append(response(b"v", inserted))
+                row["delete_ns"].append(response(b"\x7f", deleted))
+                if len(row["insert_ns"]) % 100 == 0:
+                    sample()
+                    if args.duration and len(row["insert_ns"]) % 1000 == 0:
+                        print(case, len(row["insert_ns"]), "pairs", file=sys.stderr, flush=True)
+            row["elapsed_ms"] = round(1000 * (time.monotonic() - start), 2)
+            sample()
+            if case == "cpp-diagnostics":
+                row["replies"] = (root / "replies").stat().st_size
+            check(b"", content)
+        return row
+
+
+def summarize(rows):
+    def describe(times):
+        ms = sorted(t / 1e6 for t in times)
+        percentiles = [round(ms[math.ceil(len(ms) * q / 100) - 1], 4) for q in (50, 95, 99)]
+        return dict(n=len(ms), p50_p95_p99_ms=percentiles,
+                    over_16_33_100_ms=[sum(t > limit for t in ms) for limit in (16, 33, 100)])
+
+    for case in sorted({r["case"] for r in rows}):
+        runs = [r for r in rows if r["case"] == case]
+        result = dict(case=case, launches=len(runs),
+                      launch=describe([r["launch_ns"] for r in runs]),
+                      insert=describe([t for r in runs for t in r["insert_ns"]]),
+                      delete=describe([t for r in runs for t in r["delete_ns"]]),
+                      extra_frames=sum(r["other_frames"] for r in runs),
+                      diagnostic_batches=sum(r["replies"] for r in runs))
+        samples = [b for r in runs for _, b in r["rss_samples"]]
+        idle = [r["idle_cpu_pct"] for r in runs if "idle_cpu_pct" in r]
+        if idle:
+            result["idle_cpu_pct"] = idle
+        if samples:
+            result["peak_sampled_rss"] = max(samples)
+            result["rss_delta"] = [r["rss_samples"][-1][1] - r["rss_samples"][0][1] for r in runs]
+        print(json.dumps(result), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--embedded", nargs=2, metavar=("EXE", "SHARE"))
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--summarize", type=Path)
+    parser.add_argument("--case", dest="cases", action="append", choices=CASES)
+    parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--pairs", type=int, default=200)
+    parser.add_argument("--duration", type=float, default=0, help="seconds per trial, replaces --pairs")
+    parser.add_argument("--rate", type=float, default=0, help="pairs per second, default unpaced")
+    parser.add_argument("--idle", type=float, default=0, help="idle CPU sampling interval in seconds")
+    args = parser.parse_args()
+    if args.summarize:
+        summarize([json.loads(s) for s in args.summarize.read_text().splitlines()])
+        return
+    if not args.embedded or sys.argv[1] != "--embedded" or not args.output:
+        parser.error("start with --embedded EXE SHARE and supply --output")
+    if min(args.rounds, args.pairs) < 1 or min(args.duration, args.idle, args.rate) < 0:
+        parser.error("invalid sample count, interval or rate")
+    cases = list(args.cases or CASES)
+    rows = []
+    with args.output.open("x") as log:
+        for r in range(args.rounds):
+            for case in cases:
+                row = trial(case, r + 1, args)
+                log.write(json.dumps(row) + "\n")
+                log.flush()
+                rows.append(row)
+                print(r + 1, case, len(row["insert_ns"]), "pairs", row["elapsed_ms"], "ms",
+                      row["other_frames"], "extra frames", file=sys.stderr, flush=True)
+            cases.reverse()
+    summarize(rows)
+
+
+if __name__ == "__main__":
+    main()

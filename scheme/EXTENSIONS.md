@@ -627,6 +627,32 @@ editing or an Elisp debugger. Existing .el files remain editable as text.
 
 ## Local performance record
 
+For longer trials use a daily Release build and a new output file.
+Python's optional psutil module enables process RSS and idle CPU samples.
+
+```sh
+python3 test/core/interaction-bench.py --embedded out/daily/revemacs out/daily/share/chez-emacs \
+  --output typing.jsonl --idle 1
+python3 test/core/interaction-bench.py --summarize typing.jsonl
+python3 test/core/interaction-bench.py --embedded out/daily/revemacs out/daily/share/chez-emacs \
+  --output paced.jsonl --case cpp-diagnostics --duration 1800 --rate 4 --rounds 1 --idle 2
+```
+
+Five rounds reverse the workload order on alternate passes. Each fresh
+process opens synthetic files at 140 columns by 30 rows. Launch time
+ends at the first cursor-show response. After six warmup pairs the driver
+times 200 insert/backspace pairs, waiting for the expected logical column
+and cursor-show marker on each key. It checks the saved bytes at the end.
+Times include PTY transport and host scheduling. The log contains raw
+nanoseconds, counts of unrelated frames and RSS samples every 100 pairs.
+The peak is the largest sample. Only the editor process is sampled.
+
+The synthetic language server returns 32 diagnostics on each document
+sync. The driver verifies the first list. A burst can end before the
+next sync, so check `diagnostic_batches` and use paced trials for ongoing
+responses. This measures the terminal path up to a response, without
+measuring screen presentation or a real compiler's analysis time.
+
 Release preset on Apple Silicon, December 21, 2026. Run
 EMACS_CHEZ_TTY_BENCH=1 ctest --preset daily -V -R '^core.emacs$'.
 Input timing measures a PTY write through the cursor-show escape sequence
