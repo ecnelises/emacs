@@ -9,12 +9,14 @@
 #include <dlfcn.h>
 #include <map>
 #include <memory>
+#include <new>
 #include <string>
 #include <string_view>
 
 namespace {
 using namespace std::literals;
 using Bytes = std::string_view;
+constexpr size_t span_size = 3 * sizeof (uint32_t);
 
 TSPoint
 position (Bytes s, size_t n)
@@ -35,6 +37,11 @@ struct Grammar
   TSTree *tree = nullptr;
   const std::string directory;
   std::string previous;
+  // One packed result per live grammar, limited to the Scheme caller's
+  // maximum (1.5 MiB). Never hold the caller's borrowed output pointer.
+  std::unique_ptr<unsigned char[]> spans;
+  size_t allocated = 0;
+  int cached = -1;
   explicit Grammar (const char *dir) : directory (dir) {}
   Grammar (const Grammar &) = delete;
   Grammar &operator= (const Grammar &) = delete;
@@ -73,6 +80,7 @@ struct Grammar
     if (tree && previous == text) return true;
     // Keep the tree and source in sync even on allocation failure.
     std::string source (text);
+    cached = -1;
     if (tree)
       {
         size_t start = 0, a = previous.size (), b = text.size ();
@@ -89,6 +97,20 @@ struct Grammar
     tree = next;
     previous.swap (source);
     return tree;
+  }
+
+  void remember (const unsigned char *data, int count)
+  {
+    if (count > 131072) return;
+    if (size_t (count) > allocated)
+      {
+        auto buffer = new (std::nothrow) unsigned char[count * span_size];
+        if (!buffer) return;
+        spans.reset (buffer);
+        allocated = count;
+      }
+    if (count) std::memcpy (spans.get (), data, count * span_size);
+    cached = count;
   }
 };
 
@@ -172,6 +194,13 @@ try
     if (length > 512 * 1024 || !bytes || (!out && capacity)) return -1;
     auto grammar = grammar_for (dir, language);
     if (!grammar || !grammar->parse ({bytes, length})) return -1;
+    if (grammar->cached >= 0)
+      {
+        auto count = size_t (grammar->cached);
+        if (count > capacity) return -1;
+        if (count) std::memcpy (out, grammar->spans.get (), count * span_size);
+        return grammar->cached;
+      }
     // Emitted subtrees do not overlap. Convert their ordered boundaries
     // in one pass without allocating an offset table for every byte.
     uint32_t byte = 0, scalar = 0;
@@ -201,6 +230,7 @@ try
           if (!ts_tree_cursor_goto_parent (&cursor))
             {
               ts_tree_cursor_delete (&cursor);
+              grammar->remember (out, count);
               return count;
             }
       }
