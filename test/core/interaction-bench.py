@@ -216,7 +216,22 @@ def trial(case, round_id, args):
                 if len(row["insert_ns"]) // 100 != count // 100:
                     sample()
                     if args.duration and len(row["insert_ns"]) % 1000 == 0:
-                        print(case, len(row["insert_ns"]), "pairs", file=sys.stderr, flush=True)
+                        completed = len(row["insert_ns"])
+                        elapsed = round(1000 * (time.monotonic() - start), 2)
+                        if args.checkpoints:
+                            # Separate from the validated runs. An interrupted
+                            # session has not yet checked the file on disk.
+                            # Append only the latest block to keep I/O linear.
+                            part = dict(case=case, round=round_id, completed=completed,
+                                        elapsed_ms=elapsed, incomplete=True,
+                                        rss_samples=row["rss_samples"][-10:],
+                                        other_frames=row["other_frames"])
+                            for field in ("insert_ns", "delete_ns", "lookup_ns"):
+                                if field in row:
+                                    part[field] = row[field][-1000:]
+                            with (args.checkpoints / f"{case}-{round_id}.jsonl").open("a") as fp:
+                                print(json.dumps(part), file=fp)
+                        print(case, completed, "pairs", elapsed, "ms", file=sys.stderr, flush=True)
             row["elapsed_ms"] = round(1000 * (time.monotonic() - start), 2)
             sample()
             if case == "cpp-diagnostics":
@@ -270,11 +285,16 @@ def main():
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--pairs", type=int, default=200)
     parser.add_argument("--duration", type=float, default=0, help="seconds per trial, replaces --pairs")
+    parser.add_argument("--checkpoints", type=Path,
+                        help="new directory for unverified progress every 1000 pairs in a timed run")
     parser.add_argument("--rate", type=float, default=0, help="pairs per second, default unpaced")
     parser.add_argument("--idle", type=float, default=0, help="idle CPU sampling interval in seconds")
     args = parser.parse_args()
     if args.summarize:
-        summarize([json.loads(s) for s in args.summarize.read_text().splitlines()])
+        rows = [json.loads(s) for s in args.summarize.read_text().splitlines()]
+        if any(row.get("incomplete") for row in rows):
+            parser.error("a checkpoint is not a verified timing run")
+        summarize(rows)
         return
     if not args.embedded or sys.argv[1] != "--embedded" or not args.output:
         parser.error("start with --embedded EXE SHARE and supply --output")
@@ -282,6 +302,10 @@ def main():
         parser.error("invalid sample count, interval or rate")
     if args.grammar_dir and (not args.grammar_dir.is_absolute() or not args.grammar_dir.is_dir()):
         parser.error("--grammar-dir requires an absolute directory")
+    if args.checkpoints:
+        if not args.duration:
+            parser.error("--checkpoints requires --duration")
+        args.checkpoints.mkdir()
     cases = list(args.cases or ()) + (list(BOUNDARIES) if args.boundaries else [])
     if not cases:
         cases = list(CASES)

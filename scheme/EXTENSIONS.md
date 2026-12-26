@@ -753,7 +753,8 @@ python3 test/core/interaction-bench.py --embedded out/daily/revemacs out/daily/s
   --output typing.jsonl --idle 1
 python3 test/core/interaction-bench.py --summarize typing.jsonl
 python3 test/core/interaction-bench.py --embedded out/daily/revemacs out/daily/share/chez-emacs \
-  --output paced.jsonl --case cpp-diagnostics --duration 1800 --rate 4 --rounds 1 --idle 2
+  --output paced.jsonl --case cpp-diagnostics --duration 1800 --rate 4 --rounds 1 --idle 2 \
+  --checkpoints paced-progress
 ```
 
 Five rounds reverse the workload order on alternate passes. Each fresh
@@ -764,6 +765,11 @@ and cursor-show marker on each key. It checks the saved bytes at the end.
 Times include PTY transport and host scheduling. The log contains raw
 nanoseconds, counts of unrelated frames and RSS samples every 100 pairs.
 The peak is the largest sample. Only the editor process is sampled.
+
+For timed runs, `--checkpoints` takes a new directory. Each block of
+1,000 completed pairs is recorded separately with cumulative elapsed
+time and extra frame count. These progress records lack the final saved
+file check. `--summarize` rejects them, including after an interruption.
 
 The synthetic language server returns 32 diagnostics on each document
 sync. The driver verifies the first list. A burst can end before the
