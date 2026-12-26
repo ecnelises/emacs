@@ -203,9 +203,14 @@ if(BUILD_TESTING)
   add_test(NAME core.pane-layout COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/pane-layout.scm" "${chez_share}")
   set_tests_properties(core.pane-layout PROPERTIES TIMEOUT 30)
+  add_test(NAME core.script-job COMMAND "$<TARGET_FILE:emacs>" --script
+    "${PROJECT_SOURCE_DIR}/test/core/script-job.scm" "${chez_share}" "$<TARGET_FILE:emacs>")
+  set_tests_properties(core.script-job PROPERTIES TIMEOUT 30)
 endif()
 
 if(BUILD_TESTING AND WIN32)
+  add_test(NAME core.chez-source COMMAND "$<TARGET_FILE:emacs>" --script
+    "${PROJECT_SOURCE_DIR}/test/core/chez-source.scm" @embedded "${PROJECT_SOURCE_DIR}/scheme")
   add_executable(windows-tty-test test/core/windows-tty.cpp)
   target_compile_features(windows-tty-test PRIVATE cxx_std_23)
   target_include_directories(windows-tty-test PRIVATE src/core)

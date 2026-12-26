@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tools)
   (export tool-start! tool-send! tool-read! tool-stop! tool-wait! tool-text format-buffer!
-          clipboard-transfer milliseconds save-formatter format-edit format-point)
+          clipboard-transfer milliseconds save-formatter format-edit format-point program-arguments)
   (import (chezscheme) (cf hooks) (cf files) (cf source) (cf development))
   (define (milliseconds)
     (let ((t (current-time 'time-monotonic)))
@@ -12,14 +12,19 @@
   (define tool-read! (foreign-procedure "cf_tool_read" (int u8* int) int))
   (define tool-stop! (foreign-procedure "cf_tool_close" (int) void))
 
+  (define (program-arguments argv)
+    (let ((program (if (windows-host?) (resolve-program (car argv)) (car argv))))
+      (unless program (error 'tool (string-append "Cannot find " (car argv))))
+      (string->utf8
+        (with-output-to-string
+          (lambda ()
+            (for-each (lambda (s)
+                        (when (find-string s "\x0;" 0) (error 'tool "NUL in argument"))
+                        (display s) (write-char #\nul))
+                      (cons program (cdr argv))))))))
   (define (tool-start! channel dir argv)
-    (let* ((program (if (windows-host?) (resolve-program (car argv)) (car argv)))
-           (args (and program (string->utf8
-                               (with-output-to-string
-                                 (lambda ()
-                                   (for-each (lambda (s) (display s) (write-char #\nul))
-                                             (cons program (cdr argv)))))))))
-      (when (or (not args) (zero? (start channel dir args (bytevector-length args))))
+    (let ((args (program-arguments argv)))
+      (when (zero? (start channel dir args (bytevector-length args)))
         (error 'tool (string-append "Cannot start " (car argv))))))
   (define (tool-wait! deadline)
     (when (> (milliseconds) deadline) (error 'tool "Tool timed out"))

@@ -3,9 +3,10 @@
   (export make-build build-offset build-column-unit step-build-location
           (rename (lines build-output-lines) (location build-location)))
   (import (chezscheme) (only (cf hooks) project-commands) (only (cf cells) cell)
-          (only (cf runtime) buffer-value))
+          (only (cf runtime) buffer-value) (only (cf tools) program-arguments))
 
   (define launch (foreign-procedure "cf_job_start" (string string) int))
+  (define launch-program (foreign-procedure "cf_job_start_program" (string u8* size_t) int))
   (define job-read (foreign-procedure "cf_job_poll" (string u8* int) int))
   (define cancel (foreign-procedure "cf_job_cancel" (string) void))
 
@@ -177,14 +178,6 @@
                 (vector-set! rows (modulo count 1000) (plain-line s))
                 (loop (+ count 1))))))))
 
-  (define (shell-word s)
-    (with-output-to-string
-      (lambda ()
-        (display "'")
-        (string-for-each
-          (lambda (c) (if (char=? c #\') (display "'\\''") (write-char c))) s)
-        (display "'"))))
-
   (define (make-build root-of prompt choose visit script-path)
     (define commands (make-hashtable string-hash string=?))
     (define root #f)
@@ -213,16 +206,16 @@
              (cmd (cond (script
                          (unless (equal? input "yes") (error 'build "Cancelled"))
                          ;; Re-check disk after the modal prompt.
-                         (script-path)
-                         (string-append (shell-word (or (getenv "EMACS_CHEZ") "chez"))
-                                        " --script " (shell-word script)))
+                         (unless (equal? script (script-path)) (error 'build "Script changed"))
+                         (program-arguments (list (or (getenv "EMACS_CHEZ") "chez") "--script" script)))
                         ((equal? input "") default)
                         (else input))))
-        (unless (and cmd (not (memv #\nul (string->list cmd))))
+        (unless (or script (and cmd (not (memv #\nul (string->list cmd)))))
           (error 'build "Enter a shell command"))
         (let ((unit (if script 'scalar (build-column-unit cmd)))
               (stamp (current-time 'time-utc)))
-          (when (zero? (launch dir cmd)) (error 'build "Cannot start command"))
+          (when (zero? (if script (launch-program dir cmd (bytevector-length cmd)) (launch dir cmd)))
+            (error 'build "Cannot start command"))
           (set! started stamp)
           (set! columns unit))
         (set! active kind)

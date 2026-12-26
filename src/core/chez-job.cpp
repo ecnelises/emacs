@@ -2,14 +2,14 @@
 // Independent output streams for a build and short Git queries.
 #include <map>
 #include <string>
+#include <cstring>
+#include <vector>
 #ifdef _WIN32
 # include "chez-win-process.h"
 # include <filesystem>
 #else
 #include <cerrno>
 #include <csignal>
-#include <cstring>
-#include <vector>
 #include <sys/socket.h>
 #include <fcntl.h>
 #include <spawn.h>
@@ -73,13 +73,16 @@ int
 read_output (Job &job, unsigned char *bytes, int capacity)
 {
   if (!job.child.process || capacity <= 0) return -256;
+  // A short-lived child can write its final bytes between an empty
+  // PeekNamedPipe and the exit check. Always drain after observing exit.
+  bool exited = job.child.exited ();
   if (job.output)
     {
       int n = read_available (job.output.value, bytes, DWORD (capacity));
       if (n > 0) return n;
       if (n < 0) job.output.reset ();
     }
-  if (!job.child.exited ()) return 0;
+  if (!exited) return 0;
   DWORD status;
   if (!GetExitCodeProcess (job.child.process.value, &status)) status = 255;
   job.cancel ();
@@ -214,7 +217,34 @@ read_output (Job &job, unsigned char *bytes, int capacity)
   return -1 - (WIFEXITED (status) ? WEXITSTATUS (status) : 128 + WTERMSIG (status));
 }
 #endif
+
+std::vector<const char *>
+arguments (const char *args, size_t n)
+{
+  if (!n || !args || args[n - 1] || !args[0]) return {};
+  std::vector<const char *> argv;
+  for (size_t i = 0; i < n; i += std::strlen (args + i) + 1)
+    argv.push_back (args + i);
+  argv.push_back (nullptr);
+  return argv;
 }
+}
+
+// Script names are literal arguments, even when they contain shell
+// punctuation. Keep the usual build output, cancellation and directory.
+extern "C" int
+cf_job_start_program (const char *dir, const char *args, size_t n) noexcept
+try
+{
+  auto argv = arguments (args, n);
+  if (argv.empty ()) return 0;
+#ifdef _WIN32
+  return launch (builds[dir], argv.front (), argv.data (), true, nullptr, dir);
+#else
+  return launch (builds[dir], argv.front (), argv.data (), true, -1, dir);
+#endif
+}
+catch (...) { return 0; }
 
 extern "C" int
 cf_job_start (const char *dir, const char *command) noexcept
@@ -290,11 +320,9 @@ extern "C" int
 cf_tool_start (unsigned channel, const char *dir, const char *args, size_t n) noexcept
 try
   {
-    if (channel >= tool_count || !n || args[n - 1] || !args[0]) return 0;
-    std::vector<const char *> argv;
-    for (size_t i = 0; i < n; i += std::strlen (args + i) + 1)
-      argv.push_back (args + i);
-    argv.push_back (nullptr);
+    if (channel >= tool_count) return 0;
+    auto argv = arguments (args, n);
+    if (argv.empty ()) return 0;
     cf_tool_close (channel);
     Tool &tool = tools[channel];
 #ifdef _WIN32

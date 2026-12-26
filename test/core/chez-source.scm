@@ -2,7 +2,7 @@
 (import (chezscheme))
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons (caddr (command-line)) (library-directories)))
-(load-shared-object (cadr (command-line)))
+(load-shared-object (and (not (equal? (cadr (command-line)) "@embedded")) (cadr (command-line))))
 (import (only (cf build) build-offset build-column-unit build-location)
         (cf json) (cf syntax) (cf source) (cf org-archive) (cf org-outline) (cf org-startup) (cf org-calendar) (cf org-layout)
         (cf org-font-lock) (cf org-inline) (cf org-preview) (cf arguments)

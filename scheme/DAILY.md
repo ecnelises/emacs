@@ -1694,14 +1694,16 @@ Cargo, npm, Bundler, Go, Python and Mix. Press Return to use the displayed
 default or type a replacement shell command. The last command for each
 action and project becomes the default for the rest of the session.
 The nearest project root is the working directory. Otherwise the editor
-uses the current file's directory. Commands run under /bin/sh with standard
-input closed to interaction. They see saved files only. Save before building.
+uses the current file's directory. Shell commands run under cmd.exe on
+Windows or /bin/sh on Unix with standard input closed to interaction.
+They see saved files only. Save before building.
 Review commands and run only trusted projects. A Makefile or test runner
 can execute arbitrary code.
 
 For a standalone .scm file, save and use Run Saved Scheme Script. Type
 `yes` to run a separate process. The embedded editor invokes its own
-`--script` entry. This runs the whole file on disk, including its
+`--script` entry directly, passing the file name as one literal argument
+on every platform. This runs the whole file on disk, including its
 side effects. Changed or unsaved scripts must be reconciled first.
 Use Next Error, edit, save and run again. Go Back restores the previous
 position. Check Scheme Sources remains available for non-executing scans.
