@@ -2,7 +2,9 @@
 ;; Run only in the private build directory prepared by ChezEditor.cmake.
 ;; Relative input names keep checkout paths out of the generated library.
 (import (chezscheme))
-(define sources (cdr (command-line)))
+(define-values (front-ends sources)
+  (partition (lambda (s) (member s '("tty.scm" "gui.scm" "desktop-gui.scm")))
+             (cdr (command-line))))
 (define (output src) (string-append (path-root src) ".fasl"))
 (unless (and (file-exists? "compile.scm") (pair? sources)
              (for-all (lambda (s) (and (equal? "cf" (path-parent s))
@@ -20,3 +22,4 @@
     (unless (file-exists? (output src)) (compile-library src (output src))))
   sources)
 (apply concatenate-object-files "editor.fasl" (map output sources))
+(for-each (lambda (src) (compile-file src (output src))) front-ends)

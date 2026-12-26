@@ -108,8 +108,8 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                 assert (location / "PCRE2-LICENCE.md").read_bytes() == (root / "scheme/PCRE2-LICENCE.md").read_bytes()
             assert not any(p.suffix in (".sls", ".ss") for p in location.rglob("*"))
             assert {p.name for p in (location / "cf").glob("*.scm")} == expected
-        assert (bundle / "Contents/Resources/editor.fasl").is_file()
-        assert (home / "moved prefix/share/chez-emacs/editor.fasl").is_file()
+            for name in ("editor.fasl", "tty.fasl", "gui.fasl"):
+                assert (location / name).is_file()
         for client in (bundle / "Contents/MacOS/emacsclient", home / "moved prefix/bin/emacsclient"):
             assert b"Rev Emacs client" in run([client, "--version"], capture_output=True, check=True).stdout
         host = [binary, "--batch"]

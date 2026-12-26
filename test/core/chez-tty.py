@@ -109,6 +109,23 @@ with tempfile.TemporaryDirectory() as tmp:
             env.pop(name, None)
         with editor(launch=[chez, "-Q"], env=env) as tty:
             tty.send(quit_keys)
+    if embedded and (scheme / "tty.fasl").is_file():
+        # A relocated build uses its compiled front end while the sources
+        # are unchanged. An edited entry script must immediately take over.
+        local = Path(tmp, "local editor")
+        root = local / "share/chez-emacs"
+        shutil.copytree(scheme, root)
+        launch = [shutil.copy2(chez, local / "revemacs"), "-Q", "-nw"]
+        script = root / "tty.scm"
+        compiled = (root / "tty.fasl").stat().st_mtime_ns
+        script.write_text('(display "edited entry") (exit)\n')
+        os.utime(script, ns=(compiled, compiled - 1_000_000_000))
+        with editor(launch=launch) as tty:
+            tty.send(quit_keys)
+        os.utime(script, ns=(compiled, compiled + 1_000_000_000))
+        result = subprocess.run(launch, capture_output=True, timeout=startup_timeout, check=True)
+        assert result.stdout == b"edited entry", result
+        shutil.rmtree(local)
     # One descriptor supplies nested prefixes, live key help and M-x.
     profile = Path(tmp, "my-keys.scm")
     source = Path(tmp, "keys.txt")

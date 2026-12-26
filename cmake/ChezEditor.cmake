@@ -119,38 +119,48 @@ configure_file("${machine}/petite.boot" "${chez_share}/petite.boot" COPYONLY)
 configure_file("${machine}/${chez_boot}" "${chez_share}/chez.boot" COPYONLY)
 file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/scheme"
   "${PROJECT_SOURCE_DIR}/scheme/cf/*.scm")
-set(chez_resources org-tex.py org-odf.py ssh-file.py babel-python.py babel-ruby.rb evaluate.scm native.scm mcp.scm attach.scm tty.scm init.scm DAILY.md WORKBENCH.md KEYS.md EXTENSIONS.md review.scm todo-notes.scm EDITING-NOTES.md METAL.md REMOTE.md REMOTE-BENCH.md ORG.md)
+set(chez_resources org-tex.py org-odf.py ssh-file.py babel-python.py babel-ruby.rb
+  evaluate.scm native.scm mcp.scm attach.scm init.scm DAILY.md WORKBENCH.md
+  KEYS.md EXTENSIONS.md review.scm todo-notes.scm EDITING-NOTES.md METAL.md
+  REMOTE.md REMOTE-BENCH.md ORG.md)
+set(chez_frontends tty.scm)
 if(APPLE)
-  list(APPEND chez_resources gui.scm)
+  list(APPEND chez_frontends gui.scm)
 elseif(WIN32 OR TARGET PkgConfig::GTK3)
-  list(APPEND chez_resources desktop-gui.scm)
+  list(APPEND chez_frontends desktop-gui.scm)
 endif()
+list(APPEND chez_resources ${chez_frontends})
 foreach(source IN LISTS chez_resources libraries)
   configure_file("scheme/${source}" "${chez_share}/${source}" COPYONLY)
 endforeach()
-# Build one relocatable library with the compiler that matches the
-# embedded kernel. Profiles and front ends stay source-loaded for reload.
-option(EMACS_CHEZ_PRECOMPILE "Precompile embedded Scheme libraries" ON)
-set(chez_cache "${chez_share}/editor.fasl")
+# Compile the interactive scripts against the exact bindings in editor.fasl.
+# Profiles still load from source on every startup and reload.
+option(EMACS_CHEZ_PRECOMPILE "Precompile embedded Scheme libraries and front ends" ON)
+set(chez_objects editor.fasl)
+foreach(source IN LISTS chez_frontends)
+  get_filename_component(name "${source}" NAME_WE)
+  list(APPEND chez_objects "${name}.fasl")
+endforeach()
+list(TRANSFORM chez_objects PREPEND "${chez_share}/" OUTPUT_VARIABLE chez_cache)
 if(EMACS_CHEZ_PRECOMPILE AND EMACS_CHEZ_EXECUTABLE AND NOT CMAKE_CROSSCOMPILING
     AND "${chez_machine}" STREQUAL "${machine}")
   set(chez_stage "${CMAKE_CURRENT_BINARY_DIR}/chez-libraries")
   configure_file(scheme/compile.scm "${chez_stage}/compile.scm" COPYONLY)
   set(staged_libraries)
-  foreach(source IN LISTS libraries)
+  foreach(source IN LISTS libraries chez_frontends)
     configure_file("scheme/${source}" "${chez_stage}/${source}" COPYONLY)
     list(APPEND staged_libraries "${chez_stage}/${source}")
   endforeach()
-  add_custom_command(OUTPUT "${chez_cache}"
-    COMMAND "${chez_binary}" --script compile.scm ${libraries}
-    COMMAND "${CMAKE_COMMAND}" -E copy editor.fasl "${chez_cache}"
+  add_custom_command(OUTPUT ${chez_cache}
+    COMMAND "${chez_binary}" --script compile.scm ${libraries} ${chez_frontends}
+    COMMAND "${CMAKE_COMMAND}" -E copy ${chez_objects} "${chez_share}"
     WORKING_DIRECTORY "${chez_stage}"
     DEPENDS "${chez_binary}" "${machine}/${chez_boot}" "${chez_stage}/compile.scm" ${staged_libraries}
     VERBATIM)
-  add_custom_target(chez-libraries DEPENDS "${chez_cache}")
+  add_custom_target(chez-libraries DEPENDS ${chez_cache})
   add_dependencies(emacs chez-libraries)
 else()
-  file(REMOVE "${chez_cache}")
+  file(REMOVE ${chez_cache})
 endif()
 configure_file(COPYING "${chez_share}/COPYING" COPYONLY)
 if(chez_has_pcre)
@@ -187,7 +197,7 @@ endforeach()
 foreach(source IN LISTS libraries)
   install(FILES "${chez_share}/${source}" DESTINATION share/chez-emacs/cf)
 endforeach()
-install(FILES "${chez_cache}" DESTINATION share/chez-emacs OPTIONAL)
+install(FILES ${chez_cache} DESTINATION share/chez-emacs OPTIONAL)
 add_custom_target(daily-editor ALL DEPENDS emacs)
 
 # Package the install manifest in a clean staging directory. In-place
@@ -428,7 +438,7 @@ if(APPLE)
     set(bundle_inputs ${chez_resources} ${libraries} COPYING Chez-LICENSE Chez-NOTICE petite.boot chez.boot)
     list(TRANSFORM bundle_inputs PREPEND "${chez_share}/")
     if(TARGET chez-libraries)
-      list(APPEND bundle_inputs "${chez_cache}")
+      list(APPEND bundle_inputs ${chez_cache})
     endif()
     # Ninja creates the containing directory of every output. Leave the
     # app itself to bundle.py so it can reject unknown existing bundles.

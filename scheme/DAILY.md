@@ -92,13 +92,13 @@ The aliases `scheme/run terminal` and `tty` select `-nw`. `cocoa` and `gui`
 select `--gui`. `native` selects the [batch protocol](#line-oriented-host).
 They use `out/daily/revemacs` when present and otherwise try the module build.
 
-When the build finds a matching native Chez compiler it produces
-`editor.fasl` with Chez's own `compile-library`. The installed CLI and
-app read that file from their resource directory. Rebuild with CMake
-after changing a library under `scheme/cf`. The entry scripts and
-`init.scm` are loaded as source. Profile reload only replaces definitions
-and settings in the profile. Configure with
-`-DEMACS_CHEZ_PRECOMPILE=OFF` to use source libraries throughout.
+With a matching native Chez compiler the build produces `editor.fasl`
+and compiles the terminal and window scripts against the same libraries.
+Rebuild with CMake after changing a library under `scheme/cf`. Keep the
+compiled files together when moving an installation. A newer entry script
+loads from source. Explicit `--script` paths and profiles such as `init.scm`
+still load directly. Profile reload replaces definitions and settings in
+the profile. Configure with `-DEMACS_CHEZ_PRECOMPILE=OFF` for source only.
 
 ### macOS application
 

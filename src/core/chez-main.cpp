@@ -521,6 +521,19 @@ try
 #if defined _WIN32 || defined CHEZ_GTK
         if (mode == "gui") script = root / "desktop-gui.scm";
 #endif
+        if (mode == "tty" || mode == "gui")
+          {
+            // Compiled front ends refer to the bindings in editor.fasl.
+            // Keep a locally edited entry script usable without rebuilding.
+            const auto library = root / "editor.fasl";
+            auto compiled = script;
+            compiled.replace_extension (".fasl");
+            if (fs::is_regular_file (compiled) && fs::is_regular_file (library)
+                && fs::is_regular_file (script)
+                && fs::last_write_time (compiled) >= fs::last_write_time (script)
+                && fs::last_write_time (compiled) >= fs::last_write_time (library))
+              script = compiled;
+          }
         args.push_back ("@embedded");
         if (mode == "attach")
           {

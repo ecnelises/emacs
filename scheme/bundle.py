@@ -50,8 +50,9 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
         shutil.copyfile(share / name, resources / name)
     if (share / "PCRE2-LICENCE.md").is_file():
         shutil.copyfile(share / "PCRE2-LICENCE.md", resources / "PCRE2-LICENCE.md")
-    if (share / "editor.fasl").is_file():
-        shutil.copyfile(share / "editor.fasl", resources / "editor.fasl")
+    for name in ("editor.fasl", "tty.fasl", "gui.fasl"):
+        if (share / name).is_file():
+            shutil.copyfile(share / name, resources / name)
     for lib in (Path(__file__).parent / "cf").glob("*.scm"):
         shutil.copyfile(share / "cf" / lib.name, resources / "cf" / lib.name)
     # Ad hoc signing uses no signing identity or network service.
