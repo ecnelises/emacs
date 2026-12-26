@@ -184,6 +184,25 @@ undo, close and stale writes. Keep `(cf native)`, `(cf interactive)`
 and `(cf model)` together on rollback. Existing commands that read
 through an old view to see their own writes must request a fresh one.
 
+## Package completion sources
+
+D/E, medium. Daily Release `6fc3aed6356` on macOS arm64. The local
+plan notes and untracked build directory are outside the editor. In a
+temporary C file enter `中文😀 @du` and request `C-c l TAB` at the end.
+With no server or matching local word the picker reports "No matching
+completion". A trusted package can register a static snippet. It has
+no public entry point to offer a computed replacement of `@du` with
+`@due-date` for just this request, with an annotation and documentation.
+
+GNU Emacs 31.1 `-Q --batch`, in the same text, replaces the last three
+characters when a buffer-local `completion-at-point-functions` entry
+returns `(list (- (point) 3) (point) (list "@due-date"))`. In Rev, check
+the equivalent in visible scalar positions, merging with buffer and
+server results, preview, cancellation, one undo, error handling and
+unloading a package. Verify idle suggestions never start a provider.
+The source supplies data. Completion should run the user's selected
+replacement through the same edit path as the other sources.
+
 ## Inspecting a completion before insertion
 
 E, medium. At `0aec6998c65` in a temporary C file containing `square
