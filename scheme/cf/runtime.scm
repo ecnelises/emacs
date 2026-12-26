@@ -100,7 +100,10 @@
                           (table 'hooks (current-major-mode)))
                 (validate-bindings!))))))))
 
-  (define (minor-modes) (cons* 'subword-mode 'superword-mode (runtime-ref 'minors)))
+  ;; Built-ins exist even while a profile is still defining its keymaps.
+  ;; Only user-defined modes belong in the scoped extension registry.
+  (define (minor-modes)
+    (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
     (unless (and (symbol? name)

@@ -218,9 +218,6 @@
 
   (define (writing-commands)
     (define (cmd name title proc . keys) (counted-command name title (list->vector keys) proc))
-    (for-each (lambda (mode)
-                (unless (memq mode (minor-modes)) (runtime-set! 'minors (cons mode (minor-modes)))))
-              '(auto-fill-mode abbrev-mode))
     (list
       (cmd "fill-paragraph" "Reflow this paragraph at fill-column." (fill 'paragraph) "M-q")
       (cmd "fill-region" "Reflow selected paragraphs." (fill 'region))

@@ -7,7 +7,7 @@
 (library-directories (cons root (library-directories)))
 (when (file-regular? (path-build root "editor.fasl")) (load (path-build root "editor.fasl")))
 (import (cf native) (cf hooks) (only (cf motion) word-range)
-        (only (cf runtime) with-buffer mode-enabled? set-mode!))
+        (only (cf runtime) with-buffer active-minor-modes mode-enabled? set-mode!))
 (putenv "CHEZ_EDITOR_PROFILE" (path-build root "init.scm"))
 (putenv "CHEZ_EDITOR_STATE" "off")
 (define commands (load-editor-profile root))
@@ -143,6 +143,8 @@
     (with-buffer 'words 'cpp
       (lambda ()
         (set-mode! 'subword-mode #t)
+        (check '(subword-mode)
+               (filter (lambda (m) (memq m '(subword-mode superword-mode))) (active-minor-modes)))
         (for-each
           (lambda (pair)
             (do ((i (car pair) (+ 1 i))) ((= i (cdr pair)))
