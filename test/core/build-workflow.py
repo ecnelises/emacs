@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 
-from editor_pty import editor
+from editor_pty import editor, undo
 
 
 def exercise(root, name, code, command, profile="", rebuild=True):
@@ -36,4 +36,13 @@ with TemporaryDirectory() as tmp:
         exercise(root, "main.swift", "func demo() -> Int { /* 你😀 */ return missing }\n",
                  "swiftc -typecheck -module-cache-path .cache main.swift")
         print("Swift next-error, edit and rebuild passed")
+    if shutil.which("ruby", path="/usr/bin:/bin"):
+        code = "def square(x)\n  x * x # 你😀\n)\nend\n"
+        with editor(root / "main.rb", code) as (send, check):
+            send(b"\x18pcruby -c main.rb\r", b"compile exited 1")
+            send(b"\x18pn", b"main.rb:3:")
+            check(b"\x04", code.replace("\n)\n", "\n\n"))
+            send(b"\x18pc\r", b"compile exited 0")
+            check(undo, code)
+        print("Ruby syntax check, next-error, save, recheck and undo passed")
 print("Compiler column conversions passed")

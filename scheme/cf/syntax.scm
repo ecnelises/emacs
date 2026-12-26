@@ -27,13 +27,24 @@
   (define c-modes '(c cpp objc objcpp java csharp idl pike awk))
   (define (id-char? c)
     (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\_ #\$))))
+  ;; In Ruby, square, square?, square!, @square and @@square are
+  ;; distinct names. The ! in != and !~ still starts an operator.
+  (define (ruby-suffix? s i)
+    (and (< 0 i (string-length s)) (memv (string-ref s i) '(#\! #\?))
+         (id-char? (string-ref s (- i 1)))
+         (or (= (+ i 1) (string-length s))
+             (not (memv (string-ref s (+ i 1)) '(#\= #\~))))))
   (define (language-name-at mode s p)
+    (define ruby? (eq? mode 'ruby))
+    (define (part? i)
+      (let ((c (string-ref s i))) (or (id-char? c) (and ruby? (eqv? c #\@)))))
     (if (lisp-mode? mode) (source-name-at s p mode)
-        (let ((a (let loop ((i p))
-                   (if (and (> i 0) (id-char? (string-ref s (- i 1)))) (loop (- i 1)) i)))
-              (b (let loop ((i p))
-                   (if (and (< i (string-length s)) (id-char? (string-ref s i))) (loop (+ 1 i)) i))))
-          (and (< a b) (substring s a b)))))
+        (let* ((start (if (and ruby? (> p 1) (ruby-suffix? s (- p 1))) (- p 1) p))
+               (a (let left ((i start))
+                    (if (and (> i 0) (part? (- i 1))) (left (- i 1)) i)))
+               (b (let right ((i start))
+                    (if (and (< i (string-length s)) (part? i)) (right (+ 1 i)) i))))
+          (and (< a b) (substring s a (if (and ruby? (ruby-suffix? s b)) (+ b 1) b))))))
 
   ;; The optional native parser is looked up lazily. The Scheme scanner
   ;; remains usable in the source tests and with no installed grammars.
@@ -74,6 +85,12 @@
       (for-each (lambda (word) (hashtable-set! table word #t)) words)
       table))
   (define common-keywords (keyword-set keywords))
+  (define ruby-keywords
+    (keyword-set '("BEGIN" "END" "alias" "and" "begin" "break" "case" "class" "def" "defined?"
+                   "do" "else" "elsif" "end" "ensure" "false" "for" "if" "in" "module" "next"
+                   "nil" "not" "or" "redo" "rescue" "retry" "return" "self" "super" "then"
+                   "true" "undef" "unless" "until" "when" "while" "yield"
+                   "__FILE__" "__LINE__" "__ENCODING__")))
   (define scheme-keywords
     (keyword-set (append keywords
                    '("define-record-type" "define-condition-type" "define-syntax-rule" "define/contract"
@@ -101,6 +118,7 @@
   (define (lex-other mode s emit literals-only? context save)
     (define n (string-length s))
     (define lisp? (lisp-mode? mode))
+    (define ruby? (eq? mode 'ruby))
     (define semicolon? (or lisp? (memq mode '(llvm asm))))
     (define cpp? (memq mode '(cpp objcpp)))
     (define digit-separators? (memq mode '(c cpp objc objcpp)))
@@ -132,7 +150,7 @@
         ((verilog) '("module" "task")) ((elisp lisp) '("defmacro" "defvar" "defcustom" "defconst"))
         (else '())))
     (define (keyword? word)
-      (or (hashtable-contains? common-keywords word)
+      (or (hashtable-contains? (if ruby? ruby-keywords common-keywords) word)
           (and (pair? local-words) (member (string-downcase word) local-words))
           (and (memq mode c-modes)
                (member word '("auto" "bool" "char" "constexpr" "consteval" "default" "delete"
@@ -147,7 +165,8 @@
                          "update" "set" "drop" "alter" "with" "order" "group" "by" "limit" "having")))))
     (define (at i) (and (< i n) (string-ref s i)))
     (define (word? c)
-      (or (id-char? c) (and lisp? (memv c '(#\- #\! #\? #\* #\+ #\/ #\: #\> #\< #\=)))))
+      (or (id-char? c) (and ruby? (eqv? c #\@))
+          (and lisp? (memv c '(#\- #\! #\? #\* #\+ #\/ #\: #\> #\< #\=)))))
     (define (skip i)
       (if (and (< i n) (char-whitespace? (at i))) (skip (+ i 1)) i))
     (define (quoted i c w)
@@ -291,19 +310,26 @@
                                (else 4)))
              (loop end #f)))
           ((word? c)
-           (let* ((end (let next ((k j)) (if (and (< k n) (word? (at k))) (next (+ k 1)) k)))
+           (let* ((base (let next ((k j)) (if (and (< k n) (word? (at k))) (next (+ k 1)) k)))
+                  (end (if (and ruby? (ruby-suffix? s base)) (+ base 1) base))
                   (word (substring s i end))
-                  (definition? (or (member prev heads)
+                  (symbol? (and ruby?
+                                (or (and (positive? i) (eqv? (at (- i 1)) #\:)
+                                         (or (= i 1) (not (eqv? (at (- i 2)) #\:))))
+                                    (and (eqv? (at end) #\:) (not (eqv? (at (+ end 1)) #\:))))))
+                  (definition? (or (member prev (if ruby? '("class" "def" "module") heads))
                                    (and prev (pair? declarations) (member (string-downcase prev) declarations))
                                    (and (memq mode '(asm make)) (eqv? (at end) #\:))
                                    (and (memq mode '(javascript typescript swift)) (member prev '("const" "let" "var")))
                                    (and (memq mode c-modes) (null? stack) prev
                                         (eqv? (at (skip end)) #\()))))
-             (emit i end (cond ((char-numeric? c) 4)
+             (emit i end (cond (symbol? 2) ((char-numeric? c) 4)
                                ((and (eq? mode 'xml) (> i 0) (memv (at (- i 1)) '(#\< #\/))) 1)
                                ((keyword? word) 1)
                                (definition? 5) (else 7)))
-             (loop end word)))
+             (if (and ruby? (equal? prev "def") (equal? word "self") (eqv? (at end) #\.))
+                 (loop (+ end 1) prev)
+                 (loop end (and (not symbol?) word)))))
           (else
            (cond ((memv c '(#\( #\[ #\{)) (set! stack (cons (cons c i) stack)))
                  ((memv c '(#\) #\] #\}))

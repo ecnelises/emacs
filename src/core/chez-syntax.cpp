@@ -128,7 +128,8 @@ kind (TSNode node, const TSTreeCursor &cursor)
       || t == "true" || t == "false" || t == "null" || t == "none" || t == "nil") return 4;
   if (t == "identifier" || t == "type_identifier" || t == "property_identifier"
       || t == "field_identifier" || t == "variable_name" || t == "namespace_identifier"
-      || t == "simple_identifier" || t == "constant")
+      || t == "simple_identifier" || t == "constant" || t == "instance_variable"
+      || t == "class_variable" || t == "global_variable")
     {
       if (auto field = ts_tree_cursor_current_field_name (&cursor))
         {
