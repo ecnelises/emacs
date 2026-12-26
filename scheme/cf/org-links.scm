@@ -2,7 +2,8 @@
 ;; Bracket links are data. Opening one never evaluates a form, searches
 ;; for an executable in the document directory, or constructs shell text.
 (library (cf org-links)
-  (export org-link-commands org-source-link org-store-link! org-open-target (rename (web-host org-web-host) (render org-bracket-string)))
+  (export org-link-commands org-source-link org-store-link! org-open-target org-local-link-path
+          (rename (web-host org-web-host) (render org-bracket-string) (file-parts org-file-parts)))
   (import (chezscheme) (cf interactive) (cf org-outline) (cf orderless)
           (cf info)
           (rename (cf org-link-scan) (link-kind scanned-kind))
@@ -116,14 +117,15 @@
           ((null? (cdr matches)) (cdar matches))
           (else (ctx 'pick "Choose heading" (orderless-filter matches)))))
 
+  ;; Chez considers a tilde path absolute. Expand HOME first so a stored
+  ;; link and an incoming link use the same spelling without opening it.
+  (define (org-local-link-path from path)
+    (cond ((starts? path "~/") (path-build (getenv "HOME") (tail path 2)))
+          ((path-absolute? path) path)
+          (else (path-build (path-parent from) path))))
   (define (open-file ctx parts)
-    (define path (car parts))
     (define anchor (cdr parts))
-    (define file
-      (absolute-path
-        (cond ((path-absolute? path) path)
-              ((starts? path "~/") (path-build (getenv "HOME") (tail path 2)))
-              (else (path-build (path-parent (ctx 'path)) path)))))
+    (define file (absolute-path (org-local-link-path (ctx 'path) (car parts))))
     (define (offset text)
       (cond
         ((and (> (string-length anchor) 2) (starts? anchor "/")

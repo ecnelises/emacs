@@ -429,6 +429,31 @@ forces ID creation. `org-find-entry-with-id` searches the current
 buffer. `org-occur-link-in-agenda-files` lists exact references to the
 current stored-link target without creating an ID. `org-id-copy` copies
 the ID. `org-id-goto` accepts an ID or lists available headings.
+
+Use `M-x org-backlinks` to find the different ways a heading is
+referenced. For example, with ID `stable`, CUSTOM_ID `main` and heading
+`Design`, a single agenda view can show `[[id:stable]]`,
+`[[file:../note.org::#main]]` and `[[file:../note.org::*Design]]`.
+Local `#` and `*` anchors only match in the destination file. The command
+skips ambiguous titles and custom IDs in that file. It accepts a file
+link to the heading's line number. Above the first heading it finds
+links to the file itself, line 1 and the file ID. ID links match by
+spelling even if several files contain the ID. Resolve duplicates before
+using them as unique destinations.
+
+Each source heading appears once, with the first link as context.
+Use `/` to filter, `RET` to visit, `g` to refresh the sources, and `q`
+to return. Start the query again after changing the target's name or ID.
+File paths are compared lexically, resolving `.`, `..` and `~/` from
+the source file or home. The search never opens paths from incoming
+links, follows symlinks in them, evaluates regexp anchors or writes IDs.
+It includes headings in live Org buffers and agenda files. Preamble
+links without an owning heading and fuzzy text links are excluded.
+
+Each refresh rechecks the source text. The last agenda inventory can
+reuse up to 65,536 scanned rows and 1,048,576 characters in memory.
+Its link index is built on demand and never written to disk.
+
 `org-id-update-id-locations` rebuilds a private JSON index of ID and
 path pairs. An ID is rechecked against the actual text on every jump.
 Duplicate IDs open a picker. Unsaved buffers take priority over files.

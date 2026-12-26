@@ -6,7 +6,7 @@
           compose-agenda)
   (import (chezscheme) (cf org-calendar) (cf org-agenda-data) (cf org-agenda-render)
           (cf org-agenda-order) (cf special) (cf org-sources)
-          (only (cf regexp) with-regexp-first)
+          (only (cf regexp) with-regexp-first) (cf org-backlinks)
           (only (cf runtime) buffer-value with-variable-bindings))
 
   (define-record-type preset (fields key label blocks files))
@@ -111,7 +111,7 @@
     (define blocks (if preset (preset-blocks preset) (list (make-block scope query '()))))
     (define (expand block offset)
       (define mode (block-scope block))
-      (define text (block-query block))
+      (define text (if (eq? mode 'backlinks) (backlink-label (block-query block)) (block-query block)))
       (define width (if preset (agenda-span (buffer-value 'org-agenda-span span)) span))
       (define dates (if (calendar? mode) (range-days (or start (agenda-start width)) width) '()))
       (define flags (effective-features features))
@@ -119,12 +119,7 @@
       (define hits (apply-filters (order-agenda inventory mode
                       (case mode
                         ((regexp) (with-regexp-first text collect))
-                        ((backlinks)
-                         (collect (lambda (file index)
-                                    (let ((hits (make-eqv-hashtable)))
-                                      (for-each (lambda (item) (hashtable-set! hits (car item) (cdr item)))
-                                        (hashtable-ref index text '()))
-                                      hits))))
+                        ((backlinks) (collect (backlink-matches (block-query block))))
                         (else (collect #f))))))
       (define title (or (buffer-value 'org-agenda-overriding-header #f) (agenda-title mode width)))
       (unless (string? title) (error 'org-agenda "Expected a string for the agenda header"))

@@ -103,6 +103,30 @@ repeating the exact lookup takes roughly 49 ms at the PTY. The agenda
 scans each file and then scans every section again to search for links.
 Check cold and warm timings and record the cache lifetime.
 
+Rerun on `14611990eef` and `e008ad26fe9` with the same Release build
+and the benchmark in the second checkout. Each of five PTYs measures
+the first exact lookup, then 200 repetitions interleaved with verified
+insertions and deletions in the destination document.
+
+```sh
+python3 test/core/interaction-bench.py --embedded out/daily/revemacs out/daily/share/chez-emacs \
+  --case org-backlinks --idle 0.35 --output backlinks.jsonl
+```
+
+| PTY response, ms | Before | With the in-memory inventory |
+| --- | ---: | ---: |
+| First query, p50 of 5 | 57.25 | 35.88 |
+| Repeated query, p50 / p95 / p99 of 1,000 | 48.17 / 56.84 / 81.95 | 7.60 / 8.09 / 8.77 |
+| Repeated queries over 16 / 33 / 100 ms | 1,000 / 1,000 / 4 | 0 / 0 / 0 |
+| Peak sampled RSS, MiB | 115.6 | 119.2 |
+
+These runs shared the machine with other tests. The warmed speedup
+comes with retained syntax and link locations. Recheck exact bytes on
+disk and unsaved buffers by running `core.org-backlinks`. The cache
+belongs to one set of agenda commands and drops omitted documents on
+refresh. Reload the profile to discard it. The additional grouped
+`org-backlinks` command is outside this timing comparison.
+
 ## Parser and paint boundaries, December 26, 2026
 
 Baseline editor `554c75eb323`, daily Release, macOS arm64. Only the PTY

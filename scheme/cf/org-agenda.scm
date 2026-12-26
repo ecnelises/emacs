@@ -3,7 +3,7 @@
 (library (cf org-agenda)
   (export org-agenda-commands)
   (import (chezscheme) (cf interactive) (cf special) (cf orderless) (cf files)
-          (cf org-agenda-data) (only (cf org-links) org-source-link) (only (cf org-date-picker) chosen-day) (cf org-agenda-render) (cf org-agenda-views) (only (cf org-agenda-export) store-views!) (cf org-agenda-edit) (cf org-agenda-actions) (cf org-agenda-filter)
+          (cf org-agenda-data) (cf org-backlinks) (only (cf org-date-picker) chosen-day) (cf org-agenda-render) (cf org-agenda-views) (only (cf org-agenda-export) store-views!) (cf org-agenda-edit) (cf org-agenda-actions) (cf org-agenda-filter)
           (only (cf arguments) current-prefix-argument)
           (only (cf org-properties) org-property-name? org-property-value?)
           (cf org-outline) (cf org-calendar) (cf org-sources) (cf org-agenda-files) (only (cf org-timer) set-countdown) (cf org-clock-data)
@@ -113,7 +113,7 @@
                      ((tags tasks-by-tag) (ctx 'prompt "Tags (+work-home|other/TODO): "))
                      ((keyword) (ctx 'prompt "TODO keyword (RET all): "))
                      ((search) (ctx 'prompt "Search Org entries: "))
-                     ((backlinks) (car (org-source-link ctx 'lookup)))
+                     ((backlinks related) (org-backlink-query ctx (eq? mode 'related)))
                      ((regexp) (ctx 'prompt "Regexp in agenda files: "))
                      (else ""))))
         (hashtable-clear! marks)
@@ -123,7 +123,7 @@
         (set! preset #f)
         (set! query input)
         (clear-filters!)
-        (set! scope (if (eq? mode 'keyword) 'todo mode))
+        (set! scope (case mode ((keyword) 'todo) ((related) 'backlinks) (else mode)))
         (set! start #f)
         (set! span (or (and (calendar? mode) (current-prefix-argument))
                        (agenda-span (buffer-value 'org-agenda-span 7))))
@@ -335,8 +335,10 @@
       (view "org-tags-view-todo" "Active tasks matching a tag expression." "M" 'tasks-by-tag)
       (view "org-tags-view" "Match inherited tags, exclusions and TODO keywords." "m" 'tags)
       (view "org-search-view" "Search Org headings and section bodies." "s" 'search)
-      (command "org-occur-link-in-agenda-files" "List agenda entries that link here."
+      (command "org-occur-link-in-agenda-files" "List agenda entries with this exact stored-link target."
         (lambda (ctx) (open-view ctx 'backlinks)))
+      (command "org-backlinks" "Show links to this Org ID, file, heading or custom ID."
+        (lambda (ctx) (open-view ctx 'related)))
       (view "org-occur-in-agenda-files" "Match a regular expression in Org sections." "/" 'regexp)
       (view "org-agenda-unscheduled" "Active tasks with no active date." "u" 'undated)
       (view "org-agenda-done" "List completed tasks." "d" 'done)
