@@ -109,6 +109,7 @@ struct client
   }
 };
 std::array<client, 32> clients;
+size_t next_client = 0;
 
 void unlink_owned ()
 {
@@ -198,6 +199,35 @@ cf_server_start (const char *name)
 
 const char *cf_server_path () { return path.c_str (); }
 
+// Wait only at the top of the editor loop. A server event is an idle
+// turn for Scheme, never a byte in an escape sequence or a partial scalar.
+// Give simultaneous terminal input priority. Do not watch the listener
+// while there is no free slot to accept the next connection.
+int
+cf_server_wait (int input, int timeout)
+{
+  std::array<pollfd, clients.size () + 2> fds;
+  size_t count = 0;
+  if (input >= 0) fds[count++] = {input, POLLIN, 0};
+  if (listener.value >= 0)
+    {
+      bool available = false;
+      for (const auto &c : clients)
+        if (!c.id)
+          available = true;
+        else if (!c.dispatched)
+          {
+            fds[count++] = {c.channel.value, POLLIN, 0};
+            // read_more may already have read a second, complete request.
+            if (c.pending.find ('\n') != std::string::npos) timeout = 0;
+          }
+      if (available) fds[count++] = {listener.value, POLLIN, 0};
+    }
+  int result = poll (fds.data (), count, timeout);
+  if (result < 0) return errno == EINTR ? 0 : -1;
+  return input >= 0 && result && fds[0].revents;
+}
+
 int
 cf_server_poll (unsigned char *bytes, size_t size)
 {
@@ -218,19 +248,23 @@ cf_server_poll (unsigned char *bytes, size_t size)
           c.deadline = now + std::chrono::seconds (10);
         }
     }
-  for (auto &c : clients)
-    if (c.id && !c.dispatched)
-      {
-        if (!c.subscribed && now > c.deadline) { c.finish ("Incomplete request"); continue; }
-        if (!c.read_more ()) continue;
-        if (c.request.size () + 4 > size) { c.finish ("Request too large"); continue; }
-        std::memcpy (bytes, &c.id, 4);
-        std::memcpy (bytes + 4, c.request.data (), c.request.size ());
-        c.dispatched = true;
-        int length = c.request.size ();
-        c.request.clear ();
-        return length;
-      }
+  // A pipelined client must not monopolize dispatch.
+  for (size_t i = 0; i < clients.size (); ++i)
+    {
+      auto index = (next_client + i) % clients.size ();
+      auto &c = clients[index];
+      if (!c.id || c.dispatched) continue;
+      if (!c.subscribed && now > c.deadline) { c.finish ("Incomplete request"); continue; }
+      if (!c.read_more ()) continue;
+      if (c.request.size () + 4 > size) { c.finish ("Request too large"); continue; }
+      std::memcpy (bytes, &c.id, 4);
+      std::memcpy (bytes + 4, c.request.data (), c.request.size ());
+      c.dispatched = true;
+      int length = c.request.size ();
+      c.request.clear ();
+      next_client = (index + 1) % clients.size ();
+      return length;
+    }
   return 0;
 }
 

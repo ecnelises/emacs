@@ -191,7 +191,24 @@ cf_tty_size ()
   return (unsigned (w.ws_row) << 16) | w.ws_col;
 }
 
+int cf_server_wait (int, int);
+
 // Zero means idle. A hangup must terminate the input loop.
+static int
+read_input (unsigned char *buf, int capacity)
+{
+  ssize_t n = read (0, buf, capacity);
+  return n < 0 && errno == EINTR ? 0 : n > 0 ? n : -1;
+}
+
+int
+cf_tty_read_event (unsigned char *buf, int capacity, int timeout)
+{
+  if (detached && (timeout < 0 || timeout > 50)) timeout = 50;
+  int ready = cf_server_wait (detached ? -1 : 0, timeout);
+  return ready > 0 ? read_input (buf, capacity) : ready;
+}
+
 int
 cf_tty_read (unsigned char *buf, int capacity, int timeout)
 {
@@ -206,8 +223,7 @@ cf_tty_read (unsigned char *buf, int capacity, int timeout)
     return 0;
   if (ready < 0)
     return -1;
-  ssize_t n = read (0, buf, capacity);
-  return n < 0 && errno == EINTR ? 0 : n > 0 ? n : -1;
+  return read_input (buf, capacity);
 }
 
 // One metadata lookup per entry. Directory listings never open the file,

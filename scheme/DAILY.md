@@ -392,6 +392,12 @@ project search, atomic multi-file edits (`apply_edits`), one-step workspace undo
 (`undo_transaction`), and budgeted read-only Scheme evaluation (`eval_scheme`).
 All paths are confined to `WORKSPACE_ROOT` and `.git` metadata is refused.
 
+For MCP `read_document` and editor `buffer/read`, `start_line` and
+`end_line` count from one and include both endpoints. Providing just
+`end_line` reads from the beginning through that line. A start below
+one or an end before the start is an error. Omit both to read the
+whole document. The revision describes the entire document.
+
 Start a service with `M-x server-start` or an interactive launch such as
 `revemacs --gui --server=work`. The bundle includes its client beside the
 editor in `Contents/MacOS`. The installed prefix includes both in `bin`.
@@ -408,6 +414,10 @@ Use `--fg-daemon` to stay in the foreground under a supervisor. A Cocoa
 daemon starts hidden. A file visit or `-c` presents a window. A terminal
 daemon accepts one attached `-t` client at a time. `C-x C-c` detaches it
 and leaves open buffers in memory. A later attachment can resume them.
+POSIX terminal hosts wait on the server and keyboard together between
+commands. A file prompt, partial key sequence or composition keeps the
+keyboard until it completes or is cancelled. Pipelined requests on one
+connection keep their order and yield to other ready clients.
 GUI and terminal hosts are separate. Both handle file visits from the
 command line, including `-n` to return after opening, `-c` for a new frame
 and `+LINE[:COLUMN]` before each file. Both coordinates start at one.

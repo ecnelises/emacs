@@ -16,6 +16,10 @@
   (define tty-size (foreign-procedure "cf_tty_size" () unsigned))
   (define tty-width (foreign-procedure "cf_tty_width" (unsigned) int))
   (define receive (foreign-procedure "cf_tty_read" (u8* int int) int))
+  (define receive-event
+    (if (foreign-entry? "cf_tty_read_event")
+        (foreign-procedure "cf_tty_read_event" (u8* int int) int)
+        receive))
   (define data (make-bytevector 8192))
   (define index 0)
   (define limit 0)
@@ -28,14 +32,15 @@
         (when (zero? (start)) (error 'tty "requires an interactive terminal")))
       thunk finish))
 
-  (define (byte timeout)
+  (define (read-byte-with reader timeout)
     (when (= index limit)
       (set! index 0)
-      (set! limit (receive data (bytevector-length data) timeout)))
+      (set! limit (reader data (bytevector-length data) timeout)))
     (cond ((< limit 0) 'eof)
           ((= limit 0) 'idle)
           (else (let ((x (bytevector-u8-ref data index)))
                   (set! index (+ index 1)) x))))
+  (define (byte timeout) (read-byte-with receive timeout))
 
   ;; Intercept only Shift-PageUp/Down and the beginning of a paste.
   ;; Replay all other bytes, including fragmented cursor sequences.
@@ -232,8 +237,8 @@
 
   ;; Group printable input already queued in the same read. Finish an
   ;; incomplete UTF-8 scalar before handing the string to the editor.
-  (define (tty-key timeout)
-    (let ((b (byte timeout)))
+  (define (tty-key timeout . serve)
+    (let ((b (read-byte-with (if (and (pair? serve) (car serve)) receive-event receive) timeout)))
       (cond ((symbol? b) b)
             ((= b 27) (escape))
             ;; Some terminals use ^H for Backspace. Preserve the user's

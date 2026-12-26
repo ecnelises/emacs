@@ -48,6 +48,18 @@ EMACS_TEST_SYMBOL_BENCH=1 EMACS_TEST_RPC_BENCH=1 \
   python3 test/core/protocol-workflow.py out/daily/revemacs
 ```
 
+With `0194427c4d5` the symbol medians fell to 52.91, 53.57, 54.90
+and 57.03 ms. Adding the POSIX TTY socket wakeup in this change gave
+1.44, 2.32, 4.89 and 10.14 ms. For `protocol/hello` run the RPC probe
+five times with 200 requests per run. Round-trip p50/p95/p99 in ms
+went from 51.07/54.39/60.34 to 0.037/0.062/0.079. Counts over
+16/33/100 ms went from 1000/999/0 to 0/0/0. These are local bridge
+times including JSON decoding. No Cocoa, network or display timings
+are inferred. A 30-minute diagnostics replay ran alongside the checks.
+`core.server` also checks an incomplete request, interleaved clients,
+prompt cancellation and ordering. Reverting the wakeup leaves the
+line lookup independent. No profile setting enables the wakeup.
+
 F, medium. With the C++ grammar from the boundary test, pass 32,766
 copies of `int value = 42;` followed by LF (524,256 bytes in total) to
 `cf_parse_source` with capacity 131,072. The initial call emits 98,298

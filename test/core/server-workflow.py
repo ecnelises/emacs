@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Isolated local clients, private sockets, and a real detachable PTY."""
+import json
 import os
 import pty
 import select
@@ -20,6 +21,39 @@ quit_editor = b"\x18\x03"
 
 def mx(name):
     return b"\x1bx" + name.encode() + b"\r"
+
+
+def multiplex(send, socket_path, probe):
+    def request(n, method, **params):
+        return json.dumps(dict(jsonrpc="2.0", id=n, method=method, params=params)).encode() + b"\n"
+
+    # Queue both clients while the foreground editor owns the minibuffer.
+    # Requests must not be mistaken for continuations of the typed key.
+    probe.write_text("new document\n")
+    send(b"\x18\x06", b"Find file")
+    with socket.socket(socket.AF_UNIX) as first, socket.socket(socket.AF_UNIX) as second:
+        for client in (first, second):
+            client.settimeout(5)
+            client.connect(str(socket_path))
+        first.sendall(b"".join(request(i, "buffer/list") for i in range(12)))
+        second.sendall(request(12, "buffer/open", path=str(probe), focus=False))
+        assert not select.select([first, second], [], [], 0)[0]
+        send(b"\x07", b"Cancelled")
+        with first.makefile("rb") as a, second.makefile("rb") as b:
+            reply = json.loads(b.readline())
+            assert reply["id"] == 12 and reply["result"]["path"] == str(probe), reply
+            replies = [json.loads(a.readline()) for _ in range(12)]
+            assert [r["id"] for r in replies] == list(range(12))
+            # A client with eleven buffered requests must yield to a peer.
+            assert any(buf["path"] == str(probe) for buf in replies[1]["result"]["buffers"])
+            # A single request spanning many native reads and an incomplete
+            # request on a second connection both leave the first responsive.
+            large = request(13, "protocol/hello", padding="x" * 70000)
+            second.sendall(large[:-1])
+            first.sendall(request(14, "protocol/hello"))
+            assert json.loads(a.readline())["id"] == 14
+            second.sendall(large[-1:])
+            assert json.loads(b.readline())["id"] == 13
 
 
 def call(*args, ok=True):
@@ -95,6 +129,7 @@ with TemporaryDirectory() as tmp:
         assert socket_path.is_socket() and stat.S_IMODE(socket_path.stat().st_mode) == 0o600
         assert stat.S_IMODE(socket_path.parent.stat().st_mode) == 0o700
         assert b"Only a daemon" in call("--shutdown", ok=False)
+        multiplex(send, socket_path, root.resolve() / "queue.txt")
         with socket.socket(socket.AF_UNIX) as blocked:
             blocked.connect(str(socket_path))
             blocked.sendall(b"-file /unfinished")
