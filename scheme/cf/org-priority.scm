@@ -2,7 +2,7 @@
 ;; Keep the file's priority scale with the source, including when its
 ;; headings are displayed in an aggregate view of several Org files.
 (library (cf org-priority)
-  (export priority-scale priority-high priority-low priority-default priority-options
+  (export priority-scale priority-directive-scale priority-high priority-low priority-default priority-options
           priority-number priority-label priority-title priority-score priority-request
           priority-edit priority-cycle! priority-message)
   (import (chezscheme) (cf org-outline) (only (cf org-tree) org-directive)
@@ -17,7 +17,8 @@
   (define (priority-label x)
     (if (< x 65) (number->string x) (string (integer->char x))))
   (define (priority-scale rows)
-    (define s (org-directive rows "#+PRIORITIES:"))
+    (priority-directive-scale (org-directive rows "#+PRIORITIES:")))
+  (define (priority-directive-scale s)
     (define (settings)
       (map (lambda (k) (priority-number (buffer-value k)))
            '(org-priority-highest org-priority-lowest org-priority-default)))

@@ -2,7 +2,7 @@
 ;; Merge bracketed, angle and plain links in source order. Radio targets
 ;; are literal text. A prefix tree chooses the longest matching name.
 (library (cf org-link-scan)
-  (export org-links-in org-radio-links org-link-at
+  (export org-links-in org-radio-links org-link-at org-link-index
           link-start link-end link-target link-kind link-destination)
   (import (chezscheme) (cf org-outline) (cf org-bracket)
           (only (cf org-inline-syntax) inline-spans inline-start inline-end))
@@ -129,6 +129,23 @@
     (reverse out))
   (define (org-links-in rows)
     (let-values (((names count) (targets rows))) (links rows #t names)))
+  ;; Index explicit links by their target and owning heading. The offsets
+  ;; are relative to the exact section, including any CR in its line ends.
+  ;; Radio destinations belong to this document and cannot name other files.
+  (define (org-link-index rows)
+    (define index (make-hashtable string-hash string=?))
+    (let loop ((rest (links rows #t #f)) (i 0) (head #f))
+      (cond ((null? rest) index)
+            ((and (< i (vector-length rows)) (<= (org-pos rows i) (link-start (car rest))))
+             (loop rest (+ i 1) (if (positive? (row-level (vector-ref rows i))) i head)))
+            (else
+             (when head
+               (let* ((item (car rest)) (target (link-target item))
+                      (base (org-pos rows head)) (previous (hashtable-ref index target '())))
+                 (unless (and (pair? previous) (= (caar previous) head))
+                   (hashtable-set! index target
+                     (cons (cons head (cons (- (link-start item) base) (- (link-end item) base))) previous)))))
+             (loop (cdr rest) i head)))))
   (define (org-radio-links rows)
     (let-values (((names count) (targets rows))) (values count (if names (links rows #f names) '()))))
 )

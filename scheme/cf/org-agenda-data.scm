@@ -2,12 +2,12 @@
 ;; Project the live Org inventory onto an ordered sequence of occurrences.
 ;; One source heading can have several independently editable timestamps.
 (library (cf org-agenda-data)
-  (export agenda-inventory collect-hits calendar? range-days shift-month year-start
+  (export agenda-inventory make-agenda-reader collect-hits calendar? range-days shift-month year-start
           hit-day hit-rank hit-title hit-detail hit-source hit-body hit-minutes hit-event hit-clock hit-info
           info-tags info-category info-top info-state info-priority info-score info-effort info-entry info-blocker
           info-name info-state-order info-habit? info-events info-rows info-head)
   (import (chezscheme) (cf org-priority) (cf orderless) (cf org-outline) (cf org-calendar) (cf org-planning)
-          (cf org-sources) (cf org-clock-data) (cf org-properties) (cf org-tags)
+          (cf org-sources) (cf org-clock-data) (cf org-properties) (cf org-tags) (only (cf org-link-scan) org-link-index)
           (cf org-match) (cf org-schedule) (only (cf runtime) buffer-value)
           (only (cf org-tree) org-directive) (only (cf recovery) content-id))
 
@@ -63,17 +63,53 @@
                  (if (or (>= i n) (>= (- i lo) 120) (char=? (string-ref s i) #\newline))
                      i (loop (+ i 1))))))
       (display-label (substring s lo hi))))
-  ;; Parse all source documents once for an entire composite agenda. A
-  ;; change on disk cannot make different blocks refer to different revisions.
+  ;; Each agenda session retains only its last inventory. Read live buffers
+  ;; and disk again on refresh, reusing the syntax only for identical text.
+  ;; Recompute restrictions, slot IDs and task filters on every visit.
+  (define-record-type parsed (fields rev rows keywords tags properties category priorities links))
+  (define (parse s rev)
+    (let ((rows (org-scan s)))
+      (make-parsed rev rows (org-task-keywords rows)
+                   (org-file-tags rows) (org-file-properties rows)
+                   (org-directive rows "#+CATEGORY:") (org-directive rows "#+PRIORITIES:")
+                   (delay (org-link-index rows)))))
+  (define (make-agenda-reader)
+    (define previous (make-hashtable string-hash string=?))
+    (lambda (ctx files restriction)
+      (define documents '())
+      (define current (make-hashtable string-hash string=?))
+      (define lines 0)
+      (define chars 0)
+      (for-each-org-source ctx files
+        (lambda (file s slot)
+          (let*-values (((rev) (content-id s))
+                        ((old) (hashtable-ref previous file #f))
+                        ((doc) (if (and old (equal? rev (parsed-rev old))) old (parse s rev)))
+                        ((rows) (parsed-rows doc)) ((keywords) (parsed-keywords doc))
+                        ((lo hi) (restriction-bounds restriction s rows keywords)))
+            ;; The active inventory can be larger. Limit retention after q.
+            (when (and (<= (+ lines (vector-length rows)) 65536)
+                       (<= (+ chars (string-length s)) 1048576))
+              (set! lines (+ lines (vector-length rows)))
+              (set! chars (+ chars (string-length s)))
+              (hashtable-set! current file doc))
+            (set! documents (cons (list file slot (and slot (ctx 'buffer-id slot)) doc lo hi)
+                                  documents)))) restriction)
+      (set! previous current)
+      (reverse documents)))
   (define (agenda-inventory ctx files restriction)
-    (define documents '())
-    (for-each-org-source ctx files
-      (lambda (file s slot)
-        (let*-values (((rows) (org-scan s)) ((keywords) (org-task-keywords rows))
-                      ((lo hi) (restriction-bounds restriction s rows keywords)))
-          (set! documents (cons (list file slot (and slot (ctx 'buffer-id slot)) (content-id s)
-                                       rows keywords lo hi) documents)))) restriction)
-    (reverse documents))
+    ((make-agenda-reader) ctx files restriction))
+  ;; A backlink still needs inherited properties and COMMENT/ARCHIVE
+  ;; exclusions. Walk backwards once to mark all ancestors, even with
+  ;; skipped outline levels. A false value means an ancestor without a hit.
+  (define (include-parents! rows hits)
+    (unless (zero? (hashtable-size hits))
+      (let loop ((i (- (vector-length rows) 1)) (limit 1))
+        (unless (negative? i)
+          (let ((depth (row-level (vector-ref rows i))))
+            (cond ((hashtable-contains? hits i) (loop (- i 1) depth))
+                  ((< 0 depth limit) (hashtable-set! hits i #f) (loop (- i 1) depth))
+                  (else (loop (- i 1) limit))))))))
   (define (collect-hits inventory scope dates query filter-text features match)
     (define now (current-date))
     (define today (cons (org-day now) now))
@@ -92,16 +128,19 @@
     (define tag? (and (memq scope '(tags tasks-by-tag)) (org-tag-matcher query)))
     (define out '())
     (define count 0)
-    (define (scan file slot id rev rows keywords lo hi)
-      (define common (org-inherited-tags (org-file-tags rows)))
+    (define (scan file slot id doc lo hi)
+      (define rows (parsed-rows doc))
+      (define keywords (parsed-keywords doc))
+      (define references (and (eq? scope 'backlinks) (match file (force (parsed-links doc)))))
+      (define common (org-inherited-tags (parsed-tags doc)))
       (define expand (if tag? (org-tag-expander rows) values))
       (define inherit (buffer-value 'org-use-property-inheritance))
       (define (eligible props)
         (filter (lambda (entry) (org-inherit? (car entry) inherit)) props))
-      (define defaults (eligible (org-file-properties rows)))
+      (define defaults (eligible (parsed-properties doc)))
       (define name (path-last file))
-      (define scale (priority-scale rows))
-      (define default-category (or (org-directive rows "#+CATEGORY:") (path-root name)))
+      (define scale (priority-directive-scale (parsed-priorities doc)))
+      (define default-category (or (parsed-category doc) (path-root name)))
       (define (heading i title tags category properties top)
         (define state (org-task-state title keywords))
         (define done? (and state (cdr (assoc state keywords))))
@@ -118,7 +157,7 @@
                    (exists (lambda (e) (and (equal? (event-label e) label) (event-day e))) (force events))))
                 ((assoc key properties) => (lambda (kv) (and (not (equal? (cdr kv) "nil")) (cdr kv))))
                 (else #f)))
-        (define target (vector file slot rev (org-pos rows i) id))
+        (define target (vector file slot (parsed-rev doc) (org-pos rows i) id))
         (define info
           (delay
             (make-info tags category top state prio score (property "EFFORT")
@@ -128,8 +167,12 @@
                        (if state (- (length keywords) (length (member (assoc state keywords) keywords))) -1)
                        (equal? (property "STYLE") "habit") events rows i)))
         (define found
-          (delay (and match (let* ((s (section-text rows i)) (range (match s)))
-                              (and range (preview s range))))))
+          (delay (cond (references
+                        (let ((range (hashtable-ref references i #f)))
+                          (and range (preview (section-text rows i #t) range))))
+                       (match (let* ((s (section-text rows i)) (range (match s)))
+                                (and range (preview s range))))
+                       (else #f))))
         (define body (delay (cond ((memq 'body features) (entry-text rows i))
                                   ((force found) => list) (else '()))))
         (define (record day rank label minutes event clock)
@@ -191,10 +234,12 @@
                (if (and state (eq? scope 'todo))
                    (add "" (or rank "4") (trim summary))
                    (add "" "" "")))))))
+      (when references (include-parents! rows references))
       (let walk ((i 0) (stack '()))
         (when (< i (vector-length rows))
           (let* ((row (vector-ref rows i)) (depth (row-level row)))
-            (cond ((zero? depth) (walk (+ 1 i) stack))
+            (cond ((or (zero? depth) (and references (not (hashtable-contains? references i))))
+                   (walk (+ 1 i) stack))
                   ((and (pair? stack) (>= (caar stack) depth)) (walk i (cdr stack)))
                   (else
                    (let* ((title (org-title row)) (local (org-local-tags row))
@@ -209,7 +254,8 @@
                                 (category (cond ((assoc "CATEGORY" props) => cdr)
                                                 ((pair? stack) (caddar stack)) (else default-category))))
                            ;; Keep ancestors for category and tag inheritance.
-                           (when (and (<= lo (row-start row)) (< (row-start row) hi))
+                           (when (and (or (not references) (hashtable-ref references i #f))
+                                      (<= lo (row-start row)) (< (row-start row) hi))
                              (heading i title (expand tags) category props top))
                            (walk (+ i 1) (cons (list depth (org-inherited-tags tags) category (eligible props) top) stack)))))))))))
     (for-each (lambda (doc) (apply scan doc)) inventory)

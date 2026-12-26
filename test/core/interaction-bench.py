@@ -57,6 +57,7 @@ SHOW = b"\x1b[?25h"
 CASES = ("blank", "scheme", "scheme-plain", "three", "long", "buffers",
          "cpp", "cpp-diagnostics", "large-cpp", "large-scheme", "org")
 TAILS = ("large-cpp-tail", "large-scheme-tail", "org-tail")
+LOOKUPS = ("org-backlinks",)
 BOUNDARIES = {f"cpp-{unit}-{position}": (size + delta, unit == "512k")
               for unit, size in (("64k", 65536), ("512k", 524288))
               for position, delta in (("below", -1), ("edge", 0), ("above", 1))}
@@ -77,6 +78,12 @@ def fixture(root, case):
         content = "x" * 1048576
     if case == "org":
         suffix, content = "org", "Notes\n" + "* TODO 计划 😀\n正文\n" * 10000
+    if case == "org-backlinks":
+        suffix, content = "org", "* Design\n:PROPERTIES:\n:ID: stable\n:CUSTOM_ID: main\n:END:\n"
+        (root / "org").mkdir()
+        data = "".join(f"* Heading-{i}\nSome words [[id:unrelated-{i % 50}]] and more words.\n"
+                       for i in range(9999))
+        (root / "org/links.org").write_text(data + "* OnlyHit\n[[id:stable]]\n")
     if case == "buffers":
         for i in range(99):
             other = root / f"b{i}.txt"
@@ -165,6 +172,14 @@ def trial(case, round_id, args):
                 response(b"\x05", deleted)
             if case in TAILS:
                 row["jump_ns"] = response(b"\x1b>", deleted)
+            if case == "org-backlinks":
+                def lookup():
+                    elapsed = response(b"\x1bxorg-occur-link-in-agenda-files\r", b"OnlyHit")
+                    response(b"q", b"Cancelled")
+                    return elapsed
+
+                row["cold_lookup_ns"] = lookup()
+                row["lookup_ns"] = []
             if case == "cpp-diagnostics":
                 send(b"\x03ls", b"ready  1 documents")
                 send(b"\x03ln", b"Diagnostics 1/32")
@@ -196,6 +211,8 @@ def trial(case, round_id, args):
                     row["insert_ns"].append(response(b"v", positions[i + 1]))
                 for i in reversed(range(burst)):
                     row["delete_ns"].append(response(b"\x7f", positions[i]))
+                if case == "org-backlinks":
+                    row["lookup_ns"].append(lookup())
                 if len(row["insert_ns"]) // 100 != count // 100:
                     sample()
                     if args.duration and len(row["insert_ns"]) % 1000 == 0:
@@ -226,6 +243,9 @@ def summarize(rows):
         samples = [b for r in runs for _, b in r["rss_samples"]]
         if case in TAILS:
             result["jump"] = describe([r["jump_ns"] for r in runs])
+        if case == "org-backlinks":
+            result["cold_lookup"] = describe([r["cold_lookup_ns"] for r in runs])
+            result["lookup"] = describe([t for r in runs for t in r["lookup_ns"]])
         if case in BOUNDARIES:
             result["backends"] = sorted({r["backend"] for r in runs})
             result["syntax_info"] = describe([r["syntax_info_ns"] for r in runs])
@@ -244,7 +264,7 @@ def main():
     parser.add_argument("--embedded", nargs=2, metavar=("EXE", "SHARE"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--summarize", type=Path)
-    parser.add_argument("--case", dest="cases", action="append", choices=CASES + TAILS + tuple(BOUNDARIES))
+    parser.add_argument("--case", dest="cases", action="append", choices=CASES + TAILS + LOOKUPS + tuple(BOUNDARIES))
     parser.add_argument("--boundaries", action="store_true", help="all six C++ parser and paint boundaries")
     parser.add_argument("--grammar-dir", type=Path, help="absolute directory of trusted Tree-sitter modules")
     parser.add_argument("--rounds", type=int, default=5)

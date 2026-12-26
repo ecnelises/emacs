@@ -45,6 +45,7 @@
       (#\k . "org-agenda-capture") (#\$ . "org-agenda-archive")
       (#\r . "org-agenda-redo") (#\? . "org-agenda-help")))
   (define (org-agenda-commands files quick)
+    (define read-inventory (make-agenda-reader))
     (define scope 'calendar)
     (define start #f)
     (define span 7)
@@ -96,7 +97,7 @@
       (define visible-marks (make-hashtable equal-hash equal?))
       (let-values (((rows items)
                     (compose-agenda ctx files restriction preset scope query start span features narrow
-                                    apply-filters (filter-status) help? marks visible-marks)))
+                                    apply-filters (filter-status) help? marks visible-marks read-inventory)))
         (set! targets items)
         (set! base-rows rows)
         (set! preview-index #f)
