@@ -142,6 +142,18 @@ at most 1.5 MiB per loaded language per thread in addition to the
 tree, source and symbol metadata. Revert the traversal and cache in
 reverse order to restore the former parser, without profile changes.
 
+### Changing the grammar directory in a running session
+
+F, medium. On `ce73f2ac3a5`, daily Release and the same C++ module,
+analyze `struct C { int sum(int a) { return a+1; } };`. With document
+and stamp fixed, change `CHEZ_EDITOR_GRAMMARS` from the valid directory
+to `.`. Fresh analysis reports Scheme and only `C`. The cached pane
+still reports Tree-sitter, and project symbols still include `sum`.
+Even supplying fresh spans leaves the decorated pane and the same
+source in an Org `cpp` block stale. Check all four against fresh
+analysis after disabling, switching and restoring an absolute path,
+including a return to the same buffer after visiting a second one.
+
 ## Project review gaps, December 26, 2026
 
 At `c36314fdbbe`, daily Release on macOS arm64, only local plan notes and
