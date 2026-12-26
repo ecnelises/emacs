@@ -239,6 +239,62 @@ lspKey (NSWindow *w, NSString *ch, int code)
 }
 
 static void
+checkEditingUI (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    const NSEventModifierFlags ctrl = NSEventModifierFlagControl;
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    NSTextView *bar = find (w.contentView, @"ChezModeLine");
+    if (++attempts > 80) { NSLog (@"Editing UI timeout at %d: %@", step, bar.string); exit (2); }
+    if (!w || ![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    NSTextView *v = (NSTextView *)w.firstResponder;
+    if (!ready (v)) return;
+    switch (step)
+      {
+      case 0:
+        if (![v.string isEqualToString:@"😀 squareLocal sq"]) return;
+        v.selectedRange = NSMakeRange (v.string.length, 0);
+        lspKey (w, @"\t", 48);
+        break;
+      case 1:
+        if (![v.string isEqualToString:@"😀 squareLocal squareLocal"]) return;
+        REQUIRE (v.selectedRange.location == v.string.length);
+        key (w, @"x", 7, ctrl);
+        key (w, @"u", 32, 0);
+        break;
+      case 2:
+        if (![v.string isEqualToString:@"😀 squareLocal sq"]) return;
+        REQUIRE (v.selectedRange.location == v.string.length);
+        key (w, @"a", 0, 0);
+        key (w, @"x", 7, ctrl);
+        key (w, @"z", 6, 0);
+        break;
+      case 3:
+        if (![v.string hasSuffix:@"sqaa"]) return;
+        key (w, @"z", 6, 0);
+        key (w, @"b", 11, 0);
+        key (w, @"z", 6, 0);
+        break;
+      case 4:
+        if (![v.string hasSuffix:@"sqaaabz"]) return;
+        key (w, @"x", 7, ctrl);
+        key (w, @"s", 1, ctrl);
+        break;
+      default:
+        if (![bar.string containsString:@"Saved"]) return;
+        REQUIRE (!w.documentEdited && v.selectedRange.location == v.string.length);
+        NSLog (@"Completion, UTF-16 caret, undo, repeated typing and literal z passed");
+        [timer invalidate];
+        key (w, @"q", 12, NSEventModifierFlagCommand);
+      }
+    step++;
+  }];
+}
+
+static void
 checkLanguageUI (void)
 {
   [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
@@ -657,6 +713,7 @@ checkOrgEditingUI (void)
 void
 cf_ui_test (void)
 {
+  if (getenv ("CF_UI_EDIT")) { checkEditingUI (); return; }
   if (getenv ("CF_UI_ORG_EDIT")) { checkOrgEditingUI (); return; }
   if (getenv ("CF_UI_LSP")) { checkLanguageUI (); return; }
   [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(NSTimer *timer) {

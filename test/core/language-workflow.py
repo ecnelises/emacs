@@ -373,6 +373,22 @@ with tempfile.TemporaryDirectory() as tmp:
                 send(b"\x18pcclang++ -std=c++20 -fsyntax-only main.cpp\r", b"compile exited 0", 12)
         print("C++ clangd definition, diagnostics, undo and saved source passed")
 
+        # Force the server path. A local identifier scan must not hide a
+        # rejected real-world completion item or a UTF-16 offset mistake.
+        member = cpp / "field.cpp"
+        raw = ("struct Account { int uniqueBalance; };\n"
+               "int balance(Account a) { /*😀*/ return a.uniqueB; }\n")
+        member.write_text(raw)
+        with editor(member) as send:
+            send(lsp + b"s", b"clangd ready  1 documents")
+            send(b"\x0e\x01\x13uniqueB\r" + lsp + b"/", b"Completed", 12)
+            send(lsp + b"n", b"No server diagnostics")
+            send(b"\x18\x13", b"Saved")
+            assert member.read_text() == raw.replace("a.uniqueB;", "a.uniqueBalance;")
+            send(b"\x1f\x18\x13", b"Saved")
+            assert member.read_text() == raw
+        print("clangd member completion after a non-BMP character and single undo passed")
+
         # Test indexing only inside this disposable project. The ordinary
         # profile deliberately leaves background indexing disabled.
         profile.write_text(default + '\n(editor-server! \'c "clangd" "--background-index=true" '

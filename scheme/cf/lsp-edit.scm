@@ -3,7 +3,7 @@
 ;; identifier replacements. Code actions and formatting use an immutable
 ;; diff buffer and repeat the source checks before one undo transaction.
 (library (cf lsp-edit)
-  (export review-rename! review-action! lsp-review-commands)
+  (export decode-text-edits review-rename! review-action! lsp-review-commands)
   (import (chezscheme) (cf files) (cf hooks) (cf json) (only (cf lsp-protocol) uri-path) (cf interactive)
           (cf navigator) (cf recovery) (cf syntax) (cf lsp-position) (cf change-review))
   (define-record-type plan (fields path mode id stamp disk text edits))
@@ -26,7 +26,7 @@
   (define (map-left proc xs)
     (let loop ((xs xs) (out '()))
       (if (null? xs) (reverse out) (loop (cdr xs) (cons (proc (car xs)) out)))))
-  (define (replacements s edits check!)
+  (define (decode-text-edits s edits check!)
     (define offset (make-lsp-reader s))
     (define (location e)
       (let* ((r (field e "range")) (a (position-pair (field r "start")))
@@ -94,7 +94,7 @@
           (unless (and s before (equal? before (file-version file))) (fail "Source changed on disk"))
           (set! size (+ size (string-length s)))
           (when (> size 8388608) (fail "Workspace edit sources exceed 8 Mi characters"))
-          (let ((v (replacements s edits (lambda (a b value pos) (check! short mode s a b value pos)))))
+          (let ((v (decode-text-edits s edits (lambda (a b value pos) (check! short mode s a b value pos)))))
             (and (positive? (vector-length v))
                  (make-plan file mode (and slot (workspace 'id slot)) (and slot (view 'stamp slot)) before s v))))))
     (unless (<= 1 (length targets) 128) (fail "Expected 1 to 128 workspace edit targets"))

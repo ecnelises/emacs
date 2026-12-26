@@ -16,7 +16,7 @@
           define-extension! unload-extension! loaded-extensions on-unload!
           register-package! registered-packages loaded-packages load-package! reload-package! unload-package!
           review-proposal!
-          define-editor-command
+          define-editor-command define-snippet!
           document? document-id document-name document-path document-mode
           document-dirty? document-untitled?
           current-document document-list document-find-by-name document-find-by-path
@@ -28,7 +28,7 @@
           make-transaction transaction-replace! transaction-insert! transaction-delete!
           transaction-select! transaction-commit!
           extension-commands)
-  (import (chezscheme) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
+  (import (chezscheme) (only (cf snippets) define-snippet!) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf proposal) open-proposal!)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks))

@@ -578,7 +578,8 @@ the current buffer with `C-c l i`.
 | Connect or synchronize open project sources | C-c l s | Connect Language Server |
 | Restart / disconnect | C-c l r / C-c l k | Reconnect / Stop Server |
 | Show type information | C-c l h | ⌘⇧U |
-| Complete a plain identifier | C-c l / | Server Completion |
+| Complete from local sources and a connected server | C-c l TAB | Complete from snippets, buffers and a connected server |
+| Request server completion | C-c l / | Server Completion |
 | Follow a project-local definition | C-c l . | Server Definition |
 | Visit a server diagnostic | C-c l n | Server Diagnostics |
 | Review a symbol rename | C-c l R | Review Server Rename |
@@ -609,6 +610,24 @@ Scheme mode. It reads up to 8,192 characters before point, 4,096 after
 point and checks up to four neighboring buffers of at most 4,096
 characters each. It skips narrowed buffers and active selections. Use
 `M-/` for a project search or `C-c l /` for an explicit server request.
+
+Use `C-c l TAB` or `M-x completion-at-point` for an explicit picker combining
+local names, [profile snippets](EXTENSIONS.md#completion-snippets) and an
+already connected server. It starts no language process. Search in any
+word order across labels, details and documentation. Filtering covers the
+whole response up to 20,000 candidates, with 200 matches shown at once.
+The server's filter text is used only for matching. A text edit replaces
+its specified range, including the suffix at point for an insert/replace
+edit. Ranges must stay on the request line and respect UTF-16 boundaries.
+
+Additional edits to the same document, such as an import, require review.
+The first choice cancels. Approve the whole group to accept up to 64
+non-overlapping edits. Snippet fields are read before applying any text.
+The main replacement and each additional edit preserve local CRLF endings
+when a server sends a line feed by itself.
+`C-g` cancels. `C-x u` undoes the completion and its extra edits together.
+The editor ignores attached server commands. Unsupported snippet syntax
+is skipped. The editor never evaluates template code.
 
 ### Tool configuration
 
@@ -714,8 +733,8 @@ and before requests. The editor handles UTF-16 positions and keeps
 diagnostics per document. `C-c l n` needs a server that publishes
 diagnostics. Hover shows the first returned text. When a query returns
 several locations, filter the list and press Return. Use `M-,` to go
-back. Completion inserts a matching identifier suffix
-without running snippets or server commands.
+back. See [completion while typing](#completion-while-typing) for explicit
+server edits and snippet fields.
 
 Continue editing while waiting. A new query supersedes the previous one.
 Moving point or changing the text invalidates the outstanding result.

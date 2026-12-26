@@ -45,6 +45,7 @@
       ("language-server-stop" "Stop Server" stop "C-c l k")
       ("language-server-rename" "Review Server Rename" rename "C-c l R")
       ("language-server-hover" "Type at Point" hover "C-c l h" "s-U")
+      ("completion-at-point" "Complete from snippets, buffers and a connected server" completion-at-point "C-c l TAB" "C-M-i")
       ("language-server-complete" "Server Completion" completion "C-c l /")
       ("language-server-definition" "Server Definition" definition "C-c l .")
       ("language-server-diagnostics" "Server Diagnostics" diagnostics "C-c l n")

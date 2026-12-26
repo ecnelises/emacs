@@ -223,7 +223,9 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c z e` / `C-c z i` | Evaluate trusted Scheme and display / insert the result |
 | `C-c z d` / `C-c z r` / `C-c z n` | Find the lexical binding / references / review a local rename |
 | `C-c l s` / `C-c l r` / `C-c l k` | Start / restart / stop the current language server |
-| `C-c l /` / `C-c l .` / `C-c l n` | Completion / definition / diagnostics |
+| `C-c l TAB` | Complete from buffers, snippets and a connected language server |
+| `C-c l /` / `C-c l .` / `C-c l n` | Server completion / definition / diagnostics |
+| `M-/` | Complete a project name in code or cycle nearby word expansions in text and Org |
 | `C-c l a` / `C-c l q` / `C-c l o` | Review code actions / quick fix / organize imports |
 | `C-c l e` / `C-c l x` / `C-c l R` | Refactor / fix all / rename |
 | `C-c l F` / `C-c l g` | Preview server formatting of the whole buffer / selection |

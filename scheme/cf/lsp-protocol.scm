@@ -50,6 +50,11 @@
       "workspace" (json-object "applyEdit" #f "workspaceEdit" (json-object "documentChanges" #t))
       "textDocument"
       (json-object
+        "completion"
+        (json-object
+          "completionItem" (json-object "snippetSupport" #t "insertReplaceSupport" #t
+                             "labelDetailsSupport" #t "documentationFormat" '#("plaintext" "markdown"))
+          "completionList" (json-object "itemDefaults" '#("editRange" "insertTextFormat")))
         "publishDiagnostics" (json-object "versionSupport" #t "dataSupport" #t)
         "definition" locations "declaration" locations "implementation" locations "typeDefinition" locations
         "documentSymbol" (json-object "hierarchicalDocumentSymbolSupport" #t)

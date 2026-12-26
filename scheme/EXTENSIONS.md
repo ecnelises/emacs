@@ -547,6 +547,24 @@ load. A failed reload keeps the last working version. Unload dependents
 first. Unloading restores the original autoload commands. External effects
 of package code cannot be undone.
 
+## Completion snippets
+
+Register a mode, trigger, template and picker description in the profile
+or in a local package. Type `pai` in a C buffer and press `C-c l TAB`.
+
+~~~scheme
+(define-snippet! 'c "pair" "pair(${1:left}, ${2|right,other|}, $1)$0;"
+                 "Create a pair with a repeated field")
+~~~
+
+Numbered fields are prompted in numeric order. Return accepts a default.
+Repeated numbers reuse the answer. `$0` sets the final point. Escape a
+literal dollar as `\\$` in a Scheme string. `C-g` cancels before insertion
+and one undo reverses the expansion. The same data-only syntax works for
+server snippets. Templates allow up to 32 fields, 8,192 input characters
+and 65,536 expanded characters. Nested fields, variable evaluation, shell
+substitution and regular-expression transforms are unsupported.
+
 ## Porting a personal setup
 
 Import `(cf extensions)` in your trusted `init.scm` and put the overrides

@@ -391,6 +391,11 @@
     (lambda (op . args)
       (case op
         ((connections) (map info sessions))
+        ((ready-for?)
+         (let* ((dir (car args)) (program (server-program (cadr args) (native-ssh-path? dir)))
+                (key (cons dir program)) (peer (lookup key)))
+           (and peer (not ((session-peer peer) 'initializing?))
+                (begin (invalidate! #f) (assq (caddr args) (or (sources key) '()))))))
         ((current-info)
          (let ((s (lookup (cons (car args) (server-program (cadr args) (native-ssh-path? (car args)))))))
            (unless s (error 'lsp "Connect to this project first"))
