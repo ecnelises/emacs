@@ -131,6 +131,22 @@ undo, close and stale writes. Keep `(cf native)`, `(cf interactive)`
 and `(cf model)` together on rollback. Existing commands that read
 through an old view to see their own writes must request a fresh one.
 
+## Adjacent transaction edits
+
+D, high. At `62b2bd92792` (daily Release, macOS arm64, existing plan
+and build directory excluded), use `define-editor-command` on `abc`.
+Insert `[` at 0, replace [0,1) with `A` and insert `]` at 1, all on the
+same snapshot. Three of six registration orders save `[A]bc`. The
+other three report `invalid text operation`, leave `abc` and return
+true from `transaction-committed?`. In a separate run, changing the
+text field of the first vector returned by `transaction-edits` to `B`
+after registering the replacement changes the saved result to `Bbc`.
+
+Check all orders, one undo, isolated inspections and rejected submits
+via `core.extensions`. Keep the existing rejection of duplicate inserts
+and edits inside replacements. This is a Scheme command issue. No
+keyboard layout or specific display backend is involved.
+
 ## Losing an SSH save reply
 
 H, high. At `0ad59e1979b`, daily Release on macOS arm64, with the
