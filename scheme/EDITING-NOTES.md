@@ -102,6 +102,46 @@ walks it again in about 22 ms. Verify exact spans across repeated calls,
 small output buffers, multi-byte edits and changing grammar directories.
 Keep the input and memory limits explicit.
 
+### Packed syntax spans
+
+Compare the daily Release module from `14611990eef` (identical syntax
+source through `7e0c052d74b`) to `a5f6a29b566` plus this change to symbol
+classification and cursor traversal. Use macOS arm64, AC power, the
+same static Tree-sitter runtime and trusted C++ v0.23.4, Ruby v0.23.1
+and Swift 0.7.1 modules. The private PTY replay continued in parallel.
+Save a copy of `libchez_text.so` from the old build as `$OLD`, then run
+
+```sh
+cmake --build --preset daily --target chez_text
+python3 test/core/syntax-bench.py out/daily/libchez_text.so \
+  --grammar-dir "$GRAMMARS" --baseline "$OLD" --rounds 10 > syntax.jsonl
+```
+
+The two libraries ran in alternating order. Medians in ms, before →
+after, include the FFI and span copy. Cold means a fresh grammar and
+tree with a warm OS file cache. Append one space, then move that space
+from the end to the beginning. The latter invalidates a much larger
+region. The hashes cover all packed scalar ranges and style classes.
+
+| Input bytes | Cold | Same input | Append | Move |
+| --- | ---: | ---: | ---: | ---: |
+| C++ 40,000 | 5.64 → 4.63 | 1.55 → 0.006 | 2.12 → 1.33 | 5.89 → 5.03 |
+| C++ 524,256 | 77.97 → 67.88 | 22.02 → 0.038 | 32.32 → 19.92 | 85.98 → 74.05 |
+| C++ 288,000 | 100.32 → 88.11 | 24.77 → 0.028 | 82.30 → 68.71 | 106.90 → 93.99 |
+| Ruby 240,000 | 89.87 → 77.70 | 23.39 → 0.025 | 28.83 → 17.75 | 98.64 → 89.20 |
+| Swift 148,500 | 45.69 → 38.00 | 13.12 → 0.017 | 16.71 → 9.95 | 58.61 → 50.73 |
+
+All spans matched, including 3,600 extra parses of incomplete or
+multibyte edits. An earlier eight-round run under higher load gave
+87.91 → 132.30 ms for the largest cold C++ case (range 60–271 ms for
+the new code). The ten-round rerun recorded thread CPU too, with
+77.43 → 67.70 ms in that case. Cold rankings need a quiet machine.
+The cost of reparsing after edits is still visible. Large document
+painting stays on the viewport scanner. The one-result cache costs
+at most 1.5 MiB per loaded language per thread in addition to the
+tree, source and symbol metadata. Revert the traversal and cache in
+reverse order to restore the former parser, without profile changes.
+
 ## Project review gaps, December 26, 2026
 
 At `c36314fdbbe`, daily Release on macOS arm64, only local plan notes and

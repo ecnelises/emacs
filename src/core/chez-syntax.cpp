@@ -12,6 +12,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace {
 using namespace std::literals;
@@ -30,8 +31,57 @@ position (Bytes s, size_t n)
   return p;
 }
 
+int
+base_kind (Bytes t, bool anonymous)
+{
+  if (t == "ERROR") return 6;
+  if (t.find ("comment") != t.npos) return 3;
+  if (t == "primitive_type" || t == "sized_type_specifier") return 1;
+  if (t == "string" || t == "string_literal" || t == "template_string"
+      || t == "raw_string_literal" || t == "character_literal" || t == "char_literal"
+      || t == "line_str_text" || t == "multi_line_str_text") return 2;
+  if (t == "number" || t == "integer" || t == "float" || t == "number_literal"
+      || t == "integer_literal" || t == "real_literal" || t == "boolean_literal"
+      || t == "hex_literal" || t == "oct_literal" || t == "bin_literal"
+      || t == "true" || t == "false" || t == "null" || t == "none" || t == "nil") return 4;
+  if (t == "identifier" || t == "type_identifier" || t == "property_identifier"
+      || t == "field_identifier" || t == "variable_name" || t == "namespace_identifier"
+      || t == "simple_identifier" || t == "constant" || t == "instance_variable"
+      || t == "class_variable" || t == "global_variable")
+    return 7;
+  return anonymous && !t.empty () && t.front () >= 'a' && t.front () <= 'z';
+}
+
+struct Symbol
+{
+  Bytes name;
+  int kind;
+};
+
+bool
+definition (const TSTreeCursor &cursor, const std::vector<Bytes> &parents)
+{
+  auto field = ts_tree_cursor_current_field_name (&cursor);
+  if (!field || parents.empty ()) return false;
+  Bytes parent = parents.back ();
+  if ("declarator"sv == field && parent == "function_declarator") return true;
+  if ("name"sv == field && (parent.ends_with ("_definition") || parent.ends_with ("_declaration")
+                            || parent == "variable_declarator" || parent == "type_spec"
+                            || parent == "method" || parent == "singleton_method"
+                            || parent == "class" || parent == "module"
+                            || parent == "class_specifier" || parent == "struct_specifier"
+                            || parent == "union_specifier" || parent == "enum_specifier"))
+    return true;
+  if (parents.size () < 2) return false;
+  Bytes outer = parents[parents.size () - 2];
+  return (outer == "property_declaration" || outer == "function_declarator")
+         && (("bound_identifier"sv == field && parent == "pattern")
+             || ("name"sv == field && parent == "qualified_identifier"));
+}
+
 struct Grammar
 {
+  std::vector<Symbol> symbols;
   void *library = nullptr;
   TSParser *parser = nullptr;
   TSTree *tree = nullptr;
@@ -72,6 +122,19 @@ struct Grammar
         return false;
       }
     parser = p;
+    // Resolve the static part of a style once per grammar symbol. Aliases
+    // have their own public symbol, just as they do in ts_node_type.
+    auto lang = ts_parser_language (p);
+    auto count = ts_language_symbol_count (lang);
+    symbols.reserve (count);
+    for (uint32_t i = 0; i < count; ++i)
+      {
+        auto key = TSSymbol (i);
+        auto value = ts_language_symbol_name (lang, key);
+        Bytes type = value ? value : "";
+        bool anonymous = ts_language_symbol_type (lang, key) == TSSymbolTypeAnonymous;
+        symbols.push_back ({type, base_kind (type, anonymous)});
+      }
     return true;
   }
 
@@ -134,53 +197,6 @@ grammar_for (const char *dir, const char *language)
   return (grammars[language] = std::move (candidate)).get ();
 }
 
-int
-kind (TSNode node, const TSTreeCursor &cursor)
-{
-  Bytes t = ts_node_type (node);
-  if (ts_node_is_missing (node) || t == "ERROR") return 6;
-  if (t.find ("comment") != t.npos) return 3;
-  if (t == "primitive_type" || t == "sized_type_specifier") return 1;
-  if (t == "string" || t == "string_literal" || t == "template_string"
-      || t == "raw_string_literal" || t == "character_literal" || t == "char_literal"
-      || t == "line_str_text" || t == "multi_line_str_text") return 2;
-  if (t == "number" || t == "integer" || t == "float" || t == "number_literal"
-      || t == "integer_literal" || t == "real_literal" || t == "boolean_literal"
-      || t == "hex_literal" || t == "oct_literal" || t == "bin_literal"
-      || t == "true" || t == "false" || t == "null" || t == "none" || t == "nil") return 4;
-  if (t == "identifier" || t == "type_identifier" || t == "property_identifier"
-      || t == "field_identifier" || t == "variable_name" || t == "namespace_identifier"
-      || t == "simple_identifier" || t == "constant" || t == "instance_variable"
-      || t == "class_variable" || t == "global_variable")
-    {
-      if (auto field = ts_tree_cursor_current_field_name (&cursor))
-        {
-          auto owner = ts_node_parent (node);
-          Bytes parent = ts_node_type (owner);
-          if (("name"sv == field && (parent.ends_with ("_definition") || parent.ends_with ("_declaration")
-                                     || parent == "variable_declarator" || parent == "type_spec"
-                                     || parent == "method" || parent == "singleton_method"
-                                     || parent == "class" || parent == "module"
-                                     || parent == "class_specifier" || parent == "struct_specifier"
-                                     || parent == "union_specifier" || parent == "enum_specifier"))
-              || ("declarator"sv == field && parent == "function_declarator"))
-            return 5;
-          if (("bound_identifier"sv == field && parent == "pattern")
-              || ("name"sv == field && parent == "qualified_identifier"))
-            {
-              auto outer = ts_node_parent (owner);
-              if (!ts_node_is_null (outer))
-                {
-                  Bytes container = ts_node_type (outer);
-                  if (container == "property_declaration" || container == "function_declarator")
-                    return 5;
-                }
-            }
-        }
-      return 7;
-    }
-  return !ts_node_is_named (node) && !t.empty () && t.front () >= 'a' && t.front () <= 'z';
-}
 }
 #endif
 
@@ -208,34 +224,42 @@ try
       while (byte < end) scalar += (bytes[byte++] & 0xc0) != 0x80;
       return scalar;
     };
+    // The cursor visits public parents in order. Remember them while
+    // descending so each identifier does not need a fresh root search.
+    std::vector<Bytes> parents;
     auto cursor = ts_tree_cursor_new (ts_tree_root_node (grammar->tree));
+    std::unique_ptr<TSTreeCursor, decltype (&ts_tree_cursor_delete)> cleanup (
+      &cursor, ts_tree_cursor_delete);
     int count = 0;
     for (;;)
       {
         TSNode node = ts_tree_cursor_current_node (&cursor);
-        int k = kind (node, cursor);
+        auto id = ts_node_symbol (node);
+        int k = id >= grammar->symbols.size () || ts_node_is_missing (node)
+                  ? 6 : grammar->symbols[id].kind;
+        if (k == 7 && definition (cursor, parents)) k = 5;
         if (k)
           {
             auto a = ts_node_start_byte (node), b = ts_node_end_byte (node);
-            if (size_t (count) >= capacity || a < byte || a > b || b > length)
-              {
-                count = -1;
-                break;
-              }
+            if (size_t (count) >= capacity || a < byte || a > b || b > length) return -1;
             uint32_t row[] = {offset (a), offset (b), uint32_t (k)};
             std::memcpy (out + count++ * sizeof row, row, sizeof row);
           }
-        if (!k && ts_tree_cursor_goto_first_child (&cursor)) continue;
+        else if (ts_tree_cursor_goto_first_child (&cursor))
+          {
+            parents.push_back (grammar->symbols[id].name);
+            continue;
+          }
         while (!ts_tree_cursor_goto_next_sibling (&cursor))
-          if (!ts_tree_cursor_goto_parent (&cursor))
-            {
-              ts_tree_cursor_delete (&cursor);
-              grammar->remember (out, count);
-              return count;
-            }
+          {
+            if (!ts_tree_cursor_goto_parent (&cursor))
+              {
+                grammar->remember (out, count);
+                return count;
+              }
+            parents.pop_back ();
+          }
       }
-    ts_tree_cursor_delete (&cursor);
-    return count;
   }
 catch (...) { return -1; }
 #else
