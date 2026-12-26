@@ -367,6 +367,30 @@
     (same (here) (there))
     (view 'layout '((0 1)))
     (fails (lambda () (view 'layout '((0 1 2) (1 2)))))))
+;; The preceding render is meaningful even when its intermediate draft
+;; has been coalesced out of the undo journal.
+(call-with-editor-view commands '#("中😀")
+  (lambda (run text selection undo redo switch view)
+    (define first (view 'stamp 0))
+    (view 'seek 2 #f)
+    (view 'typing "insert-text" 2 2 "文")
+    (let ((second (view 'stamp 0)))
+      (same (view 'change-start first) 2)
+      (view 'typing "insert-text" 3 3 "x")
+      (same (view 'change-start second) 3)
+      (same (view 'change-start first) 2)
+      (let ((third (view 'stamp 0)))
+        (view 'typing "insert-text" 4 4 "y")
+        (same (view 'change-start third) 4)
+        (same (view 'change-start first) 2)
+        (same (view 'change-start second) 0)
+        (let ((last (view 'stamp 0)))
+          (view 'undo-buffer)
+          (same (text 0) "中😀")
+          (same (view 'change-start last) 2)
+          (view 'redo-buffer)
+          (same (text 0) "中😀文xy")
+          (same (view 'change-start first) 2))))))
 ;; Equal insertion coordinates in two different panes do not make a
 ;; single typing gesture. A background layout change alone should not
 ;; split the gesture in the active pane.

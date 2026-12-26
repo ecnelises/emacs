@@ -56,12 +56,15 @@ except ImportError:
 SHOW = b"\x1b[?25h"
 CASES = ("blank", "scheme", "scheme-plain", "three", "long", "buffers",
          "cpp", "cpp-diagnostics", "large-cpp", "large-scheme", "org")
+TAILS = ("large-cpp-tail", "large-scheme-tail", "org-tail")
 BOUNDARIES = {f"cpp-{unit}-{position}": (size + delta, unit == "512k")
               for unit, size in (("64k", 65536), ("512k", 524288))
               for position, delta in (("below", -1), ("edge", 0), ("above", 1))}
 
 
 def fixture(root, case):
+    if case in TAILS:
+        case = case[:-5]
     extras = []
     profile = ""
     suffix, content = "txt", ""
@@ -155,9 +158,13 @@ def trial(case, round_id, args):
                     send(b"\x07" + key, b"C-x o other pane")
                     response(b"")
             col = 1 + (len(content) if case == "long" else 0)
-            inserted, deleted = (f"  1:{i}  ".encode() for i in (col + 1, col))
+            line = 1 + (content.count("\n") if case in TAILS else 0)
+            positions = [f"  {line}:{col + i}  ".encode() for i in range(9)]
+            deleted, inserted = positions[:2]
             if case == "long":
                 response(b"\x05", deleted)
+            if case in TAILS:
+                row["jump_ns"] = response(b"\x1b>", deleted)
             if case == "cpp-diagnostics":
                 send(b"\x03ls", b"ready  1 documents")
                 send(b"\x03ln", b"Diagnostics 1/32")
@@ -182,9 +189,14 @@ def trial(case, round_id, args):
                     delay = start + len(row["insert_ns"]) / args.rate - time.monotonic()
                     if delay > 0:
                         time.sleep(delay)
-                row["insert_ns"].append(response(b"v", inserted))
-                row["delete_ns"].append(response(b"\x7f", deleted))
-                if len(row["insert_ns"]) % 100 == 0:
+                # Consecutive self-inserts exercise a shared undo group.
+                count = len(row["insert_ns"])
+                burst = min(8, args.pairs - count) if case in TAILS and not (args.duration or args.rate) else 1
+                for i in range(burst):
+                    row["insert_ns"].append(response(b"v", positions[i + 1]))
+                for i in reversed(range(burst)):
+                    row["delete_ns"].append(response(b"\x7f", positions[i]))
+                if len(row["insert_ns"]) // 100 != count // 100:
                     sample()
                     if args.duration and len(row["insert_ns"]) % 1000 == 0:
                         print(case, len(row["insert_ns"]), "pairs", file=sys.stderr, flush=True)
@@ -212,6 +224,8 @@ def summarize(rows):
                       extra_frames=sum(r["other_frames"] for r in runs),
                       diagnostic_batches=sum(r["replies"] for r in runs))
         samples = [b for r in runs for _, b in r["rss_samples"]]
+        if case in TAILS:
+            result["jump"] = describe([r["jump_ns"] for r in runs])
         if case in BOUNDARIES:
             result["backends"] = sorted({r["backend"] for r in runs})
             result["syntax_info"] = describe([r["syntax_info_ns"] for r in runs])
@@ -230,7 +244,7 @@ def main():
     parser.add_argument("--embedded", nargs=2, metavar=("EXE", "SHARE"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--summarize", type=Path)
-    parser.add_argument("--case", dest="cases", action="append", choices=CASES + tuple(BOUNDARIES))
+    parser.add_argument("--case", dest="cases", action="append", choices=CASES + TAILS + tuple(BOUNDARIES))
     parser.add_argument("--boundaries", action="store_true", help="all six C++ parser and paint boundaries")
     parser.add_argument("--grammar-dir", type=Path, help="absolute directory of trusted Tree-sitter modules")
     parser.add_argument("--rounds", type=int, default=5)

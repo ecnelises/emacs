@@ -58,6 +58,10 @@ struct Draft
     uint64_t parent, scope;
     size_t prefix, suffix;
     std::shared_ptr<EditMap> positions;
+    // The immediately preceding typing draft no longer has a journal
+    // entry after a join. Retain only its stamp and unchanged prefix.
+    uint64_t typing_parent = 0;
+    size_t typing_prefix = 0;
   };
   std::optional<Edit> edit;
   bool editing = false;
@@ -261,10 +265,26 @@ cf_text_join_edits (const Draft *middle, Draft *child) noexcept
           || next->positions == prior->positions)
         return;
       next->positions->previous = prior->positions;
+      next->typing_parent = next->parent;
+      next->typing_prefix = next->prefix;
       next->parent = prior->parent;
       next->prefix = std::min (prior->prefix, next->prefix);
       next->suffix = std::min (prior->suffix, next->suffix);
     }
+}
+
+// A display cache can refer to the last rendered key in an undo group.
+// Zero is a valid unchanged prefix. A negative result needs history.
+ptrdiff_t
+cf_text_change_start (const Draft *d, uint64_t previous) noexcept
+{
+  if (const auto &e = d->edit; e && e->scope == d->restriction)
+    {
+      if (previous == e->parent) return e->prefix;
+      if (e->typing_parent && previous == e->typing_parent)
+        return e->typing_prefix;
+    }
+  return -1;
 }
 
 // Absolute scalar positions include text outside a temporary restriction.
@@ -321,6 +341,7 @@ try
         size_t right = valid ? next->buffer.snapshot ().text ().characters ()
                                - writer->end () + edit->suffix : 0;
         edit->scope = next->restriction;
+        edit->typing_parent = 0;
         size_t limit = std::min (old->length (), next->length ());
         edit->prefix = old->start () == next->start () && left > next->start ()
                          ? std::min (left - next->start (), limit) : 0;
