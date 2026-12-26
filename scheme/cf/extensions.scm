@@ -3,6 +3,7 @@
 ;; definitions participate in M-x, key resolution, Help and undo.
 (library (cf extensions)
   (export define-interactive editor-command! define-minor-mode! commandp call-interactively current-prefix-argument
+          advice-add! advice-remove! advice-member? advice-list
           global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
           mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook! file-hook! command-hook!
           buffer-value set-local! set-default! mode-default! kill-local-variable! local-variable?
@@ -31,7 +32,7 @@
   (import (chezscheme) (only (cf snippets) define-snippet!) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf proposal) open-proposal!)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
-          (cf orderless) (cf hooks))
+          (cf orderless) (cf hooks) (cf advice))
 
   ;; Coalesce any number of insertions at the original selection. No text
   ;; goes to the core until the entire command has returned successfully.
@@ -164,7 +165,7 @@
            (same? (lambda (h) (equal? s (vector-ref (car h) 0))))
            (invoke (scope-procedure proc))
            (h (session-command s (string->immutable-string title) '#()
-                (lambda (ctx) (extension-call ctx (lambda () (invoke ctx)))))))
+                (lambda (ctx) (extension-call ctx (lambda () (invoke-advised name ctx invoke)))))))
       (when (and owner (not (and (current-scope) (eq? owner (scope-name (current-scope))))))
         (error 'editor-command! (format "~a is reserved by package ~a" name owner)))
       (when (or (member s '("insert-text" "gui-edit" "tty-erase" "find-next"))
@@ -407,6 +408,10 @@
       (append
         (list (page-heading name) (page-text (vector-ref row 1))
               (page-text (format "Defined by    ~a" (if origin (cdr origin) "profile / editor"))))
+        (map (lambda (item)
+               (page-text (format "Advice    ~a ~a    [~a]" (cadr item) (car item)
+                                  (or (caddr item) 'global))))
+             (advice-list (string->symbol name)))
         (if (null? (keys row)) (list (page-text "M-x only"))
             (map (lambda (k) (page-text (format "~a    [~a]" k (key-source k)))) (keys row))))))
   (define (describe-command ctx key?)

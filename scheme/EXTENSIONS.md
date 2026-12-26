@@ -473,12 +473,49 @@ uncommitted transaction `tx` (automatically protected by the engine budget and
 `transaction-commit!` checks the base snapshot's `stamp` and `scope`, rejects
 overlapping edits, sorts edits descending, and applies them as one undo step.
 
+## Advising an interactive Scheme command
+
+Register the target first with `define-interactive`, `editor-command!` or
+an autoload entry. The example wraps a command from another package
+without changing its key map. Use `C-h f` to see the active advice and
+its owner.
+
+```scheme
+(define-interactive (stamp ctx) "Stamp the selection" (insert! "OK"))
+(define-extension! 'review-format
+  (lambda ()
+    (advice-add! 'stamp 'around 'brackets
+      (lambda (next ctx)
+        (insert! "[")
+        (let ((answer (next))) (insert! "]") answer)))))
+(advice-list 'stamp)                   ; ((brackets around review-format))
+(advice-member? 'stamp 'brackets)      ; #t
+```
+
+Translate Elisp `:before` and `:after` to `'before` and `'after` with
+a one-argument `(lambda (ctx) ...)`. Both preserve the wrapped result.
+`'after` runs on successful return. Translate `:around` to `'around`
+with `(lambda (next ctx) ...)`. Call `(next)` once to continue with the
+same context and prefix, or omit it to replace the inner action. The
+continuation expires on return. A failed inner action cancels its queued
+edits even if an outer wrapper catches the exception.
+
+The newest registration is outermost. Reusing an identifier replaces
+its entry. `(advice-remove! 'stamp 'brackets)` removes it, while
+`(unload-extension! 'review-format)` releases all resources of that owner.
+Advice follows the command name across redefinition and lazy loading.
+The chain is selected once per invocation. Pending `insert!` calls share
+one undo step and the command's evaluation budget. Explicit low-level
+commits, external writes and asynchronous results have their own lifetime.
+For the native edit pipeline use `command-hook!` with a command-name guard.
+General Scheme procedures and built-in session actions have no advice API.
+
 ## Scoped extensions and unloading
 
 Wrap commands, minor modes, keys, hooks, faces, overlays and Workbench
 actions in `define-extension!` so they share one lifecycle scope. Reloading
 with the same name unloads the previous version inside the same transaction.
-if the new body raises, the previous working extension stays active.
+If the new body raises, the previous working extension stays active.
 
 ~~~scheme
 (define-extension! 'my-review
