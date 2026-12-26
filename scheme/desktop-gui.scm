@@ -192,7 +192,7 @@
   (define project (make-project workspace view text selection (lambda () slot) panes prompt choose pick))
   (define pages
     (make-pages workspace view (lambda () slot) panes project pick read-path!
-                handlers (lambda (entry n) (dispatch entry n))
+                (lambda (entry n) (dispatch entry n))
                 (lambda () (max 1 (- (modulo (size-window) 65536) 4))) #f))
   (define (pane-viewport folds . peer)
     (let* ((pane (if (pair? peer) (car peer) (panes 'focused))) (s (state pane)))

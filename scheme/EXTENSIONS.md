@@ -302,10 +302,18 @@ See [renderer controls and measurement](METAL.md).
 Use show-page! with a *Name* and a renderer that accepts a fresh query
 context. Return a list of page-heading, page-text, page-action and page-link
 rows. Each button carries a registered session command name and optional
-detail and payload. Payloads are strings or fixnums, available through
-(ctx 'page-value). Actions can query, prompt, navigate and open pages.
+detail and payload. Retrieve a string, fixnum or page location through
+`(ctx 'page-value)`. Actions can query, prompt, navigate and open pages.
 The restricted page context rejects edits to the covered document.
 A page never participates in save-all, undo, language servers or replacement.
+
+For a link to an open buffer, replace a saved slot number with
+`(page-location view slot point)`. On activation, pass the payload to
+`(page-location-slot ctx location)` to resolve the current slot. A closed
+target raises an error even if its slot has been reused. A scalar point
+also checks the revision and narrowing before a jump. Use
+`(page-location-point location)` for that offset or supply `#f` when building
+a link that follows the buffer across edits. See [review.scm](review.scm).
 
 Pass optional character bindings and a hint to show-page!. Use arrows,
 n/p, Tab, g to refresh, b to switch, q to hide or C-x k to forget the page.
@@ -360,6 +368,8 @@ success, link, error, underline, match and highlight. A custom face
 combines a built-in palette entry with underline or background effects.
 The face is resolved when you put the overlay. Run `(overlays-at-point)`
 to inspect live marks or `(overlay-delete! 'review-note)` to remove one.
+Use `(overlay-put-ranges! 'hits '((0 . 4) (10 . 13)) 'warning)` to
+replace all ranges named `hits` together. An empty list clears that group.
 
 These ephemeral ranges are buffer-local, shared by its panes and scoped
 to an accessible text revision. They do not change the file, modified
@@ -398,6 +408,10 @@ callback runs during an idle turn with a fresh editor context. It can
 read point, mark and buffer locals, and its insertions form one undo
 group. A callback failure discards its staged text and settings. Never
 save the launching command's `ctx` for later.
+An existing `(lambda (output) ...)` callback keeps receiving just the
+text. To open a results page, declare exactly two required arguments
+`(lambda (fresh output) (show-page! fresh ...))`. If a procedure supports
+both arities, the one-argument form wins.
 
 The buffer identity, path, revision, narrowing, point and mark must
 still match at delivery. Otherwise the editor drops the result.
@@ -442,7 +456,7 @@ overlapping edits, sorts edits descending, and applies them as one undo step.
 
 Wrap commands, minor modes, keys, hooks, faces, overlays and Workbench
 actions in `define-extension!` so they share one lifecycle scope. Reloading
-with the same name unloads the previous version inside the same transaction;
+with the same name unloads the previous version inside the same transaction.
 if the new body raises, the previous working extension stays active.
 
 ~~~scheme
@@ -457,8 +471,81 @@ if the new body raises, the previous working extension stays active.
 
 Use `loaded-extensions`, `unload-extension!`, `M-x list-extensions` or
 `M-x unload-extension` to inspect and cleanly remove scoped extensions.
-`on-unload!` registers a zero-argument cleanup thunk run in LIFO order on
-reload or unload.
+`on-unload!` registers a zero-argument cleanup thunk. Thunks run in reverse
+registration order after the enclosing unload, reload or profile replacement
+succeeds. Failed reloads leave the old handlers and jobs live. Cleanup errors
+go to stderr. Keep cleanup for external resources such as open ports.
+
+Commands, mode hooks and asynchronous callbacks retain the scope that
+created them. Removing the scope drops its local keys, settings, snippets,
+overlays and page renderers and cancels its pending jobs. For keys and
+settings shared by multiple extensions the next live binding becomes visible.
+A later manual assignment survives unloading.
+
+## Local Scheme packages
+
+Copy [review.scm](review.scm) and [todo-notes.scm](todo-notes.scm) from
+`Contents/Resources` next to your personal `init.scm`. Use the following
+declarations after `(editor-defaults!)`. Remove any direct `load` of the
+same files first. Reload with `C-c , R`.
+
+~~~scheme
+(import (cf extensions))
+(define package-dir (path-parent (car (command-line))))
+(register-package! 'review "1" (path-build package-dir "review.scm")
+                   '() '(review-unsaved))
+(register-package! 'notes "1" (path-build package-dir "todo-notes.scm")
+                   '() '(todo-notes todo-notes-mode))
+(global-set-key! "C-c U" 'review-unsaved)
+~~~
+
+`C-c U` loads the review command on first use. `M-x todo-notes-mode`
+enables `C-c j` locally. It sends the accessible text to local `awk`,
+marks the first 300 lines containing `TODO:` or `FIXME:` and opens
+`*Code Notes*`. Press Return or `v` to visit a hit. Rerun after editing.
+Neither example is enabled by default.
+
+| Elisp configuration | Scheme in this fork |
+| --- | --- |
+| `use-package :commands` | List command symbols in the last argument of `register-package!`. The source must define all of them. |
+| `:bind` | Bind an autoloaded name with `global-set-key!` or `mode-set-key!`. |
+| `:after` | Declare exact dependencies in the fourth argument, e.g. `'((review "1"))`. These load before the dependent package. |
+| `:demand t` | Call `(load-package! 'review)` after registering dependencies. |
+| `:hook` | Register a `mode-hook!` in the package. Load it before opening the files that need the hook. |
+
+The profile is the offline manifest. Each registered UTF-8 file runs as a
+fresh Scheme body, with `(chezscheme)` and `(cf extensions)` already imported.
+Put imports and private definitions first. Then register commands, modes
+and hooks. For example, a package exporting `insert-label` can contain
+
+~~~scheme
+(define (label) "Reviewed")
+(define-interactive (insert-label ctx) "Insert the review label"
+  (insert! (label)))
+~~~
+
+The loader supplies the named scope. To convert a file previously loaded
+with `load`, move any late `define` forms above the first registration and
+remove the surrounding `define-extension!` call, if any. Reload the package
+to change its private definitions. Dependencies expose editor registrations
+while lexical bindings stay in the package. Versions are exact strings supplied by
+the profile. Keep the source files and manifest together in version control
+to reproduce a setup. The loader does no directory scanning, downloading
+or source verification. Packages have the editor's filesystem permissions.
+
+`M-x list-packages` shows each package's version, load state, dependencies,
+autoload commands and source path. Move with `n` and `p`, load with Return
+or `l`, reload with `r` and unload with `u`. Use `g` to refresh and `q` to
+return. You can also run `load-package`, `reload-package` or `unload-package`
+from `M-x`, or call the Scheme versions with a trailing `!` and a package
+symbol. Inspect `(registered-packages)` and `(loaded-packages)` in the evaluator.
+
+Only the declaring package can define its autoload commands. A command
+already in use cannot be reserved. Missing or mismatched dependencies,
+cycles and failed definitions roll back the registry changes from that
+load. A failed reload keeps the last working version. Unload dependents
+first. Unloading restores the original autoload commands. External effects
+of package code cannot be undone.
 
 ## Porting a personal setup
 

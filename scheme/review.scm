@@ -3,21 +3,21 @@
 ;; document, or open Workbench with C-c W and press u. No file is written.
 (import (chezscheme) (cf extensions))
 
-(define-interactive (review-visit ctx) "Visit the selected modified document"
-  (let ((i (ctx 'page-value)))
-    (unless (and i (< i (ctx 'count)) (ctx 'dirty? i))
-      (error 'review "Select a row in *Unsaved*"))
-    (ctx 'jump i #f)
-    "Review buffer"))
-
 (define (review-rows view)
   (let ((dirty (filter (lambda (i) (view 'dirty? i)) (iota (view 'count)))))
     (if (null? dirty)
         (list (page-text "All buffers saved."))
         (map (lambda (i)
                (page-link (view 'buffer-path i) "review-visit"
-                          (symbol->string (view 'buffer-mode i)) i))
+                          (symbol->string (view 'buffer-mode i)) (page-location view i #f)))
              dirty))))
+
+(define-interactive (review-visit ctx) "Visit the selected modified document"
+  (let ((i (page-location-slot ctx (ctx 'page-value))))
+    (unless (ctx 'dirty? i)
+      (error 'review "Select a row in *Unsaved*"))
+    (ctx 'jump i #f)
+    "Review buffer"))
 
 (define-interactive (review-unsaved ctx) "List modified documents"
   (show-page! ctx "*Unsaved*" review-rows

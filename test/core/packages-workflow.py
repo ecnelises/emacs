@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Exercise the local package manifest and the examples shipped in the app."""
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from editor_pty import editor, scheme, undo
+
+
+def mx(name):
+    return b"\x1bx" + name.encode() + b"\r"
+
+
+def evaluate(form, marker):
+    send(b"\x03z:", b"Eval Scheme")
+    send(form.encode() + b"\r", marker)
+
+
+def value(form, expected):
+    evaluate(form, b"=> " + expected.encode())
+
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    path = root / "file.txt"
+    config = """(import (cf extensions))
+      (define (src name) (path-build (path-parent (car (command-line))) name))
+      (register-package! 'entry "1" (src "entry.scm") '((helper "2")) '(entry-run))
+      (register-package! 'helper "2" (src "helper.scm"))
+      (global-set-key! "C-c j" 'entry-run)"""
+    entry = root / "entry.scm"
+    helper = root / "helper.scm"
+    helper.write_text("""(define private "helper")
+        (set-default! 'package-value private)
+        (define-interactive (helper-run ctx) "Test helper" (insert! private))""")
+    entry_body = """(define private "entry")
+        (define-interactive (entry-run ctx) "Test entry"
+          (insert! (format "~a ~a ~a" private (buffer-value 'package-value)
+                           (current-prefix-argument))))"""
+    key = b"\x03j"
+    with editor(path, "seed", config) as (send, check):
+        value("(registered-packages)", "(entry helper)")
+        value("(loaded-packages)", "()")
+        value("(commandp 'entry-run)", "#t")
+        send(key, b"Missing package source")
+        value("(loaded-extensions)", "()")
+        value("(commandp 'helper-run)", "#f")
+        value("(buffer-value 'package-value 'clean)", "clean")
+        entry.write_text('(set-default! \'broken #t)')
+        send(key, b"entry did not define entry-run")
+        value("(buffer-value 'broken #f)", "#f")
+        entry.write_text(entry_body)
+        check(b"\x153" + key, "entry helper 3seed")
+        check(undo, "seed")
+        value("(loaded-packages)", "(entry helper)")
+        check(mx("helper-run"), "helperseed")
+        check(undo, "seed")
+        evaluate("(unload-extension! 'helper)", b"Unload entry first")
+        entry.write_text('(define private "changed") (error \'test "rejected replacement")')
+        evaluate("(reload-package! 'entry)", b"rejected replacement")
+        check(key, "entry helper #fseed")
+        check(undo, "seed")
+        entry.write_text(entry_body.replace('"entry"', '"new"'))
+        send(mx("reload-package") + b"entry\r", b"Reload package  entry")
+        check(key, "new helper #fseed")
+        check(undo, "seed")
+        send(mx("unload-package") + b"entry\r", b"Unload package  entry")
+        value("(loaded-packages)", "(helper)")
+        value("(unload-package! 'helper)", "helper")
+        value("(loaded-packages)", "()")
+        value("(commandp 'entry-run)", "#t")
+        check(key, "new helper #fseed")
+        check(undo, "seed")
+        send(mx("list-packages"), b"*Packages*")
+        send(b"", b"entry  1  loaded")
+        send(b"nu", b"Unload entry first")
+        send(b"pu", b"Unload package  entry")
+        send(b"r", b"Select a loaded package")
+        send(b"\r", b"Load package  entry")
+        entry.write_text('(error \'test "page reload rejected")')
+        send(b"r", b"page reload rejected")
+        send(b"q", b"Cancelled")
+        check(key, "new helper #fseed")
+        check(undo, "seed")
+        send(b"\x03,R", b"Reloaded Scheme profile")
+        value("(loaded-packages)", "()")
+    print("Lazy commands, exact dependencies, isolation, rollback and reload passed")
+
+    with editor(path, "seed", config) as (send, check):
+        value("""(register-package! 'old "1" (src "old.scm") '((helper "1")))""", "old")
+        evaluate("(load-package! 'old)", b"old requires helper 1, registered 2")
+        value("""(register-package! 'a "1" (src "a.scm") '((b "1")))""", "a")
+        evaluate("(load-package! 'a)", b"Unknown local package b")
+        value("""(register-package! 'b "1" (src "b.scm") '((a "1")))""", "b")
+        evaluate("(load-package! 'a)", b"Package dependency cycle")
+        evaluate("""(register-package! 'other "1" (src "a.scm") '() '(new-command entry-run))""",
+                 b"Command already registered")
+        value("(commandp 'new-command)", "#f")
+        evaluate("""(define-interactive (entry-run ctx) "Override" "no")""",
+                 b"entry-run is reserved by package entry")
+        value("(loaded-extensions)", "()")
+        check(b"", "seed")
+    print("Invalid graphs and conflicting registrations rejected before execution")
+
+    for name in ("review.scm", "todo-notes.scm"):
+        (root / name).write_bytes((scheme / name).read_bytes())
+    config = """(import (cf extensions))
+      (define here (path-parent (car (command-line))))
+      (register-package! 'review "1" (path-build here "review.scm") '() '(review-unsaved))
+      (register-package! 'notes "1" (path-build here "todo-notes.scm") '()
+                         '(todo-notes todo-notes-mode))"""
+    raw = "top 😀\r\nTODO: 写测试\r\nFIXME: later\r\n"
+    with editor(path, raw, config) as (send, check):
+        send(mx("todo-notes-mode"), b"todo-notes-mode on")
+        send(key, b"*Code Notes*")
+        send(b"", "TODO: 写测试".encode())
+        send(b"nv", b"Visited note")
+        a = raw.index("FIXME:")
+        value("(overlays-at-point)", f"((todo-notes {a} {a + len('FIXME: later')} todo-note))")
+        check(b"X", raw.replace("FIXME:", "XFIXME:"))
+        value("""(define-interactive (notes-again ctx) "Reopen" (ctx 'page 'visit "*Code Notes*"))""",
+              "notes-again")
+        send(mx("notes-again"), b"*Code Notes*")
+        send(b"v", b"Target changed")
+        send(b"q", b"Cancelled")
+        check(undo, raw)
+        value("(unload-package! 'notes)", "notes")
+        value("(overlays-at-point)", "()")
+        send(mx("notes-again"), b"Page unavailable")
+        send(key, b"Unbound key C-c j")
+        send(b"X" + mx("review-unsaved"), b"*Unsaved*")
+        send(b"v", b"Review buffer")
+        check(undo, raw)
+        value("(unload-package! 'review)", "review")
+        send(b"\x03U", b"Unbound key C-c U")
+    print("Bundled packages, asynchronous highlights, links and cleanup passed")
+
+    # The old per-load copy of the full mutable environment retained
+    # about 120 KiB in Chez per activation, even after a full collection.
+    # Measure only after warmup, leaving ample room for evaluator caches.
+    def retained_bytes():
+        evaluate("(begin (collect (collect-maximum-generation)) (bytes-allocated))", b"=> ")
+        return int(send(b"", b"\x1b[?25h").split(b"\x1b")[0])
+
+    with editor(path, "TODO: review 😀\r\n", config) as (send, check):
+        interval = 20 if os.getenv("EMACS_CHEZ_PACKAGE_STRESS") else 4
+        rounds = 6 * interval
+        samples = []
+        for n in range(1, rounds + 1):
+            send(mx("todo-notes-mode"), b"todo-notes-mode on")
+            send(key, b"*Code Notes*")
+            send(b"v", b"Visited note")
+            value("(reload-package! 'notes)", "notes")
+            value("(unload-package! 'notes)", "notes")
+            value("(list (loaded-packages) (overlays-at-point) (commandp 'todo-notes-visit))",
+                  "(() () #f)")
+            send(key, b"Unbound key C-c j")
+            if n % interval == 0:
+                samples.append(retained_bytes())
+        retained = samples[-1] - samples[0]
+        assert retained < 2 * 1024 * 1024, samples
+        check(b"", "TODO: review 😀\r\n")
+        print(f"{rounds} package scan/reload/unload cycles passed, live heap delta {retained} bytes")
+        print(f"Live bytes every {interval} cycles: {samples}")

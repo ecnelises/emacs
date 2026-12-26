@@ -6,13 +6,15 @@
           global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
           mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook!
           buffer-value set-local! set-default! mode-default! kill-local-variable! local-variable?
-          define-face! overlay-put! overlay-delete! overlay-clear! overlays-at-point
+          define-face! overlay-put! overlay-put-ranges! overlay-delete! overlay-clear! overlays-at-point
           point mark region-string buffer-substring insert! replace-region! run-process!
           default-directory project-current project-root project-name project-files project-buffers
           project-known-project-roots
+          page-location page-location? page-location-slot page-location-point
           show-page! page-heading page-text page-action page-link workbench-action!
           eval-budget eval-budget!
           define-extension! unload-extension! loaded-extensions on-unload!
+          register-package! registered-packages loaded-packages load-package! reload-package! unload-package!
           review-proposal!
           define-editor-command
           document? document-id document-name document-path document-mode
@@ -26,7 +28,7 @@
           make-transaction transaction-replace! transaction-insert! transaction-delete!
           transaction-select! transaction-commit!
           extension-commands)
-  (import (chezscheme) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
+  (import (chezscheme) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf proposal) open-proposal!)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks))
@@ -79,6 +81,8 @@
   (define (mark) (let-values (((p m) ((context) 'selection))) m))
   (define (buffer-substring a b) ((context) 'view 'read a b))
   (define (overlay-put! name from to face) (set-overlay! (context) name from to face))
+  (define (overlay-put-ranges! name ranges face)
+    (set-overlay-group! (context) name ranges face))
   (define (overlay-delete! name) (remove-overlay! (context) name))
   (define (overlay-clear!) (clear-overlays! (context)))
   (define (overlays-at-point) (overlays-at (context) (point)))
@@ -104,20 +108,24 @@
       ((argv input finish timeout limit)
        (unless (and (list? argv) (pair? argv) (for-all string? argv)
                     (positive? (string-length (car argv))) (string? input)
-                    (procedure? finish) (bitwise-bit-set? (procedure-arity-mask finish) 1))
-         (error 'run-process! "Expected an argument list, input text and a one-argument callback"))
+                    (procedure? finish) (or (bitwise-bit-set? (procedure-arity-mask finish) 1)
+                                            (bitwise-bit-set? (procedure-arity-mask finish) 2)))
+         (error 'run-process! "Expected an argument list, input text and a callback taking output or ctx and output"))
        (when (pending-process) (error 'run-process! "One process per command"))
        (let ((dir (default-directory))
              (args (map string->immutable-string argv)) (text (string->immutable-string input))
-             (p (point)) (m (mark)))
+             (p (point)) (m (mark)) (output-only? (bitwise-bit-set? (procedure-arity-mask finish) 1))
+             (finish (scope-procedure finish)))
          (define (deliver fresh output)
            (let-values (((at anchor) (fresh 'selection)))
              (unless (and (= p at) (eqv? m anchor))
                (error 'run-process! "Stale result discarded. Selection changed")))
-           (extension-call fresh (lambda () (finish output))))
+           (extension-call fresh
+             (lambda () (if output-only? (finish output) (finish fresh output)))))
          (pending-process
-           (lambda (ctx)
-             (ctx 'process "Scheme process" dir args text timeout limit #f deliver)))))))
+           (scope-procedure
+             (lambda (ctx)
+               (ctx 'process "Scheme process" dir args text timeout limit #f deliver))))))))
   (define (extension-call ctx thunk)
     (with-runtime
       (lambda ()
@@ -152,23 +160,19 @@
                  (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 1))
       (error 'editor-command! "Expected a symbol, title and one-argument command"))
     (let* ((s (symbol->string name))
+           (owner (package-command-owner name))
            (same? (lambda (h) (equal? s (vector-ref (car h) 0))))
-           (same-origin? (lambda (row) (equal? (car row) s)))
-           (old-cmd (find same? (runtime-ref 'commands)))
-           (old-origin (find same-origin? (runtime-ref 'origins)))
+           (invoke (scope-procedure proc))
            (h (session-command s (string->immutable-string title) '#()
-                (lambda (ctx) (extension-call ctx (lambda () (proc ctx)))))))
+                (lambda (ctx) (extension-call ctx (lambda () (invoke ctx)))))))
+      (when (and owner (not (and (current-scope) (eq? owner (scope-name (current-scope))))))
+        (error 'editor-command! (format "~a is reserved by package ~a" name owner)))
       (when (or (member s '("insert-text" "gui-edit" "tty-erase" "find-next"))
                 (exists same? (runtime-ref 'base)))
         (error 'editor-command! "Name already used by a profile command" s))
-      (runtime-set! 'commands (cons h (remp same? (runtime-ref 'commands))))
-      (runtime-set! 'origins (cons (cons s (if (standalone-profile?) 'init.scm 'interactive))
-                                   (remp same-origin? (runtime-ref 'origins))))
-      (scope-track! (lambda ()
-                      (let ((cmds (remp same? (runtime-ref 'commands)))
-                            (origs (remp same-origin? (runtime-ref 'origins))))
-                        (runtime-set! 'commands (if old-cmd (cons old-cmd cmds) cmds))
-                        (runtime-set! 'origins (if old-origin (cons old-origin origs) origs)))))
+      (scope-binding! 'commands #f s h)
+      (scope-binding! 'origins #f s (cons s (cond ((current-scope) => scope-name)
+                                                  ((standalone-profile?) 'init.scm) (else 'interactive))))
       name))
   (define-syntax define-interactive
     (syntax-rules ()
@@ -186,32 +190,26 @@
     (unless (and (symbol? name) (boolean? default)
                  (not (memq name '(display-line-numbers display-line-numbers-width syntax-highlighting))))
       (error 'minor-mode "Expected mode symbol and boolean default"))
-    (let ((old-default (assq name (runtime-ref 'defaults)))
-          (old-minor (memq name (minor-modes))))
-      (editor-command! name title
-        (lambda (ctx)
-          (set-mode! name (not (mode-enabled? name)))
-          (format "~a ~a" name (if (mode-enabled? name) "on" "off"))))
-      (runtime-set! 'minors (cons name (remq name (minor-modes))))
-      (set-default! name default)
-      (scope-track! (lambda ()
-                      (unless old-minor
-                        (runtime-set! 'minors (remq name (minor-modes)))
-                        (runtime-set! 'minor-keys (remp (lambda (row) (eq? (car row) name))
-                                                        (runtime-ref 'minor-keys))))
-                      (let ((defs (remp (lambda (row) (eq? (car row) name)) (runtime-ref 'defaults))))
-                        (runtime-set! 'defaults (if old-default (cons old-default defs) defs)))))
-      name))
-  (define (define-extension! name thunk) (with-scope name thunk))
-  (define (unload-extension! name) (unload-scope! name))
+    (editor-command! name title
+      (lambda (ctx)
+        (set-mode! name (not (mode-enabled? name)))
+        (format "~a ~a" name (if (mode-enabled? name) "on" "off"))))
+    (scope-binding! 'minors #f name name)
+    (set-default! name default)
+    name)
+  (define (define-extension! name thunk)
+    (when (package-registered? name) (error 'extension "Name belongs to a registered package" name))
+    (with-scope name thunk))
+  (define (unload-extension! name)
+    (if (package-registered? name) (unload-package! name) (unload-scope! name)))
   (define (loaded-extensions) (loaded-scopes))
   (define (review-proposal! title file-specs) (open-proposal! (context) title file-specs))
   (define (on-unload! proc)
     (unless (and (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 0))
       (error 'on-unload! "Expected a zero-argument procedure"))
     (unless (current-scope)
-      (error 'on-unload! "on-unload! must be called inside define-extension!"))
-    (scope-track! proc))
+      (error 'on-unload! "Expected an extension or package scope"))
+    (scope-track! proc 'on-unload))
 
   (define (result-text x)
     (parameterize ((print-level 5) (print-length 24) (print-graph #t))

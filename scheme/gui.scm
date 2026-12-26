@@ -295,7 +295,7 @@
     (make-project workspace view text selection (lambda () slot) panes prompt choose pick))
   (define pages
     (make-pages workspace view (lambda () slot) panes project pick read-path!
-                (lambda () handlers) (lambda (entry n) (invoke entry n))
+                (lambda (entry n) (invoke entry n))
                 (lambda () (max 1 (- (modulo (pane-term-size (panes 'focused)) 65536) 5))) #t))
   (define-values (show arrange! revision remember-input! refresh-visible! reset-display!)
     (make-cocoa-frames workspace view panes selection (lambda () slot) project pages

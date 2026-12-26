@@ -812,7 +812,7 @@
         (flush-output-port))))
   (define pages
     (make-pages workspace view (lambda () slot) panes project pick read-path!
-                (lambda () handlers) (lambda (entry n) (dispatch entry n))
+                (lambda (entry n) (dispatch entry n))
                 (lambda ()
                   (let* ((size (tty-size))
                          (rects (panes 'rectangles (max 1 (- (modulo size 65536) sidebar-width 1))

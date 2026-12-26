@@ -6,7 +6,7 @@
   (export make-pages)
   (import (chezscheme) (cf cells) (cf hooks) (cf files) (cf navigator) (cf orderless) (cf minibuffer) (cf terminal-buffers)
           (cf kmacro) (cf workbench-history) (cf interactive) (cf special) (cf dired)
-          (only (cf runtime) runtime-ref runtime-set! with-buffer set-local!) (cf org-agenda-edit) (only (cf org-agenda-export) write-agenda!) (only (cf org-date-picker) open-calendar!) (only (cf recovery) content-id))
+          (only (cf runtime) runtime-ref runtime-set! with-buffer set-local! current-scope scope-binding! registered-command) (cf org-agenda-edit) (only (cf org-agenda-export) write-agenda!) (only (cf org-date-picker) open-calendar!) (only (cf recovery) content-id))
 
   (define (short path)
     (let ((home (getenv "HOME")))
@@ -28,7 +28,7 @@
   ;; buffer disables page key dispatch while keeping the buffer live.
   (define-record-type page-buffer (fields (mutable data) (mutable origin)))
 
-  (define (make-pages workspace view focused navigate project pick read-path! handlers invoke width graphical?)
+  (define (make-pages workspace view focused navigate project pick read-path! invoke width graphical?)
     (define page #f)
     (define page-origin #f)
     (define row-starts '#())
@@ -36,7 +36,6 @@
     (define workbench #f)
     (define index 0)
     (define row 0)
-    (define specials '())
     (define home-overrides '())
     ;; Keep the dashboard and the current special view in distinct buffers.
     ;; Restore the target map when a normal buffer switch selects either one.
@@ -117,8 +116,7 @@
                (cond ((< pt (vector-ref row-starts i)) (loop lo i))
                      ((>= pt (vector-ref row-ends i)) (loop (+ i 1) hi))
                      (else i))))))
-    (define (command name)
-      (find (lambda (h) (equal? name (vector-ref (car h) 0))) (handlers)))
+    (define command registered-command)
     (define (active) (and (page-active?) (vector-ref page 0)))
     ;; Dired is a buffer (cf dired). Pages cover Workbench and *Special* views.
     (define (dired-here)
@@ -126,7 +124,7 @@
     (define (dired! path preferred)
       (invoke (session-command "dired" "" '#() (lambda (ctx) (dired-visit ctx path preferred))) 1))
     (define (lookup name)
-      (find (lambda (s) (equal? (special-name s) name)) specials))
+      (cond ((assoc name (runtime-ref 'special-pages)) => cdr) (else #f)))
     (define (current-special) (and (pair? (active)) (lookup (cdr (active)))))
     (define (agenda?) (equal? (active) '(special . "*Org Agenda*")))
     (define agenda-undo '())
@@ -252,7 +250,7 @@
               (when back (navigate 'select back))))))
       "")
     (define (kill!)
-      (let ((s (current-special))) (when s (set! specials (remq s specials))))
+      (let ((s (current-special))) (when s (scope-binding! 'special-pages #f (special-name s) #f)))
       (dispose!))
     ;; On cancellation or failure keep the page and its selection intact.
     (define (leave-on-success thunk)
@@ -441,7 +439,7 @@
         (cond
           ((memq op '(path buffer-path buffer-label buffer-name buffer-directory default-directory project-root))
            (string->immutable-string (apply ctx op args)))
-          ((memq op '(mode selection slot count base-buffer buffer-id buffer-mode buffer-order dirty? untitled? agenda-files commands page-list
+          ((memq op '(mode selection slot count base-buffer buffer-id lookup-id stamp scope buffer-mode buffer-order dirty? untitled? agenda-files commands page-list
                            page-available? recent available? projects project-buffers visible-size visible view))
            (apply ctx op args))
           ((not action?) (error 'page "Read-only page renderer" op))
@@ -625,7 +623,8 @@
                    (procedure? render) (bitwise-bit-set? (procedure-arity-mask render) 1)
                    (string? hint) (list? keys))
         (error 'page "Expected *Name*, one-argument renderer, optional keys and hint"))
-      (let* ((old (lookup name))
+      (let* ((name (string->immutable-string name))
+             (old (lookup name))
              (bindings
               (let loop ((rest keys) (seen '()))
                 (if (null? rest) (reverse seen)
@@ -639,8 +638,10 @@
                       (loop (cdr rest) (cons (cons (car binding) (string-copy (cdr binding))) seen))))))
              (s (make-special (string-copy name) render bindings (string-copy hint) (project-override)
                               (and old (special-selected old)))))
-        (render! s)
-        (set! specials (cons s (remq old specials)))
+        ;; The page recipe belongs to its extension. The read-only
+        ;; auxiliary buffer itself belongs to the editor.
+        (parameterize ((current-scope #f)) (render! s))
+        (scope-binding! 'special-pages #f name (cons name s))
         ""))
     (define show
       (case-lambda
@@ -723,6 +724,7 @@
       (let ((item (target)))
         (cond ((not item) "No action here")
               ((current-special) (call (vector-ref item 0)))
+              ((pair? (active)) (error 'page "Page unavailable"))
               ((vector? item) (run-action! (require-action (vector-ref item 0)) 1))
               ((string? item) (call item))
               ((eq? (car item) 'recent)
@@ -823,7 +825,7 @@
       (case op
         ((request) (apply request args))
         ((reset) (when (page-active?) (dispose!))
-                 (set! home-overrides '()) (set! specials '()))
+                 (set! home-overrides '()) (runtime-set! 'special-pages '()))
         ((kill) (kill!))
         ((available?) (and (allowed? (car args)) (command (car args)) #t))
         ((recent) (let-values (((paths roots) (history))) paths))
@@ -841,7 +843,7 @@
                    (map (lambda (s) (cons (string-copy (special-name s))
                                           (cons 'page (special-name s))))
                         (filter (lambda (s) (not (and j (equal? (workspace 'name j) (special-name s)))))
-                                specials)))))
+                                (map cdr (runtime-ref 'special-pages)))))))
         ((open) (open! (car args)))
         ((directory-selection) (directory-selection))
         ((read-file) (read! (car args) #f))

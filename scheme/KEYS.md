@@ -131,6 +131,7 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 | Current definition or live interaction buffer | C-M-x or M-x ielm, then C-j |
 | Last top-level form, region, accessible buffer | C-x C-e / C-c z R / C-c z B |
 | Load an extension or reload the profile | C-c z L / C-c , R |
+| List, load, reload or unload [local packages](EXTENSIONS.md#local-scheme-packages) | M-x list-packages / load-package / reload-package / unload-package |
 | Local line numbers, relative numbers, syntax | C-c ; n / R / s |
 | Close document or quit | C-x k / C-x C-c |
 

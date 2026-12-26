@@ -1,12 +1,12 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tasks)
   (export make-tasks)
-  (import (chezscheme) (cf tools))
+  (import (chezscheme) (cf tools) (only (cf scope) current-scope scope-live?))
 
   ;; A turn drains a bounded slice of each nonblocking pipe. Publish at
   ;; most one reply per idle turn, outside an input method or key prefix.
   (define-record-type task
-    (fields channel label advance finish (mutable reply)))
+    (fields channel label owner advance finish (mutable reply)))
   (define (pump channel argv bytes timeout limit failure session? binary?)
     (define end (+ (milliseconds) timeout))
     (define chunk (make-bytevector 32768))
@@ -58,6 +58,10 @@
             (set! jobs (remq job jobs))
             (drop! id))))
     (define (prune!)
+      ;; Check committed generations on the next event-loop turn. Killing
+      ;; a worker inside unload would make a failed reload irreversible.
+      (for-each (lambda (job)
+                  (unless (scope-live? (task-owner job)) (drop! (task-channel job)))) jobs)
       (for-each (lambda (s)
                   (unless (owner-live? (caar s)) (drop! (cdr s)))) sessions))
     (define (start! label dir argv input timeout limit failure finish . resident)
@@ -80,7 +84,7 @@
         (when (busy? id) (error 'task "Session already running"))
         (when (and key (not peer) (>= (length sessions) 12)) (error 'task "Close an idle session first"))
         (let* ((binary? (and (pair? resident) (pair? (cdr resident)) (cadr resident)))
-               (job (make-task id label (pump id argv bytes timeout limit failure key binary?) finish #f)))
+               (job (make-task id label (current-scope) (pump id argv bytes timeout limit failure key binary?) finish #f)))
           (guard (c (else (drop! id) (if failure (error 'task failure) (raise c))))
             (unless peer
               (tool-start! id dir argv)
@@ -91,7 +95,7 @@
       (let loop ((i 0))
         (and (< i (string-length s)) (or (char=? #\nul (string-ref s i)) (loop (+ i 1))))))
     (define (poll publish?)
-      (unless (null? sessions) (prune!))
+      (prune!)
       (for-each
         (lambda (job)
           (unless (task-reply job)
@@ -115,7 +119,7 @@
         ((close-session)
          (let ((peer (assoc (car args) sessions)))
            (and peer (begin (drop! (cdr peer)) #t))))
-        ((running?) (unless (null? sessions) (prune!)) (pair? jobs))
+        ((running?) (prune!) (pair? jobs))
         ((saving?) (exists (lambda (j) (equal? (task-label j) "SSH save")) jobs))
         ((poll) (poll (car args)))
         ((stop)

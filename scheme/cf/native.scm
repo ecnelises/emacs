@@ -123,7 +123,9 @@
                   (vector? (vector-ref spec 2)) (for-all string? (vector->list (vector-ref spec 2)))
                   (vector? (vector-ref spec 3)) (for-all arg? (vector->list (vector-ref spec 3)))))))
     (let ((entries
-           (parameterize ((interaction-environment (copy-environment (environment '(chezscheme)) #t))
+           ;; The live evaluator needs mutable top-level locations. Copy
+           ;; the built-in environment directly, once per fresh profile.
+           (parameterize ((interaction-environment (copy-environment (scheme-environment) #t))
                           (library-directories (library-directories))
                           (library-extensions (library-extensions))
                           (command-line (list path)))
