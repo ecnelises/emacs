@@ -74,7 +74,7 @@
         ((7) "Remote file exceeds 16 MiB")
         ((9) "Invalid remote edit")
         ((10) "Remote save refused. Check ownership, links, directory and metadata")
-        ((11) "Remote save failed. Verify contents before retrying")
+        ((11) "Remote save failed. C-x p R to verify before retrying")
         (else "Remote operation failed. Check helper and verify remote contents"))))
 
   ;; Frames may cross arbitrary pipe and UTF-8 boundaries. Advance using
@@ -150,7 +150,9 @@
              (loop (+ i 1)))))))
     (lambda ()
       (when (> (milliseconds) deadline)
-        (error 'remote "Remote request timed out. Verify remote contents before retrying"))
+        (error 'remote (if (eq? op 'PATCH)
+                           "Remote save timed out. C-x p R to verify before retrying"
+                           "Remote request timed out. Verify remote contents before retrying")))
       (let loop ((budget 8))
         (let ((old at))
           (unless (or fresh? (= at (bytevector-length bytes)))
@@ -160,6 +162,7 @@
               (error 'remote
                 (cond (job? "Remote job disconnected. Check host and emacs-remote --job")
                       (fresh? "SSH failed. Check host and emacs-remote --workspace")
+                      ((eq? op 'PATCH) "Remote disconnected. C-x p R to verify before retrying")
                       (else "Remote disconnected. Verify contents before retrying"))))
             (consume! n)
             (cond (completed completed)
@@ -235,7 +238,7 @@
          (and pending
               (let ((write? saving?))
                 (drop!) (reset!)
-                (cond (write? "Cancelled remote save. Verify contents before retrying")
+                (cond (write? "Cancelled remote save. C-x p R to verify before retrying")
                       (job? "Cancelled remote job. Check remote state")
                       (else "Cancelled remote request"))))))))
 

@@ -25,13 +25,16 @@
   (define-record-type (document new-document document?)
     (fields id (mutable label) path key handle dir untitled? directory (mutable original) (mutable name)
             (mutable draft) (mutable saved) (mutable written)
-            (mutable coding) (mutable output) (mutable version)))
+            (mutable coding) (mutable output) (mutable version) (mutable unconfirmed)))
+  ;; One in-memory SSH write per document. Never put its payload in the
+  ;; local recovery store or treat sending a request as an acknowledgement.
+  (define-record-type remote-write (fields stamp text))
   (define-record-type reload (fields slot document coding version text edit))
   (define-record-type staged (fields slot text name growing? publish))
   (define (make-document id label path key handle dir untitled? directory original name draft saved written . codec)
     (let ((coding (if (pair? codec) (car codec) "UTF-8")))
       (new-document id label path key handle dir untitled? directory original name draft saved written
-                    coding coding 'unseen)))
+                    coding coding 'unseen #f)))
 
   (define (expand-path s)
     (when (or (zero? (string-length s)) (memv #\nul (string->list s)))
@@ -258,6 +261,9 @@
           ;; Only the base owns a save point, lock and recovery file.
           (and (= i (view 'base-buffer i))
                (or (not (= (view 'stamp i) (document-saved d)))
+                   ;; Undo may return to the old stamp after the remote
+                   ;; rename succeeded but before its reply was received.
+                   (and (document-unconfirmed d) #t)
                    (not (equal? (document-coding d) (document-output d)))))))
       (define (clone-indirect! source label bounds)
         (let* ((base (view 'base-buffer source)) (original (doc base))
@@ -599,46 +605,56 @@
            ;; Save As preserves its public id, and a closed file can be
            ;; reopened at the same slot while a reply is in flight.
            (let* ((i (car args)) (d (doc i)) (path (document-path d))
-                  (stamp (view 'stamp i)) (saved (document-saved d)))
+                  (stamp (view 'stamp i)) (saved (document-saved d))
+                  (sent (document-unconfirmed d)))
              (unless (ssh-path? path) (error 'ssh "Select an SSH file"))
              (unless (zero? (view 'scope i)) (error 'ssh "Widen before reverting"))
              (lambda (slot fresh prompt)
-               (unless (and (eq? d (doc slot)) (= stamp (view 'stamp slot))
+               (unless (and (eq? d (doc slot)) (eq? sent (document-unconfirmed d))
+                            (= stamp (view 'stamp slot))
                             (= saved (document-saved d)) (zero? (view 'scope slot)))
                  (error 'ssh "Stale remote read discarded. Buffer changed"))
-               (let* ((local (text slot)) (same? (equal? local fresh)))
-                 (unless same?
+               (let* ((local (text slot)) (same? (equal? local fresh))
+                      (confirmed? (and sent (equal? fresh (remote-write-text sent)))))
+                 ;; A lost acknowledgement may arrive indirectly through
+                 ;; a fresh GET. Keep later edits and undo history intact.
+                 (unless (or same? confirmed?)
                    (when (and (dirty? slot)
                               (not (equal? "yes" (prompt
                                 "Replace unsaved edits with remote text? Type yes"))))
                      (error 'ssh "Cancelled"))
                    (let ((edit (format-edit local fresh)))
                      (view 'apply "remote-revert-buffer" (vector edit)
-                           (format-point edit (view 'point slot)) #f)))
-                 ;; Only acknowledge after a successful transaction. Even
-                 ;; if the text already matches, an interrupted write may
-                 ;; have left an older base and a dirty stamp.
-                 (when (and (not same?) (eq? (mode-name (buffer-edit-mode (document-id d) path)) 'org))
-                   (initialize-org-display! (document-id d) view slot fresh #f))
+                           (format-point edit (view 'point slot)) #f))
+                   (when (eq? (mode-name (buffer-edit-mode (document-id d) path)) 'org)
+                     (initialize-org-display! (document-id d) view slot fresh #f)))
                  (document-original-set! d fresh)
-                 (document-saved-set! d (view 'stamp slot))
-                 (if same? "Remote contents verified" "Reverted remote buffer. C-x u to undo")))))
-          ((remote-snapshot)
+                 (document-unconfirmed-set! d #f)
+                 (document-saved-set! d (if (and confirmed? (not same?))
+                                            (remote-write-stamp sent) (view 'stamp slot)))
+                 (cond (same? "Remote contents verified")
+                       (confirmed? "Remote save verified. Newer edits pending")
+                       (else "Reverted remote buffer. C-x u to undo"))))))
+          ((remote-save)
            (let* ((i (car args)) (d (doc i)) (s (text i))
                   (stamp (view 'stamp i)) (path (document-path d)))
+             (define (finish published)
+               (let* ((slot (find-key path)) (live? (and slot (eq? (doc slot) d))))
+                 (when live?
+                   (document-unconfirmed-set! d #f)
+                   (document-original-set! d published)
+                   (document-saved-set! d stamp))
+                 (saved! (and live? d) path published)
+                 (if (and live? (dirty? slot))
+                     "Saved SSH snapshot. Newer edits pending" "Saved SSH file")))
              (unless (ssh-path? path) (error 'ssh "Expected an SSH file"))
              (notify! d 'before-save path s)
-             (values (document-original d) s
-               (lambda (published)
-                 ;; An acknowledged write may be older than the current edit.
-                 ;; Preserve the new text and its unsaved status in that case.
-                 (let ((slot (find-key path)))
-                   (when (and slot (eq? (doc slot) d))
-                     (document-original-set! d published)
-                     (document-saved-set! d stamp))
-                   (saved! (and slot (eq? (doc slot) d) d) path published)
-                   (if (and slot (eq? (doc slot) d) (dirty? slot))
-                       "Saved SSH snapshot. Newer edits pending" "Saved SSH file"))))))
+             ;; Both transports defer finish until polling. A synchronous
+             ;; validation or launch error did not start a new write.
+             (let ((status ((cadr args) (document-original d) s finish)))
+               (unless (equal? s (document-original d))
+                 (document-unconfirmed-set! d (make-remote-write stamp s)))
+               status)))
           ((mode)
            (let ((d (doc (car args)))) (buffer-edit-mode (document-id d) (document-path d))))
           ((change-mode)

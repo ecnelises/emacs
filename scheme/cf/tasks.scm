@@ -130,5 +130,5 @@
               (let ((job (car jobs)))
                 (drop! (task-channel job))
                 (if (equal? (task-label job) "SSH save")
-                    "Cancelled SSH save. Verify remote contents before retrying"
+                    "Cancelled SSH save. C-x p R to verify before retrying"
                     (string-append "Cancelled " (task-label job))))))))))

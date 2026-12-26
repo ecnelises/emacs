@@ -31,6 +31,12 @@ case "$9" in *'$HOME'*|*'测试'*|*'α'*) exit 3;; esac
 echo ssh >> log
 if test -e delayed; then sleep 0.35; fi
 if test -e broken; then exit 255; fi
+if test -e lose-reply; then
+    result=$(/bin/sh -c "$9")
+    test "$result" = "CHEZ1 saved"
+    sleep 0.25
+    exit 255
+fi
 exec /bin/sh -c "$9"
 """)
     ssh.chmod(0o700)
@@ -83,4 +89,15 @@ exec /bin/sh -c "$9"
         send(b"\x01#" + save, b"Saved SSH file")
         assert target.read_text() == "#changed on server\n"
         send(b"\x18\x1b[C", b"*scratch")
+    target.write_text("base\n")
+    with editor(source, "local", initial=uri[:-1].decode(), greeting=b"Opened SSH file", **env) as (send, _):
+        (root / "lose-reply").touch()
+        send(b"Q" + save, b"SSH save running")
+        send("文".encode(), b"SSH failed during save. C-x p R to verify")
+        (root / "lose-reply").unlink()
+        assert target.read_text() == "Qbase\n"
+        send(b"\x18pR", b"Remote save verified. Newer edits pending")
+        assert target.read_text() == "Qbase\n"
+        send(save, b"Saved SSH file")
+        assert target.read_text() == "Q文base\n"
     print("SSH file editing, mode, stale save, cancellation, local rescue and conflict checks passed")

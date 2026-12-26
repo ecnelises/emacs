@@ -50,7 +50,8 @@
         (ssh-command host (string-append "python3 -I -c '" worker "'"))
         (string-append (format "~a ~a ~a ~a\n" (if next "put" "get") (count path) (count old) (count new))
                        path old new)
-        20000 4194368 "SSH failed. Check host, login and remote Python 3"
+        20000 4194368 (if next "SSH failed during save. C-x p R to verify before retrying"
+                                 "SSH failed. Check host, login and remote Python 3")
         (lambda (s)
           (cond ((equal? s "CHEZ1 conflict") (error 'ssh "Remote file changed. Nothing overwritten"))
                 ((equal? s "CHEZ1 refused") (error 'ssh "Remote file refused. Check type, size and permissions"))

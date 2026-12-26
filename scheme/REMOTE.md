@@ -132,8 +132,15 @@ Use `C-x p R` (`M-x remote-revert-buffer`) to fetch the current file
 without writing anything. The native transport opens a fresh connection.
 The same command works in a Python-backed `ssh://` buffer.
 
-- Matching bytes acknowledge a previously uncertain save and mark the
-  current revision clean. No undo entry is created.
+- Matching the current buffer acknowledges the remote contents and marks
+  the current revision clean. No undo entry is created.
+- The editor retains the most recent unconfirmed change in memory until
+  verification, a successful save, replacement or close. If the server
+  matches that write, `C-x p R` updates the save point and keeps subsequent
+  typing or undo intact. `Remote save verified. Newer edits pending`
+  means the local buffer is still dirty. Use `C-x C-s` to save those edits.
+  Even undoing back to the previous save point cannot mark the buffer
+  clean while a change is unconfirmed.
 - If there are unsaved edits and the contents differ, type `yes` to
   replace them or `C-g` to keep them. Use Save As first for a durable
   local copy if needed. There is no automatic merge.

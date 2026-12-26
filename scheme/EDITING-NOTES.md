@@ -152,6 +152,16 @@ Check actual saved bytes, delayed delivery, verification followed by a
 new guarded save, an unrelated external change, cancellation, and both
 transports. No real remote host or personal SSH settings are needed.
 
+With the fix, `check-emacs-openssh` delays two local replies until the
+real file matches the transmitted bytes, then drops the connection.
+Verification preserves the later Y and, in a second trial, the undo
+of Z. The next explicit save is guarded by the newly verified bytes.
+`core.ssh` exercises the same case through the Python helper with
+non-ASCII text. `core.remote-editor` covers conflicting contents,
+cancellation and invalidated replies. No SSH configuration or protocol
+change is required. To roll back, revert the recovery and request code
+together and use local Save As before re-reading interrupted saves.
+
 ## Client and parser latency, December 26, 2026
 
 F/H, high. On macOS arm64 with the daily Release app at `e008ad26fe9`
