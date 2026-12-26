@@ -27,6 +27,10 @@ split installations, -DEMACS_CHEZ_MACHINE=/path/to/machine with
 scheme.h, libkernel.a, liblz4.a, libz.a, petite.boot and chez.boot
 (or scheme.boot). If the installation omits the Chez LICENSE and NOTICE,
 set -DEMACS_CHEZ_NOTICES=/path/to/chez-source before packaging.
+For an uninstalled Unix source build, point EMACS_CHEZ_EXECUTABLE at
+the matching <workarea>/bin/<machine>/scheme. The daily preset also
+finds the boot, zlib and lz4 directories in that workarea and builds
+the precompiled Scheme library used at startup.
 
     cmake --preset daily
     cmake --build --preset daily
