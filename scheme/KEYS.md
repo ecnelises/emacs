@@ -331,6 +331,22 @@ and [native workspaces](REMOTE.md) before saving over SSH. Cocoa defaults
 to [Metal](METAL.md). Use `M-x renderer-status` to inspect the active
 pane or `M-x metal-mode` to toggle the renderer.
 
+## Markdown and GFM
+
+| Keys | Action |
+| --- | --- |
+| `RET` / `M-RET` | Continue a list or blockquote / split an item or start a list |
+| `C-c C-c` / `C-c C-x C-b` | Toggle tasks on the current line or in the selection |
+| `C-c C-n` / `C-c C-p` | Next or previous heading |
+| `C-c C-f` / `C-c C-b` / `C-c C-u` | Next sibling, previous sibling or parent |
+| `C-c @` | Select the section including subheadings |
+| `M-left` / `M-right` | Promote or demote the current heading |
+| `M-S-left` / `M-S-right` | Promote or demote its entire subtree |
+
+The task command adds checkboxes to ordinary items when there are no
+tasks in the selection. A mixed selection of tasks is checked together.
+Use `C-x u` once to undo the batch.
+
 ## Editing with the GNU prefix keys
 
 | Key | Action |
