@@ -144,13 +144,19 @@ main (void)
 
       ProbeCanvas *canvas = make_canvas (view);
       canvas.deny = 2;
-      submit (canvas, view, packet (view, NSColor.blackColor));
+      __block int replaced = 0, retired = 0;
+      CFTextFrame *superseded = packet (view, NSColor.blackColor);
+      superseded.timer = ^(CFFrameStage stage, double stamp) {
+        if (stage == CFFrameCoalesced && stamp > 0) ++replaced;
+      };
+      submit (canvas, view, superseded);
       CHECK (await (^{ return [canvas.metrics[@"drawableTimeouts"] boolValue]; }));
       for (int i = 0; i < 30; ++i) submit (canvas, view, packet (view, NSColor.blackColor));
       submit (canvas, view, packet (view, NSColor.whiteColor));
       CHECK (await (^BOOL{ return canvas.readback != nil; }));
       CHECK (!canvas.failed && canvas.requests == 3);
       CHECK ([canvas.metrics[@"coalesced"] intValue] == 31);
+      CHECK (replaced == 1);
       CHECK ([canvas.metrics[@"completed"] intValue] == 1);
       CHECK (((const uint8_t *)canvas.readback.bytes)[0] == 255);
       // One new miss after a success must not exhaust the old retry budget.
@@ -159,8 +165,13 @@ main (void)
       CHECK (await (^BOOL{ return [canvas.metrics[@"completed"] intValue] == 2; }));
       CHECK (canvas.requests == 5 && ((const uint8_t *)canvas.readback.bytes)[0] == 0);
       canvas.deny = NSUIntegerMax;
-      submit (canvas, view, packet (view, NSColor.whiteColor));
+      CFTextFrame *cancelled = packet (view, NSColor.whiteColor);
+      cancelled.timer = ^(CFFrameStage stage, double stamp) {
+        if (stage == CFFrameRetired && stamp > 0) ++retired;
+      };
+      submit (canvas, view, cancelled);
       CHECK (await (^{ return canvas.failed; }));
+      CHECK (retired == 1);
       CHECK (canvas.requests == 8 && [canvas.metrics[@"drawableTimeouts"] intValue] == 6);
       [canvas detach];
 
@@ -171,7 +182,11 @@ main (void)
       blocked.resume = dispatch_semaphore_create (0);
       submit (blocked, view, packet (view, NSColor.whiteColor));
       CHECK (await (^BOOL{ return !dispatch_semaphore_wait (blocked.acquired, DISPATCH_TIME_NOW); }));
+      CFTextFrame *pending = packet (view, NSColor.whiteColor);
+      pending.timer = cancelled.timer;
+      submit (blocked, view, pending);
       [blocked detach];
+      CHECK (retired == 2);
       NSMutableArray *stale = [NSMutableArray array];
       for (int i = 0; i < 48; ++i)
         {

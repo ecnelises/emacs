@@ -3,7 +3,7 @@
 ;; starts, so terminal and batch hosts can load the same library bundle.
 (library (cf cocoa-display)
   (export make-cocoa-display)
-  (import (chezscheme) (cf runtime) (cf hooks) (cf display) (cf decorations)
+  (import (chezscheme) (cf runtime) (cf hooks) (cf display) (cf decorations) (cf timing)
           (cf inline) (cf org-inline) (cf org-layout) (cf org-table-guide)
           (cf rectangle) (only (cf syntax) syntax-issue syntax-grammar-directory))
 
@@ -80,19 +80,23 @@
         (fold-view id out (length folds))))
 
     (define (send-styles id slot theme marks diagnostics window semantic rectangle focus preserve)
+      (input-phase "syntax")
       (let* ((data (style-for slot)) (issue (and data (syntax-issue data)))
              (normal (decorate-spans slot data marks diagnostics (buffer-value 'syntax-highlighting) window semantic))
              (spans (if rectangle (vector-append normal (rectangle-spans view rectangle)) normal))
              (n (vector-length spans)) (out (make-bytevector (* n 12))))
+        (input-phase "styled")
         (do ((i 0 (+ i 1))) ((= i n))
           (let ((span (vector-ref spans i)) (k (* i 12)))
             (bytevector-u32-native-set! out k (view 'to-utf16 (vector-ref span 0)))
             (bytevector-u32-native-set! out (+ k 4) (view 'to-utf16 (vector-ref span 1)))
             (bytevector-u32-native-set! out (+ k 8) (vector-ref span 2))))
+        (input-phase "attributes")
         (styles id theme out n (if issue (view 'to-utf16 (car issue)) -1)
                 (if focus (view 'to-utf16 (car focus)) -1)
                 (if focus (view 'to-utf16 (cdr focus)) -1)
-                preserve)))
+                preserve)
+        (input-phase "applied")))
 
     (define (send-workbench id home)
       (when home
@@ -185,7 +189,7 @@
         (unless (and same-text? same-folds?) (send-folds id folds)))
 
       (define window
-        (begin (layout!)
+        (begin (input-phase "layout") (layout!) (input-phase "laid-out")
                (and (buffer-value 'syntax-highlighting) (windowed-syntax? mode (view 'size))
                     (visible-groups id folds))))
       (define rectangle (rectangle-columns view point mark))

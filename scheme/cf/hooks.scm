@@ -10,7 +10,7 @@
           editor-formatter! editor-server! editor-debug-adapter! editor-remote-server! editor-remote-helper! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
           editor-mode! editor-interpreter! registered-modes mode-for-file mode-name mode-indent mode-comment current-edit-mode)
-  (import (chezscheme) (cf scope) (cf budget))
+  (import (chezscheme) (cf scope) (cf budget) (cf timing))
 
   ;; Publish a complete profile only after loading and validation succeed.
   (define-record-type registry
@@ -227,7 +227,9 @@
       (lambda (entry)
         (when (and (eq? event (car entry)) (scope-live? (cadr entry)))
           (parameterize ((exit-handler (lambda args (error 'hook "Cannot exit from an editor hook"))))
-            (run-with-budget (lambda () (invoke (caddr entry)))))))
+            (input-phase "hook")
+            (run-with-budget (lambda () (invoke (caddr entry))))
+            (input-phase "hooked"))))
       (runtime-ref 'editor-hooks)))
 
   (define (file-hook! event callback)

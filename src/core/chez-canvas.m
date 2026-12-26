@@ -395,7 +395,9 @@ p95 (const double *samples, NSUInteger count)
 {
   atomic_store (&detached, true);
   owner = nil;
-  @synchronized (self) { next = nil; }
+  CFFrameTimer retired;
+  @synchronized (self) { retired = next.timer; next = nil; }
+  if (retired) retired (CFFrameRetired, CACurrentMediaTime ());
   [layer removeFromSuperlayer];
 }
 
@@ -424,11 +426,14 @@ p95 (const double *samples, NSUInteger count)
   layer.frame = visible;
   frame->start = CACurrentMediaTime ();
   prepare[offered++ % 128] = (frame->start - start) * 1000.;
+  if (frame.timer) frame.timer (CFFrameOffered, frame->start);
+  CFFrameTimer replaced = nil;
   @synchronized (self)
     {
-      if (next) coalesced++;
+      if (next) { coalesced++; replaced = next.timer; }
       next = frame;
     }
+  if (replaced) replaced (CFFrameCoalesced, frame->start);
   if (!busy) [self enqueue];
 }
 
@@ -440,7 +445,9 @@ p95 (const double *samples, NSUInteger count)
   if (!ok)
     {
       _failed = YES;
+      CFFrameTimer skipped = next.timer;
       next = nil;
+      if (skipped) skipped (CFFrameRetired, CACurrentMediaTime ());
       [owner setNeedsDisplay:YES];
     }
   else if (next) [self enqueue];
@@ -525,11 +532,13 @@ p95 (const double *samples, NSUInteger count)
       [blit endEncoding];
     }
   CFTimeInterval start = frame->start;
+  CFFrameTimer timer = frame.timer;
   if (@available (macOS 10.15.4, *))
     {
       __weak CFMetalCanvas *weak = self;
       [drawable addPresentedHandler:^(id<MTLDrawable> shown){
         CFTimeInterval when = shown.presentedTime;
+        if (timer) timer (CFFramePresented, when);
         dispatch_async (dispatch_get_main_queue (), ^{
           CFMetalCanvas *canvas = weak;
           if (!canvas) return;
@@ -547,6 +556,12 @@ p95 (const double *samples, NSUInteger count)
   [command presentDrawable:drawable];
   [command addCompletedHandler:^(id<MTLCommandBuffer> done){
     BOOL success = done.status == MTLCommandBufferStatusCompleted;
+    if (timer)
+      {
+        if (!success) timer (CFFrameFailed, CACurrentMediaTime ());
+        timer (CFFrameGPUStart, done.GPUStartTime);
+        timer (CFFrameGPUEnd, done.GPUEndTime);
+      }
     if (!success)
       {
         atomic_fetch_add (&self->engine->failures, 1);
@@ -589,6 +604,7 @@ p95 (const double *samples, NSUInteger count)
       [self finish:success];
     });
   }];
+  if (timer) timer (CFFrameCommit, CACurrentMediaTime ());
   [command commit];
   return YES;
 }

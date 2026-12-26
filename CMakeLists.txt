@@ -257,6 +257,17 @@ if(BUILD_TESTING)
       target_compile_options(chez_gui_probe PRIVATE -fobjc-arc)
       target_link_libraries(chez_gui_probe PRIVATE "-framework Cocoa")
       if(TARGET emacs)
+        if(CHEZ_TEST_PYTHON)
+          add_library(chez_input_probe MODULE EXCLUDE_FROM_ALL test/core/chez-input.m)
+          target_include_directories(chez_input_probe PRIVATE src)
+          target_compile_options(chez_input_probe PRIVATE -fobjc-arc)
+          target_link_libraries(chez_input_probe PRIVATE "-framework Cocoa" "-framework QuartzCore")
+          add_custom_target(check-emacs-input
+            COMMAND "${CHEZ_TEST_PYTHON}" "${PROJECT_SOURCE_DIR}/test/core/cocoa-bench.py"
+              "$<TARGET_FILE:emacs>" "$<TARGET_FILE:chez_input_probe>" "${chez_share}"
+              --rounds 1 --pairs 8
+            DEPENDS chez_input_probe emacs USES_TERMINAL VERBATIM)
+        endif()
         add_library(chez_ui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-ui.m)
         target_compile_options(chez_ui_probe PRIVATE -fobjc-arc)
         target_link_libraries(chez_ui_probe PRIVATE "-framework Cocoa")

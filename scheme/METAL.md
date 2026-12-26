@@ -136,6 +136,50 @@ the sidebar, line numbers, Workbench and emoji font selection. Set
 Only the fixture enables the direct readback switch. The last two targets
 exercise the editing workflow with the default and reference backends.
 
+## Timing one key and its first changed frame
+
+On macOS run `cmake --build --preset daily --target check-emacs-input`
+for a short check, then start with a new output file. The target builds
+the test module. No changes to a personal profile are needed.
+
+```sh
+python3 test/core/cocoa-bench.py out/daily/revemacs \
+  out/daily/libchez_input_probe.so out/daily/share/chez-emacs \
+  --case cpp --output cocoa-input.jsonl
+```
+
+Each of five rounds reverses the order of Metal and AppKit. Each session
+visits an isolated fixture with a copy of the bundled profile, discards
+six warmup pairs from the summary, checks 200 insert/delete pairs and
+compares the saved bytes. The JSONL keeps warmups. Use repeated `--profile`
+options for `minimal`, `default`, `no-syntax`, `no-completion` and `hooks`.
+The minimal profile keeps the same fonts and modes for the fixtures,
+omits optional commands and services, and disables syntax and automatic
+completion. The hooks variant adds an empty before and after callback.
+Use repeated `--level control --level frames --level full` to measure
+observer cost. The common clock starts at posting a synthetic key to
+NSApp. Control keeps just the text storage change observer and edit
+checks. Frames adds dispatch and drawing. Full also times Scheme,
+including hooks, style generation, applying attributes and layout setup.
+Heap traffic and collection time include the observer itself.
+
+Most timestamps are nanoseconds relative to posting that input.
+`post_ns` is relative to the first post. Fields ending in `_ns` other than
+`post_ns` are accumulated durations. The first draw of the changed text
+gets a token that stays with that frame on the render queue. A later
+blink or redraw cannot supply a missing timestamp. The summary counts
+inputs with no draw, replaced or retired frames, submissions with no
+feedback and zero timestamps separately. Only Metal reports actual
+drawable presentation. GPU completion and AppKit draw completion do
+not measure it. Physical keyboard and panel delays are outside the test.
+
+Background windows can be fully occluded. Use `--visible` to order the
+test window in front without activating the app, and `--require-presentation`
+to require positive Metal feedback in every measured session. The
+display maximum in the output is not a measurement of the active refresh
+rate. Keep the display, power source and load stable. Run without GPU
+validation, screenshots or readback.
+
 ## Baseline before 2× Core Text masks, 2026-12-21
 
 The direct atlas test renders the same 1,024 distinct CJK glyphs twice.

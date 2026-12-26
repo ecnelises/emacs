@@ -655,6 +655,7 @@ static int requested = -1;
       return;
     }
   CFTextFrame *packet = [[CFTextFrame alloc] initWithView:self visible:visible scale:scale];
+  if (_inputTimer) packet.timer = [_inputTimer frameStartingAt:start];
   CFMetalLayoutManager *manager = (CFMetalLayoutManager *)self.layoutManager;
   NSPoint origin = self.textContainerOrigin;
   NSRange glyphs = [manager glyphRangeForBoundingRect:NSOffsetRect (visible, -origin.x, -origin.y)
@@ -700,7 +701,9 @@ static int requested = -1;
     }
   if (!enabled)
     {
+      CFFrameTimer timer = _inputTimer ? [_inputTimer frameStartingAt:CACurrentMediaTime ()] : nil;
       [self drawBacking:dirty];
+      if (timer) timer (CFFrameAppKitDrawn, CACurrentMediaTime ());
       return;
     }
   CGFloat scale = self.window.backingScaleFactor;

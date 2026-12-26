@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import <Cocoa/Cocoa.h>
+#import "chez-timing.h"
 
 // The layout thread owns a frame until submission. The renderer takes
 // only positioned glyph IDs, retained fonts, colors and backing pixels.
 @interface CFTextFrame : NSObject
+@property (nonatomic, copy) CFFrameTimer timer;
 - (instancetype)initWithView:(NSView *)view visible:(NSRect)visible scale:(CGFloat)scale;
 - (void)glyphs:(const CGGlyph *)glyphs positions:(const CGPoint *)positions
          count:(NSInteger)count font:(NSFont *)font ink:(NSColor *)ink

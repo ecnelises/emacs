@@ -15,6 +15,7 @@
 
 (import (only (cf org-speed) org-speed-entry) (only (cf org-typing) org-input-line?) (only (cf text-flow) writing-mode?) (cf kmacro) (cf isearch) (cf arguments))
 (import (cf terminal-buffers) (cf term) (only (cf proposal) open-proposal!))
+(import (cf timing))
 (define term-mode (foreign-procedure "cf_gui_term_mode" (int) void))
 (define page-mode (foreign-procedure "cf_gui_page_mode" (int) void))
 (define pane-term-size (foreign-procedure "cf_gui_pane_term_size" (int) unsigned))
@@ -650,6 +651,7 @@
                           (with-buffer (workspace 'id slot) (mode-name (workspace 'mode slot))
                             (lambda () (or (writing-mode?) (org-input-line? view selection))))) 4 0)))
     (let ((action (if quit-requested? 1 (next-event fields))))
+      (input-phase "enter")
       (set! quit-requested? #f)
       (unless (memv action '(12 58)) (clear-key-hints!))
       (when
@@ -674,7 +676,7 @@
                  (when (positive? (scrolled?))
                    (refresh-visible!))
                  #t)
-                (else (dispatch action) (poll-terminal) (workspace 'tick)
+                (else (dispatch action) (input-phase "dispatched") (poll-terminal) (workspace 'tick)
                       (let* ((idle? (and (not prefix) (not console-size) (= action 12)))
                              (done (life 'poll (and (not (pages 'page)) idle?) idle?)))
                         (cond ((eq? done 'server-shutdown) (life 'discard) #f)
@@ -691,6 +693,7 @@
                                #t)
                               ((eq? done 'redisplay) (show) #t)
                               (else (when done (dismiss!) (show) (report done)) #t))))))
+        (input-phase "done")
         (loop))))
   ;; A before-close hook can still veto discard. Once it succeeds,
   ;; shutting down services must never resume the editor command loop.

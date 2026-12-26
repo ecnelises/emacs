@@ -2494,6 +2494,8 @@ cf_gui_next (unsigned char *result)
                 continue;
               }
           }
+        if (event.type == NSEventTypeKeyDown && v.inputTimer)
+          [v.inputTimer dequeuedKeyAt:event.timestamp];
         // Some input sources report lower-case key equivalents even
         // with Shift held. Dispatch history and reload explicitly.
         NSString *key = event.type == NSEventTypeKeyDown
