@@ -317,12 +317,84 @@ checkEditingUI (void)
         key (w, @"x", 7, ctrl);
         key (w, @"s", 1, ctrl);
         break;
-      default:
+      case 10:
         if (![bar.string containsString:@"Saved"]) return;
         REQUIRE (!w.documentEdited && v.selectedRange.location == v.string.length);
         NSLog (@"Completion, UTF-16 caret, undo, repeated typing and literal z passed");
+        // One AppKit dispatch can select and immediately start composing.
+        // The original range must survive all preedit replacements.
+        v.selectedRange = NSMakeRange (0, 2);
+        [v setMarkedText:@"zhong" selectedRange:NSMakeRange (5, 0)
+        replacementRange:v.selectedRange];
+        [v setMarkedText:@"中文" selectedRange:NSMakeRange (2, 0)
+        replacementRange:NSMakeRange (NSNotFound, 0)];
+        REQUIRE (v.hasMarkedText);
+        [v insertText:@"中文" replacementRange:NSMakeRange (NSNotFound, 0)];
+        break;
+      case 11:
+        if (![v.string isEqualToString:@"中文 squareLocal sqaaabz"]) return;
+        REQUIRE (!v.hasMarkedText && w.documentEdited);
+        key (w, @"x", 7, ctrl);
+        key (w, @"u", 32, 0);
+        break;
+      default:
+        if (![v.string isEqualToString:@"😀 squareLocal sqaaabz"]) return;
+        REQUIRE (!w.documentEdited && NSEqualRanges (v.selectedRange, NSMakeRange (0, 2)));
+        NSLog (@"Same-event marked text replacement restored the original emoji selection");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
+      }
+    step++;
+  }];
+}
+
+static void
+checkSourceUI (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    static NSColor *comment;
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    if (++attempts > 90) { NSLog (@"Source window timeout at %d", step); exit (2); }
+    if (![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    NSTextView *v = (NSTextView *)w.firstResponder;
+    if (v.isFieldEditor || !ready (v) || ![v.string hasPrefix:@"int first"]) return;
+    if (step == 0)
+      {
+        comment = attribute (v, @"/*", NSForegroundColorAttributeName);
+        NSColor *keyword = attribute (v, @"int", NSForegroundColorAttributeName);
+        if (!comment || !keyword || !hasInk (v, @"int", keyword)) return;
+        REQUIRE (v.string.length > 65536 && ![comment isEqual:keyword]);
+        [v scrollRangeToVisible:[v.string rangeOfString:@"FinalComment\n*/\nint last = 7491;"]];
+      }
+    else
+      {
+        NSColor *tail = attribute (v, @"FinalComment", NSForegroundColorAttributeName);
+        NSColor *number = attribute (v, @"7491", NSForegroundColorAttributeName);
+        if (!tail || !number || !hasInk (v, @"FinalComment", tail) || !hasInk (v, @"7491", number)) return;
+        REQUIRE ([tail isEqual:comment] && ![tail isEqual:number]);
+        if (step == 1)
+          {
+            v.selectedRange = NSMakeRange (v.string.length, 0);
+            [v insertText:@"文😀" replacementRange:v.selectedRange];
+          }
+        else if (step == 2)
+          {
+            if (![v.string hasSuffix:@"文😀"]) return;
+            REQUIRE (w.documentEdited && v.selectedRange.location == v.string.length);
+            key (w, @"x", 7, NSEventModifierFlagControl);
+            key (w, @"u", 32, 0);
+          }
+        else
+          {
+            if (![v.string hasSuffix:@"7491;\n"]) return;
+            REQUIRE (!w.documentEdited && v.selectedRange.location == v.string.length);
+            NSLog (@"Large C++ window, comment state, Metal glyph colors and undo passed");
+            [timer invalidate];
+            key (w, @"q", 12, NSEventModifierFlagCommand);
+          }
       }
     step++;
   }];
@@ -748,6 +820,7 @@ void
 cf_ui_test (void)
 {
   if (getenv ("CF_UI_EDIT")) { checkEditingUI (); return; }
+  if (getenv ("CF_UI_SOURCE")) { checkSourceUI (); return; }
   if (getenv ("CF_UI_ORG_EDIT")) { checkOrgEditingUI (); return; }
   if (getenv ("CF_UI_LSP")) { checkLanguageUI (); return; }
   [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(NSTimer *timer) {

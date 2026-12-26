@@ -172,7 +172,7 @@
   (define workspace (attach text switch view))
   (define panes
     (make-panes workspace view (lambda (i) (switch i) (set! slot i))))
-  (define fields (make-bytevector 40))
+  (define fields (make-bytevector 56))
   (define (field i) (bytevector-u64-native-ref fields (* i 8)))
   (define (dirty? i) (workspace 'dirty? i))
   (define isearch (make-isearch workspace view selection (lambda () slot)))
@@ -262,6 +262,13 @@
                (text (substring s head (- k tail))))
           (when (= action 44) (set! pasted (cons (+ a head) text)))
           (unless (equal? s old)
+            ;; The pre-input selection may have changed in this same
+            ;; AppKit event. Its UTF-16 positions address the old draft.
+            ;; A zero anchor field means Scheme already has the selection.
+            (when (positive? (field 5))
+              (let ((anchor (view 'from-utf16 (- (field 5) 1)))
+                    (point (view 'from-utf16 (field 6))))
+                (view 'seek point (and (not (= point anchor)) anchor))))
             (when (memv action '(6 44))
               (if (string=? text "")
                   (record-command! "backward-delete-char")

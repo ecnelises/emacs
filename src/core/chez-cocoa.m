@@ -46,6 +46,7 @@
 @property NSUInteger prefix, suffix, baseLength;
 @property NSUInteger clickOffset;
 @property NSRange lastSelection;
+@property NSUInteger inputAnchor, inputPoint;
 @property NSData *payload;
 // A changed selection is delivered and acknowledged before a queued key.
 // Keep its input independent of the payload of the event being delivered.
@@ -511,6 +512,22 @@ rgb (unsigned value)
   fields[3] = point;
 }
 
+// AppKit can change the selection and insert text in a single event.
+// Once text storage has changed, the old endpoints no longer refer to
+// its string. Capture them before the first replacement, including IME
+// composition, so undo can restore the selection the user typed over.
+- (void)rememberInputSelection
+{
+  if (self != host.view || host.syncing || host.composed || self.hasMarkedText
+      || host.prefix != NSNotFound) return;
+  NSRange r = self.selectedRange;
+  host.inputAnchor = 0;
+  if (r.location == NSNotFound || NSMaxRange (r) > host.baseLength
+      || NSEqualRanges (r, host.lastSelection)) return;
+  host.inputPoint = self.activeEnd;
+  host.inputAnchor = 1 + (host.inputPoint == r.location ? NSMaxRange (r) : r.location);
+}
+
 - (void)viewportMoved:(NSNotification *)note
 {
   [super viewportMoved:note];
@@ -742,6 +759,7 @@ void cf_gui_scroll_to (int pane, size_t index)
 }
 - (BOOL)readSelectionFromPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type
 {
+  [self rememberInputSelection];
   BOOL ok = [super readSelectionFromPasteboard:board type:type];
   // Record only the text AppKit actually committed. Never poll or read
   // the system pasteboard in the background.
@@ -872,6 +890,7 @@ void cf_gui_scroll_to (int pane, size_t index)
 }
 - (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)range
 {
+  [self rememberInputSelection];
   [self clearPreeditRules];
   if (self == host.view) host.composed = YES;
   // Keep clause boundaries, underlines and input-method metadata intact.
@@ -931,6 +950,7 @@ void cf_gui_scroll_to (int pane, size_t index)
   // This is a plain-text editor. A commit may carry a proportional font
   // even without a preceding setMarkedText: (e.g. direct English input).
   if ([text isKindOfClass:NSAttributedString.class]) text = [text string];
+  [self rememberInputSelection];
   [super insertText:text replacementRange:range];
 }
 - (void)insertNewline:(id)sender
@@ -1024,6 +1044,7 @@ present_window (NSWindow *window)
   self.baseLength = self.view.string.length;
   self.prefix = self.suffix = NSNotFound;
   self.lastSelection = self.view.selectedRange;
+  self.inputAnchor = self.inputPoint = 0;
   self.payload = nil;
   self.pasted = NO;
   self.composed = NO;
@@ -2366,7 +2387,7 @@ cf_gui_next (unsigned char *result)
                     if (!host.payload)
                       return -1;
                   }
-                uint64_t fields[] = {a, b, 0, 0, host.payload.length};
+                uint64_t fields[] = {a, b, 0, 0, host.payload.length, host.inputAnchor, host.inputPoint};
                 [(CFCodeView *)v publishSelection:fields];
                 memcpy (result, fields, sizeof fields);
                 return edit ? (host.pasted ? 44 : host.composed ? 60 : 6) : 7;

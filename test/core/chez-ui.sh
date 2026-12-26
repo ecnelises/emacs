@@ -5,12 +5,12 @@ set -eu
 dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
-unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT
+unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT CF_UI_SOURCE
 if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
-trap 'rm -f "$dir/capture.org" "$dir/lists.org" "$dir/hints.c" "$dir/input.c" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$long"; rmdir "$dir/folder" "$dir"' EXIT
+trap 'rm -f "$dir/capture.org" "$dir/lists.org" "$dir/hints.c" "$dir/input.c" "$dir/window.cpp" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$long"; rmdir "$dir/folder" "$dir"' EXIT
 mkdir "$dir/folder"
 cp "$(dirname "$0")/../../doc/lispintro/cons-3.png" "$dir/folder/preview.png"
 for i in $(seq 1 40); do touch "$dir/folder/row-$i.txt"; done
@@ -64,6 +64,8 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then
   printf '😀 squareLocal sq' > "$dir/input.c"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/input.c"
   printf '😀 squareLocal sqaaabz' | cmp - "$dir/input.c"
+  awk 'BEGIN {print "int first = 42; /* 中文😀"; for(i=0;i<5000;i++) print "ignored content"; print "FinalComment\n*/\nint last = 7491;"}' > "$dir/window.cpp"
+  HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_SOURCE=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/window.cpp"
   if [ -n "${CHEZ_UI_ONLY_EDIT:-}" ]; then exit 0; fi
 fi
 if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
