@@ -227,6 +227,8 @@ if(BUILD_TESTING)
     add_test(NAME core.chez-changes COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-changes.scm" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/scheme")
+    add_test(NAME core.chez-ranges COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
+      "${PROJECT_SOURCE_DIR}/test/core/chez-ranges.scm" "$<TARGET_FILE:chez_text>")
     add_test(NAME core.chez-native COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
       "${PROJECT_SOURCE_DIR}/test/core/chez-native.scm" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/scheme/init.scm")

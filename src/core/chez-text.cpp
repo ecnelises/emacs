@@ -6,6 +6,7 @@
 #include <cstring>
 #include <atomic>
 #include <map>
+#include <vector>
 
 using namespace emacs::text;
 
@@ -39,6 +40,54 @@ struct EditMap
           at = emacs_map_offset (at, e.start, e.start + e.characters, e.end - e.start, bias);
         }
     return previous ? previous->backward (at, bias) : at;
+  }
+
+  // A property on a character is different from a marker between
+  // characters. Preserve the exact surviving pieces of the old text,
+  // even when a replacement repeats the same bytes. Each batch uses
+  // the coordinates in effect immediately before that batch.
+  struct Run { size_t start, end, target; };
+  std::vector<Run> survivors (size_t length) const
+  {
+    std::vector<const EditMap *> chain;
+    for (auto step = this; step; step = step->previous.get ())
+      chain.push_back (step);
+    std::vector<Run> runs, next;
+    if (length) runs.push_back ({0, length, 0});
+    for (auto step = chain.rbegin (); step != chain.rend (); ++step)
+      for (const auto &batch : (*step)->batches)
+        {
+          if (runs.empty ()) return runs;
+          next.clear ();
+          size_t from = 0, to = 0;
+          auto run = runs.begin ();
+          // Intersect each retained gap with the ordered runs from
+          // earlier batches. Completely new text has no source range.
+          auto retain = [&] (size_t end) {
+            while (run != runs.end () && run->target < end)
+              {
+                auto limit = run->target + (run->end - run->start);
+                auto a = std::max (from, run->target);
+                auto b = std::min (end, limit);
+                if (a < b)
+                  next.push_back ({run->start + (a - run->target),
+                                   run->start + (b - run->target), to + (a - from)});
+                if (limit > end) break;
+                ++run;
+              }
+            to += end - from;
+          };
+          for (const auto &edit : batch)
+            {
+              retain (edit.start);
+              from = edit.end;
+              to += edit.characters;
+            }
+          retain (length);
+          length = to;
+          runs.swap (next);
+        }
+    return runs;
   }
 };
 
@@ -302,6 +351,40 @@ cf_text_relocate (const Draft *before, const Draft *after, size_t at) noexcept
     return before->edit->positions->backward (at);
   return -1;
 }
+
+// Triples of absolute scalar positions (old start, old end, new start).
+// A short output buffer receives nothing and the caller gets the number
+// of triples needed. Reversing an edit exchanges the two coordinates.
+ptrdiff_t
+cf_text_surviving_ranges (const Draft *before, const Draft *after,
+                          unsigned char *out, size_t capacity) noexcept
+try
+  {
+    bool undo = before->stamp > after->stamp;
+    const auto *parent = undo ? after : before;
+    const auto *child = undo ? before : after;
+    auto length = parent->buffer.snapshot ().text ().characters ();
+    std::vector<EditMap::Run> runs;
+    if (parent->stamp == child->stamp)
+      {
+        if (length) runs.push_back ({0, length, 0});
+      }
+    else if (child->edit && child->edit->parent == parent->stamp)
+      runs = child->edit->positions->survivors (length);
+    else
+      return -1;
+    if (runs.size () <= capacity && out)
+      for (auto [a, b, target] : runs)
+        {
+          auto size = b - a;
+          if (undo) std::swap (a, target);
+          uint64_t row[] = {a, a + size, target};
+          std::memcpy (out, row, sizeof row);
+          out += sizeof row;
+        }
+    return ptrdiff_t (runs.size ());
+  }
+catch (...) { return -1; }
 
 // Reuse the writer's rope and journal, never its accessible range or
 // window selections. Both ends of a restriction include boundary inserts.
