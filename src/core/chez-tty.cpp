@@ -14,6 +14,7 @@
 #include <unistd.h>
 #ifdef __APPLE__
 # include <copyfile.h>
+# include <sys/random.h>
 #elif defined __linux__
 # include <sys/xattr.h>
 #endif
@@ -65,6 +66,12 @@ matches (int fd, const char *expected, size_t n)
 }
 
 extern "C" {
+int
+cf_uuid_bytes (unsigned char *out) noexcept
+{
+  return getentropy (out, 16) == 0;
+}
+
 // Resolve directory aliases, retaining the final component because
 // guarded saves deliberately refuse to replace a symbolic link.
 int

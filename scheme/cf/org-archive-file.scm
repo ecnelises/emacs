@@ -6,6 +6,7 @@
   (import (chezscheme) (cf interactive) (cf org-outline) (cf org-startup) (cf org-tree)
           (cf org-properties) (cf org-planning) (cf org-calendar) (cf files)
           (only (cf org-capture) org-locate-datetree)
+          (only (cf org-id) org-subtree-ids org-check-archive-ids org-note-id-destination)
           (only (cf arguments) current-prefix-argument)
           (only (cf decorations) fold-org-entries!)
           (only (cf recovery) content-id)
@@ -143,11 +144,12 @@
                (values p (+ depth step) (string-append (end-line (substring text 0 p) eol) eol)))
              (values (string-length text) (+ depth step)
                      (string-append (end-line text eol) eol heading eol eol)))))))
-  (define (archive-one initial rows h file heading same? now)
+  (define (archive-one initial rows h file heading same? now check-ids)
     (define target (org-scan initial))
     (define eol (org-newline (if (find-string initial "\n" 0) target rows)))
     (define step (org-level-step target))
     (define inherit (buffer-value 'org-archive-subtree-add-inherited-tags))
+    (org-check-archive-ids check-ids target)
     (let*-values (((at level sep)
                    (heading-location initial target heading (when-closed rows h now) step eol
                                      (buffer-value 'org-archive-reversed-order)))
@@ -197,6 +199,7 @@
     (define target (location file rows (car heads)))
     (define path (car target))
     (define same? (equal? path file))
+    (define ids (if same? '() (org-subtree-ids rows heads)))
     (define at (org-pos rows (car heads)))
     (define (open-target? i)
       (let ((name (ctx 'buffer-path i)))
@@ -210,7 +213,11 @@
       (let* ((eol (org-newline rows))
              (header (or old (string-append "#    -*- mode: org -*-" eol eol eol
                                             "Archived entries from file " file eol eol))))
-        (fold-left (lambda (s h) (archive-one s rows h file (cdr target) same? now)) header heads)))
+        ;; Check the whole batch once against the original target.
+        (fold-left (lambda (s h)
+                     (archive-one s rows h file (cdr target) same? now
+                                  (if (= h (car heads)) ids '())))
+                   header heads)))
     (define (confirm)
       (check (ctx 'confirm (format "Archive ~a subtree(s) to ~a?" (length heads) path)) "Cancelled"))
     (check (for-all (lambda (h) (equal? target (location file rows h))) (cdr heads))
@@ -227,14 +234,15 @@
             (let* ((old (ctx 'buffer-text i)) (edit (format-edit old (paste old))))
               (confirm)
               (ctx 'transfer (content-id text) (ctx 'buffer-path i) i (content-id old) (format-edit text cut) edit)
-              "Subtree archived. Save both Org buffers")))
+              (org-note-id-destination ctx path ids "Subtree archived. Save both Org buffers"))))
       (else
        (ctx 'with-output path
          (lambda (old write!)
            (let ((next (paste old)))
              (confirm)
              (ctx 'apply (vector (format-edit text cut)) at #f (lambda () (write! next)))
-             (format "Subtree archived in ~a. Save the source to finish" path)))))))
+             (org-note-id-destination ctx path ids
+               (format "Subtree archived in ~a. Save the source to finish" path))))))))
   (define (org-archive-commands with-outline)
     (define (act op)
       (lambda (ctx)

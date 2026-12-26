@@ -2,6 +2,7 @@
 #include "chez-win.h"
 #include "blake3.h"
 #include <aclapi.h>
+#include <bcrypt.h>
 #include <sddl.h>
 #include <rpc.h>
 #include <fcntl.h>
@@ -223,6 +224,12 @@ rename_handle (HANDLE source, const fs::path &destination)
 }
 
 extern "C" {
+int
+cf_uuid_bytes (unsigned char *out) noexcept
+{
+  return BCryptGenRandom (nullptr, out, 16, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+}
+
 int
 cf_file_key (const char *path, char *key) noexcept
 try

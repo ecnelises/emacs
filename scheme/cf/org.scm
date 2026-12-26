@@ -5,6 +5,7 @@
           (cf org-table) (cf org-sheet) (cf org-export) (cf org-footnote) (cf org-sort) (cf org-clock) (cf org-clock-edit) (cf org-timer) (cf org-dynamic) (cf org-clock-report) (cf org-column-report) (cf org-columns) (cf org-property-actions) (cf org-sparse) (cf org-subtree) (cf org-wrap) (cf org-traverse) (cf org-navigation) (cf org-indent) (cf org-lines) (cf org-typing) (cf org-speed) (cf org-catalog) (cf org-cite) (cf org-prose) (only (cf org-properties) org-property-at) (cf org-capture) (cf org-links) (cf org-attach)
           (only (cf extensions) define-minor-mode! minor-mode-set-key!) (only (cf org-formula) org-formula-line?)
           (only (cf org-log) task-settings) (only (cf org-calendar) advance-day)
+          (only (cf org-id) org-subtree-ids org-check-archive-ids org-note-id-destination)
           (only (cf runtime) buffer-value runtime-ref runtime-set!)
           (only (cf arguments) current-prefix-argument universal-prefix?)
           (only (cf org-planning) org-task-edits) (cf orderless))
@@ -202,10 +203,13 @@
         (ctx 'with-output target
           (lambda (old write!)
             (let-values (((a b month next) (org-archive-plan source p (or old "") (current-date))))
-              (unless (ctx 'confirm (format "Archive to ~a / ~a?" target month))
-                (error 'archive "Cancelled"))
-              (ctx 'apply (vector (vector a b "")) a #f (lambda () (write! next)))
-              (format "Archived to ~a. Save the source to finish" month)))))))
+              (let ((ids (org-subtree-ids (org-scan (substring source a b)) '(0))))
+                (when (and old (pair? ids)) (org-check-archive-ids ids (org-scan old)))
+                (unless (ctx 'confirm (format "Archive to ~a / ~a?" target month))
+                  (error 'archive "Cancelled"))
+                (ctx 'apply (vector (vector a b "")) a #f (lambda () (write! next)))
+                (org-note-id-destination ctx target ids
+                  (format "Archived to ~a. Save the source to finish" month)))))))))
 
   (define org-commands
     (case-lambda

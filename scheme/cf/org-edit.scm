@@ -7,6 +7,7 @@
           (cf interactive) (cf org-note) (cf org-tags) (cf org-tree) (only (cf org-list-edit) org-insert-list-item!) (cf orderless)
           (only (cf registers) track! visit-mark) (only (cf runtime) buffer-value runtime-ref) (only (cf org-table) org-table-field?)
           (only (cf arguments) current-prefix-argument)
+          (only (cf org-id) org-subtree-ids org-note-id-destination)
           (only (cf org-sources) for-each-org-source) (only (cf recovery) content-id)
           (only (cf decorations) buffer-folds reveal-range!))
 
@@ -96,10 +97,12 @@
                       (if (or (zero? at) (char=? (string-ref text (- at 1)) #\newline)) "" eol)
                       s (if (char=? (string-ref s (- (string-length s) 1)) #\newline) "" eol))))
         (let* ((copy? (eq? op 'refile-copy))
+               (ids (if (and slot (ctx 'untitled? slot)) '() (org-subtree-ids rows (list head))))
                (id (ctx 'transfer before file slot revision
                         (and (not copy?) (vector (org-pos rows head) (org-pos rows end) "")) (vector at at paste))))
           (track! 'org-last-refile id (+ at (if (starts? paste eol) (string-length eol) 0)))
-          (string-append (if copy? "Copied to " "Refiled to ") file))))
+          (org-note-id-destination ctx file ids
+            (string-append (if copy? "Copied to " "Refiled to ") file)))))
     (for-each-org-source ctx '() collect)
     (when (null? out) (error 'org "Open or add another Org file to the agenda first"))
     (let* ((jump? (eq? op 'refile-goto))

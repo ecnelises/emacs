@@ -430,6 +430,12 @@ the ID. `org-id-goto` accepts an ID or lists available headings.
 `org-id-update-id-locations` rebuilds a private JSON index of ID and
 path pairs. An ID is rechecked against the actual text on every jump.
 Duplicate IDs open a picker. Unsaved buffers take priority over files.
+Cross-file refile, copy and archive record the destination for the
+heading and its descendants. The original path remains a hint so undo
+can restore the source. Rebuilding the index rechecks remembered paths,
+including closed `.org_archive` files, and removes stale entries. It
+never scans the entire home directory. When persistent state is disabled,
+these hints last only for the current session.
 For additional files set `org-id-extra-files` to a list of paths. Set
 `org-id-link-to-org-use-id` to `#t` to create IDs while storing links
 or to `#f` for file links. The default uses existing IDs.
@@ -1292,6 +1298,12 @@ is written with a revision check. Save the source afterward. Undo in
 the source leaves this disk copy intact. If the target is already open
 in Org mode, save both buffers. A single undo reverses both edits.
 Same-file archives are ordinary undoable edits.
+
+An external archive refuses an ID already present in the destination
+or repeated within the selected subtrees. After a partial save, follow
+the ID with `M-x org-id-goto` to inspect the copies before retrying.
+If an index update fails after a successful move, open the destination
+and run `M-x org-id-update-id-locations`.
 
 Set `org-archive-save-context-info` to a list of symbols drawn from
 `(time file olpath olid category todo itags ltags)`. The default omits

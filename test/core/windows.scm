@@ -3,11 +3,17 @@
 (load-shared-object #f)
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (library-directories (cons (cadr (command-line)) (library-directories)))
-(import (cf files) (cf development) (only (cf tools) milliseconds tool-wait!)
+(import (cf files) (cf development) (only (cf org-id) org-new-id) (only (cf tools) milliseconds tool-wait!)
         (only (cf lsp-protocol) uri uri-path) (only (cf build) build-location))
 
 (define (check ok message)
   (unless ok (error 'windows-test message)))
+
+(let ((id (org-new-id)))
+  (check (and (= (string-length id) 36) (char=? (string-ref id 14) #\4)
+              (memv (string-ref id 19) '(#\8 #\9 #\a #\b))
+              (not (equal? id (org-new-id))))
+         "Could not create distinct Org UUIDs"))
 
 (define file (caddr (command-line)))
 (let* ((local (absolute-path file)) (address (uri local)))
