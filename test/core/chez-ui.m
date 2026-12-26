@@ -381,10 +381,31 @@ checkEditingUI (void)
         key (w, @"x", 7, ctrl);
         key (w, @"u", 32, 0);
         break;
-      default:
+      case 20:
         if (![v.string isEqualToString:@"😀 squareLocal sqaaabz"]) return;
         REQUIRE (!w.documentEdited);
         NSLog (@"Chinese completion filter, preview, restored query and grouped undo passed");
+        [v insertText:@" @du尾" replacementRange:NSMakeRange (v.string.length, 0)];
+        break;
+      case 21:
+        if (![v.string hasSuffix:@" @du尾"]) return;
+        v.selectedRange = NSMakeRange (v.string.length - 1, 0);
+        lspKey (w, @"\t", 48);
+        break;
+      case 22:
+        if (![v.string hasSuffix:@" @日期😀"]) return;
+        REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (v.string.length, 0)));
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 23:
+        if (![v.string hasSuffix:@" @du尾"]) return;
+        REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (v.string.length - 1, 0)));
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      default:
+        if (![v.string isEqualToString:@"😀 squareLocal sqaaabz"]) return;
+        REQUIRE (!w.documentEdited);
+        NSLog (@"Package completion replaced both sides of point and restored the UTF-16 caret on undo");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

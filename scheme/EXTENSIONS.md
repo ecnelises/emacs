@@ -672,6 +672,39 @@ load. A failed reload keeps the last working version. Unload dependents
 first. Unloading restores the original autoload commands. External effects
 of package code cannot be undone.
 
+## Completion sources
+
+Use `define-completion-source!` for a mode's
+`completion-at-point-functions`. This example replaces `@du` with a date
+tag, even after an emoji. Try `C-c l TAB` or `C-u C-c l TAB` for preview.
+
+~~~scheme
+(import (cf extensions))
+(define-completion-source! 'org 'dates
+  (lambda (v)
+    (let ((p (selection-point (view-selection v))))
+      (and (>= p 3) (string=? (view-read v (- p 3) p) "@du")
+           (list (completion-candidate (- p 3) p "@due-date"
+                                       "Date" "calendar" "Insert deadline tag"))))))
+~~~
+
+Return `#f`, an empty list, or a list of candidates. The first three
+arguments are start, end and replacement. Optional arguments are the
+label (defaults to the replacement), detail and documentation. The
+half-open range uses scalar positions in the visible snapshot. It must
+include point or end there, on the same line. Use a separate single-line
+label for multiline text. Replacement, label, detail and documentation
+are limited to 8192, 1024, 160 and 1024 characters respectively.
+
+Only explicit combined completion consults these synchronous providers.
+They share a snapshot, one evaluation budget and a limit of 20,000
+candidates. Keep queries local and fast. Use the supplied view for reads.
+Editor edits are disabled during collection. Errors cancel the request.
+Ordinary identical replacements prefer the server, then package sources
+in most recently registered order, then buffer words. Inspect
+`(completion-source-names 'org)`. Pass `#f` in place of the procedure to
+remove a source. Unloading a package restores any source it shadowed.
+
 ## Completion snippets
 
 Register a mode, trigger, template and picker description in the profile

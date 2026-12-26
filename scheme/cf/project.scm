@@ -302,7 +302,8 @@
       (resume
         (lambda (ctx)
           (complete-at-point! ctx view (if local "completion-at-point" "language-server-complete")
-            (append server-items (or local '())) (lambda () (equal? here (position))) force-picker?))))
+            (append server-items (if local (completion-source-items ctx view) '()) (or local '()))
+            (lambda () (equal? here (position))) force-picker?))))
     (define (completion-at-point resume)
       (define-values (p m) (selection))
       (when (and m (not (= p m))) (error 'complete "Clear selection before completing"))

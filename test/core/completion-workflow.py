@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 
 def stub():
@@ -22,6 +23,10 @@ def stub():
             result = {"capabilities": {"completionProvider": {}}}
         elif method == "textDocument/completion":
             result = json.loads(Path("reply.json").read_text())
+            deadline = time.monotonic() + 5
+            while Path("hold").exists():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
         elif method == "workspace/executeCommand":
             Path("unwanted-command").touch()
             continue
@@ -197,3 +202,106 @@ with TemporaryDirectory() as tmp:
         send(b"\x03z:(unload-extension! 'sample)\r", b"=> sample")
         send(combined, b"No matching completion")
     print("Profile snippets, field order and extension removal passed")
+
+    dates = r"""
+(define-completion-source! 'scheme 'wrong-mode
+  (lambda (v) (error 'test "Wrong major mode")))
+(define-completion-source! 'c 'dates
+  (lambda (v)
+    (let* ((p (selection-point (view-selection v))) (a (- p 3)))
+      (and (>= a 0) (string=? (view-read v a p) "@du")
+           (list (completion-candidate a p "@due-date" "Date" "calendar" "deadline"))))))
+"""
+    source = "中文😀 @du"
+    with editor(path, source, profile + dates) as (send, check):
+        send(b"\x05" + combined, b"Completed")
+        check(b"", "中文😀 @due-date")
+        check(undo, source)
+        send(prefix + combined + b"dead cal" + preview, b"Completion preview")
+        send(cancel, b"Cancelled")
+        check(b"", source)
+        send(combined, b"Completed")
+        check(undo, source)
+        send(b"\x03z:(define-completion-source! 'c 'dates #f)\r", b"=> dates")
+        send(combined, b"No matching completion")
+    print("Package source, scalar range, filtered preview, cancellation, undo and removal passed")
+
+    source = "dusk\r\n中文😀 @duTail\r\nend"
+    package = r"""
+(define-extension! 'custom
+  (lambda ()
+    (define-completion-source! 'c 'dates
+      (lambda (v)
+        (let* ((p (selection-point (view-selection v)))
+               (text (string-copy "日期\n星期"))
+               (row (completion-candidate (- p 3) (+ p 4) text "Custom" "local" "calendar")))
+          (string-fill! text #\!)
+          (set-local! 'leaked #t)
+          (list row))))))
+"""
+    with editor(path, source, profile + dates + package) as (send, check):
+        send(b"\x0e\x05" + 4 * b"\x02" + lsp + b"s", ready)
+        reply([dict(label="dueServer")])
+        send(direct, b"Completed")
+        check(b"", source.replace("@du", "@dueServer"))
+        check(undo, source)
+        send(combined, b"Completion")
+        send(b"cal loc\r", b"Completed")
+        check(b"!", source.replace("@duTail", "日期\r\n星期!"))
+        check(undo + undo, source)
+        send(b"\x03z:(buffer-value 'leaked #f)\r", b"=> #f")
+        send(b"\x03z:(unload-extension! 'custom)\r", b"=> custom")
+        send(combined, b"Completion")
+        send(b"dead\r", b"Completed")
+        check(b"", source.replace("@du", "@due-date"))
+        check(undo, source)
+    print("Server-only request, merged replacements, immutable CRLF text and owner restoration passed")
+
+    probe = r"""
+(automatic-completion! #t)
+(define-completion-source! 'c 'observed
+  (lambda (v)
+    (let ((p (selection-point (view-selection v))))
+      (call-with-output-file "observed" (lambda (port) (display p port)))
+      (list (completion-candidate (- p 2) p "duper")))))
+"""
+    with editor(path, "duplex d", profile + probe) as (send, check):
+        send(b"\x05u", b"duplex  Tab")
+        marker = root / "observed"
+        assert not marker.exists()
+        send(lsp + b"s", ready)
+        reply([dict(label="dueServer")])
+        hold = root / "hold"
+        hold.touch()
+        send(combined, b"Requesting completion")
+        check(b"x", "duplex dux")
+        hold.unlink()
+        send(b"", b"Stale language result discarded")
+        assert not marker.exists()
+        check(undo, "duplex du")
+        send(combined, b"Completion")
+        assert marker.read_text() == "9"
+        send(b"per\r", b"Completed")
+        check(b"", "duplex duper")
+        check(undo, "duplex du")
+    print("Only a fresh explicit completion consulted a package alongside server and buffer words")
+
+    for body, error in [
+        ("(list (completion-candidate 0 p \"outside\"))", b"must contain point"),
+        ("(list (completion-candidate p (+ p 1) \"newline\"))", b"must contain point"),
+        ("(list (completion-candidate p p (string (integer->char 27))))", b"Invalid completion text"),
+        ("(list \"bad\")", b"Expected a completion candidate"),
+        ("(insert! \"oops\")", b"needs an interactive command"),
+        ("(let loop () (loop))", b"exceeded time budget"),
+    ]:
+        bad = f"""(define-completion-source! 'c 'broken
+                    (lambda (v) (let ((p (selection-point (view-selection v)))) {body})))"""
+        source = "line\r\n@du\r\n"
+        with editor(path, source, profile + dates + bad) as (send, check):
+            send(b"\x0e\x05" + combined, error)
+            check(b"", source)
+            send(b"\x03z:(define-completion-source! 'c 'broken #f)\r", b"=> broken")
+            send(combined, b"Completed")
+            check(b"", source.replace("@du", "@due-date"))
+            check(undo, source)
+    print("Rejected cross-line, malformed, mutating and runaway sources left text and point intact")

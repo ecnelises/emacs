@@ -51,7 +51,13 @@ printf '** Remote end :far:\nFar body\n\n\n* Peer heading\nAnother body\n' >>"$d
 cat "$3/init.scm" >"$dir/.ui.scm"
 cat >>"$dir/.ui.scm" <<'SCM'
 (import (cf extensions))
-(when (getenv "CF_UI_EDIT") (automatic-completion! #f))
+(when (getenv "CF_UI_EDIT")
+  (automatic-completion! #f)
+  (define-completion-source! 'c 'dates
+    (lambda (v)
+      (let ((p (selection-point (view-selection v))))
+        (and (>= p 3) (< p (view-size v)) (string=? (view-read v (- p 3) (+ p 1)) "@du尾")
+             (list (completion-candidate (- p 3) (+ p 1) "@日期😀" "Date" "local")))))))
 (set-default! 'org-agenda-files '())
 (when (getenv "CF_UI_ORG_EDIT")
   (editor-theme! 'solarized-light #f)

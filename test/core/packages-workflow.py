@@ -119,6 +119,34 @@ with TemporaryDirectory() as tmp:
         value(counters, "(0 0)")
     print("Lazy command and file hooks follow package load, rollback and unload")
 
+    provider = """(define-interactive (entry-run ctx) "Install" "Source ready")
+        (define-completion-source! 'c 'dates
+          (lambda (v) (list (completion-candidate 0 3 "@due-date"))))"""
+    entry.write_text(provider)
+    with editor(root / "dates.c", "@du", config) as (send, check):
+        sources = "(completion-source-names 'c)"
+        value(sources, "()")
+        send(key, b"Source ready")
+        value(sources, "(dates)")
+        send(b"\x05\x03l\t", b"Completed")
+        check(b"", "@due-date")
+        check(undo, "@du")
+        newer = provider.replace("@due-date", "@duration")
+        entry.write_text(newer + """(error 'test "Rejected dates")""")
+        evaluate("(reload-package! 'entry)", b"Rejected dates")
+        check(b"\x03l\t", "@due-date")
+        check(undo, "@du")
+        entry.write_text(newer)
+        value("(reload-package! 'entry)", "entry")
+        value(sources, "(dates)")
+        check(b"\x03l\t", "@duration")
+        check(undo, "@du")
+        value("(unload-package! 'entry)", "entry")
+        value(sources, "()")
+        send(b"\x03l\t", b"No matching completion")
+    entry.write_text(hooks)
+    print("Lazy completion provider, failed reload, successful replacement and unload passed")
+
     with editor(path, "seed", config) as (send, check):
         value("""(register-package! 'old "1" (src "old.scm") '((helper "1")))""", "old")
         evaluate("(load-package! 'old)", b"old requires helper 1, registered 2")

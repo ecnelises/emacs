@@ -2,14 +2,13 @@
 ;; Idle suggestions read a small local window and a bounded set of live
 ;; siblings. The explicit project completion is the only disk search.
 (library (cf completion)
-  (export make-suggestions make-completion-item complete-at-point!)
-  (import (chezscheme) (cf hooks) (cf navigator) (cf syntax) (cf snippets) (cf orderless)
+  (export make-suggestions make-completion-item complete-at-point! completion-source-items)
+  (import (chezscheme) (cf hooks) (cf navigator) (cf syntax) (cf snippets) (cf orderless) (cf completion-source)
           (only (cf minibuffer) make-pick-state pick-action?))
 
   ;; All sources supply replacements in scalar coordinates, never display
   ;; strings to be parsed by a front end. Extra edits are decoded only for
   ;; the chosen result, before the first change to the document.
-  (define-record-type completion-item (fields label detail documentation start end value extra))
   (define (item-row item)
     (define (part text)
       (if (string=? text "") "" (string-append "  " text)))

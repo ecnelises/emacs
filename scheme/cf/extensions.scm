@@ -19,7 +19,7 @@
           define-extension! unload-extension! loaded-extensions on-unload!
           register-package! registered-packages loaded-packages load-package! reload-package! unload-package!
           review-proposal!
-          define-editor-command define-snippet!
+          define-editor-command define-snippet! define-completion-source! completion-candidate completion-source-names
           document? document-id document-name document-path document-mode
           document-dirty? document-untitled?
           current-document document-list document-find-by-name document-find-by-path
@@ -33,6 +33,7 @@
           extension-commands)
   (import (chezscheme) (only (cf snippets) define-snippet!) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf proposal) open-proposal!) (cf text-properties)
+          (only (cf completion-source) register-completion-source! completion-candidate completion-source-names)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks) (cf advice))
 
@@ -45,6 +46,13 @@
   (define delegated-commands (make-parameter '()))
   (define (context)
     (or (current-context) (error 'editor "This operation needs an interactive command")))
+  (define (define-completion-source! mode name proc)
+    (unless (or (not proc)
+                (and (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 1)))
+      (error 'define-completion-source! "Expected a procedure taking a view or #f"))
+    ;; A delegated completion must not inherit the caller's live edit context.
+    (register-completion-source! mode name
+      (and proc (lambda (v) (parameterize ((current-context #f)) (proc v))))))
   (define (point) (let-values (((p m) ((context) 'selection))) p))
   ;; A project value is its absolute local root. Never expose slot numbers
   ;; to an extension as stable identifiers, since killing a buffer shifts them.

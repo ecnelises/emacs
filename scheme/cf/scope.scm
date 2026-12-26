@@ -2,7 +2,7 @@
 ;; The registry, ownership stacks and cleanup lists share one persistent
 ;; spine. Failed loads and failed callbacks publish none of their changes.
 (library (cf scope)
-  (export runtime-state runtime-ref runtime-set! with-runtime fresh-runtime
+  (export runtime-state runtime-ref runtime-set! with-runtime fresh-runtime with-runtime-snapshot
           current-scope scope-name binding-owner scope-live? scope-procedure scope-track! loaded-scopes
           install-scope! remove-scope! scope-binding! forget-bindings! clone-bindings!)
   (import (chezscheme) (cf budget))
@@ -32,6 +32,11 @@
           (for-each notify! (reverse queue)))
       answer))
   (define (with-runtime thunk) (transaction (runtime-state) thunk))
+  ;; Queries must not publish bindings or retire owners, even if a
+  ;; nested extension registration would normally commit on success.
+  (define (with-runtime-snapshot thunk)
+    (parameterize ((runtime-state (runtime-state)) (pending-retirements '()))
+      (thunk)))
   (define (fresh-runtime thunk)
     (let ((old (runtime-ref 'scopes)))
       (transaction '()

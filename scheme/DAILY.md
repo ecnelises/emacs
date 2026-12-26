@@ -647,7 +647,8 @@ characters each. It skips narrowed buffers and active selections. Use
 `M-/` for a project search or `C-c l /` for an explicit server request.
 
 Use `C-c l TAB` or `M-x completion-at-point` for an explicit picker combining
-local names, [profile snippets](EXTENSIONS.md#completion-snippets) and an
+local names, [package sources](EXTENSIONS.md#completion-sources),
+[profile snippets](EXTENSIONS.md#completion-snippets) and an
 already connected server. It starts no language process. Search in any
 word order across labels, details and documentation. Filtering covers the
 whole response up to 20,000 candidates, with 200 matches shown at once.
