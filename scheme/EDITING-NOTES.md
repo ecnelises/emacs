@@ -46,6 +46,26 @@ Use anonymous counters and durations only. Run without screenshots,
 readback and graphics validation. Hardware key travel and scanout remain
 outside these measurements.
 
+## Reapplying source colors on Cocoa
+
+B/F, high. Reproduced on the signed `c1d5efa15fd` daily Release build
+on arm64, AC power, 2×, 17 pt, 900 × 612 pt visible text, built-in profile,
+no external grammar. The local plan notes and untracked build directory
+are unchanged. Run `cocoa-bench.py` as in [METAL.md](METAL.md) with the
+`cpp` fixture. Insert one letter before the first of 1,536 identical
+`int value = 42;` lines, delete it, then repeat. In round one after six
+warmup pairs, the median of 400 edits spent 7.94 ms in `cf_gui_styles`
+out of 9.61 ms until the Scheme loop finished on Metal. AppKit took
+7.27 ms out of 9.10 ms. The Metal window was occluded and all 400
+presentation timestamps were zero. These are processing times.
+
+Each edit removes five temporary attributes from the entire string
+and reapplies every color. Preserve unchanged runs without assuming
+that TextKit retains attributes across a splice. Check shifted and
+removed colors, multiline comments, Unicode, marked text, overlays,
+folds, windowed styling, undo and renderer changes. Compare both
+renderers with the same timings and isolated fixtures.
+
 ## Client and parser latency, December 26, 2026
 
 F/H, high. On macOS arm64 with the daily Release app at `e008ad26fe9`
