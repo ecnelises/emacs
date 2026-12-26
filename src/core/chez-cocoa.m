@@ -1255,9 +1255,19 @@ create_window (BOOL testing)
   [host acknowledge];
   [window makeFirstResponder:v];
   if (frames.count == 1 && getenv ("REV_EMACS_DAEMON")) return;
-  [window makeKeyAndOrderFront:nil];
-  if (testing) [window orderBack:nil];
-  else [NSApp activateIgnoringOtherApps:YES];
+  // The test driver posts keys to this window directly. Keep it behind
+  // other applications from the start, including while opening a large
+  // file, before the input timer can check the first document view.
+  if (testing)
+    {
+      window.ignoresMouseEvents = YES;
+      [window orderBack:nil];
+    }
+  else
+    {
+      [window makeKeyAndOrderFront:nil];
+      [NSApp activateIgnoringOtherApps:YES];
+    }
 }
 
 void
