@@ -5,7 +5,7 @@
   (export with-runtime fresh-runtime with-buffer activate-buffer! forget-buffer! clone-buffer-locals! buffer-edit-mode explicit-buffer-modes
           runtime-ref runtime-set! current-major-mode editor-buffer-id
           set-default! mode-default! set-local! kill-local-variable! local-variable?
-          buffer-value with-variable-bindings variable-source variable-names mode-hook! printable-keys?
+          buffer-value buffer-indent-width with-variable-bindings variable-source variable-names mode-hook! printable-keys?
           minor-modes active-minor-modes mode-enabled? set-mode! word-motion-style
           global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
           binding-layers key-source user-key? user-roots command-roots validate-bindings! effective-commands registered-command
@@ -129,7 +129,7 @@
                     (and (list? value) (for-all (lambda (p) (and (pair? p) (string? (car p)) (string? (cdr p)))) value)))
                    ((display-line-numbers) (memq value '(code absolute relative #f #t)))
                    ((display-line-numbers-width) (and (fixnum? value) (<= 1 value 12)))
-                   ((python-indent-offset) (and (fixnum? value) (<= 1 value 16)))
+                   ((python-indent-offset ocaml-indent-offset) (and (fixnum? value) (<= 1 value 16)))
                    ((syntax-highlighting electric-indent-mode electric-pair-mode indent-tabs-mode buffer-read-only
                      bind-printable-keys python-indent-guess-indent-offset which-key-mode xterm-mouse-mode)
                     (boolean? value))
@@ -508,6 +508,12 @@
       (cond ((null? rest) (if (null? fallback) (error 'variable "Unknown variable" name) (car fallback)))
             ((assq name (cdar rest)) => cdr)
             (else (loop (cdr rest))))))
+  (define (buffer-indent-width mode)
+    (let ((width (max 1 (mode-indent mode))))
+      (case (mode-name mode)
+        ((python) (buffer-value 'python-indent-offset width))
+        ((ocaml) (buffer-value 'ocaml-indent-offset width))
+        (else width))))
   (define (mode-enabled? name)
     (unless (memq name (minor-modes)) (error 'mode-enabled? "Unknown minor mode" name))
     (case name

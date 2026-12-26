@@ -1732,9 +1732,14 @@ settings, including replacements for Tuareg hooks. For example, put
 `(editor-server! 'ocaml "ocamllsp")` after `(editor-defaults!)` to
 select the default server explicitly.
 
-TAB indents a line or selection. `C-M-\` reindents a region. `M-;`
-wraps a selection in one nested comment or visits an end-of-line comment.
-`C-c , /` toggles comments on complete lines. The lexical index knows
+TAB indents a line or selection. `C-M-\` reindents a region. TAB and
+RET preserve whitespace inside multi-line strings and nested comments.
+To use four spaces per level, replace a Tuareg indentation setting with
+`(mode-default! 'ocaml 'ocaml-indent-offset 4)`. Values from 1 to 16
+apply to editing and LSP formatting requests. The default is 2.
+
+`M-;` wraps a selection in one nested comment or visits an end-of-line
+comment. `C-c , /` toggles comments on complete lines. The lexical index knows
 about primed names, type parameters, nested comments and quoted strings.
 It includes local bindings and does not resolve scopes. Use `C-c l s`
 for ocamllsp or `C-c l f` for ocamlformat when installed. Dune projects

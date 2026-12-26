@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf project)
   (export make-project)
-  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf lsp-completion) (cf lsp-edit) (cf lsp-hierarchy) (cf lsp-position) (cf lsp-protocol) (only (cf runtime) buffer-value) (cf json) (cf recovery) (cf files) (cf literal)
+  (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf lsp-completion) (cf lsp-edit) (cf lsp-hierarchy) (cf lsp-position) (cf lsp-protocol)
+          (only (cf runtime) buffer-value buffer-indent-width) (cf json) (cf recovery) (cf files) (cf literal)
           (cf navigator) (cf tasks) (cf ssh) (cf remote) (only (cf tools) tool-text) (cf git) (cf orderless)
           (cf regexp) (cf project-index) (cf project-replace) (cf server) (cf debugger)
           (only (cf arguments) current-prefix-argument))
@@ -343,8 +344,7 @@
                               ((code-action? op) m)
                               ((eq? op 'workspaceSymbol) (prompt "Workspace symbol: "))
                               (format?
-                               (let* ((width (max 1 (mode-indent (workspace 'mode i))))
-                                      (tab (if (eq? (current-mode) 'python) (buffer-value 'python-indent-offset width) width)))
+                               (let ((tab (buffer-indent-width (workspace 'mode i))))
                                  (cons m (json-object "tabSize" tab "insertSpaces" (not (buffer-value 'indent-tabs-mode))))))
                               (else #f))))
               (define (review title edit)

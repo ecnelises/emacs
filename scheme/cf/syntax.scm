@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Span coordinates are Unicode scalars. No project code is evaluated.
 (library (cf syntax)
-  (export code-mode? c-modes c-source-mode c-structure comment-start syntax-literals
+  (export code-mode? c-modes c-source-mode c-structure ocaml-structure comment-start syntax-literals
           language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
           syntax-grammar-directory language-completions)
@@ -354,13 +354,18 @@
   ;; Preserve offsets but mask delimiters, labels and embedded newlines
   ;; inside comments and strings. Indentation can recognize a continuation
   ;; by testing the preceding LF without a second lexer.
-  (define (c-structure mode text . mark-comments)
+  (define (masked-source text comments? scan)
     (define out (string-copy text))
-    (lex (grammar mode) text
+    (scan
       (lambda (a b kind)
-        (let ((mask (if (and (= kind 3) (pair? mark-comments) (car mark-comments)) #\x1 #\nul)))
-          (do ((i a (+ i 1))) ((= i b)) (string-set! out i mask)))) #t)
+        (let ((mask (if (and (= kind 3) comments?) #\x1 #\nul)))
+          (do ((i a (+ i 1))) ((= i b)) (string-set! out i mask)))))
     out)
+  (define (c-structure mode text . mark-comments)
+    (masked-source text (and (pair? mark-comments) (car mark-comments))
+      (lambda (emit) (lex (grammar mode) text emit #t))))
+  (define (ocaml-structure text previous save)
+    (masked-source text #t (lambda (emit) (ocaml-lex text emit #t previous save))))
 
   (define (syntax-literals mode text)
     (define spans '())
