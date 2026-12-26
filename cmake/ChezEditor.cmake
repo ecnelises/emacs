@@ -392,6 +392,8 @@ if(APPLE)
           "${CMAKE_COMMAND}" "${EMACS_CHEZ_EXECUTABLE}" --embedded "${EMACS_CHEZ_NOTICES}"
         USES_TERMINAL VERBATIM)
     endif()
+    set(document_assets catalog.py types.txt render.swift Seti.ttf Seti-LICENSE.txt)
+    list(TRANSFORM document_assets PREPEND "${PROJECT_SOURCE_DIR}/nextstep/Cocoa/documents/")
     set(bundle_inputs ${chez_resources} ${libraries} COPYING Chez-LICENSE Chez-NOTICE petite.boot chez.boot)
     list(TRANSFORM bundle_inputs PREPEND "${chez_share}/")
     if(TARGET chez-libraries)
@@ -404,7 +406,7 @@ if(APPLE)
     add_custom_command(OUTPUT ${bundle_outputs}
       COMMAND "${CHEZ_BUNDLE_PYTHON}" "${PROJECT_SOURCE_DIR}/scheme/bundle.py"
         "$<TARGET_FILE:emacs>" "${chez_share}" "${bundle_icon}"
-      DEPENDS emacs emacsclient scheme/bundle.py "${bundle_icon}" ${bundle_inputs} VERBATIM)
+      DEPENDS emacs emacsclient scheme/bundle.py "${bundle_icon}" ${document_assets} ${bundle_inputs} VERBATIM)
     add_custom_target(package-emacs DEPENDS ${bundle_outputs})
     # The Ninja clean tool alone cannot remove a non-empty directory.
     set_property(TARGET package-emacs PROPERTY ADDITIONAL_CLEAN_FILES "${bundle_app}")

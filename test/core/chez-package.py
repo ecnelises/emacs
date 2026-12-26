@@ -27,7 +27,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "scheme/gui.scm", "scheme/desktop-gui.scm", "scheme/tty.scm"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
-    for name in ("scheme/cf", "src/core"):
+    for name in ("scheme/cf", "src/core", "nextstep/Cocoa/documents"):
         copytree(root / name, source / name)
     for header in (root / "lib-src").glob("remote-*.h"):
         copy2(header, source / "lib-src" / header.name)
@@ -64,6 +64,30 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
         assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Rev Emacs"
         assert (bundle / "Contents/Resources" / info["CFBundleIconFile"]).read_bytes() == (
             source / "nextstep/Cocoa/RevEmacs.icns").read_bytes()
+        resources = bundle / "Contents/Resources"
+        assert (resources / "Seti-LICENSE.txt").is_file()
+        documents = info["CFBundleDocumentTypes"]
+        assert documents[-1]["LSItemContentTypes"] == ["public.text", "public.source-code", "public.plain-text"]
+        types = {}
+        for item in documents[:-1]:
+            assert item["LSHandlerRank"] == "Alternate" and item["CFBundleTypeRole"] == "Editor"
+            data = (resources / item["CFBundleTypeIconFile"]).read_bytes()
+            assert data[:4] == b"icns" and int.from_bytes(data[4:8], "big") == len(data)
+            offset, sizes = 8, set()
+            while offset < len(data):
+                size = int.from_bytes(data[offset+4:offset+8], "big")
+                assert size > 8 and data[offset+8:offset+12] == b"\x89PNG"
+                sizes.add(data[offset:offset+4])
+                offset += size
+            assert offset == len(data) and {b"icp4", b"icp5", b"ic07", b"ic10"} <= sizes
+            for identifier in item["LSItemContentTypes"]:
+                assert identifier not in types
+                types[identifier] = item["CFBundleTypeIconFile"]
+        assert types["public.c-source"] != types["public.c-plus-plus-source"]
+        assert "com.microsoft.typescript" in types and "public.mpeg-2-transport-stream" not in types
+        assert "com.apple.binary-property-list" not in types
+        for declaration in info["UTImportedTypeDeclarations"]:
+            assert types[declaration["UTTypeIdentifier"]] == declaration["UTTypeIconFile"]
         assert not list(build.rglob("*.so"))
         assert not any(f.suffix in {".el", ".elc", ".pdmp", ".so"} or f.name == "chez"
                        for f in bundle.rglob("*"))

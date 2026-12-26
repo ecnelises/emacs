@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import runpy
 
 exe, share, icon = map(Path, sys.argv[1:])
 output = exe.parent
@@ -40,6 +41,8 @@ with tempfile.TemporaryDirectory(dir=output) as tmp:
         if binary != exe:
             subprocess.run(["/usr/bin/codesign", "--force", "-s", "-", "--timestamp=none", destination],
                            check=True)
+    catalog = runpy.run_path(str(icon.parent / "documents" / "catalog.py"))
+    catalog["add_documents"](info, resources)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     shutil.copyfile(icon, resources / info["CFBundleIconFile"])
     for name in ("COPYING", "Chez-LICENSE", "Chez-NOTICE", "DAILY.md", "WORKBENCH.md", "KEYS.md", "EXTENSIONS.md", "METAL.md", "REMOTE.md", "REMOTE-BENCH.md", "ORG.md", "review.scm", "todo-notes.scm", "EDITING-NOTES.md", "chez.boot",

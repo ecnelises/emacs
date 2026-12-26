@@ -104,7 +104,11 @@ and settings in the profile. Configure with
 
 With Python 3 and the Chez license and notice files, the daily build
 includes Rev Emacs (`com.ecnelises.emacs`). The app embeds
-`nextstep/Cocoa/RevEmacs.icns`. The build needs no local icon directory.
+`nextstep/Cocoa/RevEmacs.icns`. The macOS package also uses the Apple Swift
+toolchain to render document icons offline from the bundled Seti font and
+the [document catalog](../nextstep/Cocoa/documents/README.md). No font
+installation is required. Finder may show an existing type icon or a
+content thumbnail even when Rev Emacs opens the file.
 To build just the package or check it separately, use the targets below.
 
 ```sh

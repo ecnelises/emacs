@@ -1,0 +1,125 @@
+# Display name | extensions (first is the label) | UTIs (first is imported for non-system types) | Seti code or =monogram | ink
+Swift|swift|public.swift-source public.swift-interface|092|F45122
+C|c|public.c-source|00C|437ABE
+C header|h|public.c-header|=H|557BAC
+C++|cpp cc cxx|public.c-plus-plus-source|01A|0969B8
+C++ header|hpp hh hxx|public.c-plus-plus-header|=H++|125A9D
+Objective-C|m|public.objective-c-source|=ObjC|3269B5
+Objective-C++|mm|public.objective-c-plus-plus-source|=Obj++|6447BA
+Java|java|com.sun.java-source|=Java|D94A25
+Scala|scala|org.scala-lang.scala-source|086|CB2829
+C#|cs|com.microsoft.c-sharp org.vim.cs-file|00B|6934A6
+JavaScript|js mjs|com.netscape.javascript-source|051|E7BD00
+CommonJS|cjs|-|051|DAA906
+JSX|jsx|-|07D|009EC2
+TypeScript|ts tsx|com.microsoft.typescript org.typescriptlang.typescript|099|2877C0
+TypeScript CommonJS|cts|-|099|2877C0
+SQL|sql|org.iso.sql org.vim.sql-file|022|287CBD
+PHP|php|public.php-script|070|646CA1
+Ruby|rb rbw|public.ruby-script|081|C62823
+Perl|pl pm|public.perl-script|06E|32528B
+Scheme|scm ss sls sps sld|org.scheme-reports.scheme-source org.vim.scm-file com.macromates.textmate.scheme com.coteditor.scheme|=λ|C83038
+Racket|rkt rktd rktl|org.racket-lang.source|=λ|285DAB
+Common Lisp|lisp lsp asd clisp|net.common-lisp.lisp org.vim.lisp-file com.macromates.textmate.lisp com.coteditor.lisp|=CL|47599A
+Emacs Lisp|el elisp|org.gnu.emacs-lisp|=ε|7043AF
+Fortran|f for|public.fortran-source public.fortran-77-source public.fortran-90-source public.fortran-95-source com.apple.xcode.fortran-source|=F|774F9B
+Modern Fortran|f08 f03 f18|-|=F|774F9B
+Dart|dart|dev.dart.dart-script|021|008CBB
+Lua|lua|org.lua org.lua.lua-source org.lua.lua|05E|172689
+Julia|jl|org.julia.julia-script|056|8257A7
+Prolog|prolog pro|-|077|C14026
+Kotlin|kt kts|org.kotlinlang.kotlin-source org.kotlinlang.source|058|8B44E8
+OCaml|ml mli mll mly|org.ocaml.ocaml|06A|E5751B
+Haskell|hs lhs|org.haskell.haskell public.haskell-source org.vim.hs-file org.haskell.haskell-script|044|664D91
+Fish|fish|com.fishshell.script|=><>|188B88
+Bash|bash|public.bash-script com.apple.xcode.bash-script|089|279459
+Shell|sh|public.shell-script|089|36465A
+Zsh|zsh|public.zsh-script com.apple.xcode.zsh-script|089|6755AE
+PowerShell|ps1 psm1|-|074|246BB6
+Python|py|public.python-script|07B|3377A6
+Python stub|pyi pyw|-|07B|3377A6
+Go|go|org.golang.go-source org.golang.go-script|03A|00A6CA
+Rust|rs|org.rust-lang.rust-source org.rust-lang.rust-script|082|28282C
+Zig|zig zon|-|0A8|ED9216
+Nim|nim nims nimble|-|065|D9A414
+Elixir|ex|-|028|713C90
+Erlang|erl hrl|org.erlang.erlang org.vim.erl-file|=E|A30839
+F# script|fsx|-|02E|337AB4
+R|r|org.r-project.r|001|2866B5
+Groovy|groovy|-|=Gr|3189AC
+Clojure|clj cljs cljc|org.clojure|013|4DA74B
+Assembly|s|public.assembly-source com.mips.mips-assembler|004|54667F
+WebAssembly text|wat|-|09F|644FF0
+Pascal|pas|public.pascal-source com.apple.xcode.pascal-source|=P|245CAB
+D|d|org.dlang.d org.dlang.d-source|020|B43833
+Tcl|tcl|tk.tcl.tcl org.vim.tcl-file|=Tcl|AA3041
+Awk|awk|com.coteditor.awk|=awk|2A7E75
+Ada|ada adb ads|public.ada-source com.apple.xcode.ada-source|=Ada|32715B
+VHDL|vhd vhdl|com.coteditor.vhdl org.vim.vhdl-file|=V|535CA6
+SystemVerilog|sv svh|-|=SV|375693
+Solidity|sol|-|02D|474F69
+Haxe|hx|-|045|E48B14
+CoffeeScript|coffee|org.coffeescript.coffeescript|016|75462A
+Elm|elm|-|02A|239BB7
+PureScript|purs|-|07A|394C60
+Crystal|cr|-|01B|242833
+Odin|odin|-|=Od|3373A5
+Vim script|vim|org.vim.vim-script|=V|138444
+HTML|html htm|public.html public.xhtml|048|E65428
+CSS|css|public.css org.vim.css-file org.w3.css|01D|2369BE
+SCSS|scss|-|084|C75590
+Sass|sass|-|084|C75590
+Less|less|-|059|214E82
+Vue|vue|-|09D|269D77
+Svelte|svelte|dev.svelte|090|F13A0E
+GraphQL|graphql gql|-|03E|D52995
+Protocol Buffers|proto|public.protobuf-source|=PB|44639C
+JSON|json|public.json|055|475463
+JSON with comments|jsonc|-|055|397B98
+JSON5|json5|-|055|CC701A
+JSON Lines|jsonl ndjson|-|055|28798C
+YAML|yaml yml|public.yaml org.yaml.yaml org.vim.yaml-file|0A7|C32E49
+TOML|toml|public.toml|=T|975232
+INI|ini|com.microsoft.ini org.vim.ini-file public.ini|019|51789E
+Configuration|conf cfg config|com.macromates.textmate.config-file org.vim.cfg-file com.coderunnerapp.config-file com.coteditor.conf|019|556477
+Environment|env|-|=env|248771
+Java properties|properties|com.sun.java-properties org.vim.properties-file|019|B36E22
+XML|xml|public.xml|=</>|E27122
+XML property list|plist|com.apple.xml-property-list com.apple.ascii-property-list|019|3373BF
+Localized strings|strings|com.apple.xcode.strings-text|=Aa|24838D
+Xcode configuration|xcconfig|com.apple.xcode.configsettings|019|1C7EC3
+Make|mk make|public.make-source|05F|995C3D
+CMake|cmake|-|=CM|216BAB
+Gradle|gradle|-|03C|14636A
+Dockerfile|dockerfile|-|025|238ED7
+Git ignore|gitignore|-|034|E54C29
+Git attributes|gitattributes|-|034|D84924
+EditorConfig|editorconfig|-|019|333942
+Nix|nix|-|=Nix|527BB6
+Terraform|tf tfvars|-|093|7244C9
+HCL|hcl|-|093|5046AD
+Markdown|md markdown|net.daringfireball.markdown public.markdown|060|343B43
+MDX|mdx|-|060|B57720
+Org|org|org.orgmode.org org.orgmode|=Org|388773
+reStructuredText|rst|org.docutils.rst org.python.restructuredtext org.vim.rst-file|=Re|386497
+TeX|tex|org.tug.tex org.tug org.vim.tex-file|094|147E7B
+BibTeX|bib|org.bibtex org.vim.bib-file org.tug.tex.bibtex|=Bib|874561
+Patch|diff patch|public.patch-file org.vim.patch-file|=±|378348
+CSV|csv|public.comma-separated-values-text org.vim.csv-file|01E|25825B
+TSV|tsv|public.tab-separated-values-text org.vim.tsv-file|01E|2869AB
+Log|log|com.apple.log org.vim.log-file|=log|616C80
+Standard ML|sml|org.sml-family.standard-ml com.macromates.textmate.standard-ml|=ML|794A97
+Bash configuration|bashrc bash_profile bash_login bash_logout|-|089|279459
+Zsh configuration|zshrc zprofile zshenv zlogin zlogout|-|089|6755AE
+Git configuration|gitconfig gitmodules|-|034|E54C29
+Docker ignore|dockerignore|-|025|238ED7
+npm configuration|npmrc|-|067|BF3232
+ESLint configuration|eslintrc eslintignore|-|02C|5545A5
+Prettier configuration|prettierrc prettierignore|-|019|148377
+Vim configuration|vimrc gvimrc|-|=V|138444
+Bazel|bzl bazel|-|007|35994F
+Texinfo|texi texinfo|-|094|147E7B
+Visual Basic|vb|com.microsoft.visual-basic org.vim.vb-file|=VB|5250A4
+XAML|xaml|-|=</>|4474AB
+C# project|csproj|-|00B|6934A6
+F# project|fsproj|-|02E|337AB4
