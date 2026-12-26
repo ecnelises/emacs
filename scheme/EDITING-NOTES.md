@@ -50,6 +50,24 @@ with an empty `.chez-project` marker.
   files and retained local edits. Lexical matches can span unrelated
   scopes, so keep this action separate from semantic server renames.
 
+## Git review gaps, December 26, 2026
+
+At `2a859da85ce` (daily Release, macOS arm64, local notes and build
+directory only), use disposable repositories with hooks disabled.
+
+* G2, high. Change a tracked file from `base` to `seen`, open `C-x g`,
+  externally write `new!` and restore the timestamp. The porcelain status
+  is unchanged. `s yes RET` stages `new!`. Repeat with `seen` staged and
+  add `new!` externally. `u yes RET` resets the new index entry to `base`.
+  Detect both changes before confirmation, then require a refresh. Repeat
+  with `C-c g`, with a partially staged file and during the confirmation.
+* G2, high. Add `*.txt conflict-marker-size=3` to `.gitattributes`.
+  Merge branches changing one line to `mine` and `theirs`. The result
+  contains `<<< HEAD`, `===` and `>>> topic`. Smerge misses the conflict.
+  `git-mark-resolved` accepts it unchanged and `git ls-files -u` becomes
+  empty. Keep unmerged stages intact until the conflict is resolved and
+  saved. Cover customized widths, changed attributes and diff3.
+
 ## Parser and paint boundaries, December 26, 2026
 
 Baseline editor `554c75eb323`, daily Release, macOS arm64. Only the PTY
