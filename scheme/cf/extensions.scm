@@ -4,7 +4,7 @@
 (library (cf extensions)
   (export define-interactive editor-command! define-minor-mode! commandp call-interactively current-prefix-argument
           global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
-          mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook!
+          mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook! file-hook! command-hook!
           buffer-value set-local! set-default! mode-default! kill-local-variable! local-variable?
           define-face! overlay-put! overlay-put-ranges! overlay-delete! overlay-clear! overlays-at-point
           point mark region-string buffer-substring insert! replace-region! run-process!

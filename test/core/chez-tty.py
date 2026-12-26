@@ -1273,6 +1273,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # the resulting file in a fresh Chez process using only the fixture.
     lib = Path(tmp, "cf")
     lib.mkdir()
+    for dep in ("scope.scm", "budget.scm"):
+        (lib / dep).write_bytes((scheme / "cf" / dep).read_bytes())
     module = lib / "hooks.scm"
     original = (scheme / "cf" / module.name).read_bytes()
     form = b"(registry-places? live)"

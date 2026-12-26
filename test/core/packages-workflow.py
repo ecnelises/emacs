@@ -86,6 +86,39 @@ with TemporaryDirectory() as tmp:
         value("(loaded-packages)", "()")
     print("Lazy commands, exact dependencies, isolation, rollback and reload passed")
 
+    hooks = """(define-interactive (entry-run ctx) "Install" "Watching edits")
+        (command-hook! 'before-command
+          (lambda (name path p)
+            (when (equal? name "insert-text")
+              (set-local! 'hits (+ 1 (buffer-value 'hits 0))))))
+        (command-hook! 'after-command
+          (lambda (name path p)
+            (when (and (equal? name "insert-text") (= p 2))
+              (error 'test "Rejected second character"))))
+        (file-hook! 'before-save
+          (lambda (path text)
+            (set-local! 'saved (buffer-value 'hits 0))))"""
+    entry.write_text(hooks)
+    with editor(path, "seed", config) as (send, check):
+        send(key, b"Watching edits")
+        check(b"x", "xseed")
+        counters = "(list (buffer-value 'hits 0) (buffer-value 'saved 0))"
+        value(counters, "(1 1)")
+        entry.write_text(hooks + """(error 'test "Failed after registering hooks")""")
+        evaluate("(reload-package! 'entry)", b"Failed after registering hooks")
+        send(b"y", b"Rejected second character")
+        value(counters, "(1 1)")
+        check(undo, "seed")
+        entry.write_text(hooks)
+        value("(reload-package! 'entry)", "entry")
+        value(counters, "(0 0)")
+        check(b"z", "zseed")
+        value(counters, "(1 1)")
+        value("(unload-package! 'entry)", "entry")
+        check(b"!", "z!seed")
+        value(counters, "(0 0)")
+    print("Lazy command and file hooks follow package load, rollback and unload")
+
     with editor(path, "seed", config) as (send, check):
         value("""(register-package! 'old "1" (src "old.scm") '((helper "1")))""", "old")
         evaluate("(load-package! 'old)", b"old requires helper 1, registered 2")

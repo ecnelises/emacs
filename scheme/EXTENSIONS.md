@@ -125,6 +125,27 @@ writes, process launches, arbitrary Scheme mutation or an operation already
 submitted through the low-level context. Keep effects at the end of a
 command and keep mode hooks small.
 
+`command-hook!` and `file-hook!` are available from `(cf extensions)`,
+including in a package loaded after startup. Hooks run in registration
+order with the evaluation budget. A hook belongs to the package or
+extension that registered it, as do the local settings and keys it
+installs. Unloading an owner skips its remaining hooks in the current
+notification. Additions run on the next notification. An unscoped live
+registration lasts until a successful profile reload.
+
+For example, a local package can enforce a save rule without redefining
+the save command. Replace an Elisp buffer-local `before-save-hook` with
+an explicit mode or buffer guard in the callback.
+
+```scheme
+(file-hook! 'before-save
+  (lambda (path text)
+    (when (and (eq? (current-major-mode) 'scheme)
+               (positive? (string-length text))
+               (not (char=? #\newline (string-ref text (- (string-length text) 1)))))
+      (error 'source "Add a final newline before saving"))))
+```
+
 ## Major modes
 
 Each mode declared with `editor-mode!` or `editor-file-mode!` in the

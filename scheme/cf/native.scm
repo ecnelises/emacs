@@ -89,9 +89,7 @@
       (install-profile! path activate)))
 
   (define (install-profile! path activate)
-    (fresh-runtime
-      (lambda ()
-        (apply install-file-hooks! (lambda () (read-editor-profile path)) activate))))
+    (apply install-file-hooks! (lambda () (read-editor-profile path)) activate))
 
   ;; Only interactive auto-discovery can fall back. Explicit profiles, batch
   ;; and hot reload must report failures to the caller.

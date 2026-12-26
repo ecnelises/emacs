@@ -10,22 +10,23 @@
           editor-formatter! editor-server! editor-debug-adapter! editor-remote-server! editor-remote-helper! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
           editor-mode! editor-interpreter! registered-modes mode-for-file mode-name mode-indent mode-comment current-edit-mode)
-  (import (chezscheme))
+  (import (chezscheme) (cf scope) (cf budget))
 
   ;; Publish a complete profile only after loading and validation succeed.
   (define-record-type registry
-    (fields (mutable hooks) (mutable places?) (mutable modes) (mutable recents)
+    (fields (mutable places?) (mutable modes) (mutable recents)
             (mutable anzu?) (mutable kills) (mutable tools) (mutable display) (mutable completion?)
             (mutable focus-unit) (mutable theme-writer) (mutable options) (mutable interpreter)))
   (define staged (make-parameter #f))
   (define (empty-registry)
-    (make-registry '() #f '() 0 #f 1 '() '#(system #f #f "" 15 "" 15 #f) #f 'sentence #f '() #f))
+    (make-registry #f '() 0 #f 1 '() '#(system #f #f "" 15 "" 15 #f) #f 'sentence #f '() #f))
   (define live (empty-registry))
   (define (standalone-profile?) (and (staged) #t))
   (define (install-file-hooks! load! . activate)
-    (let ((next (empty-registry)))
-      (let ((handlers (parameterize ((staged next)) (load!))))
-        (let ((old live))
+    (fresh-runtime
+      (lambda ()
+        (let* ((next (empty-registry)) (old live)
+               (handlers (parameterize ((staged next)) (load!))))
           (guard (c (else (set! live old) (raise c)))
             (set! live next)
             (for-each (lambda (hook) (hook)) activate)
@@ -211,9 +212,23 @@
                  (bitwise-bit-set? (procedure-arity-mask callback) arity))
       (error 'hook (if (= arity 2) "Expected a two-argument handler"
                        "Expected a three-argument handler")))
-    (when (staged)
-      (registry-hooks-set! (staged)
-        (append (registry-hooks (staged)) (list (cons event callback))))))
+    ;; Lazy packages load after profile staging. Keep their hooks with
+    ;; the rest of the live registry, in registration order. Each closure
+    ;; also owns settings and keys installed when it eventually runs.
+    (let ((entry (list event (current-scope) (scope-procedure callback))))
+      (runtime-set! 'editor-hooks (append (runtime-ref 'editor-hooks) (list entry)))
+      (scope-track!
+        (lambda () (runtime-set! 'editor-hooks (remq entry (runtime-ref 'editor-hooks)))))))
+
+  (define (run-hooks event invoke)
+    ;; A preceding callback can unload or replace the next callback's
+    ;; owner. New registrations take effect on the next notification.
+    (for-each
+      (lambda (entry)
+        (when (and (eq? event (car entry)) (scope-live? (cadr entry)))
+          (parameterize ((exit-handler (lambda args (error 'hook "Cannot exit from an editor hook"))))
+            (run-with-budget (lambda () (invoke (caddr entry)))))))
+      (runtime-ref 'editor-hooks)))
 
   (define (file-hook! event callback)
     (unless (memq event '(visit mode-activated before-save after-save before-close))
@@ -247,18 +262,14 @@
     (when (staged) (registry-anzu?-set! (staged) enabled?)))
   (define (anzu-mode?) (registry-anzu? live))
   (define (notify-command event name path point)
-    (for-each
-      (lambda (entry)
-        (when (eq? (car entry) event)
-          ((cdr entry) (string->immutable-string name) (string->immutable-string path) point)))
-      (registry-hooks live)))
+    (run-hooks event
+      (lambda (hook)
+        (hook (string->immutable-string name) (string->immutable-string path) point))))
 
   (define (notify-file event path value . active)
     (let ((mode (if (pair? active) (car active) (mode-for-file path)))
           (arg (delay (if (string? value) (string->immutable-string value) value))))
-      (for-each
-        (lambda (entry)
-          (when (eq? (car entry) event)
-            (parameterize ((current-edit-mode mode))
-              ((cdr entry) (string->immutable-string path) (force arg)))))
-        (registry-hooks live)))))
+      (run-hooks event
+        (lambda (hook)
+          (parameterize ((current-edit-mode mode))
+            (hook (string->immutable-string path) (force arg))))))))

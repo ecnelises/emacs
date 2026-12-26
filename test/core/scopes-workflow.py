@@ -82,6 +82,28 @@ with TemporaryDirectory() as tmp:
     print("Out-of-order unload preserves newer extensions and later user overrides")
 
     with editor(current, "seed") as (send, check):
+        value("""(define-extension! 'early
+                   (lambda ()
+                     (command-hook! 'before-command
+                       (lambda (name path p)
+                         (when (and (equal? name "insert-text") (memq 'late (loaded-extensions)))
+                           (unload-extension! 'late))))))""", "early")
+        value("""(define-extension! 'late
+                   (lambda ()
+                     (command-hook! 'before-command (lambda args (error 'test "Stale callback")))))""",
+              "late")
+        check(b"A", "Aseed")
+        value("(loaded-extensions)", "(early)")
+        value("""(define-extension! 'looping
+                   (lambda ()
+                     (command-hook! 'after-command (lambda args (let loop () (loop))))))""",
+              "looping")
+        send(b"B", b"Evaluation exceeded time budget")
+        value("(unload-extension! 'looping)", "looping")
+        check(b"C", "ACseed")
+    print("A hook can retire a later callback, and a runaway hook cancels the edit")
+
+    with editor(current, "seed") as (send, check):
         value("""(define (load-worker!)
                    (define-extension! 'worker
                      (lambda ()
