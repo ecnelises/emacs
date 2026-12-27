@@ -154,6 +154,7 @@ with TemporaryDirectory(prefix="rev-git-") as tmp:
     git("commit", "-am", "Alter main", "-q")
     with editor(path, changed, **isolated) as (send, check):
         send(vc + b"mfeat\ryes\r", b"Git conflicts in 1 files")
+        send(mx("magit-pull"), b"Git merge in progress (MERGE_HEAD)")
         assert b"<<<<<<< HEAD" in path.read_bytes()
         send(mx("git-mark-resolved"), b"Resolve remaining conflict markers")
         check(b"\x1b<\x03^n\x03^u", changed)
@@ -181,7 +182,12 @@ with TemporaryDirectory(prefix="rev-git-") as tmp:
         send(mx("git-fetch") + b"ori\ryes\r", b"Fetched origin")
         send(vc + b"I", b"Git incoming   1 commits")
         send(b"q", b"History closed")
-        send(vc + b"+yes\r", b"Updated main from origin")
+        # A leftover commit reference and empty sequencer are not active operations.
+        (repo / ".git/REBASE_HEAD").write_bytes(git("rev-parse", "HEAD"))
+        (repo / ".git/sequencer").mkdir()
+        send(mx("magit-pull") + b"yes\r", b"Updated main from origin")
+        (repo / ".git/REBASE_HEAD").unlink(missing_ok=True)
+        (repo / ".git/sequencer").rmdir()
         assert path.read_text() == "peer\n" + changed
         check(b"\x1b<local ", "local peer\n" + changed)
         send(vc + b"vyes\r", b"Staged file")

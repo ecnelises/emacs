@@ -41,15 +41,22 @@
                    (fail (format "Revert changed file ~a first" (ctx 'buffer-name i))))
                  (ctx 'buffer-id i)))))
       (iota (ctx 'count)))))
-  (define (pending? root)
-    (exists (lambda (p) (file-exists? p #f))
-      (git-metadata root '("MERGE_HEAD" "REBASE_HEAD" "CHERRY_PICK_HEAD" "REVERT_HEAD"
-                           "rebase-merge" "rebase-apply" "sequencer"))))
+  (define (check-pending! root)
+    ;; REBASE_HEAD identifies a stopped commit.  The backend directory
+    ;; determines whether a rebase is still in progress.
+    (define markers '("rebase-merge" "rebase-apply" "MERGE_HEAD" "CHERRY_PICK_HEAD"
+                      "REVERT_HEAD" "sequencer/todo"))
+    (for-each
+      (lambda (path marker operation)
+        (when (file-exists? path #f)
+          (fail (format "Git ~a in progress (~a). Run git status for next steps" operation marker))))
+      (git-metadata root markers) markers
+      '("rebase" "rebase or am" "merge" "cherry-pick" "revert" "sequence")))
   (define (clean! root)
     (unless (null? (git-fields root '("status" "--porcelain" "-uno" "--ignore-submodules=none" "-z")))
       (fail "Commit or stash tracked changes first")))
   (define (stamp root changes?)
-    (when (pending? root) (fail "Finish the pending Git operation first"))
+    (check-pending! root)
     (list (current-branch root #t) (git-head root)
           (if changes?
               (cons (index-state root)
