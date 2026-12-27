@@ -9,6 +9,9 @@ import time
 from editor_pty import editor, exe
 
 xdotool = sys.argv[4]
+scenario = sys.argv[5] if len(sys.argv) > 5 else "all"
+if scenario not in ("all", "gtk-gui-startup", "gtk-gui", "gtk-gui-workbench"):
+    raise ValueError(f"Unknown GTK scenario {scenario}")
 
 
 def xdo(*args, check=True):
@@ -26,7 +29,8 @@ def wait(predicate, reason):
             raise AssertionError(f"Editor exited with {child.returncode} while waiting for {reason}")
         time.sleep(.03)
     titles = [xdo("getwindowname", i, check=False) for i in window(".")]
-    raise AssertionError(f"Timed out waiting for {reason}. Windows {titles!r}, file {path.read_bytes()!r}")
+    sample = path.read_bytes()[:256] if path.is_file() else None
+    raise AssertionError(f"Timed out waiting for {reason}. Windows {titles!r}, file {sample!r}")
 
 
 def window(name):
@@ -63,46 +67,51 @@ def pick(title, query):
 
 with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
     home = Path(directory)
-    # The exact same executable must honor -nw with a working display.
-    with editor(home / "terminal.txt", "live display", DISPLAY=os.environ["DISPLAY"],
-                XAUTHORITY=os.environ.get("XAUTHORITY", ""), GDK_BACKEND="x11",
-                LC_ALL="C.UTF-8") as (send, check):
-        check(b"!", "!live display")
-
-    path = home / "窗口编辑 😀.txt"
-    path.write_bytes("中文😀initial\r\n".encode())
     env = dict(os.environ, HOME=directory, SHELL="/bin/sh", CHEZ_EDITOR_STATE=str(home / "state"),
                GDK_BACKEND="x11", GSETTINGS_BACKEND="memory", GTK_IM_MODULE="simple",
                GDK_SCALE="1", GDK_DPI_SCALE="1", GTK_THEME="Adwaita",
                XDG_CONFIG_HOME=str(home / "config"), LC_ALL="C.UTF-8", G_DEBUG="fatal-criticals")
     env.pop("CHEZ_EDITOR_PROFILE", None)
-    child = subprocess.Popen([exe], cwd=home, env=env)
-    try:
-        main = wait(lambda: window("scratch.*Rev Emacs"), "the initial scratch buffer")[0]
-        xdo("windowfocus", "--sync", main)
-        click(500, 386)
-        dialog = wait(lambda: window("^M-x$"), "commands from the welcome screen")[0]
-        xdo("windowfocus", "--sync", dialog)
-        keys("Escape")
-        wait(lambda: not window("^M-x$"), "cancel commands")
-        xdo("windowfocus", "--sync", main)
-        keys("a")
-        wait(lambda: "*scratch* *" in xdo("getwindowname", main), "type directly into scratch")
-        click(500, 386)
-        keys("ctrl+z")
-        wait(lambda: "*scratch* —" in xdo("getwindowname", main), "undo the only edit")
-        keys("ctrl+x", "ctrl+c")
-        assert child.wait(timeout=6) == 0
-    finally:
-        if child.poll() is None:
-            child.kill()
-            child.wait()
+    if scenario in ("all", "gtk-gui-startup"):
+        # The exact same executable must honor -nw with a working display.
+        path = home / "terminal.txt"
+        with editor(path, "live display", DISPLAY=os.environ["DISPLAY"],
+                    XAUTHORITY=os.environ.get("XAUTHORITY", ""), GDK_BACKEND="x11",
+                    LC_ALL="C.UTF-8") as (send, check):
+            check(b"!", "!live display")
+
+        child = subprocess.Popen([exe], cwd=home, env=env)
+        try:
+            main = wait(lambda: window("scratch.*Rev Emacs"), "the initial scratch buffer")[0]
+            xdo("windowfocus", "--sync", main)
+            click(500, 386)
+            dialog = wait(lambda: window("^M-x$"), "commands from the welcome screen")[0]
+            xdo("windowfocus", "--sync", dialog)
+            keys("Escape")
+            wait(lambda: not window("^M-x$"), "cancel commands")
+            xdo("windowfocus", "--sync", main)
+            keys("a")
+            wait(lambda: "*scratch* *" in xdo("getwindowname", main), "type directly into scratch")
+            click(500, 386)
+            keys("ctrl+z")
+            wait(lambda: "*scratch* —" in xdo("getwindowname", main), "undo the only edit")
+            keys("ctrl+x", "ctrl+c")
+            assert child.wait(timeout=6) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
 
     server = f"rev-gtk-{os.getpid()}"
     for mode in ([], ["--gui", "--server=" + server]):
+        if scenario not in ("all", "gtk-gui-workbench" if mode else "gtk-gui"):
+            continue
         if mode:
             path = home / "折叠.org"
             path.write_bytes("* First\nbody\n** Child\ntext\n* Next\n".encode())
+        else:
+            path = home / "窗口编辑 😀.txt"
+            path.write_bytes("中文😀initial\r\n".encode())
         child = subprocess.Popen([exe, *mode, "-Q", "--", path], cwd=home, env=env)
         try:
             main = wait(lambda: window("Rev Emacs"), "the editor window")[0]

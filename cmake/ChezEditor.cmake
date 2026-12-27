@@ -280,10 +280,15 @@ if(BUILD_TESTING AND UNIX)
       find_program(CHEZ_XDOTOOL xdotool)
       find_program(CHEZ_XAUTH xauth)
       if(CHEZ_XVFB_RUN AND CHEZ_XDOTOOL AND CHEZ_XAUTH)
-        add_test(NAME core.gtk-gui COMMAND "${CHEZ_XVFB_RUN}" -a "${CHEZ_TEST_PYTHON}"
-          "${PROJECT_SOURCE_DIR}/test/core/gtk-gui.py" --embedded "$<TARGET_FILE:emacs>"
-          "${chez_share}" "${CHEZ_XDOTOOL}")
-        chez_pty_timeout(core.gtk-gui 60)
+        # Give each editor its own display. A new connection can race
+        # Xvfb's reset when the previous editor was the last client.
+        foreach(scenario gtk-gui-startup gtk-gui gtk-gui-workbench)
+          add_test(NAME core.${scenario} COMMAND "${CHEZ_XVFB_RUN}" -a "${CHEZ_TEST_PYTHON}"
+            "${PROJECT_SOURCE_DIR}/test/core/gtk-gui.py" --embedded "$<TARGET_FILE:emacs>"
+            "${chez_share}" "${CHEZ_XDOTOOL}" "${scenario}")
+          set_tests_properties(core.${scenario} PROPERTIES RESOURCE_LOCK gtk-display)
+          chez_pty_timeout(core.${scenario} 60)
+        endforeach()
       endif()
     endif()
     add_test(NAME core.positions COMMAND "${CHEZ_TEST_PYTHON}"
