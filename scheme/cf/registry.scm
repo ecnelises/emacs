@@ -191,6 +191,7 @@
                 (javascript "js-mode") (make "makefile-mode") (objcpp "objc++-mode")
                 (conf "conf-unix-mode") (xml "nxml-mode") (html "mhtml-mode")
                 (latex "tex-mode") (ocaml "tuareg-mode") (ocaml "caml-mode")
+                (scribble "racket-scribble-mode")
                 (shell "bash-mode") (diff "patch-mode") (markdown "gfm-mode")))
     (for-each (lambda (entry)
                 (let ((mode (assq (car entry) modes)))

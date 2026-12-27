@@ -340,6 +340,51 @@
   (check (not (literal-at 'dune #f "(:standard \\")))
   (check (equal? (syntax-issue (analyze-source 'dune " ; )\n(foo")) '(5 . "Unclosed parenthesis")))
   (check (equal? (syntax-issue (analyze-source 'dune "(a))")) '(3 . "Unexpected closing parenthesis"))))
+(let* ((s (string-append
+            "#lang scribble/manual\r\n@title{A @emph{short} guide}\r\n"
+            "@(define (show x) x)\r\n@defmodule[demo/doc]\r\n"
+            "Prose can have ([ unmatched, a ; semicolon and a \" quote.\r\n"
+            "@; @section{not indexed}\r\n@;{ another { nested }\r\n@section{hidden} }\r\n"
+            "@itemlist[@item{line with ] @racket[show]}\r\n          @item{@bold{item}}]\r\n"
+            "@section[#:tag \"s\"]{使用 @racket[show]\r\n @tt{today}}\r\n"
+            "@defproc[(add [n number?]) number?]{A @racket[show] reference.}\r\n"
+            "@racketblock[#| a\r\n #| b |# |# (define sample \"(\") #; (define\r\n ignored 1) #\\] #| ] |#]\r\n"
+            "@verbatim|<{ @section{not a title} > }>|  @|show| @'abc\r\n"
+            "@subsection{Last}\r\n"))
+       (info (analyze-source 'scribble s))
+       (spans (syntax-styles info)))
+  ;; Every line must be paintable by itself, including a continuation
+  ;; of a block comment, a nested at-expression or a title.
+  (define (colors styles a b)
+    (let ((v (make-vector (- b a) 0)))
+      (vector-for-each
+        (lambda (span)
+          (do ((i (max a (vector-ref span 0)) (+ i 1)))
+              ((>= i (min b (vector-ref span 1))))
+            (vector-set! v (- i a) (vector-ref span 2)))) styles)
+      v))
+  (check (not (syntax-issue info)) (syntax-issue info))
+  (check (equal? (map cdr (syntax-definitions info))
+                 '("A short guide" "show" "demo/doc" "使用 show today" "add" "Last"))
+         (syntax-definitions info))
+  (let-values (((defs refs issue) (language-index 'scribble s "show")))
+    (check (and (equal? defs (syntax-definitions info)) (= (length refs) 5)) refs)
+    (for-each (lambda (p) (check (equal? "show" (language-name-at 'scribble s p)))) refs))
+  (check (member "@defproc" (language-completions 'scribble #f)))
+  (let ((end 0))
+    (vector-for-each
+      (lambda (v)
+        (check (<= end (vector-ref v 0) (vector-ref v 1) (string-length s)) v)
+        (set! end (vector-ref v 1))) spans))
+  (let loop ((i 0) (prior #f))
+    (when (< i (string-length s))
+      (let* ((end (+ 1 (find-string s "\n" i))) (part (substring s i end))
+             (visible (syntax-window 'scribble part i prior)))
+        (check (equal? (colors spans i end) (colors visible i end)) part visible)
+        (loop end (advance-syntax part i prior 'scribble))))))
+(for-each
+  (lambda (s) (check (syntax-issue (analyze-source 'scribble s)) s))
+  '("@section[#:tag \"hi\"" "@title{missing" "@racket[([)]" "@;{missing"))
 (install-file-hooks!
   (lambda ()
     (editor-mode! 'python '(".py") "#" 4)
@@ -362,6 +407,14 @@
   (lambda (path)
     (check (eq? 'racket (mode-name (mode-for-file path (lambda () "#lang racket/base\n")))) path))
   '("module.scm" "main.SS" "demo"))
+(for-each
+  (lambda (path)
+    (check (eq? 'scribble (mode-name (mode-for-file path (lambda () "#lang scribble/manual\r\n")))) path))
+  '("module.scm" "demo.ss" "main.rkt" "doc.scrbl" "manual"))
+(check (eq? 'scribble (mode-name (mode-for-file "doc.SCRBL"))))
+(check (eq? 'racket (mode-name (mode-for-file "lib.scrbl" (lambda () "#lang racket/base\n")))))
+(check (eq? 'racket (mode-name (mode-for-file "out.rkt" (lambda () "#lang at-exp racket/base\n")))))
+(check (eq? 'text (mode-name (mode-for-file "sample.txt" (lambda () "#lang scribble/base\n")))))
 (check (eq? 'scheme (mode-name (mode-for-file "example" (lambda () "#!r6rs\n")))))
 (check (eq? 'text (mode-name (mode-for-file "plain.txt" (lambda () "#lang racket\n")))))
 (check (equal? (editor-tool 'test 'racket) '("raco" "test")))

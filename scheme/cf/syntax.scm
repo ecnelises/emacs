@@ -5,7 +5,8 @@
           language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
           syntax-grammar-directory language-completions advance-literals literal-at)
-  (import (chezscheme) (cf source) (cf scheme-forms) (cf document-syntax) (cf ocaml) (cf dune))
+  (import (chezscheme) (cf source) (cf scheme-forms) (cf document-syntax) (cf ocaml) (cf dune)
+          (only (cf scribble) scribble-commands scribble-lex advance-scribble scribble-literal))
 
   (define-record-type syntax-data (fields backend styles definitions references issue))
   (define syntax-backend syntax-data-backend)
@@ -18,13 +19,14 @@
     (case mode
       ((scheme) (force chez))
       ((racket) racket-completions)
+      ((scribble) (append scribble-commands racket-completions))
       ((ocaml) ocaml-keywords)
       ((dune) dune-keywords)
       (else '())))
 
   (define (code-mode? mode)
     (memq mode '(scheme racket elisp lisp conf perl sql xml prog c cpp objc objcpp java csharp idl pike awk
-                 go gomod python rust ruby shell swift javascript ocaml dune
+                 go gomod python rust ruby shell swift javascript ocaml dune scribble
                  typescript json jsonc yaml typst cmake dockerfile make toml llvm mir tablegen
                  ssh-config asm cperl diff lisp-interaction outline fortran f90 pascal sgml
                  latex plain-tex rst verilog tcl makefile-gmake conf-space js-json)))
@@ -50,6 +52,7 @@
         (or (id-char? c) (and ruby? (eqv? c #\@)))))
     (cond
       ((lisp-mode? mode) (source-name-at s p mode))
+      ((eq? mode 'scribble) (source-name-at s p 'racket))
       ((eq? mode 'ocaml) (ocaml-name-at s p))
       (else
        (let* ((start (if (and ruby? (> p 1) (ruby-suffix? s (- p 1))) (- p 1) p))
@@ -67,7 +70,7 @@
   ;; Cache hits must respect the same profile input as fresh analysis.
   ;; Org uses this key for the programming languages in source blocks.
   (define (syntax-grammar-directory mode)
-    (and (not (lisp-mode? mode)) (not (memq mode '(markdown ocaml)))
+    (and (not (lisp-mode? mode)) (not (memq mode '(markdown ocaml scribble)))
          (let ((dir (getenv "CHEZ_EDITOR_GRAMMARS")))
            (and dir (path-absolute? dir) (force parser) dir))))
   (define (parse mode s emit)
@@ -128,6 +131,9 @@
   (define (lex mode s emit . literals-only)
     (case mode
       ((scheme racket) (scheme-lex mode s emit (pair? literals-only) #f))
+      ((scribble)
+       (scribble-lex s 0 #f (lambda (a b k) (when (or (null? literals-only) (memv k '(2 3)))
+                                              (emit a b k))) #f))
       ((dune) (dune-lex s emit (pair? literals-only) #f #f))
       ((ocaml) (ocaml-lex s emit (pair? literals-only) #f #f))
       (else (lex-other mode s emit (pair? literals-only) #f #f))))
@@ -378,6 +384,7 @@
     (define (save s) (set! next s))
     (case mode
       ((ocaml) (ocaml-lex text #f #t previous save))
+      ((scribble) (set! next (advance-scribble text base previous)))
       ((scheme racket dune)
        (scan-scheme-fragment text (lambda (kind a b) (void)) mode #f previous save)))
     next)
@@ -385,6 +392,7 @@
     (let ((state (advance-literals text 0 previous mode)))
       (case mode
         ((ocaml) (ocaml-literal-at text state))
+        ((scribble) (scribble-literal state))
         ((dune) (and state (car state)))
         ((scheme racket)
          (or (and state (car state))
@@ -453,6 +461,7 @@
   (define (advance-syntax text base previous mode)
     (case mode
       ((scheme racket) (advance-scheme text previous mode))
+      ((scribble) (advance-scribble text base previous))
       ((ocaml dune)
        (let ((next #f))
          ((if (eq? mode 'ocaml) ocaml-lex dune-lex) text #f #f previous (lambda (s) (set! next s)))
@@ -472,6 +481,7 @@
         (paint a b (if (and (eq? mode 'markdown) (= k 5)) #x120 k))))
     (case mode
       ((scheme racket) (scheme-lex mode text emit #f context))
+      ((scribble) (scribble-lex text base context emit #f))
       ((dune) (dune-lex text emit #f context #f))
       ((ocaml) (ocaml-lex text emit #f context #f))
       ((markdown) (markdown text context emit paint))
@@ -485,7 +495,7 @@
     (define (emit a b k)
       (when (and (= k 6) (not issue)) (set! issue (cons a "Syntax error")))
       (when (= k 5) (set! defs (cons (cons a (substring s a b)) defs)))
-      (when (and needle (or (memv k '(5 7)) (and (= k 1) (eq? mode 'ocaml)))
+      (when (and needle (or (memv k '(5 7)) (and (= k 1) (memq mode '(ocaml scribble))))
                  (= (- b a) (string-length needle))
                  (string=? needle (substring s a b)))
         (set! refs (cons a refs)))
@@ -495,6 +505,10 @@
       (unless native?
         (case mode
           ((markdown) (markdown s #f emit (and paint? paint)))
+          ((scribble)
+           (set! issue
+             (scribble-lex s 0 #f emit #f
+               (lambda (a level title) (set! defs (cons (cons a title) defs))))))
           ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode s emit))
           (else (set! issue (lex (grammar mode) s emit)))))
       (make-syntax-data (if native? "Tree-sitter" "Scheme")

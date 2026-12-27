@@ -28,7 +28,7 @@
   (define (tangle-links? comments) (member comments '("both" "link" "yes" "noweb")))
   (define comment-styles
     '((("# " . "") python ruby shell) ((";; " . "") scheme racket) (("/* " . " */") c css)
-      (("(* " . " *)") ocaml) (("; " . "") dune)
+      (("(* " . " *)") ocaml) (("; " . "") dune) (("@; " . "") scribble)
       (("-- " . "") sql) (("% " . "") latex) (("<!-- " . " -->") html)
       (("// " . "") cpp go rust javascript typescript)))
   (define-record-type site (fields block label anchor enabled? heading from))

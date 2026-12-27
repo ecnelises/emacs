@@ -69,7 +69,7 @@
   (define (electric-literal view at)
     (define mode (mode-name (current-edit-mode)))
     (define context (current-line-context))
-    (and (or (sexp-reader-mode? mode) (eq? mode 'ocaml))
+    (and (or (sexp-reader-mode? mode) (memq mode '(ocaml scribble)))
          (let* ((start (if context (vector-ref (view 'line-at at) 2) 0))
                 (state (and context (context advance-literals start mode))))
            (literal-at mode state (view 'read start at)))))

@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf source)
-  (export find-string scan-source scan-scheme-fragment scheme-closer walk-scheme
+  (export find-string scan-source scan-scheme-fragment scan-racket-argument scheme-closer walk-scheme
           scheme-index scheme-definition-scopes source-name-at scheme-constituent?
           advance-scheme code-block-language dune-constituent? lisp-mode? sexp-reader-mode?)
   (import (chezscheme) (cf scheme-forms))
@@ -19,7 +19,7 @@
             ((member s '("js" "javascript")) 'javascript)
             ((member s '("ts" "typescript")) 'typescript)
             (else (find (lambda (m) (string=? s (symbol->string m)))
-                        '(c rust go swift ruby json yaml toml sql xml lisp dune))))))
+                        '(c rust go swift ruby json yaml toml sql xml lisp dune scribble))))))
 
   (define (find-string s part from)
     (let ((n (string-length part)))
@@ -46,6 +46,10 @@
     (scan-tokens fetch from n emit options #f #f))
   (define (scan-scheme-fragment text emit mode comment previous save)
     (scan-tokens text 0 (string-length text) emit (list mode comment) previous save))
+  ;; The Scribble reader can switch between text and Racket many times
+  ;; per line. Scan in place. The outer reader stops at its own closer.
+  (define (scan-racket-argument text from emit comment previous save bar?)
+    (scan-tokens text from (string-length text) emit (list 'racket comment bar?) previous save))
 
   ;; Display chunks always end at a line start. Retain the open quote,
   ;; here-string terminator or block depth plus datum-comment delimiters.
@@ -56,6 +60,7 @@
   (define (scan-tokens fetch from n emit options previous save)
     (define scheme? (or (null? options) (memq (car options) '(scheme racket))))
     (define dune? (and (pair? options) (eq? (car options) 'dune)))
+    (define bar? (and (pair? options) (pair? (cdr options)) (pair? (cddr options)) (caddr options)))
     (define (comment a b)
       (when (and (pair? options) (pair? (cdr options)) (cadr options)) ((cadr options) a b)))
     ;; A materialized string is already one complete page. Structural
@@ -85,18 +90,18 @@
             ((and (eqv? (at i) #\|) (eqv? (at (+ i 1)) #\#))
              (if (= depth 1) (+ i 2) (block-end (+ i 2) (- depth 1))))
             (else (block-end (+ i 1) depth))))
-    ;; #; suppresses exactly one datum, including any prefix quotes. A
-    ;; number waits for a datum, a character for the end of a list. Each
-    ;; nested #; consumes its own datum before the outer one can finish.
+    ;; Each #; suppresses one datum, including any prefix quotes. A
+    ;; checkpoint carries the pending delimiters. The outer comment
+    ;; begins at zero only when it started in a previous chunk.
     (define skipped (if previous (cdr previous) '()))
+    (define skip-start 0)
     (define (remember open)
       (when save (save (cons open skipped))))
     (define issue #f)
     (define (complete! b)
-      (when (and (pair? skipped) (number? (car skipped)))
-        (let ((first (car skipped)))
-          (set! skipped (cdr skipped))
-          (when (null? skipped) (comment first b)))))
+      (when (and (pair? skipped) (eq? (car skipped) 'datum))
+        (set! skipped (cdr skipped))
+        (when (null? skipped) (comment skip-start b))))
     (define (token kind a b)
       (cond ((null? skipped) (emit kind a b))
             ((eq? kind 'quote) (void))
@@ -108,7 +113,7 @@
             (else (complete! b))))
     (define (trivia a b) (when (null? skipped) (comment a b)))
     (define (incomplete-comment)
-      (when (pair? skipped) (comment (car (last-pair skipped)) n)))
+      (when (pair? skipped) (comment skip-start n)))
     (define (literal i start delimiter)
       (let ((end (quoted-end start delimiter)))
         (cond (end (token 'literal i end) end)
@@ -163,10 +168,10 @@
           (issue issue)
           ((not c)
            (and (pair? skipped)
-                (let ((a (car (last-pair skipped))))
+                (begin
                   (remember #f)
-                  (comment a n)
-                  (cons a "Incomplete datum comment"))))
+                  (comment skip-start n)
+                  (cons skip-start "Incomplete datum comment"))))
           ((char-whitespace? c) (loop j))
           ((eqv? c #\;)
            (let line ((k j))
@@ -191,6 +196,7 @@
                     (when (= k n) (remember 'line-string))
                     (token 'literal i (content-end i k)) (loop k)))
                  (else (loop (literal i j c)))))
+          ((and bar? (eqv? c #\|)) (token c i j) (loop j))
           ((memv c '(#\" #\|))
            (loop (literal i j c)))
           ((and (eqv? c #\#) (eqv? (at j) #\|))
@@ -206,9 +212,8 @@
                  (token 'literal i end)
                  (loop end))))
           ((and scheme? (eqv? c #\#) (eqv? (at j) #\;))
-           ;; A comment that began in a previous display chunk covers
-           ;; the new chunk from offset zero. Share the delimiter stack.
-           (set! skipped (cons (if save 0 i) skipped))
+           (when (null? skipped) (set! skip-start i))
+           (set! skipped (cons 'datum skipped))
            (loop (+ j 1)))
           ((or (memv c '(#\( #\[ #\) #\])) (and scheme? (memv c '(#\{ #\}))))
            (token c i j) (loop j))

@@ -241,7 +241,7 @@
                   (when (<= len 4096) (scan! (view 'visible i) #f #f 0 (workspace 'name i)))))))))
       (when (< count 24)
         (let ((source (case mode ((scheme) "Chez") ((ocaml) "OCaml") ((dune) "Dune")
-                            (else "keyword"))))
+                            ((scribble) "Scribble") (else "keyword"))))
           (for-each (lambda (word) (offer! word source)) (language-completions mode builtins))))
       (reverse found))
     (define (at-point p)

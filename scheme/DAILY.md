@@ -1834,6 +1834,22 @@ checked between entries. A plus sign,
 time limit or skipped count means results may be incomplete. For large
 trees, place a closer marker inside the project.
 
+### Scribble
+
+Open a `.scrbl` file or run `M-x scribble-mode`. The alias
+`racket-scribble-mode` selects the same built-in mode. A leading
+`#lang scribble/manual`, `#lang scribble/base` or another Scribble
+language also selects it in Racket, Scheme and extensionless files.
+An explicit `#lang racket/base` in a `.scrbl` file keeps Racket mode.
+Use `'scribble` for hooks, bindings and mode defaults in `init.scm`.
+
+`M-g i` lists section titles, Racket definitions and documented names.
+For example, `@section{Using @racket[map]}` appears as **Using map**.
+The reader distinguishes prose from Racket arguments and skips comments
+and literal text inside custom delimiters. It doesn't load the document
+or its dependencies. Use `C-c l TAB` to complete commands such as
+`@defproc`. The same reader colors `scribble` blocks in Org and Markdown.
+
 ### OCaml
 
 Use `ocaml-mode` for implementations and interfaces. `tuareg-mode` and
