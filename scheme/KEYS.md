@@ -386,6 +386,7 @@ Use these bindings in [Scribble mode](DAILY.md#scribble).
 
 | Keys | Action |
 |---|---|
+| `C-c C-k` / `C-x p e` | Run the saved document and build HTML after confirmation |
 | `TAB` / `C-M-\` / `RET` | Indent a line or region / reindent a region / start an indented line |
 | `C-c C-n` / `C-c C-p` | Next / previous heading |
 | `C-c C-f` / `C-c C-b` / `C-c C-u` | Next sibling / previous sibling / parent |

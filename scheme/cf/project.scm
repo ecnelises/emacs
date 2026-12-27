@@ -691,7 +691,8 @@
                (cond ((procedure? result) (result))
                      (result result)
                      (else (build 'poll))))))
-        ((compile test script racket-run racket-test ocaml-run shell output next-error previous-error stop)
+        ((compile test script racket-run racket-test ocaml-run scribble-build
+                  shell output next-error previous-error stop)
          (if (native-here)
              (case op
                ((compile test) (jobs op (remote-root) (lambda () #f)))

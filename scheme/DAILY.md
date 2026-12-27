@@ -1867,6 +1867,21 @@ selection, type between the inserted delimiters. The literal commands
 choose delimiters that preserve embedded braces and at-signs. For
 `C-c C-s s`, select just the tag name. The command adds the quotes.
 
+Save a local document, then use `C-c C-k` or `M-x scribble-build`.
+Type `yes` only if you trust the document and its dependencies. This
+runs Racket code. The default command builds HTML with `raco scribble`.
+For `guide.scrbl`, look in `guide.scrbl.out/` beside the source for
+`guide.html`, style sheets and scripts. Rebuilding can replace files in
+that directory. `C-x p n` visits the next diagnostic.
+
+To use another Racket installation, set the runner after
+`(editor-defaults!)` in your profile. The editor appends `--dest`, the
+output directory and the source path as separate arguments.
+
+```scheme
+(editor-runner! 'scribble 'run "C:/Racket/raco.exe" "scribble" "--html")
+```
+
 ### OCaml
 
 Use `ocaml-mode` for implementations and interfaces. `tuareg-mode` and
@@ -1923,6 +1938,7 @@ visit the next diagnostic.
 | Run saved Scheme script | C-x p e | ⌘5 |
 | Run saved Racket or OCaml file | C-c C-k or C-x p e | M-x racket-run or ocaml-run |
 | Test saved Racket file | C-c C-t | M-x racket-test |
+| Build saved Scribble document | C-c C-k or C-x p e | M-x scribble-build |
 | Run a shell command in the project / buffer directory | C-x p ! / M-! | Project |
 | Start a project shell command in the background | C-x p & | Project |
 | Show output | C-x p O | ⌘7 |

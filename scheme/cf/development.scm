@@ -220,6 +220,7 @@
     (editor-runner! 'racket 'run "racket")
     (editor-runner! 'racket 'test "raco" "test")
     (editor-runner! 'racket 'repl "racket" "-qi")
+    (editor-runner! 'scribble 'run "raco" "scribble" "--html")
     (editor-runner! 'ocaml 'run "ocaml")
     (editor-runner! 'ocaml 'repl "ocaml" "-noinit")
     (editor-server! 'ocaml "ocamllsp")

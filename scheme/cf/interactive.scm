@@ -476,6 +476,7 @@
                                        sidebar-project sidebar-hidden sidebar-up sidebar-reveal search regexp
                                        replace-regexp replace-references directory-search diagnostics compile test shell git kill-buffers
                                        definition references index back script racket-run racket-test ocaml-run
+                                       scribble-build
                                        stop output next-error previous-error
                                        remote-revert remote-disconnect))
                (error 'session "Unknown project action"))

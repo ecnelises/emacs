@@ -229,20 +229,31 @@
                         (list (or (getenv "EMACS_CHEZ") "chez") "--script")
                         (editor-tool (if (eq? kind 'racket-test) 'test 'run) mode))))
         (unless runner (error 'build "No runner configured" mode))
-        (program-arguments (append runner (list script)))))
+        ;; Keep generated style sheets and scripts out of the project
+        ;; root, even when two subdirectories have manuals of the same name.
+        (program-arguments
+          (append runner
+            (if (eq? mode 'scribble)
+                (list "--dest" (string-append script ".out") script)
+                (list script))))))
+    (define (confirm-script kind script)
+      (let ((name (path-last script)))
+        (case kind
+          ((scribble-build) (format "Run saved ~a and write HTML and assets to ~a.out? Type yes" name name))
+          ((racket-test) (format "Test saved ~a? Type yes" name))
+          (else (format "Run saved ~a? Type yes" name)))))
     (define (start kind)
       (when active (error 'build "A job is running. Stop it first"))
       (let* ((dir (root-of))
              (key (string-append (symbol->string kind) dir))
              (mode (case kind
                      ((script) 'scheme) ((racket-run racket-test) 'racket)
-                     ((ocaml-run) 'ocaml) (else #f)))
+                     ((ocaml-run) 'ocaml) ((scribble-build) 'scribble) (else #f)))
              (script (and mode (script-path mode)))
              (suggestion (and (memq kind '(compile test)) (suggest dir kind)))
              (previous (hashtable-ref commands key #f))
              (default (if (and previous (equal? (car previous) suggestion)) (cdr previous) suggestion))
-             (input (prompt (if script (format "~a saved ~a? Type yes"
-                                         (if (eq? kind 'racket-test) "Test" "Run") (path-last script))
+             (input (prompt (if script (confirm-script kind script)
                                 (format "~a in ~a~a" kind (path-last dir)
                                   (if default (format " [~a]" default) "")))))
              (cmd (cond (script
@@ -255,7 +266,7 @@
         (unless (or script (and cmd (not (memv #\nul (string->list cmd)))))
           (error 'build "Enter a shell command"))
         (let ((unit (case mode
-                      ((scheme) 'scalar) ((racket) 'racket) ((ocaml) 'utf-8)
+                      ((scheme) 'scalar) ((racket scribble) 'racket) ((ocaml) 'utf-8)
                       (else (build-column-unit cmd))))
               (stamp (current-time 'time-utc)))
           (when (zero? (if script (launch-program dir cmd (bytevector-length cmd)) (launch dir cmd)))
@@ -304,7 +315,7 @@
         line))
     (lambda (op)
       (case op
-        ((compile test script racket-run racket-test ocaml-run shell) (start op))
+        ((compile test script racket-run racket-test ocaml-run scribble-build shell) (start op))
         ((poll) (poll))
         ((running?) active)
         ((stop) (if active (begin (cancel root) (finish "Job stopped")) status))

@@ -20,7 +20,7 @@ def exercise(root, name, code, command, profile="", rebuild=True, failure=1):
 
 
 def run_saved(path, code, mode, failure, marker, profile=""):
-    result = mode + b"-run exited "
+    result = mode + (b"-build exited " if mode == b"scribble" else b"-run exited ")
     with editor(path, code, profile) as (send, check):
         send(b"!\x03\x0b", b"Save or reconcile")
         send(undo + b"\x03\x0b", b"Type yes")
@@ -67,6 +67,20 @@ with TemporaryDirectory() as tmp:
                       "echo 'file name.rkt:2:30: unbound'; exit 1")
                      (editor-runner! 'racket 'test "/bin/true")"""
     run_saved(root / "file name.rkt", racket, b"racket", b"1", b"file name.rkt:2:30", profile)
+    docs = root / "manual"
+    docs.mkdir()
+    guide = docs / "指南 demo.scrbl"
+    source = '#lang scribble/manual\n@title{手册}\n\t@(number->string missing)\n'
+    profile = ""
+    if not os.environ.get("EMACS_TEST_SCRIBBLE"):
+        profile = """(editor-runner! 'scribble 'run "/bin/sh" "-c"
+                      "echo 'manual/指南 demo.scrbl:3:25: missing: unbound'; exit 1")"""
+    run_saved(guide, source, b"scribble", b"1", "指南 demo.scrbl:3:25".encode(), profile)
+    if not profile:
+        generated = docs / (guide.name + ".out") / "指南 demo.html"
+        assert b"42" in generated.read_bytes()
+        assert not (root / "scribble.css").exists()
+        print("Scribble next-error, edit and HTML build passed")
     if shutil.which("clang++", path="/usr/bin:/bin"):
         exercise(root, "main.cpp", "int main() {\n  /* 你😀 */ return missing;\n}\n",
                  "clang++ -fsyntax-only main.cpp")
