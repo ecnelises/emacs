@@ -75,7 +75,6 @@ fixtures = [
     ('* H\n |  #+begin_example -i\n      a\n     b\n   #+end_example\n', 'block', 'nil', '* H\n|#+begin_example -i\n      a\n     b\n#+end_example\n'),
     ('* H\n  |#+begin_example\n  a\n x\n #+end_example\n', 'block', 'nil', '* H\n|#+begin_example\na\nx\n#+end_example\n'),
     ('* H\n  |#+begin_src scheme\n(define (f x)\n(+ x 1))\n#+end_src\n', 'block', 'nil', '* H\n|#+begin_src scheme\n  (define (f x)\n    (+ x 1))\n#+end_src\n'),
-    ('* H\n  |#+begin_src dune\n(library\n(name lib))\n#+end_src\n', 'block', 'nil', '* H\n|#+begin_src dune\n  (library\n   (name lib))\n#+end_src\n'),
     ('* H\n   |:LOGBOOK:\n  CLOCK: [2026-12-22 Tue 12:45]\n :END:\n', 'drawer', 'nil', '* H\n|:LOGBOOK:\nCLOCK: [2026-12-22 Tue 12:45]\n:END:\n'),
 ]
 
@@ -123,3 +122,37 @@ with TemporaryDirectory() as tmp:
         check(b"\x18h\x1b\x1c", "* H\n * sub item\n   body\n")
         check(undo, raw)
     print("CRLF, visual-only startup margins, native TAB option and star-bullet guards passed")
+
+    profile = options("nil") + " (mode-default! 'ocaml 'ocaml-indent-offset 3)"
+    for language, before, after in [
+        ("dune", "(library\n(name lib))\n", "  (library\n   (name lib))\n"),
+        ("racket -i", "(module+ test\n#<<END\n\t[)\nEND\n(void))\n",
+         "(module+ test\n  #<<END\n\t[)\nEND\n  (void))\n"),
+        ("scheme", "(display \"line\n\t \n\tend\")\n",
+         "  (display \"line\n  \t \n  \tend\")\n"),
+        ("ocaml", "module M = struct\nlet x = {s|\n\t  raw\n|s}\nlet y =\n1\nend\n",
+         "  module M = struct\n     let x = {s|\n  \t  raw\n  |s}\n     let y =\n        1\n  end\n"),
+        ("cpp", "int main() {\nreturn 0;\n}\n", "  int main() {\n    return 0;\n  }\n"),
+        ("python", "if ok:\n\tprint(1)\n", "  if ok:\n  \tprint(1)\n"),
+    ]:
+        def document(body):
+            return f"#+begin_src {language}\n{body}#+end_src\n".replace("\n", "\r\n")
+        with editor(path, document(before), profile) as (send, check):
+            check(mx("org-indent-block"), document(after))
+            check(undo, document(before))
+
+    raw = '#+begin_src ocaml\nlet s = {tag|\n  \ttext\n|tag}\n#+end_src\n'
+    with editor(path, raw, profile) as (send, check):
+        check(b"\x0e\x0e\x00\x0e\x1b\x1c", raw)
+
+    # An incomplete selection still needs the opener outside the
+    # region. Never treat the 32K boundary as the end of a definition.
+    notes = "    ; abcdefghi\n" * 3200
+    src = "#+begin_src scheme\n  (define (run)\n" + notes + "x\n(done))\n#+end_src\n"
+    with editor(path, src, profile) as (send, check):
+        check(mx("org-indent-block"), src.replace("x\n(done)", "    x\n    (done)"))
+        check(undo, src)
+        # Select x and its line ending only.
+        check(b"\x1b>" + b"\x10" * 3 + b"\x01\x00\x0e\x1b\x1c", src.replace("x\n", "    x\n"))
+        check(undo, src)
+    print("Embedded source modes preserved literals, tabs, margins and long prefixes")

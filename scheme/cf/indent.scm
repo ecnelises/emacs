@@ -1,12 +1,35 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Compute indentation from a bounded prefix, without evaluating source.
 (library (cf indent)
-  (export lisp-mode? mode-indent-column org-body-column python-indentation python-line-end)
+  (export lisp-mode? mode-indent-column org-body-column python-indentation python-line-end
+          for-each-source-line)
   (import (chezscheme) (only (cf source) scan-source scheme-closer find-string lisp-mode? sexp-reader-mode?)
           (only (cf syntax) c-structure)
-          (only (cf cells) columns) (only (cf ocaml-indent) ocaml-column)
-          (only (cf scheme-indent) scheme-column)
+          (only (cf cells) columns) (only (cf ocaml-indent) ocaml-column make-ocaml-indenter)
+          (only (cf scheme-indent) scheme-column for-each-scheme-line)
+          (only (cf c-indent) make-c-indenter)
           (only (cf org-outline) skip-space starts? trim-right org-list-marker))
+
+  ;; Source buffers and Org blocks must agree about the indentation of
+  ;; earlier lines, including the parts of a multi-line literal to keep.
+  ;; TARGET is the first line to edit. The prefix contributes context.
+  (define (for-each-source-line mode text width target previous truncated? visit)
+    (if (sexp-reader-mode? mode)
+        (for-each-scheme-line mode text width target
+          (lambda (a head col blank? protected?) (visit a head col blank? protected? #f))
+          previous)
+        (let ((n (string-length text))
+              (indent (if (eq? mode 'ocaml) (make-ocaml-indenter text width target previous)
+                          (make-c-indenter mode text width))))
+          (let loop ((i 0))
+            (let*-values (((stop) (or (find-string text "\n" i) n))
+                          ((head) (let skip ((k i))
+                                    (if (and (< k stop) (memv (string-ref text k) '(#\space #\tab)))
+                                        (skip (+ k 1)) k)))
+                          ((col blank? protected? literal?)
+                           (indent i head stop (and truncated? (zero? i) (- head i)))))
+              (when (>= i target) (visit i head col blank? protected? literal?))
+              (when (< stop n) (loop (+ stop 1))))))))
 
   (define (line-start s end)
     (let loop ((i end))

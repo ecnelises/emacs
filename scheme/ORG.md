@@ -494,7 +494,10 @@ suppresses automatic heading margins in the file. Explicit source
 indentation still applies. Set `org-src-content-indentation` to change
 the default two-space source margin. The earlier Rev setting
 `org-edit-src-content-indentation` supplies the fallback.
-`org-src-tab-acts-natively` controls language indentation. Python
+`org-src-tab-acts-natively` controls language indentation. Scheme,
+Racket, Dune, OCaml, C and C++ blocks use their source indenters.
+Set, for example, `(mode-default! 'ocaml 'ocaml-indent-offset 4)` to
+use four spaces per level in OCaml files and embedded code. Python
 region indentation preserves relative whitespace, and `-i` suppresses
 the common Org margin. Editing and indenting never execute code.
 

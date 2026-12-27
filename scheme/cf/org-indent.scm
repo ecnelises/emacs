@@ -6,10 +6,11 @@
   (export org-indent-commands org-section-column org-code-newline)
   (import (chezscheme) (cf interactive) (cf org-outline) (cf org-element) (cf org-list)
           (only (cf org-block) code-preserved? common-code-indent block-language-mode org-code-indent)
-          (only (cf runtime) buffer-value) (only (cf cells) columns) (only (cf tools) format-point format-edit)
+          (only (cf runtime) buffer-value buffer-indent-width current-major-mode)
+          (only (cf hooks) registered-modes) (only (cf cells) columns) (only (cf tools) format-point format-edit)
           (only (cf org-tree) org-splice org-rewrite) (only (cf org-startup) org-container-end)
-          (only (cf indent) org-body-column mode-indent-column lisp-mode? python-indentation)
-          (only (cf c-indent) c-next-column))
+          (only (cf indent) org-body-column mode-indent-column for-each-source-line python-indentation)
+          (only (cf source) sexp-reader-mode?))
 
   (define (policy)
     (and (not (buffer-value 'org-startup-indented)) (buffer-value 'org-adapt-indentation)))
@@ -25,16 +26,15 @@
       (let loop ((j i))
         (if (or (>= j (string-length s)) (char-whitespace? (string-ref s j)))
             (block-language-mode (substring s i j)) (loop (+ j 1))))))
-  (define (org-code-column mode prefix line . unit)
-    (guard (e (else #f))
-      (if (memq mode '(c cpp))
-          (let* ((n (string-length prefix)) (prev (if (zero? n) "" (substring prefix 0 (- n 1)))))
-            (if (zero? n) 0 (c-next-column mode "" prev line 2)))
-          (mode-indent-column mode prefix line
-            (case mode
-              ((python) (or (and (pair? unit) (car unit)) (buffer-value 'python-indent-offset 4)))
-              ((dune) 1)
-              (else 2))))))
+  ;; Consult the source mode's defaults without activating its hooks
+  ;; or changing the identity of the containing buffer.
+  (define (source-width mode)
+    (cond ((assq mode (registered-modes)) =>
+           (lambda (pair)
+             (parameterize ((current-major-mode mode)) (buffer-indent-width (cdr pair)))))
+          ((eq? mode 'python) 4)
+          ((eq? mode 'dune) 1)
+          (else 2)))
   ;; Reindent the body as the source editor would, including its common
   ;; margin. Restrict the speculative newline to this one complete block.
   (define (org-code-newline ctx rows i a b eol)
@@ -121,44 +121,79 @@
           ((and (eq? (policy) 'headline-data) (metadata? (top j)) (not (metadata? e))) 0)
           (else (col (first (top j)))))))
     (define (code! e a b base)
-      (define h (element-anchor e))
-      (define header (line h))
+      (define header (line (element-anchor e)))
       (define mode (language header))
       (define saved? (code-preserved? header))
       (define add (if saved? 0 (+ base (org-code-indent))))
-      ;; Org first places the target at the block margin, then runs
-      ;; the native indenter on the common-margin-stripped source.
-      (define (seed i)
-        (if (and single? (= i target) (not saved?)) (string-append (pad add) (body (line i))) (line i)))
+      (define from (max start a))
+      (define end (min stop b))
+      ;; A single TAB first moves the target to the block margin. All
+      ;; other lines participate in the same minimum as block-body-text.
       (define remove
         (cond (saved? 0) ((not single?) (common-code-indent rows a b))
               (else (let loop ((i a) (least #f))
                       (if (= i b) (or least 0)
-                          (loop (+ i 1) (if (blank? i) least (min (or least 65536) (width (seed i))))))))))
-      (define step
-        (and single? (eq? mode 'python) (buffer-value 'python-indent-guess-indent-offset)
-             (let ((test (python-indentation
-                           (with-output-to-string
-                             (lambda ()
-                               (do ((i a (+ i 1))) ((or (>= i b) (> (- (pos i) (pos a)) 32768)))
-                                 (display (seed i)) (newline)))))))
-               (and test (car test)))))
-      (define prefix "")
-      ;; Python's existing relative indentation can determine the program's
-      ;; meaning. Region formatting moves its common margin only.
-      (when (buffer-value 'org-src-tab-acts-natively)
-        (do ((i a (+ i 1))) ((>= i b))
-          (let* ((s (line i)) (rest (body s))
-                 (relative (max 0 (- (width s) remove)))
-                 (computed (and (or (and single? (= i target))
-                                    (and (not single?) (or (lisp-mode? mode) (memq mode '(c cpp)))))
-                                (<= (string-length prefix) 32768)
-                                (org-code-column mode prefix rest step)))
-                 (k (or computed relative)))
-            (when (or single? (and (<= start i) (< i stop))) (set-col! i (+ add k)))
-            (when (and (<= (string-length prefix) 32768)
-                       (or (and single? (< i target)) (lisp-mode? mode) (memq mode '(c cpp))))
-              (set! prefix (string-append prefix (pad k) rest "\n")))))))
+                          (loop (+ i 1)
+                            (cond ((= i target) (min add (or least add)))
+                                  ((blank? i) least)
+                                  (else (let ((k (skip-space (line i) 0))) (min k (or least k)))))))))))
+      ;; Unindented lines in the selection must not make us count the
+      ;; Org margin twice on a preceding, already indented opener.
+      (define prefix-margin
+        (if (and (not single?) (< a from) (< remove add))
+            (max remove (min add (common-code-indent rows a from))) remove))
+      (define (content i)
+        (let ((s (line i)) (margin (if (< i from) prefix-margin remove)))
+          (substring s (min margin (skip-space s 0)) (string-length s))))
+      (define (margin! i)
+        (let ((rest (content i)))
+          (when (or (and single? (= i target)) (not (equal? rest "")))
+            (put! i add rest))))
+      ;; Run one scan through the last requested line. The preceding
+      ;; lines supply lexical state and alignment.
+      (define (native!)
+        (define out (open-output-string))
+        (define offset 0)
+        (define i from)
+        (do ((j a (+ j 1))) ((= j end))
+          (let ((s (content j)))
+            (when (< j from) (set! offset (+ offset (string-length s) 1)))
+            (unless (= j a) (newline out))
+            (display s out)))
+        (for-each-source-line mode (get-output-string out) (source-width mode) offset #f #f
+          (lambda (start head col blank? protected? literal?)
+            ;; A partial region cannot shift the entire block margin.
+            ;; Leave literal bytes alone, even on whitespace-only lines.
+            (cond ((not protected?) (set-col! i (+ add col)))
+                  ((or single? (and (= a from) (= b end))) (margin! i)))
+            (set! i (+ i 1)))))
+      ;; Preserve relative indentation in Python regions. A single TAB
+      ;; may infer the step from the existing block.
+      (define (python!)
+        (define step
+          (and (buffer-value 'python-indent-guess-indent-offset)
+               (python-indentation
+                 (with-output-to-string
+                   (lambda ()
+                     (do ((i a (+ i 1))) ((or (>= i b) (> (- (pos i) (pos a)) 32768)))
+                       (display (if (and single? (= i target) (not saved?))
+                                    (string-append (pad add) (body (line i))) (line i)))
+                       (newline)))))))
+        (define prefix
+          (with-output-to-string
+            (lambda () (do ((i a (+ i 1))) ((= i target)) (display (content i)) (newline)))))
+        (let ((k (mode-indent-column mode prefix (body (line target))
+                                     (if step (car step) (source-width mode)))))
+          (if k (set-col! target (+ add k)) (margin! target))))
+      (when (and (< from end) (buffer-value 'org-src-tab-acts-natively))
+        ;; A single TAB moves the common margin on the whole block
+        ;; before indenting the target. A selected region is local.
+        (when (and single? (not (= add remove)))
+          (do ((i a (+ i 1))) ((= i b))
+            (unless (= i target) (margin! i))))
+        (cond ((or (sexp-reader-mode? mode) (memq mode '(ocaml c cpp))) (native!))
+              ((and single? (eq? mode 'python)) (python!))
+              (else (do ((i from (+ i 1))) ((= i end)) (margin! i))))))
     (define (list! a b e wanted)
       (define offset (if (or single? (> a (element-anchor e))) 0 (- wanted (col (element-anchor e)))))
       (do ((i a (+ i 1))) ((>= i b))
