@@ -94,9 +94,9 @@ Surface::layout (std::string_view text) const
 
 void
 Surface::add_row (size_t line, size_t from, size_t end, std::string_view text,
-                  const uint8_t *faces, size_t count, bool folded)
+                  const uint8_t *faces, size_t count, unsigned flags)
 {
-  auto &row = staged.prepare (rows, line, from, end, folded, text, faces, count);
+  auto &row = staged.prepare (rows, line, from, end, flags, text, faces, count);
   if (row.reused ()) return;
   std::string shown;
   shown.reserve (text.size ());
@@ -274,6 +274,45 @@ Surface::selection (cairo_t *cr, const Row &row, int y) const
 }
 
 void
+Surface::draw_marks (cairo_t *cr, const Row &row, int y) const
+{
+  cairo_set_line_width (cr, 1);
+  auto line = [&] (float x, float y, float u, float v) {
+    cairo_move_to (cr, x, y);
+    cairo_line_to (cr, u, v);
+    cairo_stroke (cr);
+  };
+  auto dot = [&] (float x, float y, bool hollow) {
+    cairo_arc (cr, x, y, hollow ? 1.8 : 1.1, 0, 2 * G_PI);
+    if (hollow) cairo_stroke (cr);
+    else cairo_fill (cr);
+  };
+  auto *layout = row.layout.get ();
+  float origin = left () - offset, middle = y + row_height / 2.f;
+  if (row.marks & 3)
+    {
+      // Walk the shaped line once, even with thousands of spaces.
+      std::string_view text (pango_layout_get_text (layout), row.offsets.back ());
+      auto *it = pango_layout_get_iter (layout);
+      do
+        {
+          auto kind = desktop::marker_at (text, pango_layout_iter_get_index (it), row.marks);
+          if (!kind) continue;
+          PangoRectangle pos;
+          pango_layout_iter_get_char_extents (it, &pos);
+          float x = origin + pos.x / float (PANGO_SCALE), advance = pos.width / float (PANGO_SCALE);
+          if (x + advance > left () && x < width ())
+            desktop::draw_marker (*kind, x, middle, advance, cell, line, dot);
+        }
+      while (pango_layout_iter_next_char (it));
+      pango_layout_iter_free (it);
+    }
+  if (row.marks & 4)
+    desktop::draw_marker (desktop::Marker::newline, origin + cursor_x (layout, row.offsets.back ()),
+                          middle, cell, cell, line, dot);
+}
+
+void
 Surface::paint (cairo_t *cr, const desktop::Panes<Surface> &panes) const
 {
   auto *tabs = panes.focused == this ? &panes.tabs : nullptr;
@@ -376,6 +415,11 @@ Surface::paint (cairo_t *cr, const desktop::Panes<Surface> &panes) const
       // must not shift the surrounding text vertically.
       cairo_move_to (cr, left () - offset, y + 2 + baseline - PANGO_PIXELS (pango_layout_get_baseline (run.layout)));
       pango_cairo_show_layout (cr, run.layout);
+      if (row.marks && (!here || !composing ()))
+        {
+          color (cr, ink, .5);
+          draw_marks (cr, row, y);
+        }
       if (row.folded)
         draw ("…", left () - offset + cursor_x (row.layout.get (), row.offsets.back ()) + 4,
               y + (row_height - 15) / 2, 24, accent);

@@ -115,6 +115,7 @@ bindings. In Org, Ctrl+Shift with Left or Right changes TODO workflows.
 | C-k, M-d, M-DEL, C-w | Kill to line end, forward word, backward word, or region. Consecutive kills combine. |
 | M-x tabify, M-x untabify | Convert spaces and tabs at eight-column stops in the region or buffer |
 | M-x whitespace-mode, M-x whitespace-toggle-options | [Show whitespace or change the visible styles](DAILY.md#whitespace) |
+| M-x whitespace-newline-mode | Show a return mark at each line break |
 | M-x toggle-trailing-whitespace | Mark trailing spaces and tabs except at point |
 | M-x whitespace-cleanup, M-x delete-trailing-whitespace | [Normalize indentation and trim line ends, or trim only](DAILY.md#whitespace) |
 | Ctrl-Shift-Backspace (`C-S-DEL`) | Cut the entire visible line including its newline. Use `M-x kill-whole-line` if the terminal drops the modifiers. |

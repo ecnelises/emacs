@@ -108,7 +108,8 @@
   ;; Only user-defined modes belong in the scoped extension registry.
   (define (minor-modes)
     (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
-           'delete-trailing-whitespace-mode 'whitespace-mode 'which-function-mode 'hi-lock-mode 'show-paren-mode
+           'delete-trailing-whitespace-mode 'whitespace-mode 'whitespace-newline-mode
+           'which-function-mode 'hi-lock-mode 'show-paren-mode
            (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
@@ -377,6 +378,7 @@
                 '(delete-trailing-whitespace-mode . #f)
                 '(show-trailing-whitespace . #f)
                 '(whitespace-mode . #f)
+                '(whitespace-newline-mode . #f)
                 (cons 'whitespace-style whitespace-default)
                 '(whitespace-line-column . 80)
                 '(org-babel-min-lines-for-block-output . 10)

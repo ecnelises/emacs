@@ -552,6 +552,7 @@ wmain (int argc, wchar_t **argv)
     return failed ("Failed to close the Scheme source");
   auto wide_file = output / L"wide.txt";
   std::string long_line (350, 'x');
+  long_line += "\r\na b\r\n\r\n";
   std::ofstream (wide_file, std::ios::binary) << '\t' << long_line;
   if (!child.start (argv[1], wide_file.c_str ())
       || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"wide.txt"); return editor; }))
@@ -563,7 +564,8 @@ wmain (int argc, wchar_t **argv)
       && command (editor, 0, L"&Save\t")
       && child.wait ([&] { return contents (wide_file).find ('!') != std::string::npos; });
   };
-  if (!type_at_column ()) return failed ("Cannot click past a tab");
+  if (!execute (L"whitespace-newline-mode") || !execute (L"whitespace-mode") || !type_at_column ())
+    return failed ("Cannot click past a marked tab");
   auto initial_column = contents (wide_file).find ('!');
   if (!initial_column || !command (editor, 1, L"&Undo") || !execute (L"untabify")
       || !command (editor, 0, L"&Save\t")

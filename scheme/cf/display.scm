@@ -2,11 +2,13 @@
 (library (cf display)
   (export font-families use-system-fonts! make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
           windowed-syntax? windowed-display? hi-lock-settings display-highlights make-paren-highlighter display-visible?
-          display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty)
+          display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty
+          whitespace-marks line-whitespace-marks)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose) (cf line-context)
           (only (cf orderless) orderless-filter orderless-exact-filter)
           (only (cf hi-lock) hi-lock-settings hi-lock-spans highlight-spans)
-          (only (cf whitespace-mode) whitespace-settings whitespace-spans whitespace-long-spans)
+          (only (cf whitespace-mode) whitespace-settings whitespace-spans whitespace-long-spans
+                whitespace-marks line-whitespace-marks)
           (only (cf show-paren) make-paren-highlighter)
           (only (cf markdown-blocks) markdown-underline?)
           (only (cf org-font-lock) make-org-fontifier make-org-context))

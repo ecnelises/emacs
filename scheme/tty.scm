@@ -53,6 +53,7 @@
                       (string-append (sgr 38 0 (if night? 244 240)) (sgr 48 1 (if night? 234 230))) ""))
       (set! last-colors colors))))
 (define (reset-ink) (display "\x1b;[0m") (display paper))
+(define marked-tabs '#("" "→" "→ " "→  " "→   " "→    " "→     " "→      " "→       "))
 
 ;; All document and filename text goes through this renderer. Escape
 ;; sequences are emitted only by the editor, never by a buffer.
@@ -60,6 +61,7 @@
   (define number (and (pair? style) (pair? (cdr style)) (pair? (cddr style)) (caddr style)))
   (define mapping (and (>= (length style) 4) (list-ref style 3)))
   (define hints? (and mapping (>= (length style) 5) (list-ref style 4)))
+  (define marks (if (>= (length style) 6) (list-ref style 5) 0))
   (define (position i)
     (+ start (if mapping (vector-ref mapping (min i (- (vector-length mapping) 1))) i)))
   (define spans (if (null? style) '#() (car style)))
@@ -67,7 +69,9 @@
   (let loop ((i 0) (x 0) (current 0) (k (span-at spans start)))
     (cond
       ((or (= i (string-length s)) (>= x width))
-       (unless (= current 0) (reset-ink)))
+       (unless (= current 0) (reset-ink))
+       (when (and (< x width) (bitwise-bit-set? marks 2))
+         (display "\x1b;[2m↵") (reset-ink)))
       ((and (< k (vector-length spans)) (<= (vector-ref (vector-ref spans k) 1) (position i)))
        (loop i x current (+ k 1)))
       (else
@@ -95,7 +99,18 @@
                     (unless (zero? index)
                       (display ((if (bitwise-bit-set? color 4) cdr car)
                                 (vector-ref (if (positive? org) accents inks) index))))))))
-         (when (<= (+ x w) width) (display glyph))
+         (when (<= (+ x w) width)
+           (let ((marker
+                   (and (positive? marks) (= j (+ i 1))
+                        (or (not mapping) (= (+ (position i) 1) (position j)))
+                        (case (string-ref s i)
+                          ((#\space) (and (bitwise-bit-set? marks 0) "·"))
+                          ((#\xa0) (and (bitwise-bit-set? marks 0) "°"))
+                          ((#\tab) (and (bitwise-bit-set? marks 1) (vector-ref marked-tabs w)))
+                          (else #f)))))
+             (if (and marker (zero? color))
+                 (begin (display "\x1b;[2m") (display marker) (display "\x1b;[22m"))
+                 (display (or marker glyph)))))
          (if (and number (= j (car number)))
              (let ((label (cdr number)))
                (when (<= (+ x w (string-length label)) width) (display label))
@@ -291,6 +306,7 @@
                                  (cons (+ 1 (heading-stars section)) (heading-label section))))))))
     (define data (setting (lambda () (style-for slot))))
     (define home (pages 'workbench))
+    (define whitespace (if (or home (eq? mode 'term)) 0 (setting whitespace-marks)))
     (define style (if home 0 (setting (lambda () (gutter-style mode)))))
     (define issue (and data (syntax-issue data)))
     (define warning (and issue (vector-ref (view 'line-at (car issue)) 0)))
@@ -415,7 +431,10 @@
                   (let-values (((lo hi) (rectangle-range rect row a
                                               (if (and rect (> from a)) (view 'read a b) text) p m)))
                     (render s (- width padding) from
-                            lo hi spans focus number mapping hints))))))))
+                            lo hi spans focus number mapping hints
+                            (line-whitespace-marks whitespace
+                              (and (< (+ row 1) count) (= (+ from (string-length text)) b)
+                                   (not (folded-row folds row))))))))))))
       (track! (+ offset height) left-edge available id height #f 0 "")
       (paint (+ offset height)
         (lambda ()

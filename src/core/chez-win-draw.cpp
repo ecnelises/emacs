@@ -220,9 +220,9 @@ void EditorSurface::begin_rows () { staged.begin (); }
 
 void
 EditorSurface::add_row (size_t line, size_t from, size_t end, std::string_view text,
-                        const uint8_t *faces, size_t count, bool folded)
+                        const uint8_t *faces, size_t count, unsigned flags)
 {
-  auto &row = staged.prepare (rows, line, from, end, folded, text, faces, count);
+  auto &row = staged.prepare (rows, line, from, end, flags, text, faces, count);
   if (row.reused ()) return;
   row.text = wide (text);
   for (UINT32 i = 0; i < row.text.size (); ++i)
@@ -529,6 +529,39 @@ EditorSurface::paint_welcome ()
 }
 
 void
+EditorSurface::draw_marks (const Row &row, float y)
+{
+  auto brush = canvas.brush.Get ();
+  auto line = [&] (float x, float y, float u, float v) {
+    canvas.target->DrawLine ({x, y}, {u, v}, brush);
+  };
+  auto dot = [&] (float x, float y, bool hollow) {
+    float r = hollow ? 1.8f : 1.1f;
+    D2D1_ELLIPSE circle {{x, y}, r, r};
+    if (hollow) canvas.target->DrawEllipse (circle, brush);
+    else canvas.target->FillEllipse (circle, brush);
+  };
+  auto shape = row.shape.Get ();
+  float origin = text_left () - offset_x;
+  desktop::each_marker (row.utf8, row.units.size () - 1, row.marks, [&] (size_t i, desktop::Marker kind) {
+    float x, width = space_width;
+    if (kind == desktop::Marker::newline)
+      x = text_x (shape, row.units.back (), row.units.back ());
+    else
+      {
+        float dx, dy;
+        DWRITE_HIT_TEST_METRICS hit {};
+        if (FAILED (shape->HitTestTextPosition (row.units[i], FALSE, &dx, &dy, &hit))) return;
+        x = hit.left;
+        width = hit.width;
+      }
+    x += origin;
+    if (x + width > text_left () && x < box.width)
+      desktop::draw_marker (kind, x, y + row_height / 2, width, space_width, line, dot);
+  });
+}
+
+void
 EditorSurface::paint_pane (HWND window, bool selected)
 {
   D2D1_SIZE_F dims {float (box.width), float (box.height)};
@@ -581,6 +614,11 @@ EditorSurface::paint_pane (HWND window, bool selected)
       if (run.shape)
         canvas.target->DrawTextLayout ({origin, y + 2}, run.shape.Get (), canvas.brush.Get (),
                                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+      if (row.marks && (!focused || composition.empty ()))
+        {
+          canvas.brush->SetColor (blend (paper, ink, .5f));
+          draw_marks (row, y);
+        }
       if (row.folded)
         {
           float x = origin + text_x (run.shape.Get (), run.length, run.length) + 4;

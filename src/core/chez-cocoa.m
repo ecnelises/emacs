@@ -7,7 +7,7 @@
 #import <IOKit/hidsystem/IOLLEvent.h>
 
 @interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate>
-@property (copy) NSIndexSet *hiddenCharacters, *maskedStars, *inlineHidden, *inlineLabels;
+@property (copy) NSIndexSet *maskedStars, *inlineHidden, *inlineLabels;
 @property (copy) NSDictionary<NSNumber *, NSImage *> *inlinePictures;
 @property BOOL hasOrgLayout, hasInlayHints;
 @property NSFont *fixedFace, *variableFace;
@@ -590,6 +590,14 @@ void cf_gui_input_state (int pane, int inputMode, int cursor, int emphasis)
       v.selectable = YES;
       v.needsDisplay = YES;
     }
+}
+
+void cf_gui_whitespace_marks (int pane, int flags)
+{
+  CFCodeView *v = host.panes[@(pane)].documentView;
+  if (!v || v.whitespaceMarks == flags) return;
+  v.whitespaceMarks = flags;
+  [v setNeedsDisplayInRect:v.visibleRect];
 }
 
 void cf_gui_viewport (int pane, unsigned char *out)

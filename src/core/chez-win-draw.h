@@ -91,6 +91,7 @@ class EditorSurface
   void reveal_caret ();
   void draw_range (const Row &row, UINT32 start, UINT32 end, float y, D2D1_COLOR_F color);
   void draw_selection (const Row &row, float y, float width);
+  void draw_marks (const Row &row, float y);
 
 public:
   desktop::Bounds box;
@@ -101,7 +102,7 @@ public:
   unsigned viewport () const;
   void begin_rows ();
   void add_row (size_t line, size_t from, size_t end, std::string_view text,
-                const uint8_t *faces, size_t count, bool folded);
+                const uint8_t *faces, size_t count, unsigned flags);
   void publish_rows (size_t count);
   void pan (float columns);
   void update (HWND window, size_t at, int64_t anchor, size_t line, bool reveal, bool dirty,

@@ -7,9 +7,9 @@
 
   (define whitespace-options
     '(face trailing tabs spaces space-before-tab space-after-tab big-indent
-      lines lines-tail missing-newline-at-eof))
+      lines lines-tail missing-newline-at-eof space-mark tab-mark newline-mark))
   (define whitespace-default
-    '(face trailing tabs space-before-tab lines-tail missing-newline-at-eof))
+    '(face trailing tabs space-before-tab lines-tail missing-newline-at-eof tab-mark))
 
   ;; Half-open ranges. Count CR, LF and CRLF as single breaks.
   (define (fold-trailing-ranges chunks step seed)

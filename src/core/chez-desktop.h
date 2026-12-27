@@ -12,6 +12,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -388,6 +389,66 @@ bytes (const uint8_t *s, size_t size)
   return {size ? reinterpret_cast<const char *> (s) : "", size};
 }
 
+enum class Marker { space, nonbreaking, tab, newline };
+
+inline std::optional<Marker>
+marker_at (std::string_view text, size_t i, unsigned marks)
+{
+  if (i < text.size ())
+    {
+      if ((marks & 2) && text[i] == '\t') return Marker::tab;
+      if ((marks & 1) && text[i] == ' ') return Marker::space;
+      if ((marks & 1) && text[i] == '\xc2' && i + 1 < text.size () && text[i + 1] == '\xa0')
+        return Marker::nonbreaking;
+    }
+  return {};
+}
+
+// Keep UTF-8 input, glyph indices and hit testing intact. Visit only
+// actual space and tab characters, counting a scalar once even when it
+// takes several UTF-8 bytes or spans two UTF-16 units in DirectWrite.
+template<class F>
+void each_marker (std::string_view text, size_t scalars, unsigned marks, F emit)
+{
+  if (marks & 3)
+    {
+      size_t at = 0;
+      for (size_t i = 0; i < text.size (); ++i)
+        {
+          auto c = static_cast<unsigned char> (text[i]);
+          if ((c & 0xc0) == 0x80) continue;
+          if (at >= scalars) return;
+          if (auto mark = marker_at (text, i, marks)) emit (at, *mark);
+          ++at;
+        }
+    }
+  if (marks & 4) emit (scalars, Marker::newline);
+}
+
+// Draw inside the original glyph advance. A return mark occupies one
+// extra cell of paint at the end of the layout, outside the document.
+template<class Line, class Dot>
+void draw_marker (Marker mark, float x, float y, float width, float cell, Line line, Dot dot)
+{
+  if (width < 2) return;
+  if (mark == Marker::space || mark == Marker::nonbreaking)
+    {
+      dot (x + width / 2, y, mark == Marker::nonbreaking);
+      return;
+    }
+  auto left = x + 1, right = x + std::min (width - 1, cell * 1.5f);
+  float head = std::min (3.0f, (right - left) / 2);
+  if (mark == Marker::newline)
+    {
+      line (right, y - head * 1.5f, right, y);
+      std::swap (left, right);
+      head = -head;
+    }
+  line (left, y, right, y);
+  line (right - head, y - head, right, y);
+  line (right - head, y + head, right, y);
+}
+
 // Only cache the last viewport. The same line may shift in the buffer
 // after typing above it. Its shaping depends on the text and relative
 // face ranges, not on absolute positions or selection.
@@ -395,6 +456,7 @@ struct RowSource
 {
   size_t line, from, line_end;
   bool folded;
+  unsigned marks = 0;
   std::string utf8, faces;
   size_t previous = std::string::npos;
   bool reused () const { return previous != std::string::npos; }
@@ -411,14 +473,15 @@ public:
   void invalidate () { valid = false; }
   void begin () { next.clear (); cursor = 0; }
 
-  Row &prepare (const std::vector<Row> &rows, size_t line, size_t from, size_t end, bool folded,
+  Row &prepare (const std::vector<Row> &rows, size_t line, size_t from, size_t end, unsigned flags,
                 std::string_view text, const uint8_t *faces, size_t count)
   {
     auto &row = next.emplace_back ();
     row.line = line;
     row.from = from;
     row.line_end = end;
-    row.folded = folded;
+    row.folded = flags & 1;
+    row.marks = flags >> 1;
     auto ranges = bytes (faces, count * 3 * sizeof (uint32_t));
     if (valid)
       {
@@ -446,6 +509,7 @@ public:
           old.from = row.from;
           old.line_end = row.line_end;
           old.folded = row.folded;
+          old.marks = row.marks;
           row = std::move (old);
         }
     rows.swap (next);

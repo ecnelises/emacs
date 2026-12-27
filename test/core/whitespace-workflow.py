@@ -54,6 +54,20 @@ with TemporaryDirectory() as tmp:
         assert re.search(warn + b"XX", local)
         check(b"", source)
 
+    profile = """(import (cf extensions))
+        (mode-default! 'text 'whitespace-style '(space-mark tab-mark newline-mark))"""
+    source = "a b\u00a0c\tZ\r\n\nlast"
+    with editor(path, source, profile) as (send, check):
+        visible = send(mx("whitespace-mode"), b"Whitespace mode on")
+        plain = re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", visible).decode()
+        assert "a·b°c→  Z↵" in plain and plain.count("↵") == 2, repr(plain)
+        off = send(mx("whitespace-mode"), b"Whitespace mode off")
+        assert "↵".encode() not in off
+        lines = send(mx("whitespace-newline-mode"), b"Whitespace Newline mode on")
+        assert lines.count("↵".encode()) == 2 and "→".encode() not in lines
+        check(b"\x05!", source.replace("Z", "Z!"))
+        check(undo, source)
+
     source = "汉字\tx\r\ne\u0301\ty\n👩‍💻\tz\n\t\tA"
     expanded = "汉字    x\r\ne\u0301       y\n👩‍💻      z\n                A"
     with editor(path, source) as (_, check):

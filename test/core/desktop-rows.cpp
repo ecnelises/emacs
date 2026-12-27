@@ -19,6 +19,30 @@ check (bool value)
 int
 main ()
 {
+  using rev::desktop::Marker;
+  std::vector<std::pair<size_t, Marker>> marks;
+  auto visit = [&] (size_t k, Marker kind) { marks.emplace_back (k, kind); };
+  rev::desktop::each_marker ("中 😀\tq\u00a0", 6, 7, visit);
+  check (marks == decltype (marks) {{1, Marker::space}, {3, Marker::tab},
+                                    {5, Marker::nonbreaking}, {6, Marker::newline}});
+  marks.clear ();
+  rev::desktop::each_marker ("a\t b", 4, 2, visit);
+  check (marks == decltype (marks) {{1, Marker::tab}});
+  marks.clear ();
+  rev::desktop::each_marker ("", 0, 4, visit);
+  check (marks == decltype (marks) {{0, Marker::newline}});
+  int lines = 0, dots = 0;
+  auto line = [&] (float x, float y, float u, float v) {
+    check (x >= 0 && x <= 10 && u >= 0 && u <= 10 && y >= 0 && v >= 0);
+    ++lines;
+  };
+  auto dot = [&] (float x, float y, bool hollow) {
+    check (x == 5 && y == 8 && hollow == (dots == 1));
+    ++dots;
+  };
+  for (auto mark : {Marker::tab, Marker::newline, Marker::space, Marker::nonbreaking})
+    rev::desktop::draw_marker (mark, 0, 8, 10, 10, line, dot);
+  check (lines == 7 && dots == 2);
   rev::desktop::Input input;
   check (input.meta_character ('\\', true, false));
   check (input.meta_character ('/', true, false));
@@ -62,9 +86,9 @@ main ()
   rev::desktop::RowBatch<Row> batch;
   std::vector<Row> visible;
   int layouts = 0;
-  auto add = [&] (size_t line, size_t from, std::string_view text, int face, bool folded = false) {
+  auto add = [&] (size_t line, size_t from, std::string_view text, int face, unsigned flags = 0) {
     uint32_t span[] = {0, 1, uint32_t (face)};
-    auto &row = batch.prepare (visible, line, from, from + 10, folded, text,
+    auto &row = batch.prepare (visible, line, from, from + 10, flags, text,
                                reinterpret_cast<const uint8_t *> (span), 1);
     if (!row.reused ()) row.layout = std::make_unique<int> (++layouts);
   };
@@ -81,20 +105,21 @@ main ()
   add (1, 12, "汉字", 2);
   check (*visible[1].layout == 2 && visible[1].from == 11);
   batch.begin ();
-  add (1, 13, "汉字", 2, true);
+  add (1, 13, "汉字", 2, 7);
   add (7, 79, "style", 5);
   add (8, 90, "new", 3);
   add (9, 101, "new", 3);
   batch.publish (visible);
   check (layouts == 7 && visible.size () == 4);
   check (*visible[0].layout == 2 && visible[0].from == 13 && visible[0].line_end == 23 && visible[0].folded);
+  check (visible[0].marks == 3);
   check (*visible[1].layout == 5 && *visible[2].layout == 6 && *visible[3].layout == 7);
 
   batch.begin ();
   add (0, 0, "before", 1);
   add (1, 10, "汉字", 2);
   batch.publish (visible);
-  check (layouts == 8 && *visible[1].layout == 2 && !visible[1].folded);
+  check (layouts == 8 && *visible[1].layout == 2 && !visible[1].folded && !visible[1].marks);
   // A font or palette change must invalidate even an exact match.
   batch.invalidate ();
   batch.begin ();

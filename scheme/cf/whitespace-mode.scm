@@ -2,7 +2,8 @@
 ;; Whitespace faces annotate the original scalar ranges. They never
 ;; change the text supplied to a command, a formatter or the clipboard.
 (library (cf whitespace-mode)
-  (export whitespace-commands whitespace-settings whitespace-spans whitespace-long-spans)
+  (export whitespace-commands whitespace-settings whitespace-spans whitespace-long-spans
+          whitespace-marks line-whitespace-marks)
   (import (chezscheme) (cf interactive) (cf whitespace)
           (only (cf runtime) default-value buffer-value set-default! set-local!)
           (only (cf arguments) current-prefix-argument)
@@ -13,6 +14,16 @@
 
   (define (space? c) (memv c '(#\space #\tab)))
   (define (break? c) (memv c '(#\return #\newline)))
+  ;; Drawing hints only. Keep tabs at their true advances and draw
+  ;; one return mark for CRLF, with none on a clipped or folded line.
+  (define (whitespace-marks)
+    (define style (if (buffer-value 'whitespace-mode) (buffer-value 'whitespace-style) '()))
+    (+ (if (memq 'space-mark style) 1 0)
+       (if (memq 'tab-mark style) 2 0)
+       (if (or (memq 'newline-mark style) (buffer-value 'whitespace-newline-mode)) 4 0)))
+  (define (line-whitespace-marks marks terminated?)
+    (if terminated? marks (bitwise-and marks 3)))
+
   ;; Ordinary cursor motion should hit the decoration cache. Only
   ;; include point when it suppresses an actual end-of-line warning.
   (define (ignored-end view p)
@@ -187,6 +198,10 @@
         (minor-mode-toggle 'whitespace-mode "Whitespace" #f))
       (counted-command "global-whitespace-mode" "Enable whitespace highlighting by default." '#()
         (minor-mode-toggle 'whitespace-mode "Whitespace" #t))
+      (counted-command "whitespace-newline-mode" "Show line endings in this buffer." '#()
+        (minor-mode-toggle 'whitespace-newline-mode "Whitespace Newline" #f))
+      (counted-command "global-whitespace-newline-mode" "Show line endings by default." '#()
+        (minor-mode-toggle 'whitespace-newline-mode "Whitespace Newline" #t))
       (session-command "whitespace-toggle-options" "Toggle one whitespace style here." '#() (toggle-option #f))
       (session-command "global-whitespace-toggle-options" "Toggle a default whitespace style." '#() (toggle-option #t))
       (counted-command "toggle-trailing-whitespace" "Show trailing whitespace except at point." '#()

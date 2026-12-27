@@ -17,6 +17,8 @@ extern NSAttributedStringKey const CFInlayHintAttribute;
 @property (nonatomic, strong) id<CFInputTimer> inputTimer;
 @property (class) int rendererMode;
 @property BOOL hasVirtualLabels;
+@property int whitespaceMarks;
+@property (copy) NSIndexSet *hiddenCharacters;
 // An emphasized insertion site stays visible while the view retains
 // first responder, including across changes of key window.
 @property (nonatomic) BOOL emphasizeCaret;

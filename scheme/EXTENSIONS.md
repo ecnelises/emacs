@@ -507,6 +507,15 @@ part. The limit is 80 display columns by default. Set it to `#f` to
 follow `fill-column`. `missing-newline-at-eof` marks the final
 character if the buffer ends without a newline.
 
+`space-mark`, `tab-mark` and `newline-mark` work independently of
+`face`. The default style includes `tab-mark`. Replace an Elisp
+`whitespace-style` set with a list of symbols in the profile.
+
+```scheme
+(mode-default! 'text 'whitespace-mode #t)
+(mode-default! 'text 'whitespace-style '(space-mark tab-mark newline-mark))
+```
+
 ## Show Paren
 
 Show Paren is enabled by default in editing buffers. Put point just

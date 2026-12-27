@@ -125,13 +125,89 @@ static char appearanceContext;
     }
 }
 
+// Shape each kind of whitespace mark once per paint. Use the same
+// baseline and fallback fonts as the other virtual labels.
+- (void)drawLabel:(NSString *)text font:(NSFont *)font ink:(NSColor *)ink
+               at:(NSPoint)pos cache:(NSMutableDictionary *)cache
+{
+  id shaped = cache[text];
+  if (!shaped)
+    {
+      NSDictionary *style = @{NSFontAttributeName:font, NSForegroundColorAttributeName:ink};
+      if (!self.frame)
+        {
+          [text drawAtPoint:NSMakePoint (pos.x, pos.y - [self defaultBaselineOffsetForFont:font])
+              withAttributes:style];
+          return;
+        }
+      NSAttributedString *string = [[NSAttributedString alloc] initWithString:text attributes:style];
+      shaped = CFBridgingRelease (CTLineCreateWithAttributedString ((__bridge CFAttributedStringRef)string));
+      if (!shaped) return;
+      cache[text] = shaped;
+    }
+  for (id item in (__bridge NSArray *)CTLineGetGlyphRuns ((__bridge CTLineRef)shaped))
+    {
+      CTRunRef run = (__bridge CTRunRef)item;
+      NSDictionary *attributes = (__bridge NSDictionary *)CTRunGetAttributes (run);
+      CFIndex count = CTRunGetGlyphCount (run);
+      for (CFIndex i = 0; i < count; i += 64)
+        {
+          CGGlyph glyphs[64];
+          CGPoint points[64];
+          CFRange part = CFRangeMake (i, MIN (64, count - i));
+          CTRunGetGlyphs (run, part, glyphs);
+          CTRunGetPositions (run, part, points);
+          for (CFIndex j = 0; j < part.length; ++j)
+            {
+              points[j].x += pos.x;
+              points[j].y = pos.y - points[j].y;
+            }
+          [self.frame glyphs:glyphs positions:points count:part.length
+                        font:attributes[NSFontAttributeName] ?: font ink:ink bold:NO italic:NO];
+        }
+    }
+}
+
+- (void)drawWhitespace:(NSRange)range at:(NSPoint)origin inView:(CFMetalTextView *)view
+{
+  int flags = view.whitespaceMarks;
+  NSFont *font = view.font;
+  NSColor *ink = [view.textColor blendedColorWithFraction:0.45 ofColor:view.backgroundColor] ?: view.textColor;
+  if (!font || !ink) return;
+  NSString *text = self.textStorage.string;
+  NSRange marked = view.markedRange;
+  NSMutableDictionary *cache = self.frame ? [NSMutableDictionary dictionary] : nil;
+  NSUInteger afterCR = NSNotFound;
+  for (NSUInteger g = range.location; g < NSMaxRange (range); ++g)
+    {
+      NSUInteger i = [self characterIndexForGlyphAtIndex:g];
+      if (i >= text.length) continue;
+      unichar c = [text characterAtIndex:i];
+      NSString *mark = nil;
+      if ((flags & 1) && c == ' ') mark = @"·";
+      else if ((flags & 1) && c == 0xa0) mark = @"°";
+      else if ((flags & 2) && c == '\t') mark = @"→";
+      else if ((flags & 4) && (c == '\r' || (c == '\n' && i != afterCR))) mark = @"↵";
+      if (!mark || NSLocationInRange (i, marked) || [view.hiddenCharacters containsIndex:i]
+          || ([self propertyForGlyphAtIndex:g] & NSGlyphPropertyNull)) continue;
+      if (c == '\r') afterCR = i + 1;
+      NSRect line = [self lineFragmentRectForGlyphAtIndex:g effectiveRange:NULL];
+      NSPoint pos = [self locationForGlyphAtIndex:g];
+      pos.x += origin.x + line.origin.x;
+      pos.y += origin.y + line.origin.y;
+      [self drawLabel:mark font:font ink:ink at:pos cache:cache];
+    }
+}
+
 // Numbering occupies the extra advance on the heading separator.
 // Draw at the TextKit baseline in both the AppKit and atlas paths.
 - (void)drawGlyphsForGlyphRange:(NSRange)range atPoint:(NSPoint)origin
 {
   [super drawGlyphsForGlyphRange:range atPoint:origin];
   CFMetalTextView *view = (CFMetalTextView *)self.textContainers.firstObject.textView;
-  if (!range.length || !view.hasVirtualLabels) return;
+  if (!range.length) return;
+  if (view.whitespaceMarks) [self drawWhitespace:range at:origin inView:view];
+  if (!view.hasVirtualLabels) return;
   NSRange chars = [self characterRangeForGlyphRange:range actualGlyphRange:NULL];
   [self.textStorage enumerateAttributesInRange:chars options:0
     usingBlock:^(NSDictionary *attrs, NSRange r, BOOL *stop) {
@@ -165,37 +241,7 @@ static char appearanceContext;
           pos.x += [hint[1] doubleValue];
           ink = [view.textColor blendedColorWithFraction:0.38 ofColor:view.backgroundColor] ?: ink;
         }
-      NSDictionary *style = @{NSFontAttributeName:font, NSForegroundColorAttributeName:ink};
-      if (!self.frame)
-        {
-          [text drawAtPoint:NSMakePoint (pos.x, pos.y - [self defaultBaselineOffsetForFont:font])
-              withAttributes:style];
-          return;
-        }
-      NSAttributedString *string = [[NSAttributedString alloc] initWithString:text attributes:style];
-      CTLineRef shaped = CTLineCreateWithAttributedString ((__bridge CFAttributedStringRef)string);
-      for (id item in (__bridge NSArray *)CTLineGetGlyphRuns (shaped))
-        {
-          CTRunRef run = (__bridge CTRunRef)item;
-          NSDictionary *attributes = (__bridge NSDictionary *)CTRunGetAttributes (run);
-          CFIndex count = CTRunGetGlyphCount (run);
-          for (CFIndex i = 0; i < count; i += 64)
-            {
-              CGGlyph glyphs[64];
-              CGPoint points[64];
-              CFRange part = CFRangeMake (i, MIN (64, count - i));
-              CTRunGetGlyphs (run, part, glyphs);
-              CTRunGetPositions (run, part, points);
-              for (CFIndex j = 0; j < part.length; ++j)
-                {
-                  points[j].x += pos.x;
-                  points[j].y = pos.y - points[j].y;
-                }
-              [self.frame glyphs:glyphs positions:points count:part.length
-                            font:attributes[NSFontAttributeName] ?: font ink:ink bold:NO italic:NO];
-            }
-        }
-      CFRelease (shaped);
+      [self drawLabel:text font:font ink:ink at:pos cache:nil];
     }];
 }
 

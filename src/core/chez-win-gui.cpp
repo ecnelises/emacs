@@ -772,8 +772,8 @@ void cf_desktop_begin_rows () { editor->canvas.current->begin_rows (); }
 
 int
 cf_desktop_row (size_t line, size_t from, size_t end, const uint8_t *s, size_t size,
-                const uint8_t *faces, size_t count, int folded) noexcept
-try { editor->canvas.current->add_row (line, from, end, bytes (s, size), faces, count, folded); return 1; }
+                const uint8_t *faces, size_t count, int flags) noexcept
+try { editor->canvas.current->add_row (line, from, end, bytes (s, size), faces, count, flags); return 1; }
 catch (...) { return 0; }
 
 void

@@ -715,6 +715,12 @@ text beyond column 80 and a missing final newline. Use
 `global-whitespace-mode` and `global-whitespace-toggle-options` change
 the defaults. Buffer and major mode overrides still take precedence.
 
+Use `M-x whitespace-newline-mode` for return marks alone, or
+`global-whitespace-newline-mode` to enable them by default. CRLF
+gets one mark. An unterminated last line gets none. The `tab-mark`
+style draws an arrow inside each tab. Add `space-mark` to see
+ordinary and nonbreaking spaces as a dot and a small circle.
+
 To see only trailing spaces and tabs use `M-x toggle-trailing-whitespace`.
 This leaves the end of the line unmarked while you type there. The
 `trailing` style of Whitespace mode also marks the line at point.

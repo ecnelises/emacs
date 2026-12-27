@@ -25,6 +25,7 @@
     (define table-guides (foreign-procedure "cf_gui_table_guides" (int string string) void))
     (define reveal-caret (foreign-procedure "cf_gui_reveal_caret" (int) void))
     (define input-state (foreign-procedure "cf_gui_input_state" (int int int int) void))
+    (define set-marks (foreign-procedure "cf_gui_whitespace_marks" (int int) void))
     (define styles (foreign-procedure "cf_gui_styles" (int int u8* int iptr iptr iptr iptr) void))
 
     (define inline-for (make-org-inline-reader view #t))
@@ -180,6 +181,7 @@
                               (else 0))
                      (case (buffer-value 'cursor-type) ((box) 1) ((hbar) 2) (else 0))
                      (if emphasis 1 0))
+        (set-marks id (if (or home (eq? mode 'term)) 0 (whitespace-marks)))
         (unless same-config?
           (appearance id theme (if (positive? style) 1 0)
                       (vector-ref options 3) (vector-ref options 4) (vector-ref options 5)

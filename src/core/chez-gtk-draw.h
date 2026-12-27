@@ -51,6 +51,7 @@ class Surface
   std::optional<size_t> current () const;
   void reveal ();
   void selection (cairo_t *cr, const Row &row, int y) const;
+  void draw_marks (cairo_t *cr, const Row &row, int y) const;
 
 public:
   desktop::Bounds box;
@@ -64,7 +65,7 @@ public:
                    int theme, const uint8_t *rgb);
   void begin_rows () { staged.begin (); }
   void add_row (size_t line, size_t from, size_t end, std::string_view text,
-                const uint8_t *faces, size_t count, bool folded);
+                const uint8_t *faces, size_t count, unsigned flags);
   void publish (size_t count);
   void update (size_t pos, int64_t anchor, size_t line, bool follow, bool dirty, const char *title,
                const char *location, const char *details, const char *status);

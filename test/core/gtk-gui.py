@@ -342,11 +342,15 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 keys("exclam", "ctrl+s")
                 contents("header\nan!other\n")
                 path = home / "tabs.txt"
-                row = "x" * 48
+                row = "x" * 48 + "\na b\n\n"
                 path.write_text("\t\t" + row)
                 subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],
                                cwd=home, env=env, timeout=6, check=True)
                 wait(lambda: path.name in xdo("getwindowname", main), "tab stops")
+                for command in ("whitespace-mode", "whitespace-newline-mode"):
+                    keys("alt+x")
+                    pick("^M-x$", command)
+                    xdo("windowfocus", "--sync", main)
                 click(360, 94)
                 keys("exclam", "ctrl+s")
                 wait(lambda: "!" in path.read_text(), "hit after a tab")
