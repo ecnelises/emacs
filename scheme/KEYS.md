@@ -466,6 +466,7 @@ for you. In a fenced block the language name is text only.
 | M-s o | Show matching lines in *Occur* |
 | M-s h r / M-s h l | Highlight matches of a regexp / entire matching lines |
 | M-s h p / M-s h . | Highlight a phrase / the symbol at point |
+| M-s h w / M-s h f | Write Hi Lock patterns as comments / read them back |
 | M-s h u / C-u M-s h u | Remove a highlight / remove all Hi Lock patterns |
 | C-M-f / b / k / t / SPC | Forward, backward, kill, transpose or mark expressions |
 | C-M-n / p / d / u | Forward, backward, down or out of a list |

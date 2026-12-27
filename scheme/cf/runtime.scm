@@ -114,7 +114,8 @@
                    ((auto-revert-mode global-auto-revert-mode desktop-save-mode case-fold-search
                      dabbrev-check-other-buffers dabbrev-case-replace delete-trailing-lines
                      hi-lock-auto-select-face) (boolean? value))
-                   ((hi-lock-patterns)
+                   ((hi-lock-exclude-modes) (and (list? value) (for-all symbol? value)))
+                   ((hi-lock-patterns hi-lock-file-patterns)
                     (and (list? value) (<= (length value) 32)
                          (for-all
                            (lambda (row)
@@ -124,7 +125,8 @@
                                   (not (memv #\nul (string->list (cadr row))))
                                   (symbol? (caddr row))
                                   (or (null? (cdddr row))
-                                      (and (fixnum? (cadddr row)) (<= 0 (cadddr row) 9))))) value)))
+                                      (and (fixnum? (cadddr row)) (<= 0 (cadddr row) 9)
+                                           (or (not (eq? (car row) 'symbol)) (zero? (cadddr row))))))) value)))
                    ((dabbrev-case-fold-search) (or (boolean? value) (eq? value 'case-fold-search)))
                    ((auto-revert-interval) (and (real? value) (<= 0.1 value 3600)))
                    ((fill-column) (and (fixnum? value) (<= 1 value 100000)))
@@ -352,6 +354,8 @@
                 '(imenu-generic-expression)
                 '(hi-lock-mode . #f)
                 '(hi-lock-patterns)
+                '(hi-lock-file-patterns)
+                '(hi-lock-exclude-modes)
                 '(hi-lock-auto-select-face . #f)
                 '(delete-trailing-lines . #t)
                 '(delete-trailing-whitespace-mode . #f)

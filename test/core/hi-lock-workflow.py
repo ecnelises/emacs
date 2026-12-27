@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Check live Hi Lock ranges and command bindings in the terminal."""
+import json
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -64,3 +65,53 @@ with TemporaryDirectory() as tmp:
         assert re.search(face + b"tail", shown)
         check(b"tail", large + "tail")
         check(undo, large)
+    for suffix, header, left, right in [
+        ("scm", "", ";; ", ""),
+        ("rkt", "#lang racket/base\r\n", ";; ", ""),
+        ("scrbl", "#lang scribble/manual\r\n", "@; ", ""),
+        ("ml", "", "(* ", " *)"),
+        ("md", "", "<!-- ", " -->"),
+        ("css", "", "/* ", " */"),
+        ("py", "#!/usr/bin/env python3\r\n", "# ", ""),
+    ]:
+        path = root / ("规则." + suffix)
+        source = header + "Foo abc\r\n"
+        options = """(import (cf extensions))
+           (set-default! 'hi-lock-mode #t)
+           (set-default! 'hi-lock-patterns '((symbol "(*)--*/" hi-green) (regexp "Foo" hi-pink)))"""
+        with editor(path, source, options) as (send, check):
+            send(hi + b"w", b"Wrote 2 Hi Lock patterns")
+            send(save, b"Saved")
+            written = path.read_bytes().decode()
+            assert written.startswith(header + left + "Hi-lock: ")
+            lines = written[len(header):].split("\r\n")
+            assert len(lines) == 4 and lines[-2:] == ["Foo abc", ""]
+            raw = lines[0][len(left + "Hi-lock: "):len(lines[0]) - len(right)]
+            assert json.loads(raw) == ["symbol", "(*)--*/", "hi-green", 0]
+            assert not right or right.strip() not in raw
+            check(undo, source)
+        with editor(path, written) as (send, check):
+            shown = send(hi + b"f", b"Read 2 Hi Lock patterns")
+            assert re.search(face + b"Foo", shown)
+            send(b"\x15" + hi + b"u", b"Removed all highlights")
+            send(b"\x18wi", b"Read 2 Hi Lock patterns")
+            send(b"\x18wb", b"No interactive Hi Lock patterns")
+            send(save, b"Saved")
+            assert path.read_bytes() == written.encode()
+    path = root / "read.scm"
+    saved = ';; Hi-lock: ["regexp","Foo","hi-yellow",0]\nFoo\n'
+    with editor(path, saved) as (send, check):
+        send(hi + b"f", b"Read 1 Hi Lock pattern")
+        bad = ';; Hi-lock: ["regexp","[","hi-blue",0]\n'
+        check(b"\x1b>\x1b[200~" + bad.encode() + b"\x1b[201~", saved + bad)
+        send(hi + b"f", b"Invalid Hi Lock pattern at line 3")
+        send(hi + b"u", b"Unhighlight")
+        send(b"\r", b"Unhighlighted Foo")
+    exclude = "(import (cf extensions)) (set-default! 'hi-lock-exclude-modes '(scheme))"
+    with editor(path, saved, exclude) as (send, check):
+        send(hi + b"f", b"excludes Hi Lock comments")
+    for invalid in ['#.(display "never")', '["symbol","x","unknown",0]',
+                    '["symbol","x","hi-blue",1]', '["regexp","x","hi-blue",-1]']:
+        with editor(path, ";; Hi-lock: " + invalid + "\n") as (send, check):
+            send(hi + b"f", b"Invalid Hi Lock pattern at line 1")
+            send(hi + b"u", b"No Hi Lock highlights")

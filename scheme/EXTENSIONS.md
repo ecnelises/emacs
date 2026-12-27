@@ -509,8 +509,26 @@ a Scheme string. Set `hi-lock-auto-select-face` to skip the face prompt.
     (phrase "check this" hi-blue)))
 ```
 
-The first rule wins at an overlap. New interactive rules go first.
-Each buffer supports up to 32 patterns. Matches follow edits, undo and
+Use `M-s h w` (`hi-lock-write-interactive-patterns`, also `C-x w b`)
+to insert your current patterns as comments above the current line.
+The command leaves a leading shebang, language or XML declaration in
+place. Save the buffer as usual. To migrate an Elisp Hi Lock comment,
+write a JSON array with the kind, pattern, face and capture number.
+Use 0 for the whole match. For example, in Scheme or Racket write
+
+```scheme
+;; Hi-lock: ["regexp","id=\\([0-9]+\\)","hi-green",1]
+```
+
+`M-s h f` (`hi-lock-find-patterns`, also `C-x w i`) explicitly reads
+the comments in the accessible text. The editor never evaluates them
+or loads them on file visits. It replaces `hi-lock-file-patterns` only
+if every rule is valid. Imported rules are omitted on write. Set
+`(set-default! 'hi-lock-exclude-modes '(text markdown))` to disable
+reading comments in selected modes.
+
+The first rule wins at an overlap. Up to 32 interactive and profile
+rules take precedence over up to 32 file rules. Matches follow edits, undo and
 narrowing, including when syntax highlighting is off. In large files
 redisplay matches a window around the visible lines. A match must fit
 within a scan window. Lines over 65,536 characters are skipped there.
