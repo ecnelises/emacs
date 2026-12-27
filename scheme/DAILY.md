@@ -533,6 +533,24 @@ The editor and highlighter track the width and nesting of code fences
 so examples in a quoted code block stay literal. Use `M-g i` to jump to
 an ATX or Setext heading.
 
+`M-q` (`markdown-fill-paragraph`) reflows a paragraph or selected
+prose at the display width set by `C-x f`. It keeps adjacent list
+items separate and aligns continuation text under the first word,
+including inside nested quotes and tasks. Links, inline code and hard
+breaks keep their spelling. Headings, reference definitions, tables
+and fenced blocks stay in place. Use `M-x fill-region` for a selection
+and `C-x u` to undo all its changes together.
+
+For automatic wrapping as you type, add these mode defaults after
+`(editor-defaults!)` in `init.scm`. Automatic filling skips lines with
+potential table cells or incomplete links and code spans.
+
+```scheme
+(import (cf extensions))
+(mode-default! 'markdown 'fill-column 76)
+(mode-default! 'markdown 'auto-fill-mode #t)
+```
+
 In Markdown and [Scribble](#scribble), press `TAB` on a heading to fold
 its section, reveal the immediate children and expand the section.
 `S-TAB` cycles between top-level headings, all headings and all text.

@@ -2,8 +2,14 @@
 ;; Keep terminal rendering and Org table padding on the same Unicode
 ;; width rules. Resolve the native functions only when text is measured.
 (library (cf cells)
-  (export cell columns)
+  (export cell columns cjk?)
   (import (chezscheme))
+
+  ;; In prose these characters also admit breaks without a space.
+  (define (cjk? c)
+    (let ((k (char->integer c)))
+      (or (<= #x2e80 k #x9fff) (<= #xac00 k #xd7af) (<= #xff01 k #xff60)
+          (<= #x20000 k #x323af))))
 
   (define cluster (delay (foreign-procedure "cf_tty_cluster" (u8* unsigned) unsigned)))
   (define width (delay (foreign-procedure "cf_tty_width" (unsigned) int)))

@@ -405,6 +405,7 @@ Use these bindings in [Scribble mode](DAILY.md#scribble).
 | Keys | Action |
 | --- | --- |
 | `RET` / `M-RET` | Continue a list or blockquote / split an item or start a list |
+| `M-q` / `C-x f` | Reflow prose or a selection / set the fill column |
 | `C-c C-c` / `C-c C-x C-b` | Toggle tasks on the current line or in the selection |
 | `C-c \|` | Insert a table on a blank line or convert tab-separated rows |
 | `C-c C-c` inside a table | Align columns to display width |

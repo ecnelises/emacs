@@ -16,6 +16,7 @@
         (only (cf mode-line) mode-line-caption mode-line-guides)
         (only (cf which-func) which-function-label)
         (only (cf show-paren) make-paren-highlighter)
+        (cf markdown-fill)
         (only (cf runtime) with-buffer active-minor-modes mode-enabled? set-mode! set-local! mode-default!))
 (putenv "CHEZ_EDITOR_PROFILE" (path-build root "init.scm"))
 (putenv "CHEZ_EDITOR_STATE" "off")
@@ -375,6 +376,35 @@
         (check "[wash]" (which-function-label view 0 11 #f 'mode))
         (set-local! 'case-fold-search #f)
         (check "" (which-function-label view 0 11 #f 'mode))))))
+
+(define (refill-markdown source width expected)
+  (example "test.md" source
+    (lambda (run view text bounds undo)
+      (define (edits) (markdown-fill-edits view 0 (view 'size) width "\r\n"))
+      (unless (equal? source expected)
+        (view 'apply "fill-region" (edits) 0 #f))
+      (check expected (text))
+      (check '#() (edits))
+      (unless (equal? source expected)
+        (undo)
+        (check source (text))))))
+(refill-markdown "> 1. [x] one two three\r\n> 2. [ ] another test" 16
+                 "> 1. [x] one two\r\n>        three\r\n> 2. [ ] another\r\n>        test")
+(refill-markdown "先 看 中文 [链接](<含 空格>) and `x  y`" 10
+                 "先 看 中文\r\n[链接](<含 空格>)\r\nand `x  y`")
+(refill-markdown "some `inline code\r\n  keep   spaces` in prose" 9
+                 "some `inline code\r\n  keep   spaces` in prose")
+(refill-markdown "title | column\r\n:--- | ---:\r\nlong row name | value" 6
+                 "title | column\r\n:--- | ---:\r\nlong row name | value")
+(let ((prefix (apply string-append (make-list 4000 "- entry with text\r\n"))))
+  (example "long.md" (string-append prefix "- one two")
+    (lambda (run view text bounds undo)
+      (define queries 0)
+      (define (read op . args)
+        (set! queries (+ queries 1))
+        (apply view op args))
+      (check "- one two\r\n  three " (markdown-auto-fill read (view 'size) "- one two three " 12 "\r\n"))
+      (check #t (< queries 12)))))
 
 (define (enter-markdown command source expected)
   (example "test.md" source

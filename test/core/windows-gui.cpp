@@ -497,6 +497,18 @@ wmain (int argc, wchar_t **argv)
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("Failed to close the Markdown table");
+  auto prose = output / L"段落.md";
+  std::string lead = "> - [ ] 中文 " + std::string (56, 'x');
+  std::ofstream (prose, std::ios::binary) << lead << " end\r\n> - [x] next";
+  if (!child.start (argv[1], prose.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"段落.md"); return editor; })
+      || !execute (L"markdown-fill-paragraph") || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (prose) == lead + "\r\n>       end\r\n> - [x] next"; }))
+    return failed ("Markdown fill lost the quote, task indentation or display width");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close the Markdown paragraph");
   auto manual = output / L"手册.scrbl";
   std::string section = "@section{界面}\r\ntext\r\n@subsection{Child}\r\nbody\r\n";
   std::ofstream (manual, std::ios::binary) << section << "@section{Next}\r\n";

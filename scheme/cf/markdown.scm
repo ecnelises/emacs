@@ -239,6 +239,8 @@
                       (lambda (ctx) (header ctx i #t)))))
            '(1 2 3 4 5 6))
       (list
+        (bind session-command "M-q" "fill-paragraph" "Reflow Markdown prose or the selected region."
+          (lambda (ctx) (ctx 'call "fill-paragraph")))
         (style "b" "bold" "Toggle bold markup." (lambda (ctx) (decorate ctx "**")))
         (style "i" "italic" "Toggle italic markup." (lambda (ctx) (decorate ctx "*")))
         (style "s" "strike-through" "Toggle strikethrough markup." (lambda (ctx) (decorate ctx "~~")))
