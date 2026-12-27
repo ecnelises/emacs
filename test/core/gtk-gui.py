@@ -341,6 +341,26 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 wait(lambda: path.name in xdo("getwindowname", main), "the client file")
                 keys("exclam", "ctrl+s")
                 contents("header\nan!other\n")
+                path = home / "tabs.txt"
+                row = "x" * 48
+                path.write_text("\t\t" + row)
+                subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],
+                               cwd=home, env=env, timeout=6, check=True)
+                wait(lambda: path.name in xdo("getwindowname", main), "tab stops")
+                click(360, 94)
+                keys("exclam", "ctrl+s")
+                wait(lambda: "!" in path.read_text(), "hit after a tab")
+                column = path.read_text().index("!") - 2
+                assert 0 < column < len(row), path.read_text()
+                keys("ctrl+z", "alt+x")
+                pick("^M-x$", "untabify")
+                xdo("windowfocus", "--sync", main)
+                keys("ctrl+s")
+                expanded = " " * 16
+                contents(expanded + row)
+                click(360, 94)
+                keys("exclam", "ctrl+s")
+                contents(expanded + row[:column] + "!" + row[column:])
                 path = home / "缩进.rkt"
                 path.write_bytes(b"#lang racket\n(define (f v)\n(+ v 1))\n")
                 subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],

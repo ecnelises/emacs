@@ -552,10 +552,28 @@ wmain (int argc, wchar_t **argv)
     return failed ("Failed to close the Scheme source");
   auto wide_file = output / L"wide.txt";
   std::string long_line (350, 'x');
-  std::ofstream (wide_file, std::ios::binary) << long_line;
+  std::ofstream (wide_file, std::ios::binary) << '\t' << long_line;
   if (!child.start (argv[1], wide_file.c_str ())
       || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"wide.txt"); return editor; }))
     return failed ("Cannot open a wide line");
+  // The same mouse position must select the same character before
+  // and after replacing the initial tab by its eight space equivalent.
+  auto type_at_column = [&] {
+    return click (250, 69) && PostMessageW (editor, WM_CHAR, L'!', 1)
+      && command (editor, 0, L"&Save\t")
+      && child.wait ([&] { return contents (wide_file).find ('!') != std::string::npos; });
+  };
+  if (!type_at_column ()) return failed ("Cannot click past a tab");
+  auto initial_column = contents (wide_file).find ('!');
+  if (!initial_column || !command (editor, 1, L"&Undo") || !execute (L"untabify")
+      || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (wide_file) == "        " + long_line; })
+      || !type_at_column () || contents (wide_file).find ('!') != initial_column + 7
+      || !command (editor, 1, L"&Undo") || !command (editor, 0, L"&Save\t"))
+    return failed ("DirectWrite tab positions disagree with untabify");
+  long_line.insert (0, 8, ' ');
+  if (!child.wait ([&] { return contents (wide_file) == long_line; }))
+    return failed ("Could not undo a click past a tab");
   UINT columns = 3;
   SystemParametersInfoW (SPI_GETWHEELSCROLLCHARS, 0, &columns, 0);
   auto turns = columns ? 1 + 64 / columns : 16;

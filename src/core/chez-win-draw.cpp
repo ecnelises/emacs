@@ -125,13 +125,15 @@ EditorSurface::appearance (const wchar_t *family, int size, int weight, int line
   font_family = family;
   font_size = float (size);
   DWRITE_TEXT_METRICS metrics {};
-  auto sample = layout (L"0000");
+  // Use the width of the actual spaces inserted by untabify. A font
+  // can give digits and spaces different advances.
+  auto sample = layout (L"        ");
   if (sample && SUCCEEDED (sample->GetMetrics (&metrics)))
     {
-      space_width = std::max (1.0f, metrics.width / 4);
+      space_width = std::max (1.0f, metrics.widthIncludingTrailingWhitespace / 8);
       row_height = std::ceil (metrics.height + 5);
     }
-  font->SetIncrementalTabStop (space_width * 4);
+  font->SetIncrementalTabStop (space_width * 8);
   offset_x = 0;
   return true;
 }

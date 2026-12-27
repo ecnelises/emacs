@@ -2329,7 +2329,10 @@ chronological workspace behavior.
 
 The viewport renders visible slices and updates changed rows. Long lines
 scroll horizontally at point. Widths use the core VT scalar tables and
-four-column tabs. Motion and deletion handle common combining marks and
+eight-column tabs. The Windows, GTK and Cocoa editors measure each tab
+stop as eight spaces in the editor font. Mode-specific indentation
+steps are independent of these tab stops.
+Motion and deletion handle common combining marks and
 the core emoji sequence table. Vertical movement uses display columns
 with a scalar fallback beyond 8,192 columns. Unusually long clusters,
 bidi and terminal-specific widths can still disagree with the display.

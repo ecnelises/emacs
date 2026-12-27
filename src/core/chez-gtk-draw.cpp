@@ -55,11 +55,13 @@ Surface::appearance (const char *family, int size, int weight, int lines, int cu
   pango_font_description_set_weight (font, PangoWeight (weight));
   pango_font_description_set_absolute_size (font, size * PANGO_SCALE);
   int w, h;
-  auto sample = layout ("0000");
-  pango_layout_get_pixel_size (sample.get (), &w, &h);
+  // Keep subpixel advances until the whole tab stop is measured.
+  auto sample = layout ("        ");
+  pango_layout_get_size (sample.get (), &w, &h);
   baseline = PANGO_PIXELS (pango_layout_get_baseline (sample.get ()));
-  cell = std::max (1, (w + 2) / 4);
-  row_height = std::max (size, h) + 5;
+  tab_stop = std::max (8 * PANGO_SCALE, w);
+  cell = PANGO_PIXELS (tab_stop / 8);
+  row_height = std::max (size, PANGO_PIXELS_CEIL (h)) + 5;
   offset = 0;
 }
 
@@ -83,7 +85,7 @@ Surface::layout (std::string_view text) const
   Layout result (gtk_widget_create_pango_layout (area, nullptr));
   pango_layout_set_single_paragraph_mode (result.get (), true);
   pango_layout_set_font_description (result.get (), font);
-  auto *tabs = pango_tab_array_new_with_positions (1, true, PANGO_TAB_LEFT, cell * 4);
+  auto *tabs = pango_tab_array_new_with_positions (1, false, PANGO_TAB_LEFT, tab_stop);
   pango_layout_set_tabs (result.get (), tabs);
   pango_tab_array_free (tabs);
   pango_layout_set_text (result.get (), text.data (), int (text.size ()));
