@@ -4,6 +4,7 @@
 (library (cf git-branch)
   (export git-branch-commands)
   (import (chezscheme) (cf git-repo) (only (cf git-history) git-log) (cf interactive) (cf files) (cf orderless)
+          (only (cf development) windows-host?)
           (only (cf navigator) prefix?) (only (cf source) find-string))
   (define (fail text) (error 'git text))
   (define (approve ctx message)
@@ -190,7 +191,11 @@
     (approve ctx question)
     (unless (equal? url (destination root remote push?)) (fail "Configured remote changed"))
     (ctx 'process (string-append "Git " action) root
-      (append '("/usr/bin/env" "GIT_TERMINAL_PROMPT=0") (git-argv root args)) ""
+      ;; Windows jobs already run without a console.  Launch git.exe
+      ;; directly there, since /usr/bin/env is a POSIX executable.
+      (if (windows-host?)
+          (git-argv root args)
+          (append '("/usr/bin/env" "GIT_TERMINAL_PROMPT=0") (git-argv root args))) ""
       120000 2097152 (format "Git ~a failed. Check Git status, remote and access" action) finish))
   (define (fetch ctx)
     (define root (git-here ctx))
