@@ -4,7 +4,8 @@
 ;; use Racket's reader. Never expand or evaluate document code.
 (library (cf scribble)
   (export scribble-commands scribble-lex advance-scribble scribble-literal
-          scribble-headings heading-at heading-level heading-title)
+          scribble-document document-headings document-links heading-at heading-level heading-title
+          heading-tag link-at link-end link-tag)
   (import (chezscheme) (only (cf source) scan-racket-argument scheme-closer find-string)
           (only (cf scheme-forms) scheme-form))
 
@@ -27,11 +28,14 @@
     (cond ((member name '("defmodule" "defmodulelang" "defthing" "defparam" "defstruct"
                           "defstruct*" "defclass" "definterface" "defmixin" "defidform")) 'name)
           ((member name '("defproc" "defproc*" "defform" "defform*" "defmethod" "defmethod*")) 'proc)
+          ((member name '("secref" "Secref" "seclink")) 'link)
           (else #f)))
 
   ;; All frames and checkpoints are immutable and independent of the
   ;; buffer. A body remembers its exact, possibly asymmetric delimiter.
-  (define-record-type heading (fields at level title))
+  (define-record-type document (fields headings links))
+  (define-record-type heading (fields at level title tag))
+  (define-record-type link (fields at (mutable end) tag))
   (define-record-type body (fields at open close prefix depth style level comment?))
   (define-record-type argument (fields at close tail name role))
   (define-record-type context (fields frames reader muted? title?))
@@ -48,6 +52,7 @@
     (define muted (and previous (context-muted? previous) 0))
     (define in-title? (and previous (context-title? previous)))
     (define capture (and (pair? headings) (car headings)))
+    (define detail (and (pair? headings) (pair? (cdr headings)) (cadr headings)))
     (define title #f)
     (define count 0)
     (define pending? #f)
@@ -154,6 +159,7 @@
                (pop!)
                (case (argument-tail d)
                  ((command args)
+                  (when (and detail (not muted)) (detail 'end (argument-at d) b #f))
                   (leave (follow (argument-at d) (argument-name d) b (eq? (argument-tail d) 'command))))
                  ((escape) (paint a b 1) (leave b))))
               ((not close)
@@ -165,6 +171,13 @@
                (unless reader
                  (pop!) (leave (follow (argument-at d) (and (eq? kind 'atom) (word a b)) b #t))))
               ((eq? kind 'literal)
+               ;; Resolve only literal local tags. Never evaluate the
+               ;; datum following #:tag or try to load a #:doc module.
+               (when (memq role '(tag link))
+                 (when (and detail (not muted) (<= 3 (- b a) 1024)
+                            (eqv? (at a) #\") (eqv? (at (- b 1)) #\"))
+                   (detail role (argument-at d) b (substring text (+ a 1) (- b 1))))
+                 (role! d #f))
                (paint a b 2) (label! a b))
               (else
                (let* ((s (word a b))
@@ -175,7 +188,11 @@
                                  ((char-numeric? (at a)) 4)
                                  ((or option? (and s (scheme-form 'racket s))) 1)
                                  (else 7)))
-                 (role! d (cond ((and (eq? role 'head) (head? s))
+                 (role! d (cond ((and (equal? s "#:tag") (section (argument-name d))) 'tag)
+                                ((equal? s "#:doc")
+                                 (when (and detail (not muted)) (detail 'remote (argument-at d) b #f))
+                                 #f)
+                                ((and (eq? role 'head) (head? s))
                                  (if (eq? (scheme-form 'racket s) 'names-list) 'names-list 'name))
                                 ((or option? (memq role '(proc names))) role)
                                 (else #f)))))))
@@ -202,6 +219,7 @@
                  (begin (text! b) (nest! -1))
                  (begin
                    (text! j) (pop!)
+                   (when (and detail (not muted)) (detail 'end (body-at frame) b #f))
                    (when (body-comment? frame)
                      (let ((a muted)) (set! muted #f) (paint a b 3)))
                    (when (body-level frame)
@@ -241,8 +259,28 @@
          (or (context-muted? state) (and (context-reader state) (car (context-reader state)))
              (and (pair? (context-frames state))
                   (let ((f (car (context-frames state)))) (and (body? f) (eqv? (body-style f) 2)))))))
-  (define (scribble-headings text)
-    (define out '())
+  (define (scribble-document text)
+    (define sections '())
+    (define links '())
+    (define tags (make-eqv-hashtable))
+    (define (detail kind a b value)
+      (case kind
+        ((tag) (hashtable-set! tags a value))
+        ((link)
+         (let ((link (make-link a b value)))
+           (hashtable-set! tags a link)
+           (set! links (cons link links))))
+        ((remote)
+         (let ((ref (hashtable-ref tags a #f)))
+           (when (link? ref)
+             (link-end-set! ref 0)
+             (hashtable-delete! tags a))))
+        ((end)
+         (let ((ref (hashtable-ref tags a #f)))
+           (when (link? ref) (link-end-set! ref b))))))
     (scribble-lex text 0 #f #f #f
-      (lambda (a level title) (set! out (cons (make-heading a level title) out))))
-    (list->vector (reverse out))))
+      (lambda (a level title)
+        (set! sections (cons (make-heading a level title (hashtable-ref tags a #f)) sections)))
+      detail)
+    (make-document (list->vector (reverse sections))
+                   (list->vector (reverse (filter (lambda (l) (positive? (link-end l))) links))))))

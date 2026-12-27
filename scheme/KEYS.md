@@ -380,6 +380,22 @@ and [native workspaces](REMOTE.md) before saving over SSH. Cocoa defaults
 to [Metal](METAL.md). Use `M-x renderer-status` to inspect the active
 pane or `M-x metal-mode` to toggle the renderer.
 
+## Scribble
+
+Use these bindings in [Scribble mode](DAILY.md#scribble).
+
+| Keys | Action |
+|---|---|
+| `C-c C-n` / `C-c C-p` | Next / previous heading |
+| `C-c C-f` / `C-c C-b` / `C-c C-u` | Next sibling / previous sibling / parent |
+| `C-c @` | Select the current section and its subsections |
+| `M-n` / `M-p` | Next / previous local section reference |
+| `C-c C-o` / `M-,` | Follow a local section reference / return |
+| `C-c C-s t` / `1` / `2` / `3` | Insert a title / section / subsection / subsubsection |
+| `C-c C-s b` / `i` / `e` | Bold / italic / emphasis |
+| `C-c C-s c` / `v` | Literal inline text / verbatim block |
+| `C-c C-s r` / `R` / `s` | Racket expression / Racket block / section reference |
+
 ## Markdown and GFM
 
 | Keys | Action |

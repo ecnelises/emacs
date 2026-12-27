@@ -1850,6 +1850,18 @@ and literal text inside custom delimiters. It doesn't load the document
 or its dependencies. Use `C-c l TAB` to complete commands such as
 `@defproc`. The same reader colors `scribble` blocks in Org and Markdown.
 
+Use the [Scribble keys](KEYS.md#scribble) to move between sections
+or select a subtree. Give a heading a unique literal tag, for example
+`@section[#:tag "api"]{Interface}`. Press `C-c C-o` anywhere in
+`@secref["api"]` or `@seclink["api"]{See the interface}` to visit it.
+Use `M-,` to return. Reference lookup stays within the accessible text
+of this buffer. It skips references with `#:doc` and computed tags.
+
+Select text before pressing an insertion key to wrap it. Without a
+selection, type between the inserted delimiters. The literal commands
+choose delimiters that preserve embedded braces and at-signs. For
+`C-c C-s s`, select just the tag name. The command adds the quotes.
+
 ### OCaml
 
 Use `ocaml-mode` for implementations and interfaces. `tuareg-mode` and
