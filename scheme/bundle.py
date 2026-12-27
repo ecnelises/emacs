@@ -1,3 +1,4 @@
+import json
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Build the local macOS application from a statically linked editor."""
 from pathlib import Path
@@ -11,14 +12,16 @@ import runpy
 
 exe, share, icon = map(Path, sys.argv[1:])
 output = exe.parent
+version = json.loads(subprocess.check_output([exe, "--version", "--json"]))
 info = {
     "CFBundleIdentifier": "com.ecnelises.emacs",
     "CFBundlePackageType": "APPL",
     "CFBundleName": "Rev Emacs",
     "CFBundleDisplayName": "Rev Emacs",
     "CFBundleExecutable": exe.name,
-    "CFBundleShortVersionString": "31.1",
-    "CFBundleVersion": "31.1.1",
+    "CFBundleShortVersionString": version["base"],
+    "CFBundleVersion": version["macBuild"],
+    "CFBundleGetInfoString": version["full"],
     "CFBundleIconFile": "Emacs.icns",
     "NSHighResolutionCapable": True,
     "CFBundleDocumentTypes": [{

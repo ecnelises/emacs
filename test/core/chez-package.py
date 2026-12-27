@@ -15,7 +15,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     home = Path(tmp)
     source = home / "source"
     build = home / "build"
-    for name in ("CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
+    for name in ("VERSION", "cmake/Version.cmake", "cmake/rev-version.h.in", "CMakeLists.txt", "COPYING", "cmake/TTYEmoji.cmake", "cmake/ChezEditor.cmake",
                  "src/nsmetal.m", "src/nsmetal.h", "src/nsglyphatlas.m", "src/nsglyphatlas.h",
                  "src/nsglyphmasks.inc",
                  "src/nsframescene.mm", "scheme/METAL.md", "scheme/REMOTE.md", "scheme/REMOTE-BENCH.md", "scheme/ORG.md",

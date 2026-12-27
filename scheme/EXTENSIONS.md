@@ -1118,3 +1118,27 @@ exclude physical display latency and Cocoa rendering.
 Warm filtering over 4,096 filenames took 1.27 ms median and 1.41 ms p95
 over 20 samples. Four-term filtering over 20,000 lines took 4.06 ms median
 and 4.25 ms p95. These figures describe one machine.
+
+## Rev Emacs version queries
+
+Import `(cf version)` in a profile, or use the same queries from
+`(cf extensions)` and M-:. Existing Scheme profiles need no changes.
+Replace Elisp checks of emacs-major-version or version<= with a check
+against Rev's own version. Replace featurep with a capability query
+when testing for a compiled interface.
+
+~~~scheme
+(import (cf version))
+(require-rev-api! 1)
+(rev-version)
+(rev-version-at-least? "0.1.0")
+(rev-build-revision)
+(rev-api-version)
+(rev-platform)
+(rev-feature? 'metal)
+~~~
+
+Development builds sort before alpha, beta, rc and the corresponding stable
+release. The minimum uses three numeric components and optionally a numbered
+prerelease. Build metadata is ignored. The interface symbols tty, cocoa,
+metal, win32 and gtk describe this executable, regardless of the active frame.

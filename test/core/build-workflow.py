@@ -65,7 +65,7 @@ with TemporaryDirectory() as tmp:
         # A deterministic port location even on systems without Racket.
         profile = """(editor-runner! 'racket 'run "/bin/sh" "-c"
                       "echo 'file name.rkt:2:30: unbound'; exit 1")
-                     (editor-runner! 'racket 'test "/bin/true")"""
+                     (editor-runner! 'racket 'test "/bin/sh" "-c" "exit 0")"""
     run_saved(root / "file name.rkt", racket, b"racket", b"1", b"file name.rkt:2:30", profile)
     docs = root / "manual"
     docs.mkdir()

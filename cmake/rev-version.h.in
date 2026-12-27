@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#define REV_VERSION "@version@"
+#define REV_FULL "@full@"
+#define REV_BASE "@base@"
+#define REV_REVISION "@revision@"
+#define REV_API "@api@"
+#define REV_BUILD "@number@"
+#define REV_MAC_BUILD "@mac1@.@mac2@.@mac3@"
+#define REV_FILE_VERSION @major@,@minor@,@high@,@low@
+#define REV_PRODUCT_VERSION @major@,@minor@,@patch@,0

@@ -1,3 +1,4 @@
+#include "rev-version.h"
 // SPDX-License-Identifier: GPL-3.0-or-later
 // File-only local client. GNU emacsclient can send the same file protocol
 // to this server with -s /tmp/rev-emacs-UID/NAME.
@@ -51,7 +52,7 @@ try
         std::string_view arg = argv[i];
         if (options && arg == "--") { options = false; continue; }
         if (options && (arg == "--help" || arg == "-h")) { usage (); return 0; }
-        if (options && arg == "--version") { std::cout << "Rev Emacs client 31.1\n"; return 0; }
+        if (options && arg == "--version") { std::cout << "Rev Emacs client " REV_FULL "\n"; return 0; }
         if (options && (arg == "-s" || arg == "--socket-name") && i + 1 < argc) name = argv[++i];
         else if (options && arg.starts_with ("--socket-name=")) name = arg.substr (14);
         else if (options && (arg == "--no-wait" || arg == "-n")) nowait = true;

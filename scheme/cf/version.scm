@@ -1,0 +1,57 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+(library (cf version)
+  (export rev-version rev-api-version rev-build-revision rev-platform rev-feature?
+          rev-version-at-least? require-rev-api! rev-build-lines)
+  (import (chezscheme))
+
+  ;; Delay native lookup until runtime so the build-time Chez compiler and
+  ;; a relocated precompiled library never capture a particular revision.
+  (define info
+    (delay
+      (if (foreign-entry? "rev_build_info")
+          (let ((get (foreign-procedure "rev_build_info" () string)))
+            (read (open-input-string (get))))
+          '("0.0.0" "unknown" 0 unknown "unknown" "unknown" ()))))
+  (define (field i) (list-ref (force info) i))
+  (define (rev-version) (field 0))
+  (define (rev-build-revision) (field 1))
+  (define (rev-api-version) (field 2))
+  (define (rev-platform) (field 3))
+  (define (rev-feature? name) (and (memq name (field 6)) #t))
+  (define (require-rev-api! minimum)
+    (unless (and (fixnum? minimum) (<= 1 minimum (rev-api-version)))
+      (error 'require-rev-api! "unsupported Scheme API minimum" minimum (rev-api-version))))
+  (define (rev-build-lines)
+    (list (format "Rev Emacs ~a" (rev-version))
+          (format "Revision    ~a" (rev-build-revision))
+          (format "Platform    ~a (~a)" (rev-platform) (field 5))
+          (format "Interfaces    ~a" (field 6))
+          (format "Chez Scheme    ~a" (field 4))
+          (format "Scheme API    ~a" (rev-api-version))))
+
+  ;; Compare the release forms accepted by cmake/Version.cmake.
+  (define (version-key s)
+    (define (invalid) (error 'rev-version-at-least? "invalid version" s))
+    (define (number str)
+      (unless (and (positive? (string-length str))
+                   (for-all char-numeric? (string->list str))) (invalid))
+      (or (string->number str) (invalid)))
+    (define (split str ch)
+      (let loop ((i 0) (start 0))
+        (cond ((= i (string-length str)) (list (substring str start i)))
+              ((char=? ch (string-ref str i))
+               (cons (substring str start i) (loop (+ i 1) (+ i 1))))
+              (else (loop (+ i 1) start)))))
+    (let* ((parts (split (car (split s #\+)) #\-))
+           (base (map number (split (car parts) #\.))))
+      (unless (= 3 (length base)) (invalid))
+      (append base
+        (if (null? (cdr parts)) '(4 0)
+            (let* ((pre (split (cadr parts) #\.))
+                   (rank (assoc (car pre) '(("dev" 0) ("alpha" 1) ("beta" 2) ("rc" 3)))))
+              (unless (and rank (= 2 (length parts)) (= 2 (length pre))) (invalid))
+              (list (cadr rank) (number (cadr pre))))))))
+  (define (rev-version-at-least? minimum)
+    (let loop ((a (version-key (rev-version))) (b (version-key minimum)))
+      (or (null? a) (> (car a) (car b))
+          (and (= (car a) (car b)) (loop (cdr a) (cdr b)))))))

@@ -2,7 +2,9 @@
 ;; Public interface for init.scm and live, trusted Scheme. The same
 ;; definitions participate in M-x, key resolution, Help and undo.
 (library (cf extensions)
-  (export define-interactive editor-command! define-minor-mode! commandp call-interactively current-prefix-argument
+  (export rev-version rev-api-version rev-build-revision rev-platform rev-feature?
+          rev-version-at-least? require-rev-api!
+          define-interactive editor-command! define-minor-mode! commandp call-interactively current-prefix-argument
           advice-add! advice-remove! advice-member? advice-list
           global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
           mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook! file-hook! command-hook!
@@ -32,7 +34,7 @@
           make-transaction transaction-replace! transaction-insert! transaction-delete!
           transaction-select! transaction-commit!
           extension-commands)
-  (import (chezscheme) (only (cf snippets) define-snippet!) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
+  (import (chezscheme) (cf version) (only (cf snippets) define-snippet!) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf proposal) open-proposal!) (cf text-properties) (only (cf which-func) which-function-at)
           (only (cf eldoc) eldoc-at)
           (only (cf completion-source) register-completion-source! completion-candidate completion-source-names)
@@ -492,6 +494,10 @@
             (lambda (ctx) (evaluate-selection ctx #t)))
           (session-command "eval-buffer" "Run trusted visible Scheme inside this editor." '#("C-c z B")
             (lambda (ctx) (evaluate-selection ctx #f)))
+          (session-command "emacs-version" "Show the Rev Emacs version." '#()
+            (lambda (ctx) (car (rev-build-lines))))
+          (session-command "describe-build" "Show build and runtime information." '#()
+            (lambda (ctx) (help ctx (lambda (view) (map page-text (rev-build-lines))))))
           (session-command "describe-mode" "Show current modes and local settings." '#("C-h m" "F1 m") describe-mode)
           (session-command "describe-key" "Inspect a key binding." '#("C-h k" "F1 k")
             (lambda (ctx) (describe-command ctx #t)))

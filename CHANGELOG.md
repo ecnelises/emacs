@@ -1,0 +1,21 @@
+# Rev Emacs
+
+## 0.1.0
+
+- Give Rev Emacs its own version, independent of the GNU Emacs 31 development tree.
+- Inspect a build with `revemacs --version [--verbose | --json]`,
+  `M-x emacs-version` or `M-x describe-build`.
+- Query Scheme API level 1 and compiled interfaces from profiles and extensions.
+  Existing Scheme profiles need no changes.
+
+## Building releases
+
+Set VERSION to X.Y.Z-dev, X.Y.Z-alpha.N, X.Y.Z-beta.N, X.Y.Z-rc.N or X.Y.Z.
+Use rev-vX.Y.Z tags for stable releases. CMake refreshes the revision at build
+time. The default build number is the reachable commit count (1 without Git).
+For releases pass -DREV_BUILD_NUMBER=N with a strictly increasing integer,
+especially for shallow checkouts and repeated builds of one commit.
+The macOS build encodes N in base 100 with a leading offset of 32 to
+sort above legacy 31.1.1. The short version is numeric. Inspect the full
+version for prerelease status. Windows file versions use major.minor.high.low
+with the build split into two 16-bit words, and product versions use X.Y.Z.0.

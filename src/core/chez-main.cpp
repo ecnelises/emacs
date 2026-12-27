@@ -25,6 +25,48 @@ extern "C" bool cf_gtk_init (const char *icons);
 #endif
 #include "scheme.h"
 
+#include "rev-version.h"
+
+#if defined __APPLE__
+# define REV_PLATFORM "macos"
+# define REV_FEATURES "cocoa metal"
+#elif defined _WIN32
+# define REV_PLATFORM "windows"
+# define REV_FEATURES "win32"
+#elif defined CHEZ_GTK
+# define REV_PLATFORM "linux"
+# define REV_FEATURES "gtk"
+#else
+# define REV_PLATFORM "linux"
+# define REV_FEATURES ""
+#endif
+
+static const char *
+build_info ()
+{
+  return "(\"" REV_VERSION "\" \"" REV_REVISION "\" " REV_API " " REV_PLATFORM
+         " \"" VERSION "\" \"" MACHINE_TYPE "\" (tty " REV_FEATURES "))";
+}
+
+static void
+print_version (std::string_view format)
+{
+  if (format == "--json")
+    std::cout << "{\"version\":\"" REV_VERSION "\",\"full\":\"" REV_FULL
+                 "\",\"base\":\"" REV_BASE "\",\"revision\":\"" REV_REVISION
+                 "\",\"api\":" REV_API ",\"build\":" REV_BUILD ",\"macBuild\":\"" REV_MAC_BUILD
+                 "\",\"platform\":\"" REV_PLATFORM "\",\"machine\":\"" MACHINE_TYPE
+                 "\",\"chez\":\"" VERSION "\",\"features\":\"tty " REV_FEATURES "\"}\n";
+  else
+    {
+      std::cout << "Rev Emacs " REV_FULL "\n";
+      if (format == "--verbose")
+        std::cout << "Revision: " REV_REVISION "\nBuild: " REV_BUILD "\nPlatform: " REV_PLATFORM
+                     " (" MACHINE_TYPE ")\nFeatures: tty " REV_FEATURES "\nChez Scheme: " VERSION
+                     "\nScheme API: " REV_API "\nDerived from GNU Emacs 31 development tree\n";
+    }
+}
+
 namespace fs = std::filesystem;
 
 #ifdef _WIN32
@@ -320,6 +362,7 @@ usage (std::ostream &out)
 #else
          "  This build has no window system. The default is terminal editing.\n"
 #endif
+         "  --version [--verbose | --json]  show build information\n"
          "  --batch      read line-oriented Scheme editor commands from stdin\n"
          "  --mcp        run the MCP JSON-RPC 2.0 server on stdio\n"
 #ifndef _WIN32
@@ -368,7 +411,7 @@ try
           { ++i; break; }
         if (opt == "--version")
           {
-            std::cout << "Rev Emacs 31.1 (Chez " VERSION ", " MACHINE_TYPE ")\n";
+            print_version (i + 1 < argc ? argv[i + 1] : "");
             return 0;
           }
         if (opt == "-h" || opt == "--help")
@@ -563,6 +606,7 @@ try
     Sregister_boot_file (path_string (petite).c_str ());
     Sregister_boot_file (path_string (boot).c_str ());
     Sbuild_heap (path_string (exe).c_str (), nullptr);
+    Sforeign_symbol ("rev_build_info", reinterpret_cast<void *> (build_info));
     const int result = Sscheme_script (path_string (script).c_str (), int (args.size ()), args.data ());
     Sscheme_deinit ();
 #ifdef __APPLE__
