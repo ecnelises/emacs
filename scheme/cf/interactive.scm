@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf interactive)
   (export read-command switch-buffer make-invoker session-command counted-command session-action? session-action-proc binding command-error
-          auxiliary-directory)
+          auxiliary-directory minor-mode-toggle)
   (import (chezscheme) (cf command-reader) (cf runtime) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring)
           (cf arguments) (cf terminal-buffers) (only (cf recovery) content-id)
           (only (cf line-context) current-line-context make-command-context))
@@ -20,6 +20,13 @@
     (let ((entry (session-command name doc keys proc)))
       (vector-set! (car entry) 3 '#("count"))
       entry))
+
+  (define (minor-mode-toggle name title global?)
+    (lambda (ctx)
+      (let* ((old ((if global? default-value mode-enabled?) name))
+             (on? (if (current-prefix-argument) (positive? (ctx 'argument)) (not old))))
+        ((if global? set-default! set-mode!) name on?)
+        (format "~a~a mode ~a" (if global? "Global " "") title (if on? "on" "off")))))
 
   (define (command-error c)
     (guard (e (else "Command failed"))

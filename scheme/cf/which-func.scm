@@ -6,7 +6,7 @@
           (only (cf imenu) imenu-locations)
           (only (cf org-outline) org-heading-depth skip-space trim-right)
           (only (cf arguments) current-prefix-argument)
-          (only (cf runtime) buffer-value editor-buffer-id current-major-mode runtime-ref set-default!))
+          (only (cf runtime) buffer-value editor-buffer-id current-major-mode default-value set-default!))
 
   (define (enabled? mode)
     (let ((modes (buffer-value 'which-func-modes)))
@@ -71,8 +71,7 @@
       (counted-command "which-function-mode" "Toggle the current definition in the mode line globally." '#()
         (lambda (ctx)
           (let ((on? (if (current-prefix-argument) (positive? (ctx 'argument))
-                         (not (cond ((assq 'which-function-mode (runtime-ref 'defaults)) => cdr)
-                                    (else #f))))))
+                         (not (default-value 'which-function-mode)))))
             (when (and on? (enabled? (ctx 'mode)) (buffer-value 'imenu-create-index-function))
               (which-function-at ctx))
             (set-default! 'which-function-mode on?)

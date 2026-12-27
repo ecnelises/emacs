@@ -6,7 +6,7 @@
           advice-add! advice-remove! advice-member? advice-list
           global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
           mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook! file-hook! command-hook!
-          buffer-value set-local! set-default! mode-default! kill-local-variable! local-variable?
+          buffer-value default-value default-bound? set-local! set-default! mode-default! kill-local-variable! local-variable?
           define-face! overlay-put! overlay-put-ranges! overlay-delete! overlay-clear! overlays-at-point
           put-text-property! remove-text-property! get-text-property text-properties-at
           next-single-property-change previous-single-property-change

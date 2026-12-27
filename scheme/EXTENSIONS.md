@@ -353,9 +353,16 @@ it to the project root for one command.
 
 ## Local variables and display
 
-Resolution follows buffer, major mode, default, profile. Use set-local!,
-mode-default!, set-default!, buffer-value, local-variable? and
-kill-local-variable! with a symbol. Values can include your own names.
+`buffer-value` checks dynamic bindings, buffer locals, file settings,
+major mode defaults, global defaults and the installed profile in order.
+Use `set-local!`, `mode-default!`, `set-default!`, `local-variable?` and
+`kill-local-variable!` with a symbol. Values can include your own names.
+Elisp's `(default-value 'fill-column)` keeps the same spelling in
+`(cf extensions)`. It reads the global default or the installed value,
+even when the current buffer overrides it. Use `default-bound?` for
+`default-boundp`, or pass a fallback as the second argument to
+`default-value`. An explicit `#f` still counts as a binding.
+
 Mode hooks receive the path on open, Save As and reload. A local override
 belongs to the document identity across renames, splits and tab changes.
 Closing the document releases its local map.

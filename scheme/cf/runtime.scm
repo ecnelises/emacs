@@ -5,7 +5,8 @@
   (export with-runtime fresh-runtime with-buffer activate-buffer! forget-buffer! clone-buffer-locals! buffer-edit-mode explicit-buffer-modes
           runtime-ref runtime-set! current-major-mode editor-buffer-id
           set-default! mode-default! set-local! kill-local-variable! local-variable?
-          buffer-value buffer-indent-width with-variable-bindings variable-source variable-names mode-hook! printable-keys?
+          buffer-value default-value default-bound? buffer-indent-width with-variable-bindings
+          variable-source variable-names mode-hook! printable-keys?
           minor-modes active-minor-modes mode-enabled? set-mode! word-motion-style
           global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
           binding-layers key-source user-key? user-roots command-roots validate-bindings! effective-commands registered-command
@@ -552,6 +553,19 @@
   (define (variable-source name)
     (let ((scope (find (lambda (s) (assq name (cdr s))) (settings))))
       (and scope (car scope))))
+  (define (default-bound? name)
+    (and (or (assq name (runtime-ref 'defaults)) (hashtable-ref built-in-index name #f)) #t))
+  (define (default-setting name fallback)
+    ;; Only built-in entries use thunks. An extension can deliberately
+    ;; store a procedure as a default value without invoking it here.
+    (cond ((assq name (runtime-ref 'defaults)) => cdr)
+          ((hashtable-ref built-in-index name #f)
+           => (lambda (entry)
+                (let ((value (cdr entry))) (if (procedure? value) (value) value))))
+          ((pair? fallback) (car fallback))
+          (else (error 'variable "Unknown variable" name))))
+  (define (default-value name . fallback)
+    (default-setting name fallback))
   (define (buffer-value name . fallback)
     ;; Walk the same layers as 'settings' without allocating their
     ;; spines on every lookup. A binding to #f still masks lower layers.
@@ -559,13 +573,8 @@
       ((or (assq name (dynamic-values))
            (assq name (table 'locals (editor-buffer-id)))
            (assq name (table 'org-file-settings (editor-buffer-id)))
-           (assq name (table 'mode-values (current-major-mode)))
-           (assq name (runtime-ref 'defaults))) => cdr)
-      ((hashtable-ref built-in-index name #f)
-       => (lambda (entry)
-            (let ((value (cdr entry))) (if (procedure? value) (value) value))))
-      ((pair? fallback) (car fallback))
-      (else (error 'variable "Unknown variable" name))))
+           (assq name (table 'mode-values (current-major-mode)))) => cdr)
+      (else (default-setting name fallback))))
   (define (buffer-indent-width mode)
     (let ((width (max 1 (mode-indent mode))))
       (case (mode-name mode)

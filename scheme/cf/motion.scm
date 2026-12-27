@@ -3,7 +3,7 @@
   (export motion-commands word-range)
   (import (chezscheme) (cf interactive) (cf prose) (only (cf decorations) visible-target)
           (only (cf source) scheme-constituent? dune-constituent?) (only (cf arguments) current-prefix-argument)
-          (only (cf runtime) mode-enabled? set-mode! set-default! runtime-ref
+          (only (cf runtime) mode-enabled? set-mode! set-default! default-value
                 word-motion-style with-variable-bindings))
 
   (define (symbol-part? mode c)
@@ -181,7 +181,7 @@
     (counted-command command doc '#()
       (lambda (ctx)
         (let ((on? (cond ((current-prefix-argument) (positive? (ctx 'argument)))
-                         (global? (not (cond ((assq name (runtime-ref 'defaults)) => cdr) (else #f))))
+                         (global? (not (default-value name)))
                          (else (not (mode-enabled? name))))))
           (if global?
               (begin (when on? (set-default! other #f)) (set-default! name on?))
