@@ -3,6 +3,7 @@
 (library (cf eldoc)
   (export eldoc-commands eldoc-at make-eldoc-poller)
   (import (chezscheme) (cf interactive) (cf eldoc-scheme) (cf eldoc-ocaml)
+          (only (cf budget) run-with-budget)
           (only (cf runtime) with-buffer current-major-mode editor-buffer-id buffer-value mode-enabled?)
           (only (cf hooks) mode-name))
 
@@ -50,15 +51,29 @@
     (define mode (current-major-mode))
     (define functions (buffer-value 'eldoc-documentation-functions))
     (define compose? (eq? 'compose (buffer-value 'eldoc-documentation-strategy)))
+    (define out (open-output-string))
+    (define space 32768)
+    (define (more?) (and (> space 2) (or (= space 32768) compose?)))
+    (define (add! s)
+      (let ((doc (plain s)))
+        (when doc
+          (unless (= space 32768)
+            (display "\n\n" out)
+            (set! space (- space 2)))
+          (let ((n (min space (string-length doc))))
+            (put-string out doc 0 n)
+            (set! space (- space n))))))
     (and (or (pair? functions) (memq mode '(scheme racket ocaml)))
          (let* ((entry (source stamp scope read-text)) (text (vector-ref entry 1)))
-           (let loop ((fs functions) (answer #f))
-             (let* ((s (if (null? fs) ((force (vector-ref entry 2)) p)
-                           ((car fs) mode text p)))
-                    (doc (plain s))
-                    (next (if (and doc answer) (string-append answer "\n\n" doc) (or answer doc))))
-               (if (or (null? fs) (and next (not compose?))) next
-                   (loop (cdr fs) next)))))))
+           ;; Share one budget across the profile. Building the native
+           ;; reader index for a large source file has a separate cost.
+           (when (pair? functions)
+             (run-with-budget
+               (lambda ()
+                 (do ((fs functions (cdr fs))) ((or (null? fs) (not (more?))))
+                   (add! ((car fs) mode text p))))))
+           (when (more?) (add! ((force (vector-ref entry 2)) p)))
+           (and (< space 32768) (get-output-string out)))))
 
   (define (eldoc-at ctx)
     (let-values (((p m) (ctx 'selection)))

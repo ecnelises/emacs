@@ -297,8 +297,9 @@ also enables idle documentation in Text mode.
 ```
 
 The default `eldoc-documentation-strategy` is `first`. Profile
-procedures run in list order before the built-in provider. Use
-`'compose` to collect all answers in the documentation buffer.
+procedures run in list order before the built-in provider and share
+one evaluation budget. Use `'compose` to collect answers in the
+documentation buffer, up to 32,768 characters in total.
 Inside an interactive extension, `(eldoc-current-documentation)`
 returns the text or `#f`.
 
