@@ -808,6 +808,25 @@ tested module. Without that variable the test checks the fallback only.
 | Inspect supertypes / subtypes | C-c l y / C-c l Y | Supertypes / Subtypes |
 | Check project structure without a server | C-c l d | Project → Check Sources |
 
+### ElDoc
+
+Pause in a call to see its signature and argument number. Scheme and
+Racket understand incomplete calls, internal definitions, lambda forms
+and named let. Racket also shows adjacent type annotations. OCaml
+recognizes local declarations, operators and qualified names such as
+`List.map`. Standard library signatures work offline. ElDoc scans the
+accessible text without loading it or starting a language server.
+
+`M-x eldoc-print-current-symbol-info` shows a summary on demand.
+`M-x eldoc-doc-buffer` opens the full text in a searchable read-only
+buffer, including preceding Scheme comments or OCamldoc when present.
+Use `q` to return. These commands also work with automatic display off.
+
+`M-x eldoc-mode` toggles idle display locally. `M-x global-eldoc-mode`
+sets the default. Completion, command feedback and active selections
+take priority. For types inferred by a running server use `C-c l (`.
+See [ElDoc settings and providers](EXTENSIONS.md#eldoc).
+
 ### Completion while typing
 
 In a code buffer, type at least two characters at the end of an

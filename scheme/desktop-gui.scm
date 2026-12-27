@@ -687,6 +687,7 @@
     (unless (memv event '(0 1)) (take-repeat! #f))
     (set! reveal? (not (memv event '(0 4 5 10 11))))
     (unless (memv event '(0 11)) (set! resize-pane #f))
+    (when (memv event '(1 2 3 7 8 9)) (life 'arm-eldoc))
     (case event
       ((0)
        (workspace 'idle)
@@ -702,7 +703,11 @@
                   (set! message
                     (invoke (session-command "proposal-open" "" '#()
                               (lambda (ctx) (open-proposal! ctx (car proposal) (cdr proposal)))) 1)))))
-             (else (when (string? reply) (set! message reply)))))))
+             (else
+              (cond ((string? reply) (set! message reply))
+                    ((and (not reply) (not (pages 'page)) (equal? message "")
+                          (life 'eldoc selection))
+                     => (lambda (doc) (set! message doc)))))))))
       ((1 2) (set! message (input-key (payload n) flags (= event 1))))
       ((3)
        (set! prefix #f)

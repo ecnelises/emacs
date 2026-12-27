@@ -109,7 +109,7 @@
   (define (minor-modes)
     (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
            'delete-trailing-whitespace-mode 'whitespace-mode 'whitespace-newline-mode
-           'which-function-mode 'hi-lock-mode 'show-paren-mode
+           'which-function-mode 'hi-lock-mode 'show-paren-mode 'eldoc-mode
            (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
@@ -117,7 +117,7 @@
                  (case name
                    ((auto-revert-mode global-auto-revert-mode desktop-save-mode case-fold-search
                      dabbrev-check-other-buffers dabbrev-case-replace delete-trailing-lines show-trailing-whitespace
-                     hi-lock-auto-select-face show-paren-highlight-openparen
+                     hi-lock-auto-select-face show-paren-highlight-openparen eldoc-print-after-edit
                      show-paren-when-point-inside-paren show-paren-when-point-in-periphery) (boolean? value))
                    ((show-paren-style) (memq value '(parenthesis expression mixed)))
                    ((show-paren-not-in-comments-or-strings) (memq value '(#f all on-mismatch)))
@@ -137,6 +137,13 @@
                                            (or (not (eq? (car row) 'symbol)) (zero? (cadddr row))))))) value)))
                    ((dabbrev-case-fold-search) (or (boolean? value) (eq? value 'case-fold-search)))
                    ((auto-revert-interval) (and (real? value) (<= 0.1 value 3600)))
+                   ((eldoc-idle-delay) (and (real? value) (<= 0 value 3600)))
+                   ((eldoc-max-buffer-size) (and (fixnum? value) (>= value 0)))
+                   ((eldoc-documentation-strategy) (memq value '(first compose)))
+                   ((eldoc-documentation-functions)
+                    (and (list? value)
+                         (for-all (lambda (f) (and (procedure? f) (bitwise-bit-set? (procedure-arity-mask f) 3)))
+                                  value)))
                    ((fill-column) (and (fixnum? value) (<= 1 value 100000)))
                    ((comment-column) (or (not value) (and (fixnum? value) (<= 0 value 100000))))
                    ((whitespace-style)
@@ -374,6 +381,12 @@
                 '(show-paren-when-point-in-periphery . #f)
                 '(show-paren-not-in-comments-or-strings . #f)
                 '(show-paren-distance . 102400)
+                '(eldoc-mode . #t)
+                '(eldoc-idle-delay . 0.5)
+                '(eldoc-print-after-edit . #f)
+                '(eldoc-max-buffer-size . 1048576)
+                '(eldoc-documentation-strategy . first)
+                '(eldoc-documentation-functions)
                 '(delete-trailing-lines . #t)
                 '(delete-trailing-whitespace-mode . #f)
                 '(show-trailing-whitespace . #f)
@@ -598,6 +611,10 @@
     (case name
       ((subword-mode) (eq? (word-motion-style) 'subword))
       ((superword-mode) (eq? (word-motion-style) 'superword))
+      ((eldoc-mode)
+       (and (buffer-value name)
+            (or (memq (current-major-mode) '(scheme racket ocaml))
+                (pair? (buffer-value 'eldoc-documentation-functions))) #t))
       (else (and (buffer-value name #f) #t))))
   (define (active-minor-modes) (filter mode-enabled? (minor-modes)))
   (define (set-mode! name enabled?)

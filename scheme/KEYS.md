@@ -169,6 +169,7 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 | --- | --- |
 | Inspect a key without executing it | C-h k followed by the key |
 | Inspect modes, command, variable or command keys | C-h m / f / v / w |
+| Show a signature or the [full documentation at point](DAILY.md#eldoc) | M-x eldoc-print-current-symbol-info / eldoc-doc-buffer |
 | Inspect the Unicode scalar at point and its Cocoa font | C-x = or M-x describe-char |
 | Evaluate trusted Scheme in this editor | M-: or C-c z : |
 | Current definition or live interaction buffer | C-M-x or M-x ielm, then C-j |

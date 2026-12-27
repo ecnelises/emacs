@@ -10,7 +10,8 @@
           define-face! overlay-put! overlay-put-ranges! overlay-delete! overlay-clear! overlays-at-point
           put-text-property! remove-text-property! get-text-property text-properties-at
           next-single-property-change previous-single-property-change
-          point mark which-function region-string buffer-substring insert! replace-region! run-process!
+          point mark which-function eldoc-current-documentation
+          region-string buffer-substring insert! replace-region! run-process!
           default-directory project-current project-root project-name project-files project-buffers
           project-known-project-roots
           page-location page-location? page-location-slot page-location-point
@@ -33,6 +34,7 @@
           extension-commands)
   (import (chezscheme) (only (cf snippets) define-snippet!) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf proposal) open-proposal!) (cf text-properties) (only (cf which-func) which-function-at)
+          (only (cf eldoc) eldoc-at)
           (only (cf completion-source) register-completion-source! completion-candidate completion-source-names)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks) (cf advice))
@@ -55,6 +57,7 @@
       (and proc (lambda (v) (parameterize ((current-context #f)) (proc v))))))
   (define (point) (let-values (((p m) ((context) 'selection))) p))
   (define (which-function) (which-function-at (context)))
+  (define (eldoc-current-documentation) (eldoc-at (context)))
   ;; A project value is its absolute local root. Never expose slot numbers
   ;; to an extension as stable identifiers, since killing a buffer shifts them.
   (define (default-directory) ((context) 'default-directory))

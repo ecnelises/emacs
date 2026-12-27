@@ -264,6 +264,44 @@ two fixed destinations use the following in a profile.
     (list (cons 0 "Start") (cons (string-length text) "End"))))
 ```
 
+### ElDoc
+
+ElDoc is on by default in Scheme, Racket and OCaml. To port an Elisp
+mode hook that calls `eldoc-mode`, give the major mode a default in
+`init.scm`. A local toggle overrides that default.
+
+```scheme
+(import (only (cf extensions) set-default! mode-default!))
+(mode-default! 'racket 'eldoc-mode #t)
+(mode-default! 'scheme 'eldoc-idle-delay 0.25)
+(mode-default! 'ocaml 'eldoc-print-after-edit #t)
+```
+
+The delay is in seconds and defaults to 0.5. Automatic lookup skips
+buffers larger than 1,048,576 accessible characters. Set
+`eldoc-max-buffer-size` to zero to remove this limit. The explicit
+[ElDoc commands](DAILY.md#eldoc) can inspect larger buffers.
+
+Replace Elisp callback providers in `eldoc-documentation-functions`
+with synchronous Scheme procedures. Each receives a mode symbol, the
+immutable accessible text and a zero-based character offset. Return
+`#f` to pass, or a string whose first line fits in the echo area.
+Keep providers quick and free of side effects. The following example
+also enables idle documentation in Text mode.
+
+```scheme
+(mode-default! 'text 'eldoc-documentation-functions
+  (list (lambda (mode text point)
+          (and (< point (string-length text))
+               (format "U+~4,'0X" (char->integer (string-ref text point)))))))
+```
+
+The default `eldoc-documentation-strategy` is `first`. Profile
+procedures run in list order before the built-in provider. Use
+`'compose` to collect all answers in the documentation buffer.
+Inside an interactive extension, `(eldoc-current-documentation)`
+returns the text or `#f`.
+
 ### Which Function
 
 Use the Scheme mode symbols from `editor-mode!` when porting

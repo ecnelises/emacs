@@ -236,6 +236,9 @@ if(BUILD_TESTING)
   add_test(NAME core.mode-editing COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/mode-editing.scm" "${chez_share}")
   set_tests_properties(core.mode-editing PROPERTIES TIMEOUT 30)
+  add_test(NAME core.eldoc COMMAND "$<TARGET_FILE:emacs>" --script
+    "${PROJECT_SOURCE_DIR}/test/core/eldoc.scm" "${chez_share}")
+  set_tests_properties(core.eldoc PROPERTIES TIMEOUT 30)
 endif()
 
 if(BUILD_TESTING AND WIN32)
@@ -401,6 +404,7 @@ if(BUILD_TESTING AND UNIX)
     chez_workflow(xref xref --embedded)
     chez_workflow(imenu imenu --embedded)
     chez_workflow(which-func which-func --embedded)
+    chez_workflow(eldoc-echo eldoc --embedded)
     chez_workflow(build build --embedded)
     chez_workflow(dune dune --embedded)
     chez_workflow(scribble scribble --embedded)
