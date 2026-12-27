@@ -261,8 +261,8 @@
       (bind session-command key name doc (action op fallback)))
     (list
       (bind session-command "C-c |" "insert-table" "Insert a table or convert tab-separated rows." insert-table)
-      (smart "TAB" "cycle" 'next "Visit the next table cell or indent." "indent-for-tab-command")
-      (smart "S-TAB" "shifttab" 'prev "Visit the preceding table cell or indent." "indent-for-tab-command")
+      (smart "TAB" "cycle" 'next "Visit a cell, cycle a heading or indent." "markdown-cycle-heading")
+      (smart "S-TAB" "shifttab" 'prev "Visit the preceding cell or cycle headings." "markdown-cycle-buffer")
       (smart "RET" "return" 'next-row "Move down a column or continue this block." "markdown-enter-key")
       (smart "M-RET" "meta-return" 'insert-row "Insert a table row or a list item." "markdown-insert-list-item")
       (smart "C-c C-c" "do" 'align "Align this table or toggle tasks." "markdown-toggle-gfm-checkbox")

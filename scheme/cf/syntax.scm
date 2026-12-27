@@ -508,7 +508,7 @@
           ((scribble)
            (set! issue
              (scribble-lex s 0 #f emit #f
-               (lambda (a level title) (set! defs (cons (cons a title) defs))))))
+               (lambda (a b level title) (set! defs (cons (cons a title) defs))))))
           ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode s emit))
           (else (set! issue (lex (grammar mode) s emit)))))
       (make-syntax-data (if native? "Tree-sitter" "Scheme")

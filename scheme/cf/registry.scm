@@ -164,7 +164,7 @@
     (for-each
       (lambda (name)
         (when (assq name modes)
-          (mode-default-key! name "TAB" 'indent-for-tab-command)
+          (unless (eq? name 'scribble) (mode-default-key! name "TAB" 'indent-for-tab-command))
           (when (memq name '(scheme racket dune))
             (mode-default-key! name "C-M-q" 'indent-sexp))
           (mode-default-key! name "C-M-\\" 'indent-region)))

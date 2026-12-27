@@ -4,6 +4,10 @@
   (import (chezscheme) (cf anzu) (cf literal) (cf buffer-regexp) (only (cf runtime) with-buffer buffer-value)
           (only (cf hooks) mode-name) (only (cf decorations) fold-restorer))
 
+  (define (restore-folds workspace view slot)
+    (fold-restorer (workspace 'id slot) (view 'stamp slot) (view 'scope) view
+                   (mode-name (workspace 'mode slot))))
+
   (define (backwards s)
     (let* ((n (string-length s)) (out (make-string n)))
       (do ((i 0 (+ i 1))) ((= i n) out)
@@ -83,7 +87,7 @@
         (if (not hit) (finish)
             (let* ((a (car hit)) (b (cdr hit)) (s (substitute a b))
                    (delta (- (string-length s) (- b a))))
-              ((fold-restorer (workspace 'id slot) (view 'stamp slot) (view 'scope) view) hit)
+              ((restore-folds workspace view slot) hit)
               (let ask ()
                 (let ((key
                        (dynamic-wind
@@ -123,7 +127,7 @@
       (define backward? (memq command '(isearch-backward search-backward)))
       (define direct? (memq command '(search-forward search-backward)))
       (define slot (focused))
-      (define restore (fold-restorer (workspace 'id slot) (view 'stamp slot) (view 'scope) view))
+      (define restore (restore-folds workspace view slot))
       (define-values (origin mark) (selection))
       (define accepted? #f)
       (define pending (and direct? 'prompt))
@@ -267,7 +271,7 @@
         ((not query?) (apply! (map edit rest)) (finish))
         (else
          (let* ((e (edit (car rest))) (a (vector-ref e 0)) (b (vector-ref e 1)) (s (vector-ref e 2)))
-           ((fold-restorer (workspace 'id slot) (view 'stamp slot) (view 'scope) view) (cons a b))
+           ((restore-folds workspace view slot) (cons a b))
            (let ask ()
              (let ((key
                     (dynamic-wind
@@ -297,7 +301,7 @@
       (define text (view 'visible slot))
       (define n (string-length text))
       (define-values (origin mark) (selection))
-      (define restore (fold-restorer (workspace 'id slot) (view 'stamp slot) (view 'scope) view))
+      (define restore (restore-folds workspace view slot))
       (define accepted? #f)
       (define pending #f)
       (define back? (memq command '(isearch-backward-regexp re-search-backward)))

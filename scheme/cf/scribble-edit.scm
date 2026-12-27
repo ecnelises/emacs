@@ -3,6 +3,7 @@
   (export scribble-edit-commands)
   (import (chezscheme) (cf interactive) (cf scribble)
           (only (cf runtime) mode-default-key!)
+          (only (cf document-fold) section-fold-commands)
           (only (cf document-motion) make-document-index section-at section-motion-commands))
 
   (define (fail message) (error 'scribble message))
@@ -68,6 +69,17 @@
 
   (define (scribble-edit-commands)
     (define index (make-document-index scribble-document))
+    (define (sections ctx) (document-headings (index ctx)))
+    (define (candidate? ctx)
+      (let*-values (((p m) (ctx 'selection))
+                    ((row n a b) (apply values (vector->list (ctx 'view 'line-at p))))
+                    ((s) (ctx 'view 'read a (min b (+ a 128)))))
+        (let loop ((i 0))
+          (and (< i (string-length s))
+               (case (string-ref s i)
+                 ((#\space #\tab) (loop (+ i 1)))
+                 ((#\@) #t)
+                 (else #f))))))
     (define (bind constructor key name doc run)
       (mode-default-key! 'scribble key name)
       (constructor name doc '#()
@@ -81,8 +93,8 @@
     (define (move n)
       (lambda (ctx) (move-link ctx (document-links (index ctx)) (* n (ctx 'argument)))))
     (append
-      (section-motion-commands 'scribble (lambda (ctx) (document-headings (index ctx)))
-                               heading-at heading-level)
+      (section-motion-commands 'scribble sections heading-at heading-level)
+      (section-fold-commands 'scribble sections heading-at heading-end heading-level candidate?)
       (list
         (bind session-command "C-c C-o" "scribble-follow-reference" "Visit a local section tag."
               (lambda (ctx) (jump ctx (index ctx))))

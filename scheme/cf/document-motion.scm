@@ -4,7 +4,7 @@
           make-document-index section-at section-end)
   (import (chezscheme) (cf interactive) (cf runtime)
           (only (cf document-syntax) diff-hunk? diff-file?)
-          (only (cf decorations) display-ranges) (cf org-outline))
+          (only (cf decorations) display-ranges buffer-folds) (cf org-outline))
 
   ;; Scan only the prefixes of candidate lines. Even a one-line diff
   ;; of a large generated file should not be copied into Scheme here.
@@ -105,7 +105,19 @@
     (let*-values (((p m) (ctx 'selection)) ((row) (vector-ref (ctx 'view 'line-at p) 2))
                   ((count) (ctx 'argument)) ((n) (vector-length index))
                   ((dir) (* (if (negative? count) -1 1)
-                            (if (memq op '(prev prev-peer)) -1 1))))
+                            (if (memq op '(prev prev-peer)) -1 1)))
+                  ((folds) (buffer-folds ctx))
+                  ((pending) (if (negative? dir) (reverse folds) folds)))
+      ;; Consume sorted folds once for a counted move. A hidden heading
+      ;; must not open its ancestors on the way to the next visible one.
+      (define (hidden? i)
+        (let ((p (position (vector-ref index i))))
+          (let loop ()
+            (and (pair? pending)
+                 (let ((r (car pending)))
+                   (if (if (negative? dir) (<= p (car r)) (> p (cdr r)))
+                       (begin (set! pending (cdr pending)) (loop))
+                       (< (car r) p (+ 1 (cdr r)))))))))
       (define (step i)
         (case op
           ((next prev) (+ i dir))
@@ -118,7 +130,7 @@
                  (error 'outline (if parent? "No parent heading" "No further sibling")))
                (let ((d (depth (vector-ref index j))))
                  (cond (parent? (if (< d level) j (loop (- j 1))))
-                       ((= d level) j)
+                       ((= d level) (if (hidden? j) (loop (+ j dir)) j))
                        ((< d level) (error 'outline "No further sibling"))
                        (else (loop (+ j dir))))))))))
       (let loop ((i (section-at index p position)) (left (abs count)))
@@ -133,7 +145,11 @@
            (let ((next (if (and (memq op '(next prev)) (negative? dir) (= left (abs count)))
                            (section-at index (- row 1) position) (step i))))
              (unless (<= 0 next (- n 1)) (error 'outline "No further heading"))
-             (loop next (- left 1))))))
+             (if (and (memq op '(next prev)) (hidden? next))
+                 (let skip ((j (+ next dir)))
+                   (unless (<= 0 j (- n 1)) (error 'outline "No further heading"))
+                   (if (hidden? j) (skip (+ j dir)) (loop j (- left 1))))
+                 (loop next (- left 1)))))))
       ""))
 
   (define outline-bindings

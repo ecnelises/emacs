@@ -533,6 +533,15 @@ The editor and highlighter track the width and nesting of code fences
 so examples in a quoted code block stay literal. Use `M-g i` to jump to
 an ATX or Setext heading.
 
+In Markdown and [Scribble](#scribble), press `TAB` on a heading to fold
+its section, reveal the immediate children and expand the section.
+`S-TAB` cycles between top-level headings, all headings and all text.
+In Markdown tables these keys still move between cells. `C-c C-a`
+reveals everything. `C-c C-n` and `C-c C-p` skip hidden headings.
+From inside a section, use `M-x outline-hide-subtree`,
+`outline-show-children` or `outline-show-subtree`. These commands
+change the display without changing the document or its undo history.
+
 Fences tagged `scheme`, `racket`, `ocaml`, `python`, `cpp` and other
 recognized source languages use the same syntax colors as the editor.
 Definitions in examples stay out of the heading index. Quoted and
@@ -1850,7 +1859,8 @@ and literal text inside custom delimiters. It doesn't load the document
 or its dependencies. Use `C-c l TAB` to complete commands such as
 `@defproc`. The same reader colors `scribble` blocks in Org and Markdown.
 
-`TAB` reindents the line or region. `RET` continues the current text
+On headings, `TAB` cycles section visibility. Elsewhere it reindents
+the line or region. `RET` continues the current text
 body or Racket argument list. Each nesting level adds two columns.
 For a different step use `(mode-default! 'scribble 'scribble-indent-offset 4)`.
 Reindentation leaves multiline strings, comments and verbatim text alone.

@@ -387,8 +387,10 @@ Use these bindings in [Scribble mode](DAILY.md#scribble).
 | Keys | Action |
 |---|---|
 | `C-c C-k` / `C-x p e` | Run the saved document and build HTML after confirmation |
-| `TAB` / `C-M-\` / `RET` | Indent a line or region / reindent a region / start an indented line |
-| `C-c C-n` / `C-c C-p` | Next / previous heading |
+| `TAB` | Cycle a heading, or indent a line or region |
+| `C-M-\` / `RET` | Reindent a region / start an indented line |
+| `S-TAB` / `C-c C-a` | Cycle the whole outline / reveal all text |
+| `C-c C-n` / `C-c C-p` | Next / previous visible heading |
 | `C-c C-f` / `C-c C-b` / `C-c C-u` | Next sibling / previous sibling / parent |
 | `C-c @` | Select the current section and its subsections |
 | `M-n` / `M-p` | Next / previous local section reference |
@@ -407,12 +409,14 @@ Use these bindings in [Scribble mode](DAILY.md#scribble).
 | `C-c \|` | Insert a table on a blank line or convert tab-separated rows |
 | `C-c C-c` inside a table | Align columns to display width |
 | `TAB` / `S-TAB` inside a table | Next / previous cell, skipping the delimiter row |
+| `TAB` at a heading | Cycle the section between folded, children and expanded |
+| `S-TAB` / `C-c C-a` | Cycle the whole outline / reveal all text |
 | `RET` / `M-RET` inside a table | Move down a column / insert a row below |
 | `C-c C-t r` / `k` | Insert / delete a body row |
 | `C-c C-t c` / `d` | Insert a column before this one / delete a column |
 | `C-c C-t` followed by an arrow | Move a row or column |
 | `C-c C-t a` | Cycle default, left, center and right alignment |
-| `C-c C-n` / `C-c C-p` | Next or previous heading |
+| `C-c C-n` / `C-c C-p` | Next or previous visible heading |
 | `C-c C-f` / `C-c C-b` / `C-c C-u` | Next sibling, previous sibling or parent |
 | `C-c @` | Select the section including subheadings |
 | `M-n` / `M-p` | Move to the next or previous link |

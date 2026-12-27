@@ -497,6 +497,20 @@ wmain (int argc, wchar_t **argv)
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("Failed to close the Markdown table");
+  auto manual = output / L"手册.scrbl";
+  std::string section = "@section{界面}\r\ntext\r\n@subsection{Child}\r\nbody\r\n";
+  std::ofstream (manual, std::ios::binary) << section << "@section{Next}\r\n";
+  if (!child.start (argv[1], manual.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"手册.scrbl"); return editor; })
+      || !PostMessageW (editor, WM_KEYDOWN, VK_TAB, 1)
+      || !PostMessageW (editor, WM_KEYDOWN, VK_DOWN, 1)
+      || !PostMessageW (editor, WM_CHAR, L'!', 1) || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (manual) == section + "!@section{Next}\r\n"; }))
+    return failed ("Down did not skip the folded Scribble section");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close the Scribble manual");
   auto source = output / L"交互.scm";
   std::string program = "(define n 967)\r\n"
                         "(with-output-to-file \"inferior-ready\" (lambda () (display (+ n 33))))\r\n";

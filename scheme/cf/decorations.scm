@@ -5,7 +5,8 @@
   (export define-face! set-overlay-group! set-overlay! remove-overlay! overlays-at clear-overlays!
           display-stamp rebase-display! display-ranges reveal-point! reveal-range! clear-folds! fold-restorer
           fold-lines step-line visible-line scroll-peer! fold-commands buffer-folds visible-target
-          merge-spans diagnostic-spans display-container-ranges! fold-org-entries! set-row-visibility!)
+          merge-spans diagnostic-spans display-container-ranges! fold-org-entries!
+          set-visibility! set-row-visibility!)
   (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline) (cf org-startup) (cf org-visibility)
           (only (cf org-table) org-enter-field) (cf display-state) (cf org-tex) (cf org-preview) (only (cf arguments) current-prefix-argument universal-prefix?)
           (only (cf org-font-lock) org-faces))
@@ -101,7 +102,7 @@
         (values marks (remp (lambda (r) (<= a (car r) (cdr r) b)) folds) ""))))
   ;; A transient search can uncover many headings before the user accepts
   ;; one. Reapply the original folds before each preview and on cancellation.
-  (define (fold-restorer id stamp scope view)
+  (define (fold-restorer id stamp scope view mode)
     (define text (delay (view 'visible)))
     (define rows (delay (org-scan (force text))))
     (define previous #f)
@@ -109,7 +110,12 @@
     (let-values (((marks folds) (display-ranges id stamp scope)))
       (define (project hit)
         (define (affected? r) (and (< (car r) (cdr hit)) (<= (car hit) (cdr r))))
-        (if (not (and hit (exists affected? folds))) folds
+        (cond
+          ((not (and hit (exists affected? folds))) folds)
+          ;; Only Org and Outline use star headings. A Markdown list
+          ;; item beginning with a star must not hide a search hit.
+          ((memq mode '(markdown scribble)) (remp affected? folds))
+          (else
             (let* ((all (force rows))
                    (from (org-row-at all (car hit))) (to (org-row-at all (cdr hit)))
                    (key (cons from to)))
@@ -120,7 +126,7 @@
                            (if (affected? r) (reveal-section (force text) all r from to) (list r)))
                          folds)))
                 (set! previous key))
-              projection)))
+              projection))))
       (lambda (hit)
         (when (pair? folds)
           (let-values (((current hidden) (display-ranges id stamp scope))
@@ -491,6 +497,13 @@
         (set-local! name on?)
         (string-append label (if on? " on" " off")))))
   (define (fold-commands)
+    (define (outline suffix doc fallback)
+      (session-command (string-append "outline-" suffix) doc '#()
+        (lambda (ctx)
+          (let ((mode (ctx 'mode)))
+            (if (memq mode '(markdown scribble))
+                (ctx 'call (format "~a-~a" mode (if (string=? suffix "cycle") "cycle-heading" suffix)))
+                (fallback ctx))))))
     (mode-default-key! 'org "TAB" 'org-cycle)
     (mode-default-key! 'org "C-c C-r" 'org-fold-reveal)
     (mode-default-key! 'org "S-TAB" 'org-global-cycle)
@@ -499,16 +512,16 @@
     (mode-default-key! 'outline "C-c C-t" 'outline-hide-body)
     (mode-default-key! 'outline "C-c C-a" 'outline-show-all)
     (list
-      (session-command "outline-cycle" "Cycle this subtree." '#() cycle!)
-      (session-command "outline-cycle-buffer" "Cycle the whole outline." '#() global-cycle!)
-      (session-command "outline-hide-body" "Show only headings." '#() (lambda (ctx) (overview! ctx 'outline)))
-      (session-command "outline-show-all" "Reveal all folded text." '#()
+      (outline "cycle" "Cycle this subtree." cycle!)
+      (outline "cycle-buffer" "Cycle the whole outline." global-cycle!)
+      (outline "hide-body" "Show only headings." (lambda (ctx) (overview! ctx 'outline)))
+      (outline "show-all" "Reveal all folded text."
         (lambda (ctx) (update! ctx (lambda (marks folds) (values marks '() "All text visible")))))
-      (session-command "outline-hide-subtree" "Hide the subtree at the heading." '#()
+      (outline "hide-subtree" "Hide the subtree at the heading."
         (lambda (ctx) (cycle! ctx 'hide)))
-      (session-command "outline-show-subtree" "Reveal the subtree at the heading." '#()
+      (outline "show-subtree" "Reveal the subtree at the heading."
         (lambda (ctx) (cycle! ctx 'show)))
-      (session-command "outline-show-children" "Reveal the immediate children." '#()
+      (outline "show-children" "Reveal the immediate children."
         (lambda (ctx) (cycle! ctx 'children)))
       (session-command "org-toggle-link-display" "Toggle descriptive links." '#()
         (toggle-org-display 'org-link-descriptive "Descriptive links"))

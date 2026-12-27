@@ -86,7 +86,8 @@
                 ;; Show what would be deleted before touching hidden text.
                 (if (and (= p (car r)) (not m) (ctx 'available? "outline-show-children"))
                     (ctx 'call "outline-show-children")
-                    (let ((restore (fold-restorer (editor-buffer-id) (ctx 'stamp) (ctx 'view 'scope) (reader ctx))))
+                    (let ((restore (fold-restorer (editor-buffer-id) (ctx 'stamp) (ctx 'view 'scope)
+                                                  (reader ctx) (ctx 'mode))))
                       (restore (cons (car r) (cdr r)))))
                 "Revealed folded text"))
           ((current-prefix-argument) (ctx 'kill (min p q) (max p q) (< q p)))

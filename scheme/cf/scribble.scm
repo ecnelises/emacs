@@ -5,7 +5,7 @@
 (library (cf scribble)
   (export scribble-commands scribble-lex advance-scribble scribble-literal
           scribble-column make-scribble-indenter
-          scribble-document document-headings document-links heading-at heading-level heading-title
+          scribble-document document-headings document-links heading-at heading-end heading-level heading-title
           heading-tag link-at link-end link-tag)
   (import (chezscheme) (only (cf source) scan-racket-argument scheme-closer find-string)
           (only (cf scheme-forms) scheme-form))
@@ -35,7 +35,7 @@
   ;; All frames and checkpoints are immutable and independent of the
   ;; buffer. A body remembers its exact, possibly asymmetric delimiter.
   (define-record-type document (fields headings links))
-  (define-record-type heading (fields at level title tag))
+  (define-record-type heading (fields at end level title tag))
   (define-record-type link (fields at (mutable end) tag))
   (define-record-type body (fields at open close prefix depth style level comment?))
   (define-record-type argument (fields at close tail name role))
@@ -228,7 +228,7 @@
                      (set! in-title? #f)
                      (when title
                        (let ((s (get-output-string title)))
-                         (unless (equal? s "") (capture (body-at frame) (body-level frame) s)))
+                         (unless (equal? s "") (capture (body-at frame) (+ base b) (body-level frame) s)))
                        (set! title #f)))))
              b))
           ((and frame (match? j (body-open frame)))
@@ -312,8 +312,8 @@
          (let ((ref (hashtable-ref tags a #f)))
            (when (link? ref) (link-end-set! ref b))))))
     (scribble-lex text 0 #f #f #f
-      (lambda (a level title)
-        (set! sections (cons (make-heading a level title (hashtable-ref tags a #f)) sections)))
+      (lambda (a b level title)
+        (set! sections (cons (make-heading a b level title (hashtable-ref tags a #f)) sections)))
       detail)
     (make-document (list->vector (reverse sections))
                    (list->vector (reverse (filter (lambda (l) (positive? (link-end l))) links))))))
