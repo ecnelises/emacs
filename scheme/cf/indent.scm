@@ -2,12 +2,12 @@
 ;; Compute indentation from a bounded prefix, without evaluating source.
 (library (cf indent)
   (export lisp-mode? mode-indent-column org-body-column python-indentation python-line-end)
-  (import (chezscheme) (only (cf source) scan-source scheme-closer find-string) (only (cf syntax) c-structure)
+  (import (chezscheme) (only (cf source) scan-source scheme-closer find-string lisp-mode? sexp-reader-mode?)
+          (only (cf syntax) c-structure)
           (only (cf cells) columns) (only (cf ocaml-indent) ocaml-column)
           (only (cf scheme-indent) scheme-column)
           (only (cf org-outline) skip-space starts? trim-right org-list-marker))
 
-  (define (lisp-mode? mode) (memq mode '(scheme racket elisp lisp lisp-interaction)))
   (define (line-start s end)
     (let loop ((i end))
       (if (or (zero? i) (char=? (string-ref s (- i 1)) #\newline)) i (loop (- i 1)))))
@@ -125,7 +125,7 @@
       (columns (substring line 0 i))))
 
   (define (mode-indent-column mode prefix line width)
-    (cond ((memq mode '(scheme racket)) (scheme-column mode prefix line width))
+    (cond ((sexp-reader-mode? mode) (scheme-column mode prefix line width))
           ((lisp-mode? mode) (lisp-column mode prefix))
           ((eq? mode 'ocaml) (ocaml-column prefix line width))
           ((eq? mode 'python) (python-column prefix line width))

@@ -56,11 +56,13 @@
           (set! next (+ stop 1))
           (lines-through! i))))
     (define (style kind a b)
-      (if (or prefix (not (eq? kind 'atom))) 'sequence
-          (case (and (<= (- b a) 32) (scheme-form mode (substring text a b)))
-            ((body name record names-list simple) 'body)
-            ((quoted) 'quote)
-            (else 'call))))
+      (cond ((eq? mode 'dune) 'body)
+            ((or prefix (not (eq? kind 'atom))) 'sequence)
+            (else
+             (case (and (<= (- b a) 32) (scheme-form mode (substring text a b)))
+               ((body name record names-list simple) 'body)
+               ((quoted) 'quote)
+               (else 'call)))))
     (define (datum! kind a b)
       (let* ((top (and (pair? stack) (car stack)))
              (end (scheme-closer kind))

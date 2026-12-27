@@ -69,7 +69,7 @@
   (define (electric-literal view at)
     (define mode (mode-name (current-edit-mode)))
     (define context (current-line-context))
-    (and (memq mode '(scheme racket ocaml))
+    (and (or (sexp-reader-mode? mode) (eq? mode 'ocaml))
          (let* ((start (if context (vector-ref (view 'line-at at) 2) 0))
                 (state (and context (context advance-literals start mode))))
            (literal-at mode state (view 'read start at)))))
@@ -156,7 +156,8 @@
     (let*-values (((i n a b) (buffer-line-at v (max 0 (- start 32768)))))
       (editor-query v 'read (if (> (- start a) 65536) (min b start) a) start)))
   (define (lisp-return v name start head a b eol paired?)
-    (let* ((context (and (memq name '(scheme racket)) (current-line-context)))
+    (let* ((reader? (sexp-reader-mode? name))
+           (context (and reader? (current-line-context)))
            (prior (if context "" (indent-prefix v start)))
            (state (and context (context advance-scheme-indent start name (unit))))
            (indent (lambda (before line)
@@ -170,12 +171,12 @@
            (next (indent (string-append prior line eol) "")))
       (if (not (and offset next))
           (insert! v a b (if next (string-append eol (make-string next #\space)) eol))
-          (let* ((column (if (and paired? (or (memq name '(scheme racket))
+          (let* ((column (if (and paired? (or reader?
                                              (char=? (string-ref line (- (string-length line) 1)) #\()))
                              (max next (+ 1 (columns (substring line 0 (- (string-length line) 1))))) next))
                  (pad (make-string column #\space))
                  (front (string-append line eol pad))
-                 (tail (if (and paired? (memq name '(scheme racket))) (string-append eol pad) "")))
+                 (tail (if (and paired? reader?) (string-append eol pad) "")))
             (editor-request v 'submit (vector (vector start b (string-append front tail))))
             (vector (+ start (string-length front)) '#() 0)))))
   (define (markdown-newline v p start stop head eol force?)
@@ -221,7 +222,7 @@
                   ((name) (mode-name (current-edit-mode)))
                   ((change)
                    (cond ((not prev) 0)
-                         ((memq name '(scheme racket elisp lisp lisp-interaction)) (scheme-depth v head a))
+                         ((lisp-mode? name) (scheme-depth v head a))
                          ((and (eq? name 'ruby) (<= (- a head) 8192)
                                (ruby-open? (editor-query v 'read head a))) 1)
                          ((plain?) 0)
@@ -260,7 +261,7 @@
                             (else (editor-query v 'read start head))))
                 (inside (string-append eol base
                           (indent-pad (cond ((or (not indent?) (plain?) (zero? (mode-indent (current-edit-mode)))) 0)
-                                            ((or paren? (memq name '(scheme racket elisp lisp lisp-interaction))) 1)
+                                            ((or paren? (lisp-mode? name)) 1)
                                             (else (unit)))))))
            (editor-request v 'submit (vector (vector a b (string-append inside eol base))))
            (vector (+ a (string-length inside)) '#() 0)))
@@ -345,9 +346,10 @@
 
   (define (indent-range v p m lo hi closing)
     (define mode (mode-name (current-edit-mode)))
-    (define context (and (memq mode '(scheme racket ocaml)) (current-line-context)))
+    (define contextual? (or (sexp-reader-mode? mode) (eq? mode 'ocaml)))
+    (define context (and contextual? (current-line-context)))
     (define width (unit))
-    (unless (or (c-mode?) (memq mode '(ocaml scheme racket)))
+    (unless (or (c-mode?) contextual?)
       (error 'indent "Select a supported programming mode"))
     (let*-values (((first n a b) (buffer-line-at v lo))
                   ((last rows z end) (buffer-line-at v (max lo (- hi 1))))
@@ -357,7 +359,7 @@
                   ((text) (if (null? closing) (editor-query v 'read start end)
                               (string-append (editor-query v 'read start p) (car closing))))
                   ((indent) (case mode
-                              ((scheme racket) #f)
+                              ((scheme racket dune) #f)
                               ((ocaml) (make-ocaml-indenter text width (- a start)
                                          (and context (context advance-ocaml-indent start width))))
                               (else (make-c-indenter mode text width))))
@@ -415,7 +417,7 @@
 
   (define (indent-for-tab v p m)
     (define mode (mode-name (current-edit-mode)))
-    (cond ((or (c-mode?) (memq mode '(ocaml scheme racket))) (source-indent v p m))
+    (cond ((or (c-mode?) (sexp-reader-mode? mode) (eq? mode 'ocaml)) (source-indent v p m))
           ((and (or (lisp-mode? mode) (memq mode '(python org))) (or (not m) (= m p)))
            (let*-values (((row n start end) (buffer-line-at v p))
                          ((head) (leading v start end))
@@ -436,7 +438,8 @@
   (define (scan v from n visit)
     (let ((issue
            (scan-source (lambda (a b) (editor-query v 'read a b)) from n
-             (lambda (kind a b) (when (char? kind) (visit a kind))))))
+             (lambda (kind a b) (when (char? kind) (visit a kind)))
+             (if (eq? (mode-name (current-edit-mode)) 'dune) 'dune 'scheme))))
       (not issue)))
 
   (define (scheme-depth v start end)
@@ -448,8 +451,8 @@
   (define (enclosing v p m expand?)
     (define lo (min p (or m p))) (define hi (max p (or m p)))
     (define stack '())
-    (unless (memq (mode-name (current-edit-mode)) '(scheme racket))
-      (error 'form "Requires Scheme or Racket mode"))
+    (unless (sexp-reader-mode? (mode-name (current-edit-mode)))
+      (error 'form "Requires Scheme, Racket or Dune mode"))
     (call/cc
       (lambda (found)
         (unless
@@ -459,14 +462,14 @@
                   (set! stack (cons (cons c i) stack))
                   (begin
                     (unless (and (pair? stack) (eqv? (scheme-closer (caar stack)) c))
-                      (error 'form "Mismatched Scheme delimiter" i))
+                      (error 'form "Mismatched delimiter" i))
                     (let ((a (cdar stack)) (b (+ i 1)))
                       (when (and (<= a lo hi b)
                                  (not (and expand? (= a lo) (= b hi))))
                         (found a b)))
                     (set! stack (cdr stack))))))
-          (error 'form "Incomplete or unsupported Scheme syntax"))
-        (error 'form "No enclosing complete Scheme form"))))
+          (error 'form "Incomplete or unsupported syntax"))
+        (error 'form "No enclosing complete form"))))
 
   (define (select-form v p m)
     (let-values (((a b) (enclosing v p m #t)))
@@ -630,7 +633,7 @@
       (entry "c-indent-line" "Reindent the current C family line." '#()
              (lambda (v p m) (c-indent v p #f)))
       (entry "indent-region" "Reindent a selected source region." '#() source-indent)
-      (entry "indent-sexp" "Reindent the enclosing Scheme or Racket form." '#() indent-sexp)
+      (entry "indent-sexp" "Reindent the enclosing Scheme, Racket or Dune form." '#() indent-sexp)
       (entry "indent-for-tab-command" "Use the mode's TAB indentation." '#() indent-for-tab)
       (entry "indent-tab" "Indent to the next stop or shift selected lines." '#() tab)
       (entry "shift-right" "Indent lines." (vector (string-append prefix " >"))
@@ -639,7 +642,7 @@
              (lambda (v p m) (shift v p m #f)))
       (entry "wrap-form" "Wrap the region or insert a pair of parentheses."
              (vector (string-append prefix " w")) wrap-form)
-      (entry "splice-form" "Remove the enclosing Scheme delimiters."
+      (entry "splice-form" "Remove the enclosing delimiters."
              (vector (string-append prefix " S")) splice-form)
-      (entry "select-form" "Select or expand an enclosing Scheme form."
+      (entry "select-form" "Select or expand an enclosing form."
              (vector (string-append prefix " e") "s-e") select-form))))

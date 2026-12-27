@@ -5,7 +5,7 @@
           language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
           syntax-grammar-directory language-completions advance-literals literal-at)
-  (import (chezscheme) (cf source) (cf scheme-forms) (cf document-syntax) (cf ocaml))
+  (import (chezscheme) (cf source) (cf scheme-forms) (cf document-syntax) (cf ocaml) (cf dune))
 
   (define-record-type syntax-data (fields backend styles definitions references issue))
   (define syntax-backend syntax-data-backend)
@@ -19,15 +19,15 @@
       ((scheme) (force chez))
       ((racket) racket-completions)
       ((ocaml) ocaml-keywords)
+      ((dune) dune-keywords)
       (else '())))
 
   (define (code-mode? mode)
     (memq mode '(scheme racket elisp lisp conf perl sql xml prog c cpp objc objcpp java csharp idl pike awk
-                 go gomod python rust ruby shell swift javascript ocaml
+                 go gomod python rust ruby shell swift javascript ocaml dune
                  typescript json jsonc yaml typst cmake dockerfile make toml llvm mir tablegen
                  ssh-config asm cperl diff lisp-interaction outline fortran f90 pascal sgml
                  latex plain-tex rst verilog tcl makefile-gmake conf-space js-json)))
-  (define (lisp-mode? mode) (memq mode '(scheme racket elisp lisp lisp-interaction)))
   (define (grammar mode)
     (case mode
       ((cperl) 'perl) ((conf-space) 'conf) ((sgml) 'xml) ((makefile-gmake) 'make)
@@ -128,6 +128,7 @@
   (define (lex mode s emit . literals-only)
     (case mode
       ((scheme racket) (scheme-lex mode s emit (pair? literals-only) #f))
+      ((dune) (dune-lex s emit (pair? literals-only) #f #f))
       ((ocaml) (ocaml-lex s emit (pair? literals-only) #f #f))
       (else (lex-other mode s emit (pair? literals-only) #f #f))))
   (define (lex-other mode s emit literals-only? context save)
@@ -377,13 +378,14 @@
     (define (save s) (set! next s))
     (case mode
       ((ocaml) (ocaml-lex text #f #t previous save))
-      ((scheme racket)
+      ((scheme racket dune)
        (scan-scheme-fragment text (lambda (kind a b) (void)) mode #f previous save)))
     next)
   (define (literal-at mode previous text)
     (let ((state (advance-literals text 0 previous mode)))
       (case mode
         ((ocaml) (ocaml-literal-at text state))
+        ((dune) (and state (car state)))
         ((scheme racket)
          (or (and state (car state))
              (let ((n (string-length text)))
@@ -451,9 +453,9 @@
   (define (advance-syntax text base previous mode)
     (case mode
       ((scheme racket) (advance-scheme text previous mode))
-      ((ocaml)
+      ((ocaml dune)
        (let ((next #f))
-         (ocaml-lex text #f #f previous (lambda (s) (set! next s)))
+         ((if (eq? mode 'ocaml) ocaml-lex dune-lex) text #f #f previous (lambda (s) (set! next s)))
          next))
       ((markdown) (markdown text previous #f #f))
       ((diff dired git-rebase outline rst latex plain-tex) #f)
@@ -470,6 +472,7 @@
         (paint a b (if (and (eq? mode 'markdown) (= k 5)) #x120 k))))
     (case mode
       ((scheme racket) (scheme-lex mode text emit #f context))
+      ((dune) (dune-lex text emit #f context #f))
       ((ocaml) (ocaml-lex text emit #f context #f))
       ((markdown) (markdown text context emit paint))
       ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode text emit))

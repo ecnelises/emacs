@@ -30,7 +30,11 @@
       (if (memq mode '(c cpp))
           (let* ((n (string-length prefix)) (prev (if (zero? n) "" (substring prefix 0 (- n 1)))))
             (if (zero? n) 0 (c-next-column mode "" prev line 2)))
-          (mode-indent-column mode prefix line (if (eq? mode 'python) (or (and (pair? unit) (car unit)) (buffer-value 'python-indent-offset 4)) 2)))))
+          (mode-indent-column mode prefix line
+            (case mode
+              ((python) (or (and (pair? unit) (car unit)) (buffer-value 'python-indent-offset 4)))
+              ((dune) 1)
+              (else 2))))))
   ;; Reindent the body as the source editor would, including its common
   ;; margin. Restrict the speculative newline to this one complete block.
   (define (org-code-newline ctx rows i a b eol)

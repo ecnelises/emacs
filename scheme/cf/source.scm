@@ -2,7 +2,7 @@
 (library (cf source)
   (export find-string scan-source scan-scheme-fragment scheme-closer walk-scheme
           scheme-index scheme-definition-scopes source-name-at scheme-constituent?
-          advance-scheme code-block-language)
+          advance-scheme code-block-language dune-constituent? lisp-mode? sexp-reader-mode?)
   (import (chezscheme) (cf scheme-forms))
 
   ;; A display-only allowlist shared by Org and Markdown. Never turn an
@@ -19,7 +19,7 @@
             ((member s '("js" "javascript")) 'javascript)
             ((member s '("ts" "typescript")) 'typescript)
             (else (find (lambda (m) (string=? s (symbol->string m)))
-                        '(c rust go swift ruby json yaml toml sql xml lisp))))))
+                        '(c rust go swift ruby json yaml toml sql xml lisp dune))))))
 
   (define (find-string s part from)
     (let ((n (string-length part)))
@@ -38,6 +38,10 @@
         (memv c '(#\( #\) #\[ #\] #\" #\| #\; #\' #\x60 #\,))
         (and braces? (memv c '(#\{ #\})))))
   (define (scheme-constituent? c) (not (separator? c #t)))
+  (define (dune-constituent? c)
+    (and c (not (or (char-whitespace? c) (memv c '(#\( #\) #\" #\;))))))
+  (define (sexp-reader-mode? mode) (memq mode '(scheme racket dune)))
+  (define (lisp-mode? mode) (or (sexp-reader-mode? mode) (memq mode '(elisp lisp lisp-interaction))))
   (define (scan-source fetch from n emit . options)
     (scan-tokens fetch from n emit options #f #f))
   (define (scan-scheme-fragment text emit mode comment previous save)
@@ -51,6 +55,7 @@
       next))
   (define (scan-tokens fetch from n emit options previous save)
     (define scheme? (or (null? options) (memq (car options) '(scheme racket))))
+    (define dune? (and (pair? options) (eq? (car options) 'dune)))
     (define (comment a b)
       (when (and (pair? options) (pair? (cdr options)) (cadr options)) ((cadr options) a b)))
     ;; A materialized string is already one complete page. Structural
@@ -172,6 +177,20 @@
                    (when (= k n) (remember 'line-comment))
                    (trivia i k) (loop k))
                  (line (+ k 1)))))
+          ;; Dune has only round lists. Braces, single quotes and
+          ;; backslashes in an atom are data. Both line string markers
+          ;; consume the rest of the line, including quotes and comments.
+          (dune?
+           (cond ((memv c '(#\( #\))) (token c i j) (loop j))
+                 ((not (eqv? c #\"))
+                  (let atom ((k j))
+                    (if (dune-constituent? (at k)) (atom (+ k 1))
+                        (begin (token 'atom i k) (loop k)))))
+                 ((and (eqv? (at j) #\\) (memv (at (+ j 1)) '(#\| #\>)))
+                  (let ((k (line-end (+ j 2))))
+                    (when (= k n) (remember 'line-string))
+                    (token 'literal i (content-end i k)) (loop k)))
+                 (else (loop (literal i j c)))))
           ((memv c '(#\" #\|))
            (loop (literal i j c)))
           ((and (eqv? c #\#) (eqv? (at j) #\|))
@@ -209,10 +228,13 @@
 
   (define (source-name-at s point . mode)
     (define braces? (or (null? mode) (memq (car mode) '(scheme racket))))
+    (define (stop? c)
+      (if (and (pair? mode) (eq? (car mode) 'dune)) (not (dune-constituent? c))
+          (separator? c braces?)))
     (let ((a (let left ((i point))
-               (if (or (= i 0) (separator? (string-ref s (- i 1)) braces?)) i (left (- i 1)))))
+               (if (or (= i 0) (stop? (string-ref s (- i 1)))) i (left (- i 1)))))
           (b (let right ((i point))
-               (if (or (= i (string-length s)) (separator? (string-ref s i) braces?)) i (right (+ i 1))))))
+               (if (or (= i (string-length s)) (stop? (string-ref s i))) i (right (+ i 1))))))
       (and (< a b) (substring s a b))))
 
   ;; Classify atoms once. Display and reference queries have different

@@ -1861,6 +1861,26 @@ offer `dune build` and `dune runtest`. Outside version control the project
 walker skips `_build`. OCaml and Racket Org blocks support fontification,
 source editing and tangling without starting an interpreter.
 
+### Dune
+
+`dune-mode` recognizes `dune`, `dune-project`, `dune-workspace`, `dune.inc`,
+`dune-file` and files ending in `.dune`. Use `dune` as the language of an
+Org source block or a Markdown fence. The built-in reader handles
+semicolon comments, line strings and atoms such as `%{dep:main.ml}`.
+Only parentheses delimit lists. `M-g i` visits names, public names and
+targets. `C-c l TAB` completes keywords and names found nearby.
+
+TAB and `C-M-\` indent lines or regions. `C-M-q` indents the enclosing
+list. Replace an Elisp Dune indentation hook with
+`(mode-default! 'dune 'dune-indent-offset 2)` in the Scheme profile
+to use two columns per level. The default is one.
+
+With Dune on PATH, `C-c C-f` sends the buffer to `dune format-dune-file`.
+Undo restores the previous contents. Save before building. `C-c C-k`
+and `C-c C-t` open the project compile and test prompts, which suggest
+`dune build` and `dune runtest` in a Dune project. Use `C-x p n` to
+visit the next diagnostic.
+
 ### Compile, test and run without compile.el
 
 | Action | Terminal | Cocoa Project menu |

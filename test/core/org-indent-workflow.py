@@ -75,6 +75,7 @@ fixtures = [
     ('* H\n |  #+begin_example -i\n      a\n     b\n   #+end_example\n', 'block', 'nil', '* H\n|#+begin_example -i\n      a\n     b\n#+end_example\n'),
     ('* H\n  |#+begin_example\n  a\n x\n #+end_example\n', 'block', 'nil', '* H\n|#+begin_example\na\nx\n#+end_example\n'),
     ('* H\n  |#+begin_src scheme\n(define (f x)\n(+ x 1))\n#+end_src\n', 'block', 'nil', '* H\n|#+begin_src scheme\n  (define (f x)\n    (+ x 1))\n#+end_src\n'),
+    ('* H\n  |#+begin_src dune\n(library\n(name lib))\n#+end_src\n', 'block', 'nil', '* H\n|#+begin_src dune\n  (library\n   (name lib))\n#+end_src\n'),
     ('* H\n   |:LOGBOOK:\n  CLOCK: [2026-12-22 Tue 12:45]\n :END:\n', 'drawer', 'nil', '* H\n|:LOGBOOK:\nCLOCK: [2026-12-22 Tue 12:45]\n:END:\n'),
 ]
 

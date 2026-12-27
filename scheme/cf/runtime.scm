@@ -132,7 +132,8 @@
                     (and (list? value) (for-all (lambda (p) (and (pair? p) (string? (car p)) (string? (cdr p)))) value)))
                    ((display-line-numbers) (memq value '(code absolute relative #f #t)))
                    ((display-line-numbers-width) (and (fixnum? value) (<= 1 value 12)))
-                   ((python-indent-offset ocaml-indent-offset) (and (fixnum? value) (<= 1 value 16)))
+                   ((python-indent-offset ocaml-indent-offset dune-indent-offset)
+                    (and (fixnum? value) (<= 1 value 16)))
                    ((syntax-highlighting electric-indent-mode electric-pair-mode indent-tabs-mode buffer-read-only
                      bind-printable-keys python-indent-guess-indent-offset which-key-mode xterm-mouse-mode)
                     (boolean? value))
@@ -517,6 +518,7 @@
       (case (mode-name mode)
         ((python) (buffer-value 'python-indent-offset width))
         ((ocaml) (buffer-value 'ocaml-indent-offset width))
+        ((dune) (buffer-value 'dune-indent-offset width))
         (else width))))
   (define (mode-enabled? name)
     (unless (memq name (minor-modes)) (error 'mode-enabled? "Unknown minor mode" name))

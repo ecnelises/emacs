@@ -18,6 +18,7 @@ with TemporaryDirectory() as tmp:
     path = Path(tmp) / "sample.md"
     for tag, code, expected in [
         ("scheme", "(define (f x)\n(+ x 1))\n", "(define (f x)\n  (+ x 1))\n"),
+        ("dune", "(library\n(name sample))\n", "(library\n (name sample))\n"),
         ("rkt test", "#lang racket\n(module+ test\n(display 2))\n",
          "#lang racket\n(module+ test\n  (display 2))\n"),
         ("{.ocaml #sample}", "module M = struct\nlet x =\n1\nend\n",

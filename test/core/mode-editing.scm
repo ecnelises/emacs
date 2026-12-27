@@ -305,6 +305,28 @@
     (check "- head\n- tail\n" (text))
     (check '(9 #f) (bounds))))
 
+(reindent "dune"
+  (string-append "(library\r\n(name my_lib)\r\n(flags\r\n(:standard \\ -g))\r\n"
+                 "(preprocess\r\n(pps ppx_deriving.show)))\r\n"
+                 "(rule\r\n(action\r\n(echo\r\n\"\\| ; ( [tag]\r\n\"\\> \")\r\n)))\r\n")
+  (string-append "(library\r\n (name my_lib)\r\n (flags\r\n  (:standard \\ -g))\r\n"
+                 " (preprocess\r\n  (pps ppx_deriving.show)))\r\n"
+                 "(rule\r\n (action\r\n  (echo\r\n   \"\\| ; ( [tag]\r\n   \"\\> \")\r\n  )))\r\n"))
+(example "dune-project" "(package\n(name foo)\n(depends bar))\n"
+  (lambda (run view text bounds undo)
+    (view 'seek 8 #f)
+    (run "indent-sexp")
+    (check "(package\n (name foo)\n (depends bar))\n" (text))
+    (undo)
+    (view 'seek 8 #f)
+    (run "newline-indent")
+    (check "(package\n \n(name foo)\n(depends bar))\n" (text))
+    (undo)
+    (mode-default! 'dune 'dune-indent-offset 2)
+    (view 'seek 8 #f)
+    (run "indent-sexp")
+    (check "(package\n  (name foo)\n  (depends bar))\n" (text))
+    (mode-default! 'dune 'dune-indent-offset 1)))
 (reindent "test.ml"
   (string-append "module M = struct\r\ntype 'a t =\r\n| A\r\n| B of 'a\r\n"
                  "let f x =\r\nmatch x with\r\n| A -> 0\r\n| B x ->\r\nx\r\n"

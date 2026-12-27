@@ -65,7 +65,7 @@ Ctrl+G cancels the count. Ctrl+Shift+U still starts GTK Unicode input.
 | Finish a waiting client's file | C-x # | C-x # |
 | Select a major mode | M-x org-mode, c-mode, c++-mode, etc. | ⌥X or the Modes menu |
 | Restore automatic mode selection | M-x normal-mode | ⌥X normal-mode |
-| Reindent C family, Scheme, Racket or OCaml lines | TAB or C-M-\ | TAB or ⌃⌥\ |
+| Reindent C family, Scheme, Racket, Dune or OCaml lines | TAB or C-M-\ | TAB or ⌃⌥\ |
 | Add or visit a comment, or toggle selected lines | M-; | ⌥; |
 | Move to a word start or end | M-← / M-→ or M-b / M-f | ⌥B / ⌥F or ⌥← / ⌥→ |
 | Move to a paragraph start or end | M-{ / M-} or M-↑ / M-↓ | ⌥⇧[ / ⌥⇧] or ⌥↑ / ⌥↓ |
@@ -262,6 +262,7 @@ In a prompt `C-g` cancels just that prompt.
 | --- | --- |
 | `C-x p e` | Confirm and run a saved local Scheme, Racket or OCaml file |
 | `C-c C-k` in Racket or OCaml | Run the saved file in a separate process |
+| `C-c C-k` / `C-c C-t` / `C-c C-f` in [Dune](DAILY.md#dune) | Compile project / test project / format buffer |
 | `C-c C-t` in Racket | Run `raco test` on the saved file |
 | `C-c C-z` in Scheme, Racket or OCaml | [Open the local REPL](DAILY.md#inferior-interpreters) or return to source |
 | `C-c C-l` in Scheme, Racket or OCaml | Load the saved file or enter the Racket module in that REPL |
@@ -442,7 +443,7 @@ for you. In a fenced block the language name is text only.
 | C-M-f / b / k / t / SPC | Forward, backward, kill, transpose or mark expressions |
 | C-M-n / p / d / u | Forward, backward, down or out of a list |
 | C-M-a / e / h, C-x n d | Beginning, end, mark or narrow to a definition |
-| C-M-q in Scheme or Racket | Reindent the enclosing expression |
+| C-M-q in Scheme, Racket or Dune | Reindent the enclosing expression |
 | M-a / M-e / M-k | Previous sentence start, next end, kill to end |
 | C-x C-t / M-^ | Transpose lines / join with previous line |
 | M-q / C-x f / C-x . | Refill paragraph, set fill column or fill prefix |

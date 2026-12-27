@@ -2,13 +2,14 @@
 (library (cf motion)
   (export motion-commands word-range)
   (import (chezscheme) (cf interactive) (cf prose) (only (cf decorations) visible-target)
-          (only (cf source) scheme-constituent?) (only (cf arguments) current-prefix-argument)
+          (only (cf source) scheme-constituent? dune-constituent?) (only (cf arguments) current-prefix-argument)
           (only (cf runtime) mode-enabled? set-mode! set-default! runtime-ref
                 word-motion-style with-variable-bindings))
 
   (define (symbol-part? mode c)
     (case mode
       ((scheme racket elisp lisp lisp-interaction) (scheme-constituent? c))
+      ((dune) (dune-constituent? c))
       ((ocaml) (memv c '(#\_ #\')))
       ((javascript typescript java ruby perl) (memv c '(#\_ #\$)))
       (else (char=? c #\_))))
