@@ -3,7 +3,7 @@
 ;; offsets are Unicode scalar positions. Never round into a surrogate pair
 ;; or into the middle of CRLF.
 (library (cf lsp-position)
-  (export lsp-position lsp-range position-pair position<? make-lsp-reader lsp-offset)
+  (export lsp-position lsp-range position-pair position<? make-lsp-reader lsp-offset lsp-view-offset)
   (import (chezscheme) (cf json))
   (define (lsp-position view p)
     (define line (view 'line-at p))
@@ -21,6 +21,18 @@
       (cons row col)))
   (define (position<? a b)
     (if (= (car a) (car b)) (< (cdr a) (cdr b)) (< (car a) (car b))))
+  ;; Unordered diagnostics need random access. A rope line includes
+  ;; its terminator. Round-trip the location to reject both a split
+  ;; CRLF and the first character of the following row.
+  (define (lsp-view-offset view location)
+    (let* ((pair (position-pair location))
+           (line (view 'line-range (car pair)))
+           (units (+ (view 'to-utf16 (vector-ref line 0)) (cdr pair)))
+           (at (view 'from-utf16 units)))
+      (unless (and (<= at (vector-ref line 1))
+                   (equal? pair (position-pair (lsp-position view at))))
+        (error 'lsp "Invalid diagnostic column"))
+      at))
   ;; A sorted batch of ranges is checked in a single forward pass.
   (define (make-lsp-reader s)
     (define row 0) (define col 0) (define p 0)

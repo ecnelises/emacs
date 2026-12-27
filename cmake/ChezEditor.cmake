@@ -233,12 +233,11 @@ if(BUILD_TESTING)
   add_test(NAME core.term-job COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/term-job.scm" "${chez_share}" "$<TARGET_FILE:emacs>")
   set_tests_properties(core.term-job PROPERTIES TIMEOUT 30)
-  add_test(NAME core.mode-editing COMMAND "$<TARGET_FILE:emacs>" --script
-    "${PROJECT_SOURCE_DIR}/test/core/mode-editing.scm" "${chez_share}")
-  set_tests_properties(core.mode-editing PROPERTIES TIMEOUT 30)
-  add_test(NAME core.eldoc COMMAND "$<TARGET_FILE:emacs>" --script
-    "${PROJECT_SOURCE_DIR}/test/core/eldoc.scm" "${chez_share}")
-  set_tests_properties(core.eldoc PROPERTIES TIMEOUT 30)
+  foreach(probe mode-editing eldoc flymake)
+    add_test(NAME core.${probe} COMMAND "$<TARGET_FILE:emacs>" --script
+      "${PROJECT_SOURCE_DIR}/test/core/${probe}.scm" "${chez_share}")
+    set_tests_properties(core.${probe} PROPERTIES TIMEOUT 30)
+  endforeach()
 endif()
 
 if(BUILD_TESTING AND WIN32)
