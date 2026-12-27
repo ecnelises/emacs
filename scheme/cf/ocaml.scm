@@ -60,7 +60,7 @@
   ;; A checkpoint carries only the comment depth, current string terminator
   ;; and the pending declaration. In particular, a string *inside* a comment
   ;; can contain a closing comment delimiter, even across display windows.
-  (define (ocaml-lex s emit literals? context save)
+  (define (ocaml-lex s emit literals? context save . closing)
     (define n (string-length s))
     (define (at i) (and (< i n) (string-ref s i)))
     (define depth (if context (vector-ref context 0) 0))
@@ -128,6 +128,7 @@
           ((and (eqv? (at i) #\() (eqv? (at (+ i 1)) #\*))
            (set! depth (+ depth 1)) (loop (+ i 2)))
           ((and (eqv? (at i) #\*) (eqv? (at (+ i 1)) #\)))
+           (when (pair? closing) ((car closing) depth (+ i 2)))
            (set! depth (- depth 1))
            (if (zero? depth) (finish (+ i 2)) (loop (+ i 2))))
           ((eqv? (at i) #\") (set! quoted #t) (loop (+ i 1)))

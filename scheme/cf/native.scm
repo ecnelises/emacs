@@ -149,7 +149,7 @@
 
   (define (read-editor-profile path)
     (define (arg? a)
-      (or (member a '("review" "comment" "count"))
+      (or (member a '("review" "region" "comment" "count"))
           (and (vector? a) (= 2 (vector-length a))
                (member (vector-ref a 0) '("number" "string" "selection"))
                (string? (vector-ref a 1)))))
@@ -262,7 +262,7 @@
         (lambda () (set! active #f)))))
 
   (define (validate-args! args params)
-    (let ((specs (remove "review" (vector->list args))))
+    (let ((specs (remove "region" (remove "review" (vector->list args)))))
       (unless (= (length specs) (length params))
         (error 'native "wrong argument count" specs))
       (for-each
@@ -850,6 +850,8 @@
         (let* ((args (vector-ref (car entry) 3))
                (primary (if format-plans (caar format-plans) focus))
                (multi (and args (member "review" (vector->list args))))
+               (mark (or (vector-ref (cdr current) focus)
+                         (and args (member "region" (vector->list args)) (view 'saved-mark))))
                (slots (cond (targets targets)
                             (multi (list->vector (cons focus (remv focus (iota count)))))
                             (else (vector focus)))))
@@ -860,7 +862,7 @@
                 (notify-command 'before-command (vector-ref (car entry) 0) path
                                 (point (vector-ref (car current) primary))))
               (let* ((state (execute (cdr entry) (car current) tx slots
-                                     (apply vector (vector-ref (cdr current) focus) params)))
+                                     (apply vector mark params)))
                      (writers (changed-slots tx)))
                 ;; Reviewing a document does not consume its selection.
                 (for-each (lambda (i) (vector-set! (cdr (draft-frame tx)) i #f)) writers)

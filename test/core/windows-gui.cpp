@@ -435,6 +435,13 @@ wmain (int argc, wchar_t **argv)
       || !PostMessageW (editor, WM_CHAR, L'A', 1) || !command (editor, 0, L"&Save\t")
       || !child.wait ([&] { return contents (tasks) == "- [x] 中文\r\n- [x] two\r\n- [ ] A"; }))
     return failed ("Markdown Return lost the task prefix or the line ending");
+  if (!execute (L"mark-whole-buffer") || !PostMessageW (editor, WM_SYSCHAR, L';', 1)
+      || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (tasks) == "<!-- - [x] 中文\r\n- [x] two\r\n- [ ] A -->"; })
+      || !execute (L"mark-whole-buffer") || !execute (L"uncomment-region")
+      || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (tasks) == "- [x] 中文\r\n- [x] two\r\n- [ ] A"; }))
+    return failed ("Markdown comments did not round trip through Meta-semicolon");
   // Exercise the Scheme ring through the menu without touching the
   // user's Windows clipboard or injecting synthetic system-wide keys.
   if (!execute (L"mark-whole-buffer") || !command (editor, 1, L"&Kill region")

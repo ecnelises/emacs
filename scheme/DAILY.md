@@ -637,8 +637,8 @@ delimiters, unbraced conditionals and switch labels. C++ rules also
 cover member initializer lists, lambdas, chained calls and stream
 operators. The scanner masks quoted strings and comments and looks back up to
 32,768 characters for context. For project-specific formatting use
-`C-c l f` with a configured formatter. Use `M-;` to add or visit a
-comment on the current line or toggle comments on a selection.
+`C-c l f` with a configured formatter. See [comment commands](#comment-commands)
+for `M-;` and `C-c C-c`.
 
 `M-x` includes every major mode registered by the active profile.
 `diff-mode` binds `M-n` / `M-p` to hunk navigation and `M-N` / `M-P`
@@ -649,6 +649,39 @@ folding. `special-mode` makes the current buffer read-only and binds
 provide editing rules and syntax support independently of external
 language servers and compilers. `lisp-interaction-mode` edits Lisp
 source. The extension and evaluation language is Chez Scheme.
+
+### Comment commands
+
+With a selection, `M-;` toggles comments on the selected text. Use
+`M-2 M-;` to add two layers, or `M-- 2 M-;` to remove up to two.
+OCaml wraps a block in one pair of `(* … *)` delimiters. Markdown,
+HTML, SGML and XML use `<!-- … -->`, and CSS uses `/* … */`. The
+editor rejects nested delimiters in formats that cannot nest them.
+
+`C-x C-;` toggles complete lines. In a terminal that cannot send
+Control-semicolon, use `M-x comment-line`. Without a selection,
+`M-3 C-x C-;` starts on this line and changes three lines. A negative
+argument changes preceding lines and keeps subsequent repetitions
+moving backwards.
+
+Use `comment-region` (`C-c C-c` in C family modes), `uncomment-region`
+and `comment-or-uncomment-region` to add, remove or toggle delimiters.
+They also accept an inactive mark. Use `C-SPC`, move point and press
+`C-g` to leave a mark without selecting text.
+
+Without a selection, `M-;` creates or aligns a comment and moves point
+inside it. To port Elisp's `(setq-local comment-column 48)` to a Scheme
+mode default, put `(mode-default! 'racket 'comment-column 48)` in your
+profile after importing `(cf extensions)`. The default is 40 display
+columns for Scheme and Racket, 32 for other modes.
+
+`C-u M-;` or `M-x comment-kill` cuts a comment and the spaces or tabs
+before it. Use `C-e C-y M-;` to place it on another line and realign
+it. A numeric argument visits that many lines and collects the first
+complete comment on each line into one kill ring entry. Partial
+multi-line comments stay in place.
+
+### Indentation and electric pairs
 
 In Scheme and Racket, `TAB` aligns the current line or selection.
 `C-M-\` indents the region and `C-M-q` indents the enclosing form.

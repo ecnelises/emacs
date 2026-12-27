@@ -13,7 +13,7 @@
     (editor-mode! 'conf '(".conf" ".cfg" ".ini") "#" 0)
     (editor-mode! 'perl '(".pl" ".pm" ".t") "#" 4)
     (editor-mode! 'sql '(".sql") "--" 2)
-    (editor-mode! 'xml '(".xml" ".xsl" ".xslt" ".svg" ".xsd") #f 2)
+    (editor-mode! 'xml '(".xml" ".xsl" ".xslt" ".svg" ".xsd") "<!--" 2)
     (editor-file-mode! 'prog (lambda (path) #f) #f 2)
     (editor-mode! 'c '(".c" ".h") "//" 2)
     (editor-mode! 'cpp '(".cc" ".cpp" ".cxx" ".c++" ".hh" ".hpp" ".hxx" ".h++" ".ipp" ".ixx" ".cppm") "//" 2)
@@ -39,9 +39,9 @@
     (editor-mode! 'shell '(".sh" ".zsh" ".bash") "#" 2)
     (editor-mode! 'ruby '(".rb") "#" 2)
 
-    (editor-mode! 'css '(".css") #f 2)
-    (editor-mode! 'html '(".html" ".htm") #f 2)
-    (editor-mode! 'markdown '(".md" ".markdown" ".mdown" ".mkd" ".mkdn") #f 2)
+    (editor-mode! 'css '(".css") "/*" 2)
+    (editor-mode! 'html '(".html" ".htm") "<!--" 2)
+    (editor-mode! 'markdown '(".md" ".markdown" ".mdown" ".mkd" ".mkdn") "<!--" 2)
 
     ;; Nothing runs on visit. C-c l f formats stdin. C-c l s starts a server.
     (editor-formatter! 'python "ruff" "format" "--stdin-filename" "%f" "-")

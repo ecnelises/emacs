@@ -40,6 +40,7 @@
         (effective-commands (base) (workspace 'id j) (mode-name (workspace 'mode j)))))
     (define search (make-anzu-search run workspace view selection focused))
     (define ring (make-kill-ring workspace view selection focused run pick))
+    (define backward-comment #f)
     (define checkpoints (make-command-context view))
     (define (line-context advance at . settings)
       (let ((i (focused)))
@@ -560,23 +561,41 @@
                    (workspace 'id j)))
                args))
             (else (error 'session "Unknown request" op))))
+        (define (invoke-text)
+          (invoke-command run spec mode count prompt
+            (lambda () (confirm (format "Apply to all ~a buffers?" (workspace 'count))))
+            selection view search))
+        (define (comment-location)
+          (let-values (((p m) (selection)))
+            (and (not m) (list (workspace 'id i) (view 'stamp i) (view 'scope) p))))
+        (unless (equal? name "comment-line") (set! backward-comment #f))
         (unless (member name '("execute-extended-command" "execute-extended-command-for-buffer" "repeat-complex-command"
                                "yank-pop" "consult-yank-pop" "exchange-point-and-mark" "kill-line" "kill-whole-line"
                                "org-kill-line" "kill-region"
                                "kill-word" "backward-kill-word" "kill-sexp" "backward-kill-sexp"
                                "kill-sentence" "backward-kill-sentence" "delete-char" "backward-delete-char"))
           (ring 'reset))
-        (if (session-action? (cdr entry))
+        (cond
+          ((session-action? (cdr entry))
             (dynamic-wind
               (lambda () (unless live? (error 'session "Expired action")))
               (lambda ()
                 (parameterize ((current-edit-mode mode) (current-line-context line-context))
                   (with-buffer (workspace 'id i) (mode-name mode)
                     (lambda () ((session-action-proc (cdr entry)) context)))))
-              (lambda () (set! live? #f)))
-            (invoke-command run spec mode count prompt
-              (lambda () (confirm (format "Apply to all ~a buffers?" (workspace 'count))))
-              selection view search))))
+              (lambda () (set! live? #f))))
+          ((and (equal? name "comment-dwim") (current-prefix-argument)
+                (let-values (((p m) (selection))) (or (not m) (= p m))))
+           (context 'call "comment-kill"))
+          ;; Keep stepping backwards after M-- C-x C-; until an edit,
+          ;; movement, buffer switch or another command breaks the run.
+          ((and (equal? name "comment-line")
+                (or (negative? count) (and backward-comment (equal? backward-comment (comment-location)))))
+           (set! backward-comment #f)
+           (let ((result (parameterize ((current-prefix-argument (- (abs count)))) (invoke-text))))
+             (set! backward-comment (comment-location))
+             result))
+          (else (set! backward-comment #f) (invoke-text)))))
     (values dispatch search ring))
 
   ;; A new name is an explicit candidate. Searching and cancelling never
@@ -658,6 +677,7 @@
                    (let ((state (apply run name (reverse params))))
                      (if (= 1 (vector-length state))
                          (format "~a matches" (vector-ref state 0)) name)))))
+            ((equal? (car args) "region") (loop (cdr args) params))
             ((equal? (car args) "review")
              (unless (confirm) (error 'command "Cancelled"))
              (loop (cdr args) params))

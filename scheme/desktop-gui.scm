@@ -612,12 +612,11 @@
            ((select-all C-A) (view 'seek (view 'size) 0) (set! native-region? #t) "")
            ((mark)
             (set! native-region? #f)
-            (if (argument 'active?)
-                (begin (set! selecting? #f) (binding-key #f "C-SPC"))
-                (begin
-                  (set! selecting? (not selecting?))
-                  (let-values (((p m) (selection))) (view 'seek p (and selecting? p)))
-                  (if selecting? "Mark set" "Mark cleared"))))
+            ;; Use set-mark-command so the mark ring survives C-g and
+            ;; commands can still operate on an inactive region.
+            (let ((result (binding-key #f "C-SPC")))
+              (let-values (((p m) (selection))) (set! selecting? (and m #t)))
+              result))
            ((C-x) (set! prefix "C-x") "")
            ((C-c)
             (let-values (((p m) (selection)))

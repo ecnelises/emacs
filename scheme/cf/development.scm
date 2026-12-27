@@ -175,7 +175,7 @@
     (editor-mode! 'fortran '(".f" ".for" ".ftn" ".f77") "!" 3)
     (editor-mode! 'f90 '(".f90" ".f95" ".f03" ".f08") "!" 2)
     (editor-mode! 'pascal '(".pas" ".pp" ".dpr") "//" 2)
-    (editor-mode! 'sgml '(".sgml" ".sgm" ".dtd") #f 2)
+    (editor-mode! 'sgml '(".sgml" ".sgm" ".dtd") "<!--" 2)
     (editor-mode! 'latex '(".tex" ".ltx" ".latex" ".sty" ".cls") "%" 2)
     (manual 'plain-tex "%" 2)
     (editor-mode! 'rst '(".rst" ".rest") ".." 3)

@@ -32,7 +32,7 @@
                  latex plain-tex rst verilog tcl makefile-gmake conf-space js-json)))
   (define (grammar mode)
     (case mode
-      ((cperl) 'perl) ((conf-space) 'conf) ((sgml) 'xml) ((makefile-gmake) 'make)
+      ((cperl) 'perl) ((conf-space) 'conf) ((sgml html) 'xml) ((makefile-gmake) 'make)
       ((js-json) 'json) ((lisp-interaction) 'elisp) ((f90) 'fortran)
       (else mode)))
   (define c-modes '(c cpp objc objcpp java csharp idl pike awk))
@@ -286,7 +286,7 @@
                                         (and (eqv? c #\/) (eqv? d #\/))))
                (and (eq? mode 'conf) (eqv? c #\;))
                (and (eq? mode 'sql) (eqv? c #\-) (eqv? d #\-))
-               (and slash? (eqv? c #\/) (eqv? d #\/)))
+               (and slash? (not (eq? mode 'css)) (eqv? c #\/) (eqv? d #\/)))
            (let ((end (or (find-string s "\n" j) n))) (emit i end 3) (loop end prev)))
           ((and (eq? mode 'pascal) (or (eqv? c #\{) (and (eqv? c #\() (eqv? d #\*))))
            (let ((end (until i j (if (eqv? c #\{) "}" "*)") 3 "Unterminated Pascal comment")))
@@ -390,7 +390,8 @@
          (lambda (kind a b) (when (and emit (eq? kind 'literal)) (emit a b 2)))
          mode (and emit (lambda (a b) (emit a b 3))) previous save))
       (else
-       (when (and (code-mode? mode) (not (memq mode '(diff outline rst latex plain-tex))))
+       (when (and (or (code-mode? mode) (memq mode '(css html)))
+                  (not (memq mode '(diff outline rst latex plain-tex))))
          (lex-other (grammar mode) text (or emit (lambda (a b k) (void))) #t previous save)))))
   (define (advance-literals text base previous mode)
     (let ((next #f))

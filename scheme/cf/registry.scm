@@ -3,7 +3,7 @@
 ;; consume the same (name, title, keys, arguments, group) descriptors.
 (library (cf registry)
   (export define-command command-group register-editor-commands read-binding binding-picker resolve-key
-          which-key-deadline which-key-lines key-prompt-lines)
+          which-key-deadline which-key-lines key-prompt-lines terminal-key-name)
   (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (only (cf packages) package-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel)
           (only (cf hooks) registered-modes mode-name mode-indent) (cf editing) (cf document-motion)
           (cf git-rebase) (cf markdown) (only (cf imenu) imenu-command)
@@ -174,6 +174,7 @@
     (for-each (lambda (name)
                 (mode-default-key! name "TAB" 'c-indent-line-or-region)
                 (mode-default-key! name "C-c C-w" 'subword-mode)
+                (mode-default-key! name "C-c C-c" 'comment-region)
                 (mode-default-key! name "C-M-\\" 'indent-region))
               c-modes)
     (when (and (assq 'conf modes) (assq 'conf-space modes))
@@ -548,18 +549,27 @@
              => (lambda (alt) (resolve-key entries prefix (cdr alt) pick key)))
             (else (error 'keys (string-append "Unbound key " (if (null? fallback) key (car fallback))))))))
 
+  ;; The decoder's event names are private. A prefix must see the same
+  ;; key as top-level dispatch, e.g. C-; after C-x and M-. after C-c.
+  (define (terminal-key-name key)
+    (case key
+      ((copy) "M-w") ((yank-pop) "M-y") ((definition) "M-.") ((execute) "M-x")
+      ((shift-left) "S-left") ((shift-right) "S-right") ((shift-up) "S-up") ((shift-down) "S-down")
+      ((references) "M-?") ((back) "M-,") ((complete) "M-/")
+      ((meta-search) "M-s") ((meta-goto) "M-g") ((appearance) "C-;")
+      ((0) "C-SPC") ((backtab) "S-TAB") ((127) "DEL")
+      (else (cond ((and (integer? key) (<= 1 key 26))
+                   (string-append "C-" (string (integer->char (+ 96 key)))))
+                  ((symbol? key) (symbol->string key))
+                  (else #f)))))
+
   (define (read-binding entries prefix next pick . first)
     (let loop ((prefix prefix) (pending first))
       (let* ((ch (if (null? pending) (next prefix) (car pending)))
-             (token (cond ((eq? ch 'copy) "M-w")
-                          ((eqv? ch #\space) "SPC")
-                          ((eqv? ch 0) "C-SPC")
+             (token (cond ((eqv? ch #\space) "SPC")
                           ((char? ch) (string ch))
                           ((memv ch '(7 cancel)) (error 'keys "Cancelled"))
-                          ((symbol? ch) (symbol->string ch))
-                          ((and (integer? ch) (<= 1 ch 26))
-                           (string-append "C-" (string (integer->char (+ 96 ch)))))
-                          (else (error 'keys "Invalid key"))))
+                          (else (or (terminal-key-name ch) (error 'keys "Invalid key")))))
              (result (resolve-key entries prefix token pick)))
         (if (string? result) (loop result '()) result))))
 

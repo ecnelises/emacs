@@ -68,7 +68,10 @@ Ctrl+G cancels the count. Ctrl+Shift+U still starts GTK Unicode input.
 | Select a major mode | M-x org-mode, c-mode, c++-mode, etc. | ⌥X or the Modes menu |
 | Restore automatic mode selection | M-x normal-mode | ⌥X normal-mode |
 | Reindent C family, Scheme, Racket, Dune or OCaml lines | TAB or C-M-\ | TAB or ⌃⌥\ |
-| Add or visit a comment, or toggle selected lines | M-; | ⌥; |
+| Add or visit a comment, or toggle the exact region | M-; | ⌥; |
+| [Toggle complete lines](DAILY.md#comment-commands) | C-x C-; | C-x C-; |
+| Kill the comment on this line without a selection | C-u M-; | C-u ⌥; |
+| Comment the region in C family modes | C-c C-c | C-c C-c |
 | Move to a word start or end | M-← / M-→ or M-b / M-f | ⌥B / ⌥F or ⌥← / ⌥→ |
 | Move to a paragraph start or end | M-{ / M-} or M-↑ / M-↓ | ⌥⇧[ / ⌥⇧] or ⌥↑ / ⌥↓ |
 | Extend by word or paragraph | Meta + Shift + arrow | ⌥⇧ + arrow |
