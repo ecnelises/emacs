@@ -412,6 +412,7 @@
                       (lambda ()
                         (set-local! 'buffer-read-only #t)
                         (set-local! 'electric-pair-mode #f)
+                        (set-local! 'show-paren-mode #f)
                         (set-local! 'auto-fill-mode #f)
                         (set-local! 'abbrev-mode #f)))
                     (navigate 'select j))))))

@@ -477,6 +477,42 @@ buffer-local keys, so `C-x b`, `C-x 2`, `C-s` and `M-w` work in it.
 - `q` in Dired runs `quit-window` and keeps the buffer. Close it with
   `C-x k`. `C-x C-s` reports that nothing needs saving.
 
+## Show Paren
+
+Show Paren is enabled by default in editing buffers. Put point just
+before an opening delimiter or just after a closing one. Matching
+delimiters use the `show-paren-match` face. A mismatched pair or an
+unpaired delimiter uses `show-paren-mismatch`. Toggle the default with
+`M-x show-paren-mode` or set a buffer override with
+`M-x show-paren-local-mode`. A local setting survives a global toggle.
+Use `(kill-local-variable! 'show-paren-mode)` to inherit the default.
+
+For the equivalent of Elisp Show Paren customizations, put the following
+in `init.scm` after `(editor-defaults!)`.
+
+```scheme
+(import (cf extensions))
+(set-default! 'show-paren-style 'mixed)
+(set-default! 'show-paren-when-point-inside-paren #t)
+(mode-default! 'scheme 'show-paren-not-in-comments-or-strings 'all)
+(mode-default! 'ocaml 'show-paren-when-point-in-periphery #t)
+(mode-default! 'text 'show-paren-mode #f)
+```
+
+The default style is `parenthesis`. Use `expression` to color the interior
+with `show-paren-match-expression`, or `mixed` to do so when the mate is
+outside the visible rows. Set `show-paren-highlight-openparen` to `#f`
+to omit the opener under point. The periphery option checks indentation
+and end-of-line whitespace. Strings and comments have their own pairs.
+Use `on-mismatch` to suppress mismatches there, `all` to skip both, or
+`#f` to show both. Character literals such as `#\)` are skipped.
+
+Matching respects narrowing and runs independently of syntax colors.
+`show-paren-distance` defaults to 102400 Unicode characters and accepts
+1 through 1048576. If a delimiter is too far away to check, the editor
+leaves it unmarked. Scans also skip exceptionally long lines that extend
+more than 262144 characters beyond the requested range.
+
 ## Hi Lock
 
 Use `M-s h r` to highlight a buffer regexp. Enter a face name or press

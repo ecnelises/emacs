@@ -1,11 +1,12 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf display)
   (export font-families use-system-fonts! make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
-          windowed-syntax? windowed-display? hi-lock-settings
+          windowed-syntax? windowed-display? hi-lock-settings make-paren-highlighter display-visible?
           display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose) (cf line-context)
           (only (cf orderless) orderless-filter orderless-exact-filter)
           (only (cf hi-lock) hi-lock-settings hi-lock-spans highlight-spans)
+          (only (cf show-paren) make-paren-highlighter)
           (only (cf org-font-lock) make-org-fontifier make-org-context))
   (define (workbench-spans layout point)
     (define spans '())
@@ -163,6 +164,10 @@
       (if (>= v bottom) (reverse out)
           (let ((g (group (step-line folds v))))
             (loop (+ v 1) (if (and (pair? out) (= g (car out))) out (cons g out)))))))
+  (define (display-visible? view folds top bottom pos)
+    (let* ((line (vector-ref (view 'line-at pos) 0))
+           (row (visible-line folds line)))
+      (and (<= top row) (< row bottom) (= (step-line folds row) line))))
   (define (window-styles view window limit render)
     (define (scan first last)
       (let* ((a (vector-ref (view 'line-range first) 0))
@@ -190,13 +195,11 @@
     (define fontify (make-org-fontifier))
     (define org-context (make-org-context view))
     (define source-context (make-line-context view advance-syntax))
-    (lambda (i data marks items syntax? . windows)
+    (define (decorate i data marks items syntax? window semantics highlights)
       (let* ((mode (mode-name (workspace 'mode i)))
              (org? (and syntax? (eq? 'org mode)))
-             (highlights (and (pair? windows) (pair? (cdr windows)) (pair? (cddr windows)) (caddr windows)))
              (styles (and (or org? highlights) (runtime-ref 'faces)))
-             (window (and (pair? windows) (car windows)))
-             (semantic (and syntax? (pair? windows) (pair? (cdr windows)) (cadr windows)))
+             (semantic (and syntax? semantics))
              (base (if data (syntax-styles data) '#())))
         (if (and (not org?) (not window) (not highlights) (null? marks) (not items) (not semantic)) base
             (let* ((id (workspace 'id i)) (stamp (view 'stamp i)) (scope (view 'scope))
@@ -226,7 +229,23 @@
                                     (merge-spans runs (append overlays (or semantic '()))))))
                     (set! cache (cons (vector k marks items spans semantic) cache))
                     (when (> (length cache) 8) (set-cdr! (list-tail cache 7) '()))
-                    spans)))))))
+                    spans))))))
+    ;; Moving point must not invalidate the much larger cache of syntax,
+    ;; semantic tokens, diagnostics and user highlights.
+    (define prior #f)
+    (define last-pair #f)
+    (define styled #f)
+    (case-lambda
+      ((i data marks items syntax?) (decorate i data marks items syntax? #f #f #f))
+      ((i data marks items syntax? window semantic highlights parens)
+       (let ((base (decorate i data marks items syntax? window semantic highlights)))
+         (cond ((or (not parens) (zero? (vector-length parens))) base)
+               ((and (eq? base prior) (equal? parens last-pair)) styled)
+               (else
+                (set! prior base)
+                (set! last-pair parens)
+                (set! styled (highlight-spans base parens))
+                styled))))))
   (define (span-at spans pos)
     (let loop ((lo 0) (hi (vector-length spans)))
       (if (= lo hi) lo

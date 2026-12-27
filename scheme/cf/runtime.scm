@@ -106,14 +106,19 @@
   ;; Only user-defined modes belong in the scoped extension registry.
   (define (minor-modes)
     (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
-           'delete-trailing-whitespace-mode 'which-function-mode 'hi-lock-mode (runtime-ref 'minors)))
+           'delete-trailing-whitespace-mode 'which-function-mode 'hi-lock-mode 'show-paren-mode
+           (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
     (unless (and (symbol? name)
                  (case name
                    ((auto-revert-mode global-auto-revert-mode desktop-save-mode case-fold-search
                      dabbrev-check-other-buffers dabbrev-case-replace delete-trailing-lines
-                     hi-lock-auto-select-face) (boolean? value))
+                     hi-lock-auto-select-face show-paren-highlight-openparen
+                     show-paren-when-point-inside-paren show-paren-when-point-in-periphery) (boolean? value))
+                   ((show-paren-style) (memq value '(parenthesis expression mixed)))
+                   ((show-paren-not-in-comments-or-strings) (memq value '(#f all on-mismatch)))
+                   ((show-paren-distance) (and (fixnum? value) (<= 1 value 1048576)))
                    ((hi-lock-exclude-modes) (and (list? value) (for-all symbol? value)))
                    ((hi-lock-patterns hi-lock-file-patterns)
                     (and (list? value) (<= (length value) 32)
@@ -357,6 +362,13 @@
                 '(hi-lock-file-patterns)
                 '(hi-lock-exclude-modes)
                 '(hi-lock-auto-select-face . #f)
+                '(show-paren-mode . #t)
+                '(show-paren-style . parenthesis)
+                '(show-paren-highlight-openparen . #t)
+                '(show-paren-when-point-inside-paren . #f)
+                '(show-paren-when-point-in-periphery . #f)
+                '(show-paren-not-in-comments-or-strings . #f)
+                '(show-paren-distance . 102400)
                 '(delete-trailing-lines . #t)
                 '(delete-trailing-whitespace-mode . #f)
                 '(org-babel-min-lines-for-block-output . 10)

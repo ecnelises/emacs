@@ -1297,7 +1297,11 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x13registry-places? live\r" + prefix + b"e\x18nn")
         tty.expect(b"C-x n w to widen")
         tty.send(b"\x18h" + prefix + b"w\x07\x01\x06not ")
-        tty.expect(b"(\x1b[38;5;25mnot\x1b[0m (registry-places? live))")
+        # Point now precedes the inner expression. Its delimiters
+        # have the matching face while the keyword keeps its color.
+        match = b"\x1b[1m\x1b[48;5;30m"
+        tty.expect(b"(\x1b[38;5;25mnot\x1b[0m " + match + b"(\x1b[0mregistry-places? live"
+                   + match + b")\x1b[0m)")
         tty.send(b"\x1f\x1b\x1f" + save)
         tty.expect(b"Saved")
         tty.send(b"\x18nw" + quit_keys)

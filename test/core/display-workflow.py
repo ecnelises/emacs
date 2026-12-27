@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Physical TAB, live faces and point/revision tracking in a real PTY."""
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 from editor_pty import editor, undo, redo, cancel
@@ -81,7 +82,11 @@ with TemporaryDirectory() as tmp:
         frame = send(b"\x03;s", b"Syntax colors off").decode()
         assert "世界 and α β → <12/22/26 Tue 10:20>" in frame and "| 项目…| x |" in frame
         assert "\\alpha" in frame and "file:hello" not in frame
-        assert b"[[file:hello]" in send(b"\x0e\x0e", b"3:1")
+        frame = send(b"\x0e\x0e", b"3:1")
+        # Revealing the literal Org link can put Show Paren on its
+        # outside brackets even with syntax colors disabled.
+        assert b"[[file:hello]" in re.sub(rb"\x1b\[[0-9;]*m", b"", frame)
+        assert re.search(rb"\x1b\[48;5;\d+m\[", frame)
         check(b"\x05!", projected.replace("10:20>", "10:20>!"))
         check(undo, projected)
         send(b"\x1b<", b"1:1")

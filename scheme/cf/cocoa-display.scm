@@ -70,6 +70,7 @@
       (org-view id out tail count))
     (define style-for (make-styler workspace view))
     (define decorate-spans (make-decoration-styler workspace view))
+    (define paren-spans (make-paren-highlighter view))
     (define (font-weight-code weight)
       (case weight ((medium) 1) ((semibold) 2) ((bold) 3) (else 0)))
 
@@ -80,11 +81,11 @@
           (bytevector-u32-native-set! out (+ k 4) (view 'to-utf16 (cdar rs))))
         (fold-view id out (length folds))))
 
-    (define (send-styles id slot theme marks diagnostics window semantic highlights rectangle focus preserve)
+    (define (send-styles id slot theme marks diagnostics window semantic highlights parens rectangle focus preserve)
       (input-phase "syntax")
       (let* ((data (style-for slot)) (issue (and data (syntax-issue data)))
              (normal (decorate-spans slot data marks diagnostics (buffer-value 'syntax-highlighting)
-                                     window semantic highlights))
+                                     window semantic highlights parens))
              (spans (if rectangle (vector-append normal (rectangle-spans view rectangle)) normal))
              (n (vector-length spans)) (out (make-bytevector (* n 12))))
         (input-phase "styled")
@@ -197,8 +198,17 @@
         (begin (input-phase "layout") (layout!) (input-phase "laid-out")
                (and (windowed-display? mode (view 'size) (buffer-value 'syntax-highlighting) highlights)
                     (visible-groups id folds (cadr rev)))))
+      (define parens
+        (and focused? (not home)
+             (paren-spans (cadr rev) point
+               (lambda (q)
+                 (let ((bounds (make-bytevector 16)) (pos (view 'to-utf16 q)))
+                   (viewport id bounds)
+                   (and (<= (bytevector-u64-native-ref bounds 0) pos)
+                        (< pos (bytevector-u64-native-ref bounds 8))
+                        (not (exists (lambda (r) (and (<= (car r) q) (< q (cdr r)))) folds))))))))
       (define rectangle (rectangle-columns view point mark))
-      (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle semantic highlights
+      (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle semantic highlights parens
                                (syntax-grammar-directory mode)))
       (define same-attributes? (and old (equal? attributes (snapshot-attributes old))))
       ;; Scrolling extends the fontified groups. After edits retain only
@@ -213,7 +223,7 @@
                   (vector-ref (view 'line-range (display-window-start (car window))) 0))))
           (else 0)))
       (unless (and same-layout? same-attributes? (equal? window (snapshot-window old)))
-        (send-styles id slot theme marks diagnostics window semantic highlights rectangle focus (preserve))
+        (send-styles id slot theme marks diagnostics window semantic highlights parens rectangle focus (preserve))
         (send-workbench id home))
       (if (zero? style) (line-numbers id 0 1 1 1)
           (let ((info (view 'line-at point)))

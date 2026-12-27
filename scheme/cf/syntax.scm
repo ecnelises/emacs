@@ -4,7 +4,7 @@
   (export code-mode? c-modes c-source-mode c-structure ocaml-structure comment-start syntax-literals
           language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
-          syntax-grammar-directory language-completions advance-literals literal-at)
+          syntax-grammar-directory language-completions walk-literals advance-literals literal-at)
   (import (chezscheme) (cf source) (cf scheme-forms) (cf document-syntax) (cf ocaml) (cf dune)
           (only (cf scribble) scribble-commands scribble-lex advance-scribble scribble-literal))
 
@@ -377,17 +377,25 @@
   (define (ocaml-structure text previous save)
     (masked-source text #t (lambda (emit) (ocaml-lex text emit #t previous save))))
 
-  ;; Pair editing needs the literal containing point, without a tree,
-  ;; an index or diagnostics for the incomplete form being typed.
-  (define (advance-literals text base previous mode)
-    (define next #f)
-    (define (save s) (set! next s))
+  ;; Pair editing and matching share lexical checkpoints. Report only
+  ;; strings and comments, without a tree or a definition index.
+  (define (walk-literals mode text base previous emit save)
     (case mode
-      ((ocaml) (ocaml-lex text #f #t previous save))
-      ((scribble) (set! next (advance-scribble text base previous)))
+      ((ocaml) (ocaml-lex text emit #t previous save))
+      ((scribble)
+       (scribble-lex text base previous
+         (and emit (lambda (a b k) (when (memv k '(2 3)) (emit a b k)))) save))
       ((scheme racket dune)
-       (scan-scheme-fragment text (lambda (kind a b) (void)) mode #f previous save)))
-    next)
+       (scan-scheme-fragment text
+         (lambda (kind a b) (when (and emit (eq? kind 'literal)) (emit a b 2)))
+         mode (and emit (lambda (a b) (emit a b 3))) previous save))
+      (else
+       (when (and (code-mode? mode) (not (memq mode '(diff outline rst latex plain-tex))))
+         (lex-other (grammar mode) text (or emit (lambda (a b k) (void))) #t previous save)))))
+  (define (advance-literals text base previous mode)
+    (let ((next #f))
+      (walk-literals mode text base previous #f (lambda (s) (set! next s)))
+      next))
   (define (literal-at mode previous text)
     (let ((state (advance-literals text 0 previous mode)))
       (case mode

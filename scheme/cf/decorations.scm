@@ -35,6 +35,8 @@
     (append '((keyword . 1) (string . 2) (comment . 3) (warning . 4)
               (link . 13) (error . 14) (highlight . 21) (success . 2)
               (underline . 8) (match . 18) (default . 0)
+              (show-paren-match . #x230) (show-paren-mismatch . #x830)
+              (show-paren-match-expression . #x210)
               (hi-yellow . #x410) (hi-pink . #x510) (hi-green . #x610)
               (hi-blue . #x110) (hi-salmon . #x810) (hi-aquamarine . #x210)
               (hi-black-b . #x20) (hi-blue-b . #x120) (hi-red-b . #x820)
