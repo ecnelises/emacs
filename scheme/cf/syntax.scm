@@ -4,8 +4,10 @@
   (export code-mode? c-modes c-source-mode c-structure ocaml-structure comment-start syntax-literals
           language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
-          syntax-grammar-directory language-completions walk-literals advance-literals literal-at)
+          syntax-grammar-directory language-completions completion-name-at walk-literals advance-literals literal-at)
   (import (chezscheme) (cf source) (cf scheme-forms) (cf document-syntax) (cf ocaml) (cf dune)
+          (only (cf ocaml-stdlib) ocaml-stdlib-names)
+          (only (cf eldoc-builtins) racket-documentation-names)
           (only (cf scribble) scribble-commands scribble-lex advance-scribble scribble-literal))
 
   (define-record-type syntax-data (fields backend styles definitions references issue))
@@ -15,12 +17,19 @@
   (define syntax-definitions syntax-data-definitions)
 
   ;; The project picker and idle completion must offer the same defaults.
+  (define racket-words
+    (delay
+      (let ((seen (make-hashtable string-hash string=?)))
+        (for-each (lambda (s) (hashtable-set! seen s #t))
+                  (append racket-completions (force racket-documentation-names)))
+        (list-sort string<? (vector->list (hashtable-keys seen))))))
+  (define ocaml-words (delay (append ocaml-keywords (force ocaml-stdlib-names))))
   (define (language-completions mode chez)
     (case mode
       ((scheme) (force chez))
-      ((racket) racket-completions)
-      ((scribble) (append scribble-commands racket-completions))
-      ((ocaml) ocaml-keywords)
+      ((racket) (force racket-words))
+      ((scribble) (append scribble-commands (force racket-words)))
+      ((ocaml) (force ocaml-words))
       ((dune) dune-keywords)
       (else '())))
 
@@ -61,6 +70,9 @@
               (b (let right ((i start))
                    (if (and (< i (string-length s)) (part? i)) (right (+ 1 i)) i))))
          (and (< a b) (substring s a (if (and ruby? (ruby-suffix? s b)) (+ b 1) b)))))))
+
+  (define (completion-name-at mode s p)
+    (if (eq? mode 'ocaml) (ocaml-completion-name-at s p) (language-name-at mode s p)))
 
   ;; The optional native parser is looked up lazily. The Scheme scanner
   ;; remains usable in the source tests and with no installed grammars.

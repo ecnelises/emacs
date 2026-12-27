@@ -2,7 +2,8 @@
 ;; Shared by redisplay, structural navigation and the project index.
 ;; Offsets are scalar positions, including inside comments and quoted strings.
 (library (cf ocaml)
-  (export ocaml-lex ocaml-word? ocaml-keywords ocaml-literal-at ocaml-name-at)
+  (export ocaml-lex ocaml-word? ocaml-keywords ocaml-literal-at ocaml-name-at
+          ocaml-completion-name-at ocaml-module-prefix)
   (import (chezscheme) (only (cf source) find-string scheme-closer))
 
   (define ocaml-keywords
@@ -43,6 +44,38 @@
                (substring s (if (binding? s start x) start x) y)))
             ((< a b) (substring s a b))
             (else #f))))
+
+  ;; Completion needs the module path, including a just-typed dot.
+  ;; Definition and reference queries still address a single component.
+  (define (ocaml-completion-name-at s p)
+    (define n (string-length s))
+    (define (word-start i)
+      (if (and (> i 0) (ocaml-word? (string-ref s (- i 1)))) (word-start (- i 1)) i))
+    (define (path-start i)
+      (if (and (> i 1) (char=? #\. (string-ref s (- i 1))))
+          (let ((j (word-start (- i 1))))
+            (if (and (< j (- i 1)) (char-upper-case? (string-ref s j))) (path-start j) i))
+          i))
+    (define (path-end i module? qualified?)
+      (let loop ((j i))
+        (cond ((= j n) (and qualified? j))
+              ((ocaml-word? (string-ref s j)) (loop (+ j 1)))
+              ((and module? (char=? #\. (string-ref s j))
+                    (or (= (+ j 1) n) (ocaml-word? (string-ref s (+ j 1)))))
+               (path-end (+ j 1) (and (< (+ j 1) n) (char-upper-case? (string-ref s (+ j 1)))) #t))
+              (else (and qualified? j)))))
+    (let* ((a (path-start (word-start p)))
+           (b (and (< a n) (char-upper-case? (string-ref s a)) (path-end a #t #f))))
+      (if (and b (<= p b))
+          (substring s a b)
+          (ocaml-name-at s p))))
+
+  (define (ocaml-module-prefix path prefix)
+    (let* ((name (path-root (path-last path))) (n (string-length name)))
+      (and (< 0 n (string-length prefix)) (char=? (string-ref prefix n) #\.)
+           (char=? (string-ref prefix 0) (char-upcase (string-ref name 0)))
+           (string=? (substring prefix 1 n) (substring name 1 n))
+           (substring prefix 0 (+ n 1)))))
 
   ;; Inside a literal only its actual terminator may be skipped. This
   ;; includes the final brace in a tagged string and the ')' in '*)'.

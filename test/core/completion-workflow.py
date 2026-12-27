@@ -286,6 +286,33 @@ with TemporaryDirectory() as tmp:
         check(undo, "duplex du")
     print("Only a fresh explicit completion consulted a package alongside server and buffer words")
 
+    ml = root / "use.ml"
+    helper = root / "data_store.ml"
+    helper.write_text("let quadruple x = 4 * x\n")
+    with editor(ml, "let value = Data_store.quad", companions=[helper]) as (send, check):
+        send(b"\x05" + combined, b"Completed")
+        check(b"", "let value = Data_store.quadruple")
+        check(undo, "let value = Data_store.quad")
+    # Project completion can also find members on disk.
+    with editor(ml, "Data_store.quad") as (send, check):
+        check(b"\x05\x1b/", "Data_store.quadruple")
+        check(undo, "Data_store.quad")
+    with editor(ml, "let apply = List.") as (send, check):
+        rows = send(b"\x05" + combined + b"to_seq" + preview, b"Completion preview")
+        assert b"Documentation: val List.to_seq : 'a list -> 'a Seq.t" in rows, rows[-600:]
+        send(b"insert\r", b"Completed")
+        check(b"", "let apply = List.to_seq")
+    with editor(ml, "let apply = List.fold_le") as (send, check):
+        send(b"\x05f", b"List.fold_left  1/2  Tab")
+        check(b"\t", "let apply = List.fold_left")
+        check(undo, "let apply = List.fold_lef")
+    with editor(root / "example.rkt", "#lang racket\r\n(string-jo") as (send, check):
+        rows = send(b"\x1b>" + prefix + combined + preview, b"Completion preview")
+        assert b"Documentation: (string-join strings [separator])" in rows, rows[-600:]
+        send(b"insert\r", b"Completed")
+        check(b"", "#lang racket\r\n(string-join")
+    print("Qualified OCaml names, open and disk modules, Racket forms and signature previews passed")
+
     for body, error in [
         ("(list (completion-candidate 0 p \"outside\"))", b"must contain point"),
         ("(list (completion-candidate p (+ p 1) \"newline\"))", b"must contain point"),

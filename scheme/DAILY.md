@@ -841,11 +841,19 @@ The bundled profile enables idle completion. To switch it off, put
 `init.scm` and reload with `C-c , R`.
 
 Idle completion offers up to 24 matches from nearby text, small open
-buffers of the same mode in the same directory and Chez built-ins in
-Scheme mode. It reads up to 8,192 characters before point, 4,096 after
-point and checks up to four neighboring buffers of at most 4,096
-characters each. It skips narrowed buffers and active selections. Use
-`M-/` for a project search or `C-c l /` for an explicit server request.
+buffers and language built-ins. It collects words from up to 8,192
+characters before point, 4,096 after point and four neighboring buffers
+of at most 4,096 characters each in the same mode and directory.
+It skips narrowed buffers and active selections. Within the first
+1,048,576 characters, the Scheme, Racket, Scribble, Dune and OCaml
+readers also check for comments and strings before offering a name.
+Use `M-/` for a project search or `C-c l /` for an explicit server request.
+
+In OCaml, type `List.` and use `C-c l TAB` to search the full list of
+known members. `Data_store.quad` can complete to `Data_store.quadruple`
+from a nearby `data_store.ml` or `data_store.mli`. Use `M-/` to include
+unopened project files. Completion previews show the available
+signatures of Scheme, Racket and OCaml built-ins.
 
 Use `C-c l TAB` or `M-x completion-at-point` for an explicit picker combining
 local names, [package sources](EXTENSIONS.md#completion-sources),

@@ -15,6 +15,9 @@
         (only (cf tools) format-edits-point)
         (only (cf mode-line) mode-line-caption mode-line-guides)
         (only (cf which-func) which-function-label)
+        (only (cf completion) make-suggestions)
+        (only (cf completion-source) completion-item-documentation)
+        (only (cf runtime) local-set-key!)
         (only (cf show-paren) make-paren-highlighter)
         (only (cf display) make-decoration-styler display-highlights)
         (cf markdown-fill)
@@ -459,6 +462,37 @@
         (check "[wash]" (which-function-label view 0 11 #f 'mode))
         (set-local! 'case-fold-search #f)
         (check "" (which-function-label view 0 11 #f 'mode))))))
+
+;; Only idle completion yields to syntax and custom keys. Explicit
+;; lookup can still show a signature in the documentation of a name.
+(for-each
+  (lambda (file s)
+    (example file s
+      (lambda (run view text bounds undo)
+        (define id (gensym))
+        (define mode (mode-for-file file))
+        (define (workspace op . args)
+          (case op ((id) id) ((mode) mode) ((path) file) ((count) 1) ((untitled?) #f)))
+        (define (position) (vector id (car (bounds)) (cadr (bounds)) (view 'stamp 0)))
+        (define suggest (make-suggestions workspace view (lambda () 0) position #f))
+        (view 'seek (view 'size) #f)
+        (check #f (suggest 'suggest))
+        (check #t (positive? (string-length
+                               (completion-item-documentation (car (suggest 'at-point (view 'size)))))))
+        (view 'apply "unquote" (vector (vector 0 (view 'size) (if (eq? (mode-name mode) 'ocaml)
+                                                                 "List.fold_lef" "string-jo"))) 0 #f)
+        (view 'seek (view 'size) #f)
+        (check #t (string? (suggest 'suggest)))
+        (view 'seek 0 #f)
+        (check #f (suggest 'accept-suggestion))
+        (view 'seek (view 'size) #f)
+        (with-buffer id (mode-name mode) (lambda () (local-set-key! "TAB" 'move-beginning-of-line)))
+        (check #f (suggest 'suggest))
+        (check #t (pair? (suggest 'at-point (view 'size)))))))
+  '("doc.rkt" "doc.rkt" "doc.rkt" "doc.ml" "doc.ml")
+  (list "#;(list string-jo" "#<<END\r\nstring-jo" "; string-jo"
+        (string-append "(*" (make-string 270000 #\x) "\nList.fold_lef")
+        "{%sql tag| List.fold_lef"))
 
 ;; The viewport splits the 480-line scan just between a Setext title
 ;; and its underline. Keep the heading face across the size threshold.

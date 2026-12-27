@@ -2,7 +2,7 @@
 ;; Argument names for common forms, with an arity-only fallback from
 ;; the immutable Chez environment. Never load code from the buffer.
 (library (cf eldoc-builtins)
-  (export builtin-documentation)
+  (export builtin-documentation racket-documentation-names)
   (import (chezscheme))
 
   (define common
@@ -85,6 +85,8 @@
       h))
   (define scheme-docs (delay (table (append common chez))))
   (define racket-docs (delay (table (append common racket))))
+  (define racket-documentation-names
+    (delay (vector->list (hashtable-keys (force racket-docs)))))
 
   ;; The source name is never interned. Look up only bindings that were
   ;; already present when Chez initialized its Scheme environment.

@@ -356,6 +356,15 @@
   (check (equal? '((atom 16399 16403) (literal 0 16397)) seen) seen))
 (check (syntax-issue (analyze-source 'racket "#<<END\nunterminated\nEND ")))
 (check (member "for/fold" (language-completions 'racket (delay (error 'test "Unexpected Chez lookup")))))
+(check (member "call/cc" (language-completions 'racket #f)))
+(check (member "List.filter_map" (language-completions 'ocaml #f)))
+(for-each
+  (lambda (example)
+    (let ((s (car example)))
+      (check (equal? (cdr example) (completion-name-at 'ocaml s (string-length s))) example)))
+  '(("x = List." . "List.") ("Array.to_" . "Array.to_") ("M.N.foo'" . "M.N.foo'")
+    ("record.field" . "field") ("M.item.tail" . "tail") ("let*" . "let*")))
+(check (equal? (language-name-at 'ocaml "List.map" 8) "map"))
 (for-each
   (lambda (mode)
     (check (equal? (syntax-styles (analyze-source mode "(not 'not)")) '#(#(1 4 1))) mode))

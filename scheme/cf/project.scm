@@ -2,6 +2,7 @@
 (library (cf project)
   (export make-project)
   (import (chezscheme) (cf build) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf lsp-completion) (cf lsp-edit) (cf lsp-hierarchy) (cf lsp-position) (cf lsp-protocol)
+          (only (cf ocaml) ocaml-module-prefix)
           (only (cf runtime) buffer-value buffer-indent-width) (cf json) (cf recovery) (cf files) (cf literal)
           (cf navigator) (cf tasks) (cf ssh) (cf remote) (only (cf tools) tool-text) (cf git) (cf orderless)
           (cf regexp) (cf project-index) (cf project-replace) (cf server) (cf debugger)
@@ -142,7 +143,8 @@
     (define (completion-prefix)
       (unless (code-mode? (current-mode)) (error 'complete "Select a source buffer"))
       (let-values (((p m) (selection)))
-        (let* ((s (view 'read (max 0 (- p 129)) p)) (id (name-at s (string-length s))))
+        (let* ((s (view 'read (max 0 (- p 129)) p))
+               (id (completion-name-at (current-mode) s (string-length s))))
           (unless (and id (<= (string-length id) 128) (or (not m) (= p m))
                        (or (= p (view 'size)) (not (name-at (view 'read p (+ p 1)) 0))))
             (error 'complete (if (eq? (current-mode) 'scheme) "Place point at the end of a Scheme identifier"
@@ -208,7 +210,12 @@
                               (project-source-index (force source) mode (and (eq? op 'references) needle))))
                   (when (and issue (not (eq? op 'diagnostics))) (skip!))
                   (case op
-                    ((complete) (for-each (lambda (d) (offer! (cdr d) add!)) defs))
+                    ((complete)
+                     (let ((prefix (and (eq? mode 'ocaml) (ocaml-module-prefix path needle))))
+                       (for-each
+                         (lambda (d)
+                           (offer! (if prefix (string-append prefix (cdr d)) (cdr d)) add!))
+                         defs)))
                     ((diagnostics)
                      (when issue (hit (car issue) (car issue) (cdr issue))))
                     ((references)
