@@ -191,7 +191,7 @@
         (when (and single? (not (= add remove)))
           (do ((i a (+ i 1))) ((= i b))
             (unless (= i target) (margin! i))))
-        (cond ((or (sexp-reader-mode? mode) (memq mode '(ocaml c cpp))) (native!))
+        (cond ((or (sexp-reader-mode? mode) (memq mode '(ocaml scribble c cpp))) (native!))
               ((and single? (eq? mode 'python)) (python!))
               (else (do ((i from (+ i 1))) ((= i end)) (margin! i))))))
     (define (list! a b e wanted)

@@ -6,6 +6,7 @@
           (only (cf runtime) buffer-value buffer-indent-width) (only (cf cells) columns)
           (only (cf org-outline) org-list-marker)
           (only (cf ocaml-indent) ocaml-column advance-ocaml-indent)
+          (only (cf scribble) scribble-column advance-scribble)
           (only (cf scheme-indent) advance-scheme-indent scheme-column)
           (only (cf markdown-blocks) advance-markdown markdown-return)
           (only (cf line-context) current-line-context)
@@ -128,7 +129,7 @@
              (literal (and skip (skip-closer v a c skip)))
              ((and (or (not skip) (= skip a)) (= a b)
                    (memv c '(#\} #\] #\)))
-                   (or (c-mode?) (eq? (mode-name (current-edit-mode)) 'ocaml))
+                   (or (c-mode?) (memq (mode-name (current-edit-mode)) '(ocaml scribble)))
                    (buffer-value 'electric-indent-mode)
                    (let-values (((row count start end) (buffer-line-at v a)))
                      (= (leading v start a) a)))
@@ -189,16 +190,22 @@
                            (vector-ref edit 2)))
             (else (insert! v p p (string-append eol (editor-query v 'read start head)))))))
 
-  (define (ocaml-return v start head a b end eol paired?)
+  (define (source-context context mode start width)
+    (and context
+         (case mode
+           ((ocaml) (context advance-ocaml-indent start width))
+           ((scribble) (context advance-scribble start))
+           (else (context advance-scheme-indent start mode width)))))
+  (define (source-return v mode start head a b end eol paired?)
     (let* ((context (current-line-context))
            (width (unit))
-           (state (and context (context advance-ocaml-indent start width)))
+           (state (source-context context mode start width))
            (prefix (string-append (if context "" (indent-prefix v start))
                                   (editor-query v 'read start a) eol))
            (limit (if (<= b end) end
                       (let-values (((row n x y) (buffer-line-at v b))) y)))
            (line (if paired? "" (editor-query v 'read b (min limit (+ b 1024)))))
-           (col (ocaml-column prefix line width state)))
+           (col ((if (eq? mode 'scribble) scribble-column ocaml-column) prefix line width state)))
       (cond ((not col) (insert! v a b eol))
             ((> col 4096) (error 'indent "Excessive nesting"))
             (paired?
@@ -251,8 +258,8 @@
               (memv prev '(#\: #\\ #\) #\] #\})) (<= (- a start) 32768))
          (let ((column (mode-indent-column name (indent-prefix v a) "" (unit))))
            (insert! v a b (string-append eol (indent-pad column)))))
-        ((and (eq? name 'ocaml) (buffer-value 'electric-indent-mode))
-         (ocaml-return v start head a b end eol paired?))
+        ((and (memq name '(ocaml scribble)) (buffer-value 'electric-indent-mode))
+         (source-return v name start head a b end eol paired?))
         (paired?
          (let* ((indent? (buffer-value 'electric-indent-mode))
                 (paren? (and (c-mode?) (not (char=? prev #\{))))
@@ -346,7 +353,7 @@
 
   (define (indent-range v p m lo hi closing)
     (define mode (mode-name (current-edit-mode)))
-    (define contextual? (or (sexp-reader-mode? mode) (eq? mode 'ocaml)))
+    (define contextual? (or (sexp-reader-mode? mode) (memq mode '(ocaml scribble))))
     (define context (and contextual? (current-line-context)))
     (define width (unit))
     (unless (or (c-mode?) contextual?)
@@ -358,9 +365,7 @@
                                  (if (zero? x) 0 (min a y)))))
                   ((text) (if (null? closing) (editor-query v 'read start end)
                               (string-append (editor-query v 'read start p) (car closing))))
-                  ((state) (and context
-                                (if (eq? mode 'ocaml) (context advance-ocaml-indent start width)
-                                    (context advance-scheme-indent start mode width))))
+                  ((state) (source-context context mode start width))
                   ((length) (string-length text)))
       (define edits '())
       (define added 0)
@@ -405,7 +410,7 @@
 
   (define (indent-for-tab v p m)
     (define mode (mode-name (current-edit-mode)))
-    (cond ((or (c-mode?) (sexp-reader-mode? mode) (eq? mode 'ocaml)) (source-indent v p m))
+    (cond ((or (c-mode?) (sexp-reader-mode? mode) (memq mode '(ocaml scribble))) (source-indent v p m))
           ((and (or (lisp-mode? mode) (memq mode '(python org))) (or (not m) (= m p)))
            (let*-values (((row n start end) (buffer-line-at v p))
                          ((head) (leading v start end))

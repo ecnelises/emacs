@@ -305,6 +305,39 @@
     (check "- head\n- tail\n" (text))
     (check '(9 #f) (bounds))))
 
+(reindent "guide.scrbl"
+  (string-append "#lang scribble/manual\r\n@itemlist[\r\n@item{\r\n正文\r\n"
+                 "@verbatim|{\r\n\t@item]\r\n}|\r\n@;{\r\n  @section{No}\r\n}\r\n}\r\n"
+                 "@item{\r\n@racketblock[\r\n(define (f x)\r\n#;(\r\n\t[x #\\]])\r\n"
+                 "(display \"a\r\n  b\"))\r\n]}]\r\n")
+  (string-append "#lang scribble/manual\r\n@itemlist[\r\n  @item{\r\n    正文\r\n"
+                 "    @verbatim|{\r\n\t@item]\r\n}|\r\n    @;{\r\n  @section{No}\r\n}\r\n  }\r\n"
+                 "  @item{\r\n    @racketblock[\r\n      (define (f x)\r\n        #;(\r\n\t[x #\\]])\r\n"
+                 "        (display \"a\r\n  b\"))\r\n]}]\r\n"))
+(let* ((before (string-append "@itemlist[\n" (make-string 270000 #\x) "\n"))
+       (at (string-length before))
+       (source (string-append before "@item{Text}\n]\n")))
+  (example "long.scrbl" source
+    (lambda (run view text bounds undo)
+      (define (indent!)
+        (view 'seek at #f)
+        (run "indent-for-tab-command"))
+      (indent!)
+      (check (string-append before "  @item{Text}\n]\n") (text))
+      (undo)
+      (view 'seek 0 10)
+      (run "insert-text" "abcdefghij")
+      (let ((changed (text))) (indent!) (check changed (text)))
+      (undo)
+      (check source (text))
+      (mode-default! 'scribble 'scribble-indent-offset 3)
+      (indent!)
+      (check (string-append before "   @item{Text}\n]\n") (text))
+      (undo)
+      (view 'seek (+ at 6) #f)
+      (run "newline-indent")
+      (check (string-append before "@item{\n      Text}\n]\n") (text))
+      (mode-default! 'scribble 'scribble-indent-offset 2))))
 (reindent "dune"
   (string-append "(library\r\n(name my_lib)\r\n(flags\r\n(:standard \\ -g))\r\n"
                  "(preprocess\r\n(pps ppx_deriving.show)))\r\n"

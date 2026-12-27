@@ -4,6 +4,7 @@
 ;; use Racket's reader. Never expand or evaluate document code.
 (library (cf scribble)
   (export scribble-commands scribble-lex advance-scribble scribble-literal
+          scribble-column make-scribble-indenter
           scribble-document document-headings document-links heading-at heading-level heading-title
           heading-tag link-at link-end link-tag)
   (import (chezscheme) (only (cf source) scan-racket-argument scheme-closer find-string)
@@ -38,7 +39,7 @@
   (define-record-type link (fields at (mutable end) tag))
   (define-record-type body (fields at open close prefix depth style level comment?))
   (define-record-type argument (fields at close tail name role))
-  (define-record-type context (fields frames reader muted? title?))
+  (define-record-type context (fields frames depth reader muted? title?))
   (define (mirror c)
     (case c
       ((#\{) #\}) ((#\}) #\{) ((#\[) #\]) ((#\]) #\[)
@@ -48,6 +49,7 @@
   (define (scribble-lex text base previous emit save . headings)
     (define n (string-length text))
     (define frames (if previous (context-frames previous) '()))
+    (define depth (if previous (context-depth previous) 0))
     (define reader (and previous (context-reader previous)))
     (define muted (and previous (context-muted? previous) 0))
     (define in-title? (and previous (context-title? previous)))
@@ -78,8 +80,8 @@
                     (write-char c title) (set! count (+ 1 count)))))
             (loop (+ i 1))))))
     (define (line-end i) (or (find-string text "\n" i) n))
-    (define (push! frame) (set! frames (cons frame frames)))
-    (define (pop!) (set! frames (cdr frames)))
+    (define (push! frame) (set! frames (cons frame frames)) (set! depth (+ depth 1)))
+    (define (pop!) (set! frames (cdr frames)) (set! depth (- depth 1)))
     (define (replace! frame) (set! frames (cons frame (cdr frames))))
     (define (marker i)
       (cond ((eqv? (at i) #\{) "{")
@@ -243,7 +245,7 @@
           (loop (if (and (pair? frames) (argument? (car frames))) (racket i) (prose i))))))
     (when (and muted emit (< muted n)) (emit muted n 3))
     (when (and save (or (pair? frames) reader))
-      (save (make-context frames reader (and muted #t) in-title?)))
+      (save (make-context frames depth reader (and muted #t) in-title?)))
     (or issue
         (and (pair? frames)
              (let ((frame (car frames)))
@@ -259,6 +261,37 @@
          (or (context-muted? state) (and (context-reader state) (car (context-reader state)))
              (and (pair? (context-frames state))
                   (let ((f (car (context-frames state)))) (and (body? f) (eqv? (body-style f) 2)))))))
+
+  ;; Each argument list or text body contributes one step. Only leading
+  ;; closers of actual frames cancel a step. Braces in prose can nest
+  ;; without ending a body. Keep whitespace inside literal data intact.
+  (define (line-column state text head end width)
+    (define (closes? frame c)
+      (if (body? frame)
+          (and (zero? (body-depth frame)) (char=? c #\}) (string=? (body-close frame) "}"))
+          (eqv? c (argument-close frame))))
+    (cond
+      ((not state) 0)
+      ((or (scribble-literal state) (context-reader state)) #f)
+      (else
+       (let loop ((i head) (stack (context-frames state)) (n (context-depth state)))
+         (cond ((or (= i end) (null? stack)) (* n width))
+               ((memv (string-ref text i) '(#\space #\tab)) (loop (+ i 1) stack n))
+               ((closes? (car stack) (string-ref text i)) (loop (+ i 1) (cdr stack) (- n 1)))
+               (else (* n width)))))))
+  (define (scribble-column prefix line width . prior)
+    (let ((state (advance-scribble prefix 0 (and (pair? prior) (car prior)))))
+      (line-column state line 0 (string-length line) width)))
+  (define (make-scribble-indenter text width previous)
+    (define state previous)
+    (define n (string-length text))
+    (lambda (i head stop offset)
+      (let ((col (line-column state text head stop width))
+            (blank? (or (= head stop) (and (= (+ head 1) stop) (char=? (string-ref text head) #\return)))))
+        (when (< stop n)
+          (set! state (advance-scribble (substring text i (+ stop 1)) i state)))
+        (values (or col 0) blank? (not col) (not col)))))
+
   (define (scribble-document text)
     (define sections '())
     (define links '())

@@ -126,6 +126,8 @@ with TemporaryDirectory() as tmp:
     profile = options("nil") + " (mode-default! 'ocaml 'ocaml-indent-offset 3)"
     for language, before, after in [
         ("dune", "(library\n(name lib))\n", "  (library\n   (name lib))\n"),
+        ("scribble", "@itemlist[\n@item{\n@tt|{\n   }\n}|\n}]\n",
+         "  @itemlist[\n    @item{\n      @tt|{\n     }\n  }|\n  }]\n"),
         ("racket -i", "(module+ test\n#<<END\n\t[)\nEND\n(void))\n",
          "(module+ test\n  #<<END\n\t[)\nEND\n  (void))\n"),
         ("scheme", "(display \"line\n\t \n\tend\")\n",

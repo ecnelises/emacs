@@ -132,7 +132,7 @@
                     (and (list? value) (for-all (lambda (p) (and (pair? p) (string? (car p)) (string? (cdr p)))) value)))
                    ((display-line-numbers) (memq value '(code absolute relative #f #t)))
                    ((display-line-numbers-width) (and (fixnum? value) (<= 1 value 12)))
-                   ((python-indent-offset ocaml-indent-offset dune-indent-offset)
+                   ((python-indent-offset ocaml-indent-offset dune-indent-offset scribble-indent-offset)
                     (and (fixnum? value) (<= 1 value 16)))
                    ((syntax-highlighting electric-indent-mode electric-pair-mode indent-tabs-mode buffer-read-only
                      bind-printable-keys python-indent-guess-indent-offset which-key-mode xterm-mouse-mode)
@@ -518,6 +518,7 @@
       (case (mode-name mode)
         ((python) (buffer-value 'python-indent-offset width))
         ((ocaml) (buffer-value 'ocaml-indent-offset width))
+        ((scribble) (buffer-value 'scribble-indent-offset width))
         ((dune) (buffer-value 'dune-indent-offset width))
         (else width))))
   (define (mode-enabled? name)

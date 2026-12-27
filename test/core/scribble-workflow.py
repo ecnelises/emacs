@@ -46,6 +46,11 @@ with TemporaryDirectory() as tmp:
         check(undo + b"\x07\x1b<\x03\x13sapi", '@secref["api"]示例 @x{Y}|}|@ Z')
     with editor(path, 'api"v1') as (send, check):
         check(b"\x18h\x03\x13s", '@secref["api\\"v1"]')
+    with editor(path, "@itemlist[\r\n@item{Text}\r\n]\r\n") as (send, check):
+        indented = "@itemlist[\r\n  @item{Text}\r\n]\r\n"
+        check(b"\x0e\t", indented)
+        check(undo + b"\x18h\x1b\x1c", indented)
+        check(b"\x07\x1b<\x05\r@item{Another}", "@itemlist[\r\n  @item{Another}\r\n  @item{Text}\r\n]\r\n")
     with editor(path, "@subsec") as (send, check):
         send(b"\x05\x03l\t", b"Completed")
         check(b"", "@subsection")

@@ -7,6 +7,7 @@
           (only (cf syntax) c-structure)
           (only (cf cells) columns) (only (cf ocaml-indent) ocaml-column make-ocaml-indenter)
           (only (cf scheme-indent) scheme-column for-each-scheme-line)
+          (only (cf scribble) scribble-column make-scribble-indenter)
           (only (cf c-indent) make-c-indenter)
           (only (cf org-outline) skip-space starts? trim-right org-list-marker))
 
@@ -19,8 +20,10 @@
           (lambda (a head col blank? protected?) (visit a head col blank? protected? #f))
           previous)
         (let ((n (string-length text))
-              (indent (if (eq? mode 'ocaml) (make-ocaml-indenter text width target previous)
-                          (make-c-indenter mode text width))))
+              (indent (case mode
+                        ((ocaml) (make-ocaml-indenter text width target previous))
+                        ((scribble) (make-scribble-indenter text width previous))
+                        (else (make-c-indenter mode text width)))))
           (let loop ((i 0))
             (let*-values (((stop) (or (find-string text "\n" i) n))
                           ((head) (let skip ((k i))
@@ -151,6 +154,7 @@
     (cond ((sexp-reader-mode? mode) (scheme-column mode prefix line width))
           ((lisp-mode? mode) (lisp-column mode prefix))
           ((eq? mode 'ocaml) (ocaml-column prefix line width))
+          ((eq? mode 'scribble) (scribble-column prefix line width))
           ((eq? mode 'python) (python-column prefix line width))
           ((eq? mode 'org)
            (let ((before (previous prefix)))

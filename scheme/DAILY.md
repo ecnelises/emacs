@@ -1850,6 +1850,11 @@ and literal text inside custom delimiters. It doesn't load the document
 or its dependencies. Use `C-c l TAB` to complete commands such as
 `@defproc`. The same reader colors `scribble` blocks in Org and Markdown.
 
+`TAB` reindents the line or region. `RET` continues the current text
+body or Racket argument list. Each nesting level adds two columns.
+For a different step use `(mode-default! 'scribble 'scribble-indent-offset 4)`.
+Reindentation leaves multiline strings, comments and verbatim text alone.
+
 Use the [Scribble keys](KEYS.md#scribble) to move between sections
 or select a subtree. Give a heading a unique literal tag, for example
 `@section[#:tag "api"]{Interface}`. Press `C-c C-o` anywhere in
