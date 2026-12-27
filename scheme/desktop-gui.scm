@@ -158,6 +158,8 @@
   ;; mark or a command still needs C-c for mode-local editing prefixes.
   (define native-region? #f)
   (define reveal? #t)
+  (define typed? #f)
+  (define hint #f)
   (define active-commands #f)
   (define roots '())
   (define style-for (make-styler workspace view))
@@ -534,6 +536,24 @@
 
   (define (remapped? key)
     (with-buffer (id) (major) (lambda () (user-key? key))))
+  (define (dismiss!)
+    (set! typed? #f)
+    (when hint
+      (when (equal? message hint) (set! message ""))
+      (project 'dismiss-suggestion)
+      (set! hint #f)))
+  (define (idle-message!)
+    (when typed?
+      (set! typed? #f)
+      (unless (active-terminal)
+        (set! hint (project 'suggest))
+        (when hint (set! message hint))))
+    (unless hint
+      (let ((doc (life 'eldoc selection))) (when doc (set! message doc)))))
+  (define (accept-hint!)
+    (let ((status (project 'accept-suggestion)))
+      (dismiss!)
+      status))
   (define (save-key)
     (if (and (workspace 'auxiliary slot) (remapped? "C-x C-s"))
         (binding-key "C-x" "C-s")
@@ -638,6 +658,8 @@
                   (else (argument 'dispatch (lambda () (run "newline-indent"))) "")))
            ((tab)
             (cond (ctrl? (focus! (modulo (+ slot (if shift? -1 1)) (workspace 'count))) "")
+                  ((and hint shift?) (set! hint (project 'cycle-suggestion 1)) (or hint ""))
+                  ((and hint (accept-hint!)) => values)
                   ((and shift? (member "S-TAB" roots)) (binding-key #f "S-TAB"))
                   ((member "TAB" roots) (binding-key #f "TAB"))
                   (else (argument 'dispatch (lambda () (run "indent-for-tab-command"))) "")))
@@ -665,12 +687,19 @@
                  (record-insert! text #f)
                  (run "insert-text" text)))
              ""))
-          (else (set! prefix #f) (insert! s (= flags 1)))))
+          (else
+           (set! prefix #f)
+           (insert! s (= flags 1))
+           (set! typed? (and (zero? flags) (automatic-completion?) (not (recording?))))
+           "")))
 
   ;; Keep the argument until the last key of a sequence, including
   ;; printable suffixes. A native action consumes it too. Never interpret
   ;; an IME commit, child terminal input or a bound C-u as a count.
   (define (input-key s flags text?)
+    (unless (and hint (not text?) (equal? s "tab") (not (bitwise-bit-set? flags 1))
+                 (not prefix) (not (argument 'active?)))
+      (dismiss!))
     (cond ((and (not prefix)
                 (if text? (and (argument 'active?) (zero? flags) (= (string-length s) 1))
                     (and (member s argument-keys) (not (member s roots))))
@@ -685,6 +714,7 @@
   (define (handle event n value flags)
     (unless (memv event '(0 1 2 4 5 11)) (argument 'clear))
     (unless (memv event '(0 1)) (take-repeat! #f))
+    (unless (memv event '(0 1 2 5)) (dismiss!))
     (set! reveal? (not (memv event '(0 4 5 10 11))))
     (unless (memv event '(0 11)) (set! resize-pane #f))
     (when (memv event '(1 2 3 7 8 9)) (life 'arm-eldoc))
@@ -694,6 +724,7 @@
        (unless (composing?) (sync-terminals!))
        (unless (or prefix (argument 'active?) (composing?))
          (let ((reply (life 'poll (not (pages 'page)) #t)))
+           (when reply (dismiss!))
            (case reply
              ((server-shutdown) (life 'discard) (set! running? #f))
              ((client-open) (set! reveal? #t) (set! message (project 'editor-server 'message)))
@@ -705,9 +736,8 @@
                               (lambda (ctx) (open-proposal! ctx (car proposal) (cdr proposal)))) 1)))))
              (else
               (cond ((string? reply) (set! message reply))
-                    ((and (not reply) (not (pages 'page)) (equal? message "")
-                          (life 'eldoc selection))
-                     => (lambda (doc) (set! message doc)))))))))
+                    ((and (not reply) (not (pages 'page)) (equal? message ""))
+                     (idle-message!))))))))
       ((1 2) (set! message (input-key (payload n) flags (= event 1))))
       ((3)
        (set! prefix #f)
@@ -757,7 +787,8 @@
         (let loop ()
           (let ((event (next-event fields (if (terminal-live?) 25 100)))
                 (before message))
-            (guard (c (else (abort-macro!) (set! prefix #f) (argument 'clear) (set! message (command-error c))))
+            (guard (c (else (abort-macro!) (dismiss!) (set! prefix #f)
+                            (argument 'clear) (set! message (command-error c))))
               (handle event (bytevector-s64-native-ref fields 0)
                             (bytevector-s64-native-ref fields 8) (bytevector-s64-native-ref fields 16))
               (when (and running? (positive? event)) (workspace 'tick)))

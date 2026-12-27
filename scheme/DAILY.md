@@ -830,11 +830,15 @@ See [ElDoc settings and providers](EXTENSIONS.md#eldoc).
 ### Completion while typing
 
 In a code buffer, type at least two characters at the end of an
-identifier and pause. When a suggestion appears, press **Tab** to
-accept it or **Shift-Tab** to cycle. Continue typing to refine the
-prefix. Acceptance takes one undo. The bundled profile enables this
-feature. Put `(automatic-completion! #f)` before `profile-serve` in your
-personal `init.scm` and reload with `C-c , R` to switch it off.
+identifier and pause. In the terminal and in Windows, GTK and Cocoa
+frames, press **Tab** to accept a visible suggestion or **Shift-Tab**
+to cycle. Continue typing to refine the prefix. Acceptance takes one
+undo. Binding `TAB`, `C-i` or `S-TAB` in a custom keymap suppresses
+these suggestions. Explicit completion remains available.
+
+The bundled profile enables idle completion. To switch it off, put
+`(automatic-completion! #f)` before `profile-serve` in your personal
+`init.scm` and reload with `C-c , R`.
 
 Idle completion offers up to 24 matches from nearby text, small open
 buffers of the same mode in the same directory and Chez built-ins in

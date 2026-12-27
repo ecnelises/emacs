@@ -554,6 +554,26 @@ wmain (int argc, wchar_t **argv)
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("Failed to close the Scheme source");
+  auto completion = output / L"补全.rkt";
+  std::string prefix = "#lang racket\r\n(define (duplicate x) x)\r\ndupl";
+  std::ofstream (completion, std::ios::binary) << prefix;
+  if (!child.start (argv[1], completion.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"补全.rkt"); return editor; })
+      || !execute (L"end-of-buffer") || !PostMessageW (editor, WM_CHAR, L'i', 1)
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"补全.rkt *"); }))
+    return failed ("Cannot type a completion prefix");
+  // Allow the regular desktop idle timeout to offer the local name.
+  if (WaitForSingleObject (child.process.value, 450) != WAIT_TIMEOUT
+      || !PostMessageW (editor, WM_KEYDOWN, VK_TAB, 1)
+      || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (completion) == prefix + "icate"; })
+      || !command (editor, 1, L"&Undo") || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (completion) == prefix + "i"; }))
+    return failed ("Tab did not complete the Racket name in one undo step");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close the Racket completion buffer");
   auto wide_file = output / L"wide.txt";
   std::string long_line (350, 'x');
   long_line += "\r\na b\r\n\r\n";

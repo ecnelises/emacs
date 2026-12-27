@@ -365,6 +365,19 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 click(360, 94)
                 keys("exclam", "ctrl+s")
                 contents(expanded + row[:column] + "!" + row[column:])
+                path = home / "补全.ml"
+                prefix = "let deduplicate x = x\nlet deduced = 42\nded"
+                path.write_text(prefix)
+                subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],
+                               cwd=home, env=env, timeout=6, check=True)
+                wait(lambda: path.name in xdo("getwindowname", main), "OCaml completion buffer")
+                keys("ctrl+End", "u")
+                wait(lambda: "补全.ml *" in xdo("getwindowname", main), "completion prefix")
+                xdo("sleep", ".45")
+                keys("shift+Tab", "Tab", "ctrl+s")
+                contents(prefix + "uplicate")
+                keys("ctrl+z", "ctrl+s")
+                contents(prefix + "u")
                 path = home / "缩进.rkt"
                 path.write_bytes(b"#lang racket\n(define (f v)\n(+ v 1))\n")
                 subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],

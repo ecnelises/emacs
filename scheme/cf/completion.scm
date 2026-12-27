@@ -4,6 +4,7 @@
 (library (cf completion)
   (export make-suggestions make-completion-item complete-at-point! completion-source-items)
   (import (chezscheme) (cf hooks) (cf navigator) (cf syntax) (cf snippets) (cf orderless) (cf completion-source)
+          (only (cf runtime) with-buffer user-roots buffer-value)
           (only (cf minibuffer) make-pick-state pick-action?))
 
   ;; All sources supply replacements in scalar coordinates, never display
@@ -189,6 +190,12 @@
       (and (code-mode? mode) (zero? (view 'scope))
            (or (not mark) (= mark p)) (>= p 2)
            (or (= size p) (not (token (view 'read p (+ p 1)) 0)))
+           ;; A local or profile binding must keep its key, even when
+           ;; a suggestion happens to arrive just before the next Tab.
+           (with-buffer (workspace 'id slot) mode
+             (lambda ()
+               (and (not (buffer-value 'buffer-read-only))
+                    (not (exists (lambda (k) (member k '("TAB" "S-TAB" "C-i"))) (user-roots))))))
            (let* ((s (view 'read (max 0 (- p 129)) p)) (prefix (token s (string-length s))))
              (and prefix (<= 2 (string-length prefix) 128)
                   (not (char-numeric? (string-ref prefix 0)))
