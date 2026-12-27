@@ -2,7 +2,7 @@
 ;; Unlike project patterns, regular expressions typed in a buffer use
 ;; Emacs quoting. In particular unescaped parentheses and | are literals.
 (library (cf buffer-regexp)
-  (export regexp-find regexp-hits regexp-fold? regexp-extended?)
+  (export regexp-find regexp-hits regexp-fold? regexp-extended? for-each-regexp-match)
   (import (chezscheme) (cf regexp) (only (cf runtime) buffer-value))
 
   (define create (foreign-procedure "cf_regexp_new" (string int) void*))
@@ -70,7 +70,7 @@
                    (else (find (+ j 1))))))
           (else (emit c) (loop (+ i 1) (case c ((#\[) #t) ((#\]) #f) (else class?))))))))
 
-  (define (scan pattern s from to direction groups use)
+  (define (scan pattern s from to direction groups use . stream)
     (define ext? (regexp-extended?))
     (define cap (if (zero? direction) (min 10000 (+ 1 (- to from))) 1))
     (define results (make-bytevector (* cap groups 8)))
@@ -83,13 +83,32 @@
         (set! compiled (create (translate pattern ext?) (+ (if (regexp-fold? pattern) 1 0) (if ext? 2 0))))
         (when (zero? compiled) (error 'regexp "Invalid regular expression")))
       (lambda ()
-        (let* ((bytes (string->utf8 s))
-               (n (range compiled bytes (bytevector-length bytes) results cap groups from
-                        (if (= to (string-length s)) -1 to) direction)))
-          (when (negative? n) (error 'regexp "Invalid match or regexp resource limit reached"))
-          (when (> n cap) (error 'regexp "Over 10000 matches. Narrow or refine the pattern"))
-          (use n (lambda (i k) (bytevector-u32-native-ref results (+ (* 8 i groups) (* 4 k)))))))
+        (define (pos i k) (bytevector-u32-native-ref results (+ (* 8 i groups) (* 4 k))))
+        (let ((bytes (string->utf8 s)) (end (if (= to (string-length s)) -1 to)))
+          (let loop ((at from))
+            (let ((n (range compiled bytes (bytevector-length bytes) results cap groups at end direction)))
+              (cond
+                ((negative? n) (error 'regexp "Invalid match or regexp resource limit reached"))
+                ((<= n cap) (use n pos))
+                ((null? stream) (error 'regexp "Over 10000 matches. Narrow or refine the pattern"))
+                (else
+                 ;; Resume at the end of the last whole match, advancing
+                 ;; one scalar after an empty match just like the native loop.
+                 (let ((a (pos (- cap 1) 0)) (b (pos (- cap 1) 1)))
+                   (use cap pos)
+                   (loop (if (= a b) (+ b 1) b)))))))))
       (lambda () (destroy compiled))))
+
+  ;; Redisplay consumes one capture in bounded batches. Commands that
+  ;; construct a complete edit vector still use the strict limit below.
+  (define (for-each-regexp-match pattern s group visit)
+    (unless (and (fixnum? group) (<= 0 group 9)) (error 'regexp "Choose a group from 0 to 9"))
+    (scan pattern s 0 (string-length s) 0 (+ group 1)
+      (lambda (n pos)
+        (do ((i 0 (+ i 1))) ((= i n))
+          (let ((a (pos i (* group 2))))
+            (unless (= a #xffffffff) (visit a (pos i (+ 1 (* group 2))))))))
+      #t))
   (define (regexp-find pattern s from to backward?)
     (scan pattern s from to (if backward? -1 1) 1
       (lambda (n pos) (and (> n 0) (cons (pos 0 0) (pos 0 1))))))

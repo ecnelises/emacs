@@ -2,7 +2,8 @@
 ;; Display state is transactional Scheme data. Ranges use the same half-open
 ;; scalar offsets as commands. Never substitute text in the document.
 (library (cf decorations)
-  (export define-face! set-overlay-group! set-overlay! remove-overlay! overlays-at clear-overlays!
+  (export define-face! face-names lookup-face
+          set-overlay-group! set-overlay! remove-overlay! overlays-at clear-overlays!
           display-stamp rebase-display! display-ranges reveal-point! reveal-range! clear-folds! fold-restorer
           fold-lines step-line visible-line folded-row fold-at-end fold-edge
           scroll-peer! fold-commands buffer-folds visible-target
@@ -33,11 +34,18 @@
   (define faces
     (append '((keyword . 1) (string . 2) (comment . 3) (warning . 4)
               (link . 13) (error . 14) (highlight . 21) (success . 2)
-              (underline . 8) (match . 18) (default . 0)) org-faces))
+              (underline . 8) (match . 18) (default . 0)
+              (hi-yellow . #x410) (hi-pink . #x510) (hi-green . #x610)
+              (hi-blue . #x110) (hi-salmon . #x810) (hi-aquamarine . #x210)
+              (hi-black-b . #x20) (hi-blue-b . #x120) (hi-red-b . #x820)
+              (hi-green-b . #x620) (hi-black-hb . #x430)) org-faces))
   (define effects-map '((underline . 8) (background . 16) (bold . 32)
                         (italic . 64) (strike . 128)))
   (define (lookup-face key)
     (or (assq key (runtime-ref 'faces)) (assq key faces)))
+  (define (face-names)
+    (let ((custom (runtime-ref 'faces)))
+      (append (map car custom) (remp (lambda (name) (assq name custom)) (map car faces)))))
   (define (define-face! key color . effects)
     (let ((base (assq color faces)))
       (unless (and (symbol? key) base (for-all (lambda (e) (assq e effects-map)) effects))

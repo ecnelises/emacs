@@ -477,6 +477,45 @@ buffer-local keys, so `C-x b`, `C-x 2`, `C-s` and `M-w` work in it.
 - `q` in Dired runs `quit-window` and keeps the buffer. Close it with
   `C-x k`. `C-x C-s` reports that nothing needs saving.
 
+## Hi Lock
+
+Use `M-s h r` to highlight a buffer regexp. Enter a face name or press
+`RET` for the next color. A numeric prefix selects capture 1 through 9.
+For example, type `C-u 1 M-s h r`, enter `id=\([0-9]+\)`, then accept
+the suggested face to highlight the number alone. `M-s h l` colors the
+whole matching line. `M-s h p` accepts flexible whitespace and allows
+lowercase initials to match capitals.
+
+`M-s h .` uses the symbol at point and picks a face automatically.
+Names are case-sensitive and follow the current language's identifier
+rules, including Scheme predicates and primed OCaml names. `M-s h u`
+removes a selected rule. Use `C-u M-s h u` to remove all of them.
+`M-x hi-lock-mode` suspends or resumes this buffer's rules. Use
+`M-x global-hi-lock-mode` to change the default.
+
+To migrate a Hi Lock hook to `init.scm`, set the mode defaults after
+`(editor-defaults!)`. Each row gives the match kind, pattern, face and
+optional capture number. Use two backslashes for a regexp escape in
+a Scheme string. Set `hi-lock-auto-select-face` to skip the face prompt.
+
+```scheme
+(import (cf extensions))
+(set-default! 'hi-lock-auto-select-face #t)
+(mode-default! 'scheme 'hi-lock-mode #t)
+(mode-default! 'scheme 'hi-lock-patterns
+  '((symbol "call/cc" hi-yellow)
+    (lines "FIXME" hi-pink)
+    (regexp "id=\\([0-9]+\\)" hi-green 1)
+    (phrase "check this" hi-blue)))
+```
+
+The first rule wins at an overlap. New interactive rules go first.
+Each buffer supports up to 32 patterns. Matches follow edits, undo and
+narrowing, including when syntax highlighting is off. In large files
+redisplay matches a window around the visible lines. A match must fit
+within a scan window. Lines over 65,536 characters are skipped there.
+Custom faces work too. Explicit overlays and diagnostics take precedence.
+
 ## Faces and overlays
 
 In a document, evaluate the following with M-: as one line. Select text

@@ -106,13 +106,25 @@
   ;; Only user-defined modes belong in the scoped extension registry.
   (define (minor-modes)
     (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
-           'delete-trailing-whitespace-mode 'which-function-mode (runtime-ref 'minors)))
+           'delete-trailing-whitespace-mode 'which-function-mode 'hi-lock-mode (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
     (unless (and (symbol? name)
                  (case name
                    ((auto-revert-mode global-auto-revert-mode desktop-save-mode case-fold-search
-                     dabbrev-check-other-buffers dabbrev-case-replace delete-trailing-lines) (boolean? value))
+                     dabbrev-check-other-buffers dabbrev-case-replace delete-trailing-lines
+                     hi-lock-auto-select-face) (boolean? value))
+                   ((hi-lock-patterns)
+                    (and (list? value) (<= (length value) 32)
+                         (for-all
+                           (lambda (row)
+                             (and (list? row) (memv (length row) '(3 4))
+                                  (memq (car row) '(regexp lines symbol phrase))
+                                  (string? (cadr row)) (<= 1 (string-length (cadr row)) 2048)
+                                  (not (memv #\nul (string->list (cadr row))))
+                                  (symbol? (caddr row))
+                                  (or (null? (cdddr row))
+                                      (and (fixnum? (cadddr row)) (<= 0 (cadddr row) 9))))) value)))
                    ((dabbrev-case-fold-search) (or (boolean? value) (eq? value 'case-fold-search)))
                    ((auto-revert-interval) (and (real? value) (<= 0.1 value 3600)))
                    ((fill-column) (and (fixnum? value) (<= 1 value 100000)))
@@ -338,6 +350,9 @@
                 (cons 'uniquify-buffer-name-style uniquify-default)
                 '(imenu-create-index-function . #f)
                 '(imenu-generic-expression)
+                '(hi-lock-mode . #f)
+                '(hi-lock-patterns)
+                '(hi-lock-auto-select-face . #f)
                 '(delete-trailing-lines . #t)
                 '(delete-trailing-whitespace-mode . #f)
                 '(org-babel-min-lines-for-block-output . 10)

@@ -80,10 +80,11 @@
           (bytevector-u32-native-set! out (+ k 4) (view 'to-utf16 (cdar rs))))
         (fold-view id out (length folds))))
 
-    (define (send-styles id slot theme marks diagnostics window semantic rectangle focus preserve)
+    (define (send-styles id slot theme marks diagnostics window semantic highlights rectangle focus preserve)
       (input-phase "syntax")
       (let* ((data (style-for slot)) (issue (and data (syntax-issue data)))
-             (normal (decorate-spans slot data marks diagnostics (buffer-value 'syntax-highlighting) window semantic))
+             (normal (decorate-spans slot data marks diagnostics (buffer-value 'syntax-highlighting)
+                                     window semantic highlights))
              (spans (if rectangle (vector-append normal (rectangle-spans view rectangle)) normal))
              (n (vector-length spans)) (out (make-bytevector (* n 12))))
         (input-phase "styled")
@@ -191,12 +192,13 @@
           (send-org-layout id headings))
         (unless (and same-text? same-folds?) (send-folds id folds)))
 
+      (define highlights (hi-lock-settings))
       (define window
         (begin (input-phase "layout") (layout!) (input-phase "laid-out")
-               (and (buffer-value 'syntax-highlighting) (windowed-syntax? mode (view 'size))
+               (and (windowed-display? mode (view 'size) (buffer-value 'syntax-highlighting) highlights)
                     (visible-groups id folds (cadr rev)))))
       (define rectangle (rectangle-columns view point mark))
-      (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle semantic
+      (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle semantic highlights
                                (syntax-grammar-directory mode)))
       (define same-attributes? (and old (equal? attributes (snapshot-attributes old))))
       ;; Scrolling extends the fontified groups. After edits retain only
@@ -211,7 +213,7 @@
                   (vector-ref (view 'line-range (display-window-start (car window))) 0))))
           (else 0)))
       (unless (and same-layout? same-attributes? (equal? window (snapshot-window old)))
-        (send-styles id slot theme marks diagnostics window semantic rectangle focus (preserve))
+        (send-styles id slot theme marks diagnostics window semantic highlights rectangle focus (preserve))
         (send-workbench id home))
       (if (zero? style) (line-numbers id 0 1 1 1)
           (let ((info (view 'line-at point)))

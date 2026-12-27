@@ -1,9 +1,11 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf display)
   (export font-families use-system-fonts! make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
-          windowed-syntax? display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty)
+          windowed-syntax? windowed-display? hi-lock-settings
+          display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose) (cf line-context)
           (only (cf orderless) orderless-filter orderless-exact-filter)
+          (only (cf hi-lock) hi-lock-settings hi-lock-spans highlight-spans)
           (only (cf org-font-lock) make-org-fontifier make-org-context))
   (define (workbench-spans layout point)
     (define spans '())
@@ -135,6 +137,8 @@
     (or (code-mode? mode) (eq? mode 'markdown) (eq? mode 'git-rebase)))
   (define (windowed-syntax? mode size)
     (if (eq? mode 'org) (> size 32768) (and (> size 65536) (source-mode? mode))))
+  (define (windowed-display? mode size syntax? highlights)
+    (or (and syntax? (windowed-syntax? mode size)) (and highlights (> size 65536))))
   (define (make-styler workspace view)
     (define cache '())
     (lambda (i)
@@ -189,13 +193,14 @@
     (lambda (i data marks items syntax? . windows)
       (let* ((mode (mode-name (workspace 'mode i)))
              (org? (and syntax? (eq? 'org mode)))
-             (styles (and org? (runtime-ref 'faces)))
-             (window (and syntax? (pair? windows) (car windows)))
+             (highlights (and (pair? windows) (pair? (cdr windows)) (pair? (cddr windows)) (caddr windows)))
+             (styles (and (or org? highlights) (runtime-ref 'faces)))
+             (window (and (pair? windows) (car windows)))
              (semantic (and syntax? (pair? windows) (pair? (cdr windows)) (cadr windows)))
              (base (if data (syntax-styles data) '#())))
-        (if (and (not org?) (not window) (null? marks) (not items) (not semantic)) base
+        (if (and (not org?) (not window) (not highlights) (null? marks) (not items) (not semantic)) base
             (let* ((id (workspace 'id i)) (stamp (view 'stamp i)) (scope (view 'scope))
-                   (k (list id stamp scope mode syntax? styles window
+                   (k (list id stamp scope mode syntax? styles window highlights
                             (and syntax? (syntax-grammar-directory mode))))
                    (hit (find (lambda (v) (and (equal? k (vector-ref v 0)) (eq? marks (vector-ref v 1))
                                                (eq? items (vector-ref v 2)) (eq? semantic (vector-ref v 4)))) cache)))
@@ -206,12 +211,19 @@
                               (window-styles view window 262144
                                 (lambda (text a)
                                   (fontify text a styles (org-context id stamp scope a) view))))
-                             (window
+                             ((and syntax? window (source-mode? mode))
                               (window-styles view window 65536
                                 (lambda (text a)
                                   (syntax-window mode text a (source-context id stamp scope a mode)))))
                              (else base)))
-                         (spans (merge-spans runs (append marks (diagnostic-spans view items) (or semantic '())))))
+                         (matches (and highlights
+                                       (window-styles view window 65536
+                                         (lambda (text a) (hi-lock-spans mode highlights text a)))))
+                         (overlays (append marks (diagnostic-spans view items)))
+                         (spans (if (and matches (positive? (vector-length matches)))
+                                    (merge-spans (highlight-spans (merge-spans runs (or semantic '()))
+                                                                  matches) overlays)
+                                    (merge-spans runs (append overlays (or semantic '()))))))
                     (set! cache (cons (vector k marks items spans semantic) cache))
                     (when (> (length cache) 8) (set-cdr! (list-tail cache 7) '()))
                     spans)))))))
