@@ -1,11 +1,12 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf display)
   (export font-families use-system-fonts! make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
-          windowed-syntax? windowed-display? hi-lock-settings make-paren-highlighter display-visible?
+          windowed-syntax? windowed-display? hi-lock-settings display-highlights make-paren-highlighter display-visible?
           display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose) (cf line-context)
           (only (cf orderless) orderless-filter orderless-exact-filter)
           (only (cf hi-lock) hi-lock-settings hi-lock-spans highlight-spans)
+          (only (cf whitespace-mode) whitespace-settings whitespace-spans whitespace-long-spans)
           (only (cf show-paren) make-paren-highlighter)
           (only (cf markdown-blocks) markdown-underline?)
           (only (cf org-font-lock) make-org-fontifier make-org-context))
@@ -141,6 +142,9 @@
     (if (eq? mode 'org) (> size 32768) (and (> size 65536) (source-mode? mode))))
   (define (windowed-display? mode size syntax? highlights)
     (or (and syntax? (windowed-syntax? mode size)) (and highlights (> size 65536))))
+  (define (display-highlights view p)
+    (let ((hi (hi-lock-settings)) (ws (whitespace-settings view p)))
+      (if ws (vector hi ws) hi)))
   (define (make-styler workspace view)
     (define cache '())
     (lambda (i)
@@ -183,7 +187,9 @@
              (b (vector-ref (view 'line-range last) 1)))
         (cond ((<= (- b a) limit) (render (view 'read a b) a))
               ;; Keep an unusually long line from obscuring other lines.
-              ((= first last) '#())
+              ((= first last)
+               (if (and (pair? continuation) (pair? (cdr continuation)))
+                   ((cadr continuation) a b) '#()))
               (else
                (let ((middle (split first last)))
                  (vector-append (scan first middle) (scan (+ middle 1) last)))))))
@@ -204,6 +210,16 @@
     (define fontify (make-org-fontifier))
     (define org-context (make-org-context view))
     (define source-context (make-line-context view advance-syntax))
+    (define (highlight-window mode window highlights)
+      (define hi (if (vector? highlights) (vector-ref highlights 0) highlights))
+      (define ws (and (vector? highlights) (vector-ref highlights 1)))
+      (define size (view 'size))
+      (define (scan text a)
+        (let ((matches (if hi (hi-lock-spans mode hi text a) '#())))
+          (if ws (highlight-spans (whitespace-spans ws text a size) matches) matches)))
+      (define (long-line a b)
+        (if ws (whitespace-long-spans ws view a b size) '#()))
+      (window-styles view window 65536 scan #f long-line))
     (define (decorate i data marks items syntax? window semantics highlights)
       (let* ((mode (mode-name (workspace 'mode i)))
              (org? (and syntax? (eq? 'org mode)))
@@ -229,9 +245,7 @@
                                   (syntax-window mode text a (source-context id stamp scope a mode)))
                                 (and (eq? mode 'markdown) markdown-underline?)))
                              (else base)))
-                         (matches (and highlights
-                                       (window-styles view window 65536
-                                         (lambda (text a) (hi-lock-spans mode highlights text a)))))
+                         (matches (and highlights (highlight-window mode window highlights)))
                          (overlays (append marks (diagnostic-spans view items)))
                          (spans (if (and matches (positive? (vector-length matches)))
                                     (merge-spans (highlight-spans (merge-spans runs (or semantic '()))

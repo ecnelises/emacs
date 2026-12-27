@@ -2,8 +2,14 @@
 ;; Plan disjoint changes in original scalar coordinates. Interactive
 ;; commands and save hooks must agree about CRLF and the last line.
 (library (cf whitespace)
-  (export fold-trailing-ranges whitespace-edits whitespace-text)
+  (export fold-trailing-ranges whitespace-edits whitespace-text whitespace-options whitespace-default)
   (import (chezscheme) (only (cf cells) cell))
+
+  (define whitespace-options
+    '(face trailing tabs spaces space-before-tab space-after-tab big-indent
+      lines lines-tail missing-newline-at-eof))
+  (define whitespace-default
+    '(face trailing tabs space-before-tab lines-tail missing-newline-at-eof))
 
   ;; Half-open ranges. Count CR, LF and CRLF as single breaks.
   (define (fold-trailing-ranges chunks step seed)

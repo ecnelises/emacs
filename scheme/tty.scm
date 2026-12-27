@@ -330,7 +330,7 @@
                                                   (+ (- total height) (min 3 (- height 1)))))
                                       (max first (+ 1 (- cursor height))))))
                   ((syntax?) (setting (lambda () (buffer-value 'syntax-highlighting))))
-                  ((highlights) (setting hi-lock-settings))
+                  ((highlights) (setting (lambda () (display-highlights view p))))
                   ((parens) (and active? (not home)
                                  (setting
                                    (lambda ()

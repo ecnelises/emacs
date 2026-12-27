@@ -13,6 +13,7 @@
           current-scope scope-procedure scope-track! scope-binding! with-scope unload-scope! loaded-scopes)
   (import (chezscheme) (cf scope) (cf hooks) (cf org-icalendar-options)
           (only (cf uniquify) uniquify-style? uniquify-default)
+          (only (cf whitespace) whitespace-options whitespace-default)
           (only (cf indent) python-indentation) (only (cf org-startup) org-startup-modes))
 
   (define (unload-scope! name)
@@ -107,14 +108,14 @@
   ;; Only user-defined modes belong in the scoped extension registry.
   (define (minor-modes)
     (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
-           'delete-trailing-whitespace-mode 'which-function-mode 'hi-lock-mode 'show-paren-mode
+           'delete-trailing-whitespace-mode 'whitespace-mode 'which-function-mode 'hi-lock-mode 'show-paren-mode
            (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
     (unless (and (symbol? name)
                  (case name
                    ((auto-revert-mode global-auto-revert-mode desktop-save-mode case-fold-search
-                     dabbrev-check-other-buffers dabbrev-case-replace delete-trailing-lines
+                     dabbrev-check-other-buffers dabbrev-case-replace delete-trailing-lines show-trailing-whitespace
                      hi-lock-auto-select-face show-paren-highlight-openparen
                      show-paren-when-point-inside-paren show-paren-when-point-in-periphery) (boolean? value))
                    ((show-paren-style) (memq value '(parenthesis expression mixed)))
@@ -137,6 +138,9 @@
                    ((auto-revert-interval) (and (real? value) (<= 0.1 value 3600)))
                    ((fill-column) (and (fixnum? value) (<= 1 value 100000)))
                    ((comment-column) (or (not value) (and (fixnum? value) (<= 0 value 100000))))
+                   ((whitespace-style)
+                    (and (list? value) (for-all (lambda (x) (memq x whitespace-options)) value)))
+                   ((whitespace-line-column) (or (not value) (and (fixnum? value) (<= 1 value 100000))))
                    ((compilation-column-unit) (memq value '(auto scalar utf-8 utf-16 display)))
                    ((fill-prefix) (or (not value) (string? value)))
                    ((uniquify-buffer-name-style) (uniquify-style? value))
@@ -371,6 +375,10 @@
                 '(show-paren-distance . 102400)
                 '(delete-trailing-lines . #t)
                 '(delete-trailing-whitespace-mode . #f)
+                '(show-trailing-whitespace . #f)
+                '(whitespace-mode . #f)
+                (cons 'whitespace-style whitespace-default)
+                '(whitespace-line-column . 80)
                 '(org-babel-min-lines-for-block-output . 10)
                 '(org-babel-uppercase-example-markers . #f)
                 '(org-src-preserve-indentation . #f)

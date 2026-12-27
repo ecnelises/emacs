@@ -193,7 +193,7 @@
           (send-org-layout id headings))
         (unless (and same-text? same-folds?) (send-folds id folds)))
 
-      (define highlights (hi-lock-settings))
+      (define highlights (display-highlights view point))
       (define window
         (begin (input-phase "layout") (layout!) (input-phase "laid-out")
                (and (windowed-display? mode (view 'size) (buffer-value 'syntax-highlighting) highlights)

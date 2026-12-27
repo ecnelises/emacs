@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Check saved bytes, selection, undo and Save All with whitespace commands."""
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 from editor_pty import editor, redo, save, undo
@@ -18,6 +19,41 @@ switch, mark, end = b"\x18\x1b[C", b"\x00", b"\x1b>"
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
     path = root / "demo.txt"
+    # Check the painted runs, not just the command's echo area. Point
+    # suppresses a warning at EOL, including before the CR in CRLF.
+    source = "first  \r\nsecond\t \r\nlast\n"
+    warn = rb"\x1b\[48;5;\d+m"
+    with editor(path, source) as (send, check):
+        shown = send(mx("toggle-trailing-whitespace"), b"Showing trailing whitespace")
+        assert re.search(b"first" + warn + b"  ", shown), shown[-500:]
+        assert re.search(b"second" + warn + b"   ", shown)
+        end_line = send(b"\x05", b"1:8")
+        assert b"first  " in end_line and not re.search(b"first" + warn, end_line)
+        previous = send(b"\x02", b"1:7")
+        assert re.search(b"first" + warn, previous)
+        send(mx("toggle-trailing-whitespace"), b"Hiding trailing whitespace")
+        check(b"", source)
+
+    profile = """(import (cf extensions))
+        (set-default! 'syntax-highlighting #f)
+        (mode-default! 'text 'whitespace-style '(face lines-tail))
+        (mode-default! 'text 'whitespace-line-column #f)
+        (mode-default! 'text 'fill-column 5)"""
+    source = "甲e\u0301👩‍💻XX\r\nx\tz\r\n"
+    with editor(path, source, profile) as (send, check):
+        active = send(mx("global-whitespace-mode"), b"Global Whitespace mode on")
+        assert re.search("👩‍💻".encode() + warn + b"XX", active)
+        assert re.search(b"x" + warn + b"       z", active)
+        send(mx("whitespace-toggle-options"), b"Whitespace option")
+        tabs = send(b"tabs\r", b"Whitespace tabs on")
+        assert re.search(b"x" + warn + b"       " + rb"\x1b\[0m" + warn + b"z", tabs)
+        send(b"\x150" + mx("whitespace-mode"), b"Whitespace mode off")
+        send(mx("global-whitespace-mode"), b"Global Whitespace mode off")
+        send(mx("global-whitespace-mode"), b"Global Whitespace mode on")
+        local = send(mx("whitespace-mode"), b"Whitespace mode on")
+        assert re.search(warn + b"XX", local)
+        check(b"", source)
+
     source = "汉字\tx\r\ne\u0301\ty\n👩‍💻\tz\n\t\tA"
     expanded = "汉字    x\r\ne\u0301       y\n👩‍💻      z\n                A"
     with editor(path, source) as (_, check):

@@ -484,6 +484,29 @@ buffer-local keys, so `C-x b`, `C-x 2`, `C-s` and `M-w` work in it.
 - `q` in Dired runs `quit-window` and keeps the buffer. Close it with
   `C-x k`. `C-x C-s` reports that nothing needs saving.
 
+## Whitespace mode
+
+Replace `(setq-default show-trailing-whitespace t)` in Elisp with
+`(set-default! 'show-trailing-whitespace #t)` in a Scheme profile.
+For detailed highlighting in individual modes, use
+
+```scheme
+(import (cf extensions))
+(mode-default! 'ocaml 'whitespace-mode #t)
+(mode-default! 'ocaml 'whitespace-style
+  '(face tabs trailing space-before-tab lines-tail missing-newline-at-eof))
+(mode-default! 'ocaml 'whitespace-line-column #f)
+(define-face! 'whitespace-trailing 'hi-pink)
+```
+
+`face` enables colored spans. Choose `spaces` (including nonbreaking
+spaces), `tabs`, `trailing`, `space-before-tab`, `space-after-tab` and
+`big-indent` (four consecutive tabs or 32 consecutive spaces).
+`lines` marks the entire long line, `lines-tail` only the overflowing
+part. The limit is 80 display columns by default. Set it to `#f` to
+follow `fill-column`. `missing-newline-at-eof` marks the final
+character if the buffer ends without a newline.
+
 ## Show Paren
 
 Show Paren is enabled by default in editing buffers. Put point just

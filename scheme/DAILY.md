@@ -709,6 +709,19 @@ text Tab between spaces and a literal tab. See [keys](KEYS.md).
 
 ### Whitespace
 
+`M-x whitespace-mode` shows tabs, spaces before tabs, trailing space,
+text beyond column 80 and a missing final newline. Use
+`M-x whitespace-toggle-options` to change a style in this buffer.
+`global-whitespace-mode` and `global-whitespace-toggle-options` change
+the defaults. Buffer and major mode overrides still take precedence.
+
+To see only trailing spaces and tabs use `M-x toggle-trailing-whitespace`.
+This leaves the end of the line unmarked while you type there. The
+`trailing` style of Whitespace mode also marks the line at point.
+Neither display option edits or saves text. See the
+[Scheme settings](EXTENSIONS.md#whitespace-mode) for style names and
+the equivalent of Elisp's `show-trailing-whitespace`.
+
 Run `M-x tabify` or `M-x untabify` on a region or the accessible buffer.
 Both count display columns from the start of each line, with stops every
 eight columns. `M-x whitespace-cleanup` normalizes leading indentation

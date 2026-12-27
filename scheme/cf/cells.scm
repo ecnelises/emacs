@@ -2,7 +2,7 @@
 ;; Keep terminal rendering and Org table padding on the same Unicode
 ;; width rules. Resolve the native functions only when text is measured.
 (library (cf cells)
-  (export cell columns cjk?)
+  (export cell columns column-limit cjk?)
   (import (chezscheme))
 
   ;; In prose these characters also admit breaks without a space.
@@ -33,6 +33,13 @@
                (if (and (< j (string-length s)) (memq (char-general-category (string-ref s j)) '(Mn Me)))
                    (loop (+ 1 j))
                    (values (if (> n 1) 2 ((force width) code)) (substring s i j) j)))))))
+
+  ;; Stop before the first cluster which would extend past COL.
+  (define (column-limit s start end col)
+    (let loop ((i start) (x 0))
+      (if (>= i end) end
+          (let-values (((w glyph j) (cell s i x)))
+            (if (> (+ x w) col) i (loop j (+ x w)))))))
 
   (define (columns s)
     (let loop ((i 0) (x 0))

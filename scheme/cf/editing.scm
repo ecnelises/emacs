@@ -12,10 +12,7 @@
           (else (- limit 1))))
 
   (define (column-offset s col)
-    (let loop ((i 0) (x 0))
-      (if (>= i (string-length s)) i
-          (let-values (((w glyph j) (cell s i x)))
-            (if (> (+ x w) col) i (loop j (+ x w)))))))
+    (column-limit s 0 (string-length s) col))
 
   ;; The text model uses scalar offsets. Movement and deletion also
   ;; respect CRLF and the clusters used by the terminal cell renderer.

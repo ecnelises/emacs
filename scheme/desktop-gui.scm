@@ -299,7 +299,7 @@
               ((>= cursor (+ top height)) (set! top (+ 1 (- cursor height))))))
       (let* ((stop (min total (+ top height)))
              (syntax? (buffer-value 'syntax-highlighting))
-             (highlights (hi-lock-settings))
+             (highlights (display-highlights view p))
              (parens (and active? (not home)
                           (paren-spans (view 'stamp slot) p
                             (lambda (q) (display-visible? view folds top stop q)))))
