@@ -245,6 +245,10 @@ wmain (int argc, wchar_t **argv)
              return input && IsWindowVisible (input) && IsWindowEnabled (input);
            }))
       return false;
+    auto list = FindWindowExW (dialog, nullptr, L"ListBox", nullptr);
+    if (!list || !SendMessageTimeoutW (list, LB_GETCOUNT, 0, 0, SMTO_ABORTIFHUNG, 2000, &result)
+        || LRESULT (result) <= 0)
+      return false;
     return SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (name),
                                 SMTO_ABORTIFHUNG, 2000, &result) && result
            && PostMessageW (dialog, WM_COMMAND, IDOK, 0)

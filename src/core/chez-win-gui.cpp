@@ -911,8 +911,6 @@ try
   picker.hwnd = dialog;
   SetWindowTextW (dialog, name.c_str ());
   EnableWindow (editor->hwnd, FALSE);
-  ShowWindow (dialog, SW_SHOW);
-  SetFocus (GetDlgItem (dialog, ID_GUI_INPUT));
   return 1;
 }
 catch (...) { return 0; }
@@ -954,6 +952,13 @@ try
   SendMessageW (list, WM_SETREDRAW, TRUE, 0);
   InvalidateRect (list, nullptr, TRUE);
   picker.action.reset ();
+  // Initializing the query can replace text and clear EN_CHANGE.
+  // Accept input only once the first set of choices is ready.
+  if (!IsWindowVisible (picker.hwnd))
+    {
+      ShowWindow (picker.hwnd, SW_SHOW);
+      SetFocus (input);
+    }
   while (!picker.action)
     {
       MSG msg;
