@@ -109,8 +109,8 @@
                 (view 'to-utf16 (vector-ref (car rows) i)))))
           (workbench-style id (car home) data n))))
 
-    (define (visible-groups id folds)
-      (let ((bounds (make-bytevector 16)) (hidden (fold-lines view folds)))
+    (define (visible-groups id folds stamp)
+      (let ((bounds (make-bytevector 16)) (hidden (fold-lines view folds stamp)))
         (define (row offset)
           (visible-line hidden
             (vector-ref (view 'line-at
@@ -194,7 +194,7 @@
       (define window
         (begin (input-phase "layout") (layout!) (input-phase "laid-out")
                (and (buffer-value 'syntax-highlighting) (windowed-syntax? mode (view 'size))
-                    (visible-groups id folds))))
+                    (visible-groups id folds (cadr rev)))))
       (define rectangle (rectangle-columns view point mark))
       (define attributes (list focus marks diagnostics (runtime-ref 'faces) rectangle semantic
                                (syntax-grammar-directory mode)))

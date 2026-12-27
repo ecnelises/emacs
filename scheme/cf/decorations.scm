@@ -4,10 +4,12 @@
 (library (cf decorations)
   (export define-face! set-overlay-group! set-overlay! remove-overlay! overlays-at clear-overlays!
           display-stamp rebase-display! display-ranges reveal-point! reveal-range! clear-folds! fold-restorer
-          fold-lines step-line visible-line scroll-peer! fold-commands buffer-folds visible-target
+          fold-lines step-line visible-line folded-row fold-at-end fold-edge
+          scroll-peer! fold-commands buffer-folds visible-target
           merge-spans diagnostic-spans display-container-ranges! fold-org-entries!
           set-visibility! set-row-visibility!)
-  (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf org-outline) (cf org-startup) (cf org-visibility)
+  (import (chezscheme) (cf runtime) (cf interactive) (cf json) (cf fold-index)
+          (cf org-outline) (cf org-startup) (cf org-visibility)
           (only (cf org-table) org-enter-field) (cf display-state) (cf org-tex) (cf org-preview) (only (cf arguments) current-prefix-argument universal-prefix?)
           (only (cf org-font-lock) org-faces))
 
@@ -17,7 +19,8 @@
   ;; Point may sit on either side of the ellipsis. Stop on the near edge
   ;; first, then cross it without unfolding the text.
   (define (visible-target ctx p q)
-    (let ((r (find (lambda (r) (< (car r) q (cdr r))) (buffer-folds ctx))))
+    (let* ((ranges (buffer-folds ctx))
+           (r (and (pair? ranges) (fold-containing ranges (ctx 'stamp) (ctx 'view 'scope) q))))
       (cond ((not r) q)
             ((< p (car r)) (car r)) ((> p (cdr r)) (cdr r))
             ((< p q) (cdr r)) (else (car r)))))
@@ -191,10 +194,11 @@
     (let ((state (display-state id stamp scope)))
       (when state
         (let* ((old (vector-ref state 3))
-               (next (remp (lambda (r) (or (< (car r) p (cdr r))
-                                          (and m (< (car r) m (cdr r))))) old)))
-          (unless (= (length next) (length old))
-            (store! id stamp scope (vector-ref state 2) next))))))
+               (point (fold-containing old stamp scope p))
+               (mark (and m (fold-containing old stamp scope m))))
+          (when (or point mark)
+            (store! id stamp scope (vector-ref state 2)
+                    (remp (lambda (r) (or (eq? r point) (eq? r mark))) old)))))))
 
   (define (before-line text i)
     (- i (if (and (>= i 2) (char=? #\return (string-ref text (- i 2)))) 2 1)))
@@ -606,23 +610,11 @@
             (ctx 'apply (vector (vector (min p (or m p)) (max p (or m p)) "\t"))
                  (+ 1 (min p (or m p))) #f) "")))))
 
-  ;; TTY coordinates are logical line numbers. A hidden interval starts at
-  ;; a heading's line end and includes the body up to the last line end.
-  (define (fold-lines view ranges)
-    (define (row p) (vector-ref (view 'line-at p) 0))
-    (map (lambda (r) (cons (row (car r)) (row (cdr r)))) ranges))
-  (define (visible-line folds row)
-    (- row (fold-left (lambda (n r) (+ n (max 0 (- (min row (cdr r)) (car r))))) 0 folds)))
-  (define (step-line folds row)
-    (let loop ((rs folds) (v row))
-      (if (or (null? rs) (<= v (caar rs))) v
-          (loop (cdr rs) (+ v (- (cdar rs) (caar rs)))))))
-
   ;; Scrolling a second pane must use that pane's folds, height and
   ;; independent point, even when both windows display the same buffer.
   (define (scroll-peer! view viewport pane slot id delta pages?)
     (let*-values (((marks ranges) (display-ranges id (view 'stamp slot) (view 'scope slot)))
-                  ((folds) (fold-lines view ranges))
+                  ((folds) (fold-lines view ranges (view 'stamp slot)))
                   ((top height set-top!) (viewport folds pane))
                   ((p mark) (view 'pane-selection pane slot))
                   ((info) (view 'line-at p))
