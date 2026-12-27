@@ -51,6 +51,15 @@ with TemporaryDirectory() as tmp:
         check(column(8) + all_text + fill, literal + "a b c d\ne f g")
         check(undo, literal + "a b c d e f g")
 
+    raw = ("+++\ntitle = \"many words with spaces\"\n+++\n"
+           "<!--\n\nleave these words alone\n-->\n"
+           "$$\n\\sum x = y + 10\n$$\n"
+           "<pre>\n\none two three four five\n</pre>\n")
+    with editor(path, raw + "one two three") as (send, check):
+        check(column(8) + all_text + fill, raw + "one two\nthree")
+        check(undo, raw + "one two three")
+        check(b"\x07\x1b<" + b"\x0e" * 5 + fill, raw + "one two three")
+
     with editor(path, "这是一段中文，下一句话。还有第三行！\n") as (send, check):
         check(column(10) + fill, "这是一段中\n文，下一句\n话。还有第\n三行！\n")
 

@@ -453,7 +453,7 @@
 
   ;; Keep embedded definitions and diagnostics out of the prose index.
   ;; Like the host document, fenced source uses the window-safe lexer.
-  (define (markdown text prior emit paint)
+  (define (markdown text base prior emit paint)
     (markdown-styles text emit prior
       (and (or paint (not emit))
            (lambda (mode a b context)
@@ -462,7 +462,7 @@
                    (vector-for-each
                      (lambda (v) (paint (vector-ref v 0) (vector-ref v 1) (vector-ref v 2)))
                      (syntax-window mode source a context))
-                   (advance-syntax source a context mode)))))))
+                   (advance-syntax source a context mode))))) base))
 
   ;; Redisplay never sends a fragment to a whole-document parser, or
   ;; publishes a diagnostic for a delimiter outside the visible slice.
@@ -474,7 +474,7 @@
        (let ((next #f))
          ((if (eq? mode 'ocaml) ocaml-lex dune-lex) text #f #f previous (lambda (s) (set! next s)))
          next))
-      ((markdown) (markdown text previous #f #f))
+      ((markdown) (markdown text base previous #f #f))
       ((diff dired git-rebase outline rst latex plain-tex) #f)
       (else
        (let ((next #f))
@@ -492,7 +492,7 @@
       ((scribble) (scribble-lex text base context emit #f))
       ((dune) (dune-lex text emit #f context #f))
       ((ocaml) (ocaml-lex text emit #f context #f))
-      ((markdown) (markdown text context emit paint))
+      ((markdown) (markdown text base context emit paint))
       ((diff dired git-rebase outline rst latex plain-tex) (document-styles mode text emit))
       (else (lex-other (grammar mode) text emit #f context #f)))
     (list->vector (reverse spans)))
@@ -512,7 +512,7 @@
     (let ((native? (and (not (eq? mode 'markdown)) (parse (grammar mode) s emit))))
       (unless native?
         (case mode
-          ((markdown) (markdown s #f emit (and paint? paint)))
+          ((markdown) (markdown s 0 #f emit (and paint? paint)))
           ((scribble)
            (set! issue
              (scribble-lex s 0 #f emit #f

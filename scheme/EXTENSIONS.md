@@ -547,8 +547,9 @@ a Scheme string. Set `hi-lock-auto-select-face` to skip the face prompt.
 
 Use `M-s h w` (`hi-lock-write-interactive-patterns`, also `C-x w b`)
 to insert your current patterns as comments above the current line.
-The command leaves a leading shebang, language or XML declaration in
-place. Save the buffer as usual. To migrate an Elisp Hi Lock comment,
+The command leaves a leading shebang, language or XML declaration
+and Markdown metadata in place. Save the buffer as usual.
+To migrate an Elisp Hi Lock comment,
 write a JSON array with the kind, pattern, face and capture number.
 Use 0 for the whole match. For example, in Scheme or Racket write
 

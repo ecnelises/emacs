@@ -7,6 +7,7 @@
           (only (cf orderless) orderless-filter orderless-exact-filter)
           (only (cf hi-lock) hi-lock-settings hi-lock-spans highlight-spans)
           (only (cf show-paren) make-paren-highlighter)
+          (only (cf markdown-blocks) markdown-underline?)
           (only (cf org-font-lock) make-org-fontifier make-org-context))
   (define (workbench-spans layout point)
     (define spans '())
@@ -168,7 +169,15 @@
     (let* ((line (vector-ref (view 'line-at pos) 0))
            (row (visible-line folds line)))
       (and (<= top row) (< row bottom) (= (step-line folds row) line))))
-  (define (window-styles view window limit render)
+  (define (window-styles view window limit render . continuation)
+    ;; A Setext title and its underline need to be lexed together.
+    (define (split first last)
+      (let* ((mid (quotient (+ first last) 2))
+             (r (and (pair? continuation) (car continuation) (view 'line-range (+ mid 1)))))
+        (if (and r (<= (- (vector-ref r 1) (vector-ref r 0)) limit)
+                 ((car continuation) (view 'read (vector-ref r 0) (vector-ref r 1))))
+            (cond ((< (+ mid 1) last) (+ mid 1)) ((< first mid) (- mid 1)) (else mid))
+            mid)))
     (define (scan first last)
       (let* ((a (vector-ref (view 'line-range first) 0))
              (b (vector-ref (view 'line-range last) 1)))
@@ -176,7 +185,7 @@
               ;; Keep an unusually long line from obscuring other lines.
               ((= first last) '#())
               (else
-               (let ((middle (quotient (+ first last) 2)))
+               (let ((middle (split first last)))
                  (vector-append (scan first middle) (scan (+ middle 1) last)))))))
     (if (not window) (render (view 'visible) 0)
         (let ((last (- (vector-ref (view 'line-at 0) 1) 1)))
@@ -217,7 +226,8 @@
                              ((and syntax? window (source-mode? mode))
                               (window-styles view window 65536
                                 (lambda (text a)
-                                  (syntax-window mode text a (source-context id stamp scope a mode)))))
+                                  (syntax-window mode text a (source-context id stamp scope a mode)))
+                                (and (eq? mode 'markdown) markdown-underline?)))
                              (else base)))
                          (matches (and highlights
                                        (window-styles view window 65536

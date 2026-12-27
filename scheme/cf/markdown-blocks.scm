@@ -3,6 +3,7 @@
 ;; number of redisplay windows or editing checkpoints.
 (library (cf markdown-blocks)
   (export markdown-blocks markdown-headings advance-markdown markdown-return markdown-language
+          markdown-front-end markdown-underline?
           md-heading-row md-heading-start md-heading-level md-heading-title
           md-heading-end md-heading-suffix md-heading-setext?
           md-item-start md-item-end md-item-check md-item-body md-item-quote?)
@@ -13,6 +14,7 @@
   (define-record-type md-item
     (fields start end check body quote?))
   (define-record-type fence (fields char width quotes))
+  (define-record-type raw (fields kind quotes end))
   (define (space? c) (memv c '(#\space #\tab)))
   (define (indent s a b)
     (if (and (< a b) (space? (string-ref s a))) (indent s (+ a 1) b) a))
@@ -20,6 +22,65 @@
     (if (and (< a b) (space? (string-ref s (- b 1)))) (trim s a (- b 1)) b))
   (define (run s a b c)
     (if (and (< a b) (char=? c (string-ref s a))) (run s (+ a 1) b c) a))
+
+  ;; A leading rule alone does not make the document a metadata block.
+  ;; Look for a YAML mapping or TOML assignment before treating headings
+  ;; and lists as data. A prefix can stop directly after the opening row.
+  (define (metadata-status s start kind)
+    (define n (string-length s))
+    (define sep (if (eq? kind 'yaml) #\: #\=))
+    (let scan ((a start))
+      (if (>= a n) (and (= a start) 'pending)
+          (let* ((lf (or (find-string s "\n" a) n)) (i (indent s a lf)))
+            (cond
+              ((or (= i lf) (char=? (string-ref s i) #\return)) #f)
+              ((char=? (string-ref s i) #\#) (scan (+ lf 1)))
+              ((and (eq? kind 'toml) (char=? (string-ref s i) #\[)) #t)
+              (else
+               (let key ((k i))
+                 (and (< k lf)
+                      (if (char=? (string-ref s k) sep)
+                          (and (> k i) (or (eq? kind 'toml) (= (+ k 1) lf)
+                                           (char-whitespace? (string-ref s (+ k 1)))))
+                          (key (+ k 1)))))))))))
+  (define (metadata? block) (and (raw? block) (memq (raw-kind block) '(yaml toml))))
+  (define (front s a b next)
+    (and (= (- b a) 3)
+         (let* ((mark (substring s a b))
+                (kind (cond ((equal? mark "---") 'yaml) ((equal? mark "+++") 'toml) (else #f)))
+                (status (and kind (metadata-status s next kind))))
+           (and status (make-raw kind 0 status)))))
+  (define (resume s prior)
+    (if (and (metadata? prior) (eq? (raw-end prior) 'pending))
+        (let* ((kind (raw-kind prior)) (status (metadata-status s 0 kind)))
+          (and status (make-raw kind 0 status)))
+        prior))
+  (define (raw-start s i b quotes)
+    (define (starts? tag)
+      (let ((end (+ i (string-length tag))))
+        (and (<= end b) (string-ci=? tag (substring s i end)))))
+    (and (< i b)
+         (case (string-ref s i)
+           ((#\$) (and (= (- b i) 2) (starts? "$$") (make-raw 'math quotes "$$")))
+           ((#\<)
+            (cond ((starts? "<!--") (make-raw 'comment quotes "-->"))
+                  ((starts? "<![CDATA[") (make-raw 'html quotes "]]>"))
+                  ((starts? "<?") (make-raw 'html quotes "?>"))
+                  (else
+                   (let loop ((tags '("<pre" "<script" "<style" "<textarea")))
+                     (and (pair? tags)
+                          (let* ((tag (car tags)) (k (+ i (string-length tag))))
+                            (if (and (starts? tag) (or (= k b) (memv (string-ref s k) '(#\> #\space #\tab))))
+                                (make-raw 'html quotes (string-append "</" (substring tag 1 (- k i)) ">"))
+                                (loop (cdr tags)))))))))
+           (else #f))))
+  (define (raw-end? block s i b)
+    (let ((part (substring s (min i b) b)))
+      (case (raw-kind block)
+        ((yaml) (member part '("---" "...")))
+        ((toml) (string=? part "+++"))
+        ((math) (string=? part "$$"))
+        (else (find-string (string-downcase part) (raw-end block) 0)))))
 
   ;; Only the first language tag can select a built-in mode. Ignore
   ;; attributes and never turn an info string into a library name.
@@ -60,7 +121,7 @@
            (closing (and (< tail b) (space? (string-ref s (- tail 1))) (cons tail b))))
       (make-md-heading a i (- j i) title (if closing (trim s title tail) b) closing #f)))
 
-  (define (setext s a i b next n)
+  (define (underline s next n)
     (and (< next n)
          (let* ((u (run s next (min n (+ next 4)) #\space))
                 (ch (and (< u n) (string-ref s u))))
@@ -69,33 +130,56 @@
                   (and (or (= end n) (char=? (string-ref s end) #\newline)
                            (and (char=? (string-ref s end) #\return) (< (+ end 1) n)
                                 (char=? (string-ref s (+ end 1)) #\newline)))
-                       (make-md-heading a i (if (char=? ch #\=) 1 2) i b (cons u j) #t)))))))
+                       (cons u j)))))))
+  (define (markdown-underline? s) (and (underline s 0 (string-length s)) #t))
+  (define (setext s a i b next n)
+    (let ((suffix (underline s next n)))
+      (and suffix (make-md-heading a i (if (char=? (string-ref s (car suffix)) #\=) 1 2) i b suffix #t))))
 
   ;; STEP sees the block kind, line start, marker bounds, trimmed content
   ;; limit and parsed heading or item. Passing #f advances only fence state.
-  (define (markdown-blocks s prior step)
+  (define (markdown-blocks s prior step . origin)
     (define n (string-length s))
+    (define first? (or (null? origin) (zero? (car origin))))
     (define (send kind a i j b data) (when step (step kind a i j b data)))
-    (let loop ((a 0) (state prior))
+    (let loop ((a 0) (state (resume s prior)))
       (if (>= a n) state
           (let* ((lf (or (find-string s "\n" a) n)) (next (+ lf 1))
                  (end (if (and (> lf a) (char=? (string-ref s (- lf 1)) #\return)) (- lf 1) lf))
-                 (b (trim s a end)))
-            (let container ((start a) (quotes 0) (quote-at #f))
+                 (b (trim s a end))
+                 (beginning? (and first? (zero? a)))
+                 (bol (if (and beginning? (char=? (string-ref s a) #\xfeff)) 1 a)))
+            (let container ((start bol) (quotes 0) (quote-at #f))
               (let* ((i (indent s start end)) (ch (and (< i b) (string-ref s i)))
                      (shallow? (and (< (- i start) 4) (= i (run s start i #\space))))
-                     (inside (and state (= quotes (fence-quotes state)) state))
+                     (inside (and state (= quotes (if (raw? state) (raw-quotes state) (fence-quotes state))) state))
                      (j (if (memv ch '(#\# #\x60 #\~)) (run s i b ch) i)) (w (- j i))
                      (block? (and shallow? (memv ch '(#\x60 #\~)) (>= w 3))))
                 (cond
+                  ((metadata? inside)
+                   (if (and (= a i) (raw-end? inside s i b))
+                       (begin (send 'metadata-end a i b b #f) (loop next #f))
+                       (begin (send 'metadata a a a b (raw-kind inside)) (loop next inside))))
+                  ((raw? inside)
+                   (send 'raw a start start b (raw-kind inside))
+                   (loop next (and (not (raw-end? inside s i b)) inside)))
                   (inside
                    (if (and block? (eqv? ch (fence-char inside)) (>= w (fence-width inside)) (= j b))
                        (begin (send 'close a i j b #f) (loop next #f))
                        (begin (send 'code a start start b #f) (loop next inside))))
+                  ((and beginning? (= i bol) (front s i b next))
+                   => (lambda (block)
+                        (send 'metadata-start a i b b (raw-kind block))
+                        (loop next block)))
                   ((and shallow? (eqv? ch #\>))
                    (let ((k (+ i 1)))
                      (container (if (and (< k end) (space? (string-ref s k))) (+ k 1) k)
                                 (+ quotes 1) i)))
+                  ((and shallow? (raw-start s i b quotes))
+                   => (lambda (block)
+                        (send 'raw a i i b (raw-kind block))
+                        (loop next (and (or (eq? (raw-kind block) 'math)
+                                            (not (raw-end? block s i b))) block))))
                   ((and block? (or (eqv? ch #\~) (= j b)
                                    (let check ((k j))
                                      (or (= k b) (and (not (char=? #\x60 (string-ref s k)))
@@ -125,7 +209,22 @@
                         (loop (+ 1 (or (find-string s "\n" next) n)) #f)))
                   (else (send 'text a i j b #f) (loop next #f)))))))))
 
-  (define (advance-markdown text base state) (markdown-blocks text state #f))
+  (define (advance-markdown text base state) (markdown-blocks text state #f base))
+  ;; Return the start of the closing row. Inserting an HTML comment
+  ;; before or inside a metadata block can change how the file is read.
+  (define (markdown-front-end s)
+    (call/cc
+      (lambda (done)
+        (let ((state
+                (markdown-blocks s #f
+                  (lambda (kind a i j b data)
+                    (case kind
+                      ((metadata-start metadata) (void))
+                      ((metadata-end) (done a))
+                      (else (done #f)))))))
+          (when (and (metadata? state) (not (eq? (raw-end state) 'pending)))
+            (error 'markdown "Unclosed Markdown metadata block"))
+          #f))))
   (define (markdown-headings text)
     (let ((out '()))
       (markdown-blocks text #f
@@ -150,15 +249,16 @@
         (if (and (> k 0) (space? (string-ref s (- k 1)))) "" " "))))
 
   ;; Return a line-local edit or #f to use ordinary newline indentation.
-  (define (markdown-return s p eol prior force?)
+  (define (markdown-return s p eol prior force? base)
     (define item #f)
-    (define code? prior)
+    (define code? #f)
     (define end (string-length s))
     (markdown-blocks s prior
       (lambda (kind a i j b data)
         (case kind
-          ((open close code) (set! code? #t))
-          ((item) (set! item data)))))
+          ((open close code raw metadata-start metadata metadata-end) (set! code? #t))
+          ((item) (set! item data)))) base)
+    (when (and prior (zero? end)) (set! code? #t))
     (cond
       (code? (when force? (error 'markdown "Inside a code block")) #f)
       ((and item (>= p (md-item-body item)))

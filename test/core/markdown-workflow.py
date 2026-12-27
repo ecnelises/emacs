@@ -26,6 +26,19 @@ with TemporaryDirectory() as tmp:
     edit("", b"\x1b\rnew", "- new")
     edit("> * [ ] ", end + b"\r", "> ")
     edit("~~~~\n~~~\n- [x] example", end + b"\rnext", "~~~~\n~~~\n- [x] example\nnext")
+    front = ("---\r\ntitle: A long title\r\n# ignored\r\n"
+             "drafts:\r\n- [ ] not a task\r\n...\r\n"
+             "<!--\r\n## hidden\r\n- [x] another\r\n-->\r\n"
+             "<pre>\r\n# sample\r\n- [ ] code\r\n</pre>\r\n")
+    visible = "# Visible\r\n- [ ] work\r\n"
+    edit(front + visible, all_text + toggle, front + visible.replace("[ ]", "[x]"))
+    edit(front + visible, next_heading + b"!", front + "!" + visible)
+    edit(front + visible, b"\x0e" * 4 + b"\x05\rvalue",
+         front.replace("a task", "a task\r\nvalue") + visible)
+    with editor(root / "metadata.md", front + visible) as (send, check):
+        send(cc + b"\x131", b"Inside a literal Markdown block")
+        check(b"", front + visible)
+    edit("---\n# First\n\nBody\n", next_heading + b"!", "---\n!# First\n\nBody\n")
     with editor(root / "tasks.txt", "- note") as (_, check):
         check(mx("gfm-mode") + toggle, "- [ ] note")
         check(cc + b"\x18\x02", "- [x] note")

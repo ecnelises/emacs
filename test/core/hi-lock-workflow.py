@@ -71,6 +71,7 @@ with TemporaryDirectory() as tmp:
         ("scrbl", "#lang scribble/manual\r\n", "@; ", ""),
         ("ml", "", "(* ", " *)"),
         ("md", "", "<!-- ", " -->"),
+        ("md", "---\r\ntitle: 示例\r\n---\r\n", "<!-- ", " -->"),
         ("css", "", "/* ", " */"),
         ("py", "#!/usr/bin/env python3\r\n", "# ", ""),
     ]:

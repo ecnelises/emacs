@@ -37,7 +37,7 @@
 
   ;; Give an indented list continuation a chance to match its item,
   ;; even if it would be an indented code block outside the list.
-  (define (read-lines s prior)
+  (define (read-lines s prior base)
     (define n (string-length s))
     (define lines '())
     (define fenced? prior)
@@ -71,7 +71,8 @@
            (if (md-item-quote? entry)
                (add a (md-item-body entry) b #f #f)
                (add a i b entry #f)))
-          (else (set! fenced? #f)))))
+          (else (set! fenced? #f))))
+      base)
     (reverse lines))
 
   (define (paragraphs lines visit)
@@ -180,7 +181,7 @@
     (define start (edge view info -1))
     (define end (edge view (if region? (view 'line-at (- hi 1)) info) 1))
     (define text (view 'read start end))
-    (define rows (read-lines text (state view start)))
+    (define rows (read-lines text (state view start) start))
     (define edits '())
     (define (emit i j gap)
       (set! edits (cons (vector (+ start i) (+ start j) gap) edits)))
@@ -236,7 +237,7 @@
       (display (substring text last i) out)
       (display gap out)
       (set! last j))
-    (paragraphs (read-lines text (state view start))
+    (paragraphs (read-lines text (state view start) start)
       (lambda (first final lines)
         (when (and (<= (line-start first) from) (< from (line-next final)))
           (let ((here (find (lambda (row) (= (line-start row) from)) lines)))

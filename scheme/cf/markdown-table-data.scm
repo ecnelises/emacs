@@ -46,7 +46,8 @@
             (when cells
               (let* ((prefix (substring s 0 start))
                      (depth (length (filter (lambda (c) (char=? c #\>)) (string->list prefix)))))
-                (set! out (make-row base (+ base n) prefix depth cells eol))))))))
+                (set! out (make-row base (+ base n) prefix depth cells eol))))))
+        base))
     out)
 
   (define (rule s)

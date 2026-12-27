@@ -533,6 +533,13 @@ The editor and highlighter track the width and nesting of code fences
 so examples in a quoted code block stay literal. Use `M-g i` to jump to
 an ATX or Setext heading.
 
+At the start of the file, a YAML mapping between `---` lines or TOML
+assignments between `+++` lines receive their own syntax colors.
+YAML can also end with `...`. Use a blank line after a leading horizontal
+rule to separate it from a paragraph that looks like metadata. Markdown
+commands skip this metadata, HTML comment blocks, raw `pre`, `script`,
+`style` and `textarea` blocks, and math between standalone `$$` lines.
+
 `M-q` (`markdown-fill-paragraph`) reflows a paragraph or selected
 prose at the display width set by `C-x f`. It keeps adjacent list
 items separate and aligns continuation text under the first word,

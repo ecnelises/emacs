@@ -16,6 +16,7 @@
         (only (cf mode-line) mode-line-caption mode-line-guides)
         (only (cf which-func) which-function-label)
         (only (cf show-paren) make-paren-highlighter)
+        (only (cf display) make-decoration-styler)
         (cf markdown-fill)
         (only (cf runtime) with-buffer active-minor-modes mode-enabled? set-mode! set-local! mode-default!))
 (putenv "CHEZ_EDITOR_PROFILE" (path-build root "init.scm"))
@@ -377,6 +378,19 @@
         (set-local! 'case-fold-search #f)
         (check "" (which-function-label view 0 11 #f 'mode))))))
 
+;; The viewport splits the 480-line scan just between a Setext title
+;; and its underline. Keep the heading face across the size threshold.
+(let* ((row (string-append (make-string 170 #\x) "\r\n"))
+       (body (apply string-append (make-list 239 row)))
+       (n (string-length body)))
+  (example "large.md" (string-append body "Title\r\n-----\r\n" body)
+    (lambda (run view text bounds undo)
+      (define (workspace op i) (case op ((id) i) ((mode) (mode-for-file "large.md"))))
+      (define decorate (make-decoration-styler workspace view))
+      (with-buffer (gensym) 'markdown
+        (lambda ()
+          (check (vector (vector n (+ n 5) #x120) (vector (+ n 7) (+ n 12) 1))
+                 (decorate 0 #f '() #f #t '(2) #f #f #f)))))))
 (define (refill-markdown source width expected)
   (example "test.md" source
     (lambda (run view text bounds undo)

@@ -211,6 +211,13 @@
           (verify a b text prior)
           (loop (cdr chunks) b next)
           (verify a b text prior)))))
+  (split 'markdown "\xfeff;---\r\n" "title: \"主题\"\r\n" "# hidden\r\n- [ ] later\r\n"
+         "...\r\n" "# Real\r\n<!-- hidden\r\n" "## ignored\r\n" "-->\r\n[link](doc)\r\n")
+  (split 'markdown "+++\nowner = \"A\"\n" "[section]\nname = 'x'\n" "+++\n# Page\n"
+         "<SCRIPT type=\"module\">\n" "[literal](x)\n" "</script>\n"
+         "$$\n" "# not a title\n" "$$\n# Real\n")
+  (split 'markdown "---\n" "# Visible\n" "Body\n---\ntitle: text\n## Also visible\n")
+  (split 'markdown "> <!-- hidden\n" "> ~~~racket\n" "> -->\n# Body\n" "<pre>\n" "# in code\n</PRE>\n")
   (split 'cpp "int value; /* 注释😀\n" "int ignored;\n" "*/ auto s = u8R\"tag(\n"
          "\" )other\" /*\n" ")tag\";\nint next = 1'000;\n")
   (split 'python "s = \"\"\"中\n" "def ignored():\n" "x\\\"\"\"y\n" "\"\"\"\ndef run():\n")
@@ -542,6 +549,15 @@
   (check (equal? (map cdr (syntax-definitions data)) '("package" "a.\"b]c\"")))
   (check (= 1 (length (filter (lambda (row) (= (vector-ref row 2) 3))
                               (vector->list (syntax-styles data)))))))
+(let* ((s (string-append "---\ntitle: Notes\n# comment\ntags:\n- [ghost](a)\ndescription: |\n  ---\n"
+                         "  # inside\n...\n<!--\n# Old\n[comment](b)\n-->\n"
+                         "<pre class=\"box\">\n## Example\n[code](c)\n</pre>\n"
+                         "$$\n# Equation\n$$\n# Body\n[real](d)\n"))
+       (data (analyze-source 'markdown s))
+       (index (markdown-link-index s)))
+  (check (equal? (map cdr (syntax-definitions data)) '("Body")))
+  (check (equal? (map (lambda (x) (markdown-link-target index x)) (vector->list (md-links index)))
+                 '("d"))))
 (let* ((line "[nested [label] \\]](a(b)/c.md#part \"a title\")")
        (text (string-append "~~~\n[not](here)\n~~~\n\\[escaped](file) " line "\n"
                             "\x60;\x60;[no](inner \x60; tick)\x60;\x60; ![alt](img\\(1\\).png) [R ef][]\n"

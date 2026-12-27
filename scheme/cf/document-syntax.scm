@@ -76,7 +76,7 @@
   ;; Keep Markdown a prose mode. Scan inline spans only within a line
   ;; and consume code as one unit, so its contents cannot start markup.
   (define-record-type md-state (fields fence language syntax))
-  (define (markdown-styles s emit prior code)
+  (define (markdown-styles s emit prior code base)
     (define n (string-length s))
     (define mode (and prior (md-state-language prior)))
     (define inner (and prior (md-state-syntax prior)))
@@ -129,8 +129,9 @@
     (define (style kind a i j b data)
       (case kind
         ((open) (emit i j 3) (when (< j b) (emit j b #x300)))
-        ((close rule) (emit i b 3))
-        ((code) (when (< a b) (emit a b #x200)))
+        ((close rule metadata-start metadata-end) (emit i b 3))
+        ((raw) (when (< a b) (emit a b (if (eq? data 'comment) 3 #x200))))
+        ((code metadata) (when (< a b) (emit a b #x200)))
         ((item) (emit i j 33) (inline j b))
         ((heading)
          (let ((title (md-heading-title data)) (end (md-heading-end data))
@@ -140,12 +141,14 @@
            (when suffix (emit (car suffix) (cdr suffix) 1))))
         (else (inline i b))))
     (define (block kind a i j b data)
+      (unless (memq kind '(code metadata))
+        (flush a) (set! mode #f) (set! inner #f))
       (case kind
-        ((open) (set! mode (and code (zero? data) (markdown-language s j b))) (set! inner #f))
-        ((close) (flush a) (set! mode #f) (set! inner #f)))
-      (cond ((and mode (eq? kind 'code)) (unless body (set! body a)))
+        ((open) (set! mode (and code (zero? data) (markdown-language s j b))))
+        ((metadata) (set! mode (and code data))))
+      (cond ((and mode (memq kind '(code metadata))) (unless body (set! body a)))
             (emit (style kind a i j b data))))
-    (let ((fence (markdown-blocks s (and prior (md-state-fence prior)) block)))
+    (let ((fence (markdown-blocks s (and prior (md-state-fence prior)) block base)))
       (flush n)
       (and fence (make-md-state fence mode inner))))
 

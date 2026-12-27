@@ -203,6 +203,7 @@
                          (< start row) (<= row (car (md-heading-suffix data)))))
             (case kind
               ((code open close) (fail "Inside a code block"))
+              ((raw metadata-start metadata metadata-end) (fail "Inside a literal Markdown block"))
               ((heading) (set! current data))
               (else (set! at i))))))
       (if current

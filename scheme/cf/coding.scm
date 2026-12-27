@@ -185,7 +185,7 @@
            (state (if context (context advance-markdown start)
                       (advance-markdown (editor-query v 'read 0 start) 0 #f)))
            (edit (markdown-return (editor-query v 'read start stop)
-                                  (- (min p stop) start) eol state force?)))
+                                  (- (min p stop) start) eol state force? start)))
       (cond (edit (insert! v (+ start (vector-ref edit 0)) (+ start (vector-ref edit 1))
                            (vector-ref edit 2)))
             (else (insert! v p p (string-append eol (editor-query v 'read start head)))))))
