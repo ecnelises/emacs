@@ -14,10 +14,10 @@ import tempfile
 import termios
 import time
 
-from chez_source import source_command
+from chez_source import source_command, startup_timeout
 
 embedded = sys.argv[1] == "--embedded"
-startup_timeout = int(os.environ.get("CHEZ_TEST_STARTUP_TIMEOUT", 3 if embedded else 15))
+startup_limit = 3 if embedded else 15
 if embedded:
     chez = Path(sys.argv[2]).resolve()
     scheme = Path(sys.argv[3]).resolve()
@@ -63,10 +63,11 @@ def editor(*paths, crash=False, greeting=b"C-x C-s save", launch=None, env=None)
         tty = Screen(master)
         tty.resize(12, 90)
         original = termios.tcgetattr(slave)
+        timeout = startup_timeout(launch or command, startup_limit)
         with subprocess.Popen([*(launch or command), *paths], stdin=slave, stdout=slave,
                               stderr=slave, env=env) as child:
             try:
-                tty.expect(greeting, startup_timeout)
+                tty.expect(greeting, timeout)
                 yield tty
                 if crash:
                     child.kill()
@@ -116,7 +117,8 @@ with tempfile.TemporaryDirectory() as tmp:
         with editor(launch=launch) as tty:
             tty.send(quit_keys)
         os.utime(script, ns=(compiled, compiled + 1_000_000_000))
-        result = subprocess.run(launch, capture_output=True, timeout=startup_timeout, check=True)
+        result = subprocess.run(launch, capture_output=True, timeout=startup_timeout(launch, startup_limit),
+                                check=True)
         assert result.stdout == b"edited entry", result
         shutil.rmtree(local)
     # One descriptor supplies nested prefixes, live key help and M-x.
@@ -917,7 +919,8 @@ with tempfile.TemporaryDirectory() as tmp:
             time.sleep(.03)
 
     def refused(marker, *args):
-        r = subprocess.run([*command, *args], capture_output=True, timeout=startup_timeout)
+        r = subprocess.run([*command, *args], capture_output=True,
+                           timeout=startup_timeout(command, startup_limit))
         assert r.returncode and marker in r.stderr, r.stderr
 
     # Names that look like paths still have independent scratch locks.

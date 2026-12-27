@@ -13,10 +13,9 @@ import tempfile
 import termios
 import time
 
-from chez_source import source_command
+from chez_source import source_command, startup_timeout
 
 embedded = sys.argv[1] == "--embedded"
-startup_timeout = int(os.environ.get("CHEZ_TEST_STARTUP_TIMEOUT", 8 if embedded else 15))
 if embedded:
     cmd = [Path(sys.argv[2]).resolve(), "-nw"]
     scheme = Path(sys.argv[3]).resolve()
@@ -43,9 +42,10 @@ def editor(*paths):
 
     try:
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 15, 135, 0, 0))
+        timeout = startup_timeout(cmd, 8 if embedded else 15)
         with subprocess.Popen([*cmd, *paths], env=env, stdin=slave, stdout=slave, stderr=slave) as child:
             try:
-                send(b"", b"C-x C-s save", startup_timeout)
+                send(b"", b"C-x C-s save", timeout)
                 yield send
                 send(b"\x18\x03", b"\x1b[?1049l")
                 assert child.wait(timeout=3) == 0
