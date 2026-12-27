@@ -152,25 +152,16 @@ desktop_terminal (const wchar_t *editor, const wchar_t *file)
   struct Key { WORD code; wchar_t ch = 0; WORD repeat = 1; DWORD mods = 0; };
   // A console host can send virtual cursor keys with no UnicodeChar.
   // Combined repeat counts apply to the entire scalar or key sequence.
-  constexpr Key sequence[] = {
+  constexpr Key movement[] = {
     {'A', L'a', 2}, {0, 0xd83d, 2}, {0, 0xde00, 2}, {VK_LEFT, 0, 2},
     {VK_SPACE, 0, 1, ctrl}, {VK_RIGHT}, {'1', L'!'},
-    {VK_RIGHT, 0, 1, ctrl}, {'X', L'X'}, {VK_HOME}, {VK_DELETE, 0, 2},
-    {'3', L'#'},
+    {VK_RIGHT, 0, 1, ctrl}, {'X', L'X'}, {VK_HOME}, {VK_DELETE, 0, 2}
+  };
+  constexpr Key edit[] = {
+    {VK_F3}, {'3', L'#'}, {VK_F4},
     {'X', L'\030', 1, ctrl}, {'S', L'\023', 1, ctrl},
     {'X', L'\030', 1, ctrl}, {'C', L'\003', 1, ctrl}
   };
-  INPUT_RECORD keys[std::size (sequence)] {};
-  for (size_t i = 0; i < std::size (sequence); ++i)
-    {
-      keys[i].EventType = KEY_EVENT;
-      auto &key = keys[i].Event.KeyEvent;
-      key.bKeyDown = TRUE;
-      key.wRepeatCount = sequence[i].repeat;
-      key.dwControlKeyState = sequence[i].mods;
-      key.wVirtualKeyCode = sequence[i].code;
-      key.uChar.UnicodeChar = sequence[i].ch;
-    }
   DWORD count, code;
   // Drag across the middle two letters of "last" on the second row.
   INPUT_RECORD drag[3] {};
@@ -186,8 +177,21 @@ desktop_terminal (const wchar_t *editor, const wchar_t *file)
   auto send = [&] (INPUT_RECORD *data, DWORD size) {
     return WriteConsoleInputW (input.value, data, size, &count) && count == size;
   };
-  constexpr DWORD moves = DWORD (std::size (keys)) - 5;
-  return input && send (keys, moves) && send (drag, 3) && send (keys + moves, 5)
+  auto send_keys = [&]<size_t N> (const Key (&sequence)[N]) {
+    INPUT_RECORD keys[N] {};
+    for (size_t i = 0; i < N; ++i)
+      {
+        keys[i].EventType = KEY_EVENT;
+        auto &key = keys[i].Event.KeyEvent;
+        key.bKeyDown = TRUE;
+        key.wRepeatCount = sequence[i].repeat;
+        key.dwControlKeyState = sequence[i].mods;
+        key.wVirtualKeyCode = sequence[i].code;
+        key.uChar.UnicodeChar = sequence[i].ch;
+      }
+    return send (keys, DWORD (N));
+  };
+  return input && send_keys (movement) && send (drag, 3) && send_keys (edit)
     && WaitForSingleObject (child.process.value, 6000) == WAIT_OBJECT_0
     && GetExitCodeProcess (child.process.value, &code) && code == 0;
 }
@@ -484,6 +488,11 @@ wmain (int argc, wchar_t **argv)
            return contents (table) == "| 名字 |   值 |\r\n| ---- | ---: |\r\n| 中文 |   21 |";
          }))
     return failed ("Markdown table navigation lost a cell, display width or CRLF");
+  if (!execute (L"end-of-buffer") || !PostMessageW (editor, WM_KEYDOWN, VK_F3, 1)
+      || !PostMessageW (editor, WM_CHAR, L'λ', 1)
+      || !PostMessageW (editor, WM_KEYDOWN, VK_F4, 2) || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (table).ends_with ("21 |λλλ"); }))
+    return failed ("F3 and repeated F4 did not record and replay a keyboard macro");
   PostMessageW (editor, WM_CLOSE, 0, 0);
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
@@ -596,7 +605,7 @@ wmain (int argc, wchar_t **argv)
   std::ofstream (console, std::ios::binary) << "initial\r\nlast";
   if (!desktop_terminal (argv[1], console.c_str ()))
     return failed ("A shortcut with -nw did not display the file or accept C-x C-c");
-  if (contents (console) != "!😀initialX\r\nl#t")
+  if (contents (console) != "!😀initialX\r\nl##t")
     return failed ("Native console editing lost repeated keys, Unicode or selection");
   return 0;
 }

@@ -80,13 +80,16 @@ special_key (guint code)
 gboolean
 meta_key (GtkWidget *window, GdkEventKey *event, Window *w)
 {
-  // Resolve editor Meta keys before GtkWindow tries menu mnemonics.
-  // F10 and Alt+F4 retain their normal desktop behaviour.
-  if (!(event->state & GDK_MOD1_MASK) || (event->state & GDK_MOD5_MASK)
+  // Resolve editor keys before GtkWindow tries menu mnemonics. Leave
+  // the usual F10 and Alt+F4 to the desktop outside editor bindings.
+  if ((event->state & GDK_MOD5_MASK)
       || w->preediting || gtk_window_get_focus (GTK_WINDOW (window)) != w->area)
     return false;
   bool ctrl = event->state & GDK_CONTROL_MASK, shift = event->state & GDK_SHIFT_MASK;
   auto code = event->keyval;
+  if (!(event->state & GDK_MOD1_MASK))
+    return code >= GDK_KEY_F1 && code <= GDK_KEY_F12
+      && w->function_key (code - GDK_KEY_F1 + 1, ctrl, shift);
   if (code == GDK_KEY_Return || code == GDK_KEY_KP_Enter) w->meta ("RET", ctrl, shift);
   else if (code == GDK_KEY_BackSpace) w->meta ("DEL", ctrl, false);
   else if (ctrl && code == GDK_KEY_space) w->meta ("SPC", true, false);
@@ -446,6 +449,7 @@ unsigned cf_desktop_viewport (unsigned id)
   return surface ? surface->viewport () : (24u << 16) | 80;
 }
 int cf_desktop_composing () { return editor->preediting; }
+void cf_desktop_capture_f10 (int capture) { editor->capture_f10 = capture != 0; }
 
 const char *
 cf_desktop_font_families ()

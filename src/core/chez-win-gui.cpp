@@ -503,6 +503,11 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
         return 0;
       }
     case WM_SYSKEYDOWN:
+      // F10 normally enters the menu. A debugger, terminal or explicit
+      // Scheme binding can take it, without claiming Alt+F4.
+      if (!composing && wp == VK_F10 && GetKeyState (VK_MENU) >= 0
+          && function_key (10, GetKeyState (VK_CONTROL) < 0, GetKeyState (VK_SHIFT) < 0, repeat))
+        return 0;
       if (!composing && wp >= VK_LEFT && wp <= VK_DOWN)
         {
           meta (special_key (wp), false, GetKeyState (VK_SHIFT) < 0);
@@ -536,6 +541,8 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
         if (wp == VK_INSERT && (ctrl || shift)) { action (ctrl ? "copy" : "paste"); return 0; }
         if (wp == VK_DELETE && shift) { action ("cut"); return 0; }
         if (wp == VK_SPACE && ctrl) { action ("mark"); return 0; }
+        if (wp >= VK_F1 && wp <= VK_F12 && function_key (unsigned (wp - VK_F1 + 1), ctrl, shift, repeat))
+          return 0;
         if (auto token = special_key (wp))
           { action (token, int (shift) | (int (ctrl) << 1), repeat); return 0; }
         if (ctrl && wp >= 'A' && wp <= 'Z')
@@ -805,6 +812,7 @@ try
 catch (...) { return 0; }
 
 int cf_desktop_composing () { return editor->composing; }
+void cf_desktop_capture_f10 (int capture) { editor->capture_f10 = capture != 0; }
 
 void cf_desktop_buffers_begin ()
 {

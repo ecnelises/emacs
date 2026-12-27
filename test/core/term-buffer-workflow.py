@@ -12,10 +12,26 @@ with TemporaryDirectory() as tmp:
     os.environ["SHELL"] = "/bin/sh"
     root = Path(tmp).resolve()
     doc = root / "note.txt"
+    function_keys = b"\x1bOP\x1b[23;2~\x1b[24;5~"
+    (root / "keys.py").write_text(f"""import os, termios, tty
+old = termios.tcgetattr(0)
+try:
+    tty.setraw(0)
+    print("keys-ready", flush=True)
+    keys = bytearray()
+    while len(keys) < {len(function_keys)}:
+        keys.extend(os.read(0, 1))
+    print(keys.hex(), flush=True)
+finally:
+    termios.tcsetattr(0, termios.TCSANOW, old)
+""")
     with editor(doc, "hello") as (send, check):
         # M-x term opens *term: <dir>* in 'term major mode (char mode by default).
         send(mx("term"), b"Term char mode")
         send(b"printf 'buf-%s\\n' ok\r", b"buf-ok")
+        send(b"python3 keys.py\r", b"keys-ready")
+        # The child receives F1, Shift+F11 and Ctrl+F12 in char mode.
+        send(b"\x1b[11~\x1b[23;2~\x1b[24;5~", function_keys.hex().encode())
         # ANSI color/style sequences flow through VT into buffer decorations.
         colored = send(b"printf '\\033[31;1mRED-%s\\033[0m\\n' ANSI\r", b"RED-ANSI")
         assert b"\x1b[1m" in colored or b"\x1b[38;" in colored, colored[-400:]

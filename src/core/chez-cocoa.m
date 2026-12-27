@@ -2749,6 +2749,17 @@ cf_gui_next (unsigned char *result)
                     return 40;
                   }
               }
+            if (!command && host.window.firstResponder == v && !v.hasMarkedText)
+              {
+                NSString *s = event.charactersIgnoringModifiers;
+                unichar ch = s.length == 1 ? [s characterAtIndex:0] : 0;
+                if (ch >= NSF1FunctionKey && ch <= NSF12FunctionKey)
+                  {
+                    NSString *token = [NSString stringWithFormat:@"%@%@%@F%d", ctrl ? @"C-" : @"",
+                                       option ? @"M-" : @"", shift ? @"S-" : @"", (int) (ch - NSF1FunctionKey + 1)];
+                    if (host.pendingKey || [roots containsObject:token]) return publish_key (token, result, 45);
+                  }
+              }
             if (!host.pendingKey && !command)
               {
                 if (!ctrl && !option && host.window.firstResponder == v
@@ -2772,21 +2783,6 @@ cf_gui_next (unsigned char *result)
                 if (!option && !ctrl && !shift && host.window.firstResponder == v
                     && event.keyCode == 51 && [host.keyRoots containsObject:@"DEL"])
                   return publish_key (@"DEL", result, 45);
-                if (!option && !ctrl && host.window.firstResponder == v)
-                  {
-                    NSString *fn = nil;
-                    switch (event.keyCode)
-                      {
-                      case 99:  fn = @"F3"; break;
-                      case 118: fn = @"F4"; break;
-                      case 96:  fn = @"F5"; break;
-                      case 101: fn = @"F9"; break;
-                      case 109: fn = @"F10"; break;
-                      case 103: fn = @"F11"; break;
-                      }
-                    if (fn && shift) fn = [@"S-" stringByAppendingString:fn];
-                    if (fn && [host.keyRoots containsObject:fn]) return publish_key (fn, result, 45);
-                  }
                 if ((host.numericArgument || (host.recordingMacro && !shift))
                     && !option && !ctrl && host.window.firstResponder == v)
                   {

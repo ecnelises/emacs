@@ -14,6 +14,20 @@ f3, f4, prefix = b"\x1bOR", b"\x1bOS", b"\x18\x0b"
 first, last, line = b"\x1b<", b"\x1b>", b"\x05\x0e\x01"
 with TemporaryDirectory() as tmp:
     path = Path(tmp) / "sample.txt"
+    profile = """(import (cf extensions))
+      (global-set-key! "F12" 'beginning-of-buffer)
+      (global-set-key! "C-c F8" 'end-of-buffer)
+      (global-set-key! "C-S-F2" 'beginning-of-buffer)
+      (global-set-key! "S-F1" 'end-of-buffer)"""
+    with editor(path, "ab", profile) as (send, check):
+        check(last + b"\x1b[24~X\x03\x1b[19~Y", "XabY")
+        check(b"\x1b[1;6Q!\x1b[11;2~?", "!XabY?")
+    with editor(path, "ab\n") as (send, check):
+        send(b"\x1bOPm", b"Major mode")
+        send(b"q\x1bOPk", b"Describe key")
+        send(b"\x1bOPm", b"describe-mode")
+        check(b"q!", "!ab\n")
+        check(b"\x1b[13~Z\x1b[14~", "!ZZab\n")
     with editor(path, "ab\ncd\nef\ngh\n") as (send, check):
         send(start, b"Defining keyboard macro")
         send(b"# \x05!" + line + end, b"Keyboard macro defined")

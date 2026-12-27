@@ -2,7 +2,7 @@
 (library (cf tty)
   (export tty-reset! with-terminal tty-size tty-key tty-width make-tty-shell-reader tty-mouse!
           mouse? mouse-action mouse-x mouse-y mouse-shift?)
-  (import (chezscheme))
+  (import (chezscheme) (only (cf function-keys) terminal-function-key))
 
   (define start (foreign-procedure "cf_tty_begin" () int))
   (define finish (foreign-procedure "cf_tty_end" () void))
@@ -189,13 +189,7 @@
                        ((<= 64 b 126)
                         (let ((key (string-append s (string (integer->char b)))))
                           (cond ((equal? key "200~") (paste))
-                                ((member key '("R" "13~")) 'F3)
-                                ((member key '("S" "14~")) 'F4)
-                                ((equal? key "15~") 'F5)
-                                ((equal? key "20~") 'F9)
-                                ((equal? key "21~") 'F10)
-                                ((equal? key "23~") 'F11)
-                                ((equal? key "23;2~") 'S-F11)
+                                ((terminal-function-key key) => values)
                                 ((and (memv b '(77 109)) (positive? (string-length s))
                                       (char=? (string-ref s 0) #\<))
                                  (sgr-mouse s b))

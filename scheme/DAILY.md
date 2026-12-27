@@ -1986,8 +1986,12 @@ unsaved buffers open.
 
 Alt is Meta in the editor. Alt+B and Alt+F move one word. Alt+< and
 Alt+> move to the start and end of the buffer. Alt+: opens the live
-Scheme prompt. Use F10 to reach the menu bar. In a shell buffer,
-ordinary Meta characters go to the child while Alt+X opens commands.
+Scheme prompt. F1 opens the same help prefix as Ctrl+H. F3 starts a
+keyboard macro and F4 finishes and runs it. Use F10 to reach the menu
+bar. During debugging, F10 steps over a call. An explicit binding or
+a pending key sequence also takes precedence over the menu. In a
+terminal buffer's char mode, ordinary Meta characters and function
+keys go to the child while Alt+X opens commands.
 
 Use `C-x right` and `C-x left` to switch buffers. Ctrl+/ and Ctrl+_
 undo, and Ctrl+Alt+/ redoes. Ctrl+Backspace and Ctrl+Delete cut a

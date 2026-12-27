@@ -52,10 +52,21 @@ struct Input
   std::deque<Event> events;
   std::string payload;
   Wheel zoom;
+  bool capture_f10 = false;
 
   void action (const char *name, int flags = 0, unsigned repeat = 1)
   {
     events.push_back ({key, name, 0, flags, repeat});
+  }
+  bool function_key (unsigned number, bool ctrl, bool shift, unsigned repeat = 1)
+  {
+    if (number == 10 && !ctrl && !shift && !capture_f10) return false;
+    std::string chord = ctrl ? "C-" : "";
+    if (shift) chord += "S-";
+    chord += 'F';
+    chord += std::to_string (number);
+    events.push_back ({key, std::move (chord), 0, 0, repeat});
+    return true;
   }
   void zoom_by (double delta, int units = 1)
   {

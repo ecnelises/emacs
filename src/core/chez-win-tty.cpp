@@ -90,12 +90,13 @@ console_key (const KEY_EVENT_RECORD &key)
     case VK_DELETE: return sequence ("3", '~');
     case VK_PRIOR: return sequence ("5", '~');
     case VK_NEXT: return sequence ("6", '~');
-    case VK_F3: return sequence ("13", '~');
-    case VK_F4: return sequence ("14", '~');
-    case VK_F5: return sequence ("15", '~');
-    case VK_F9: return sequence ("20", '~');
-    case VK_F10: return sequence ("21", '~');
-    case VK_F11: return sequence ("23", '~');
+    case VK_F1: case VK_F2: case VK_F3: case VK_F4: case VK_F5: case VK_F6:
+    case VK_F7: case VK_F8: case VK_F9: case VK_F10: case VK_F11: case VK_F12:
+      {
+        constexpr const char *numbers[] = {"11", "12", "13", "14", "15", "17",
+                                           "18", "19", "20", "21", "23", "24"};
+        return sequence (numbers[key.wVirtualKeyCode - VK_F1], '~');
+      }
     case VK_RETURN: return "\r";
     case VK_TAB: return "\t";
     case VK_ESCAPE: return "\033";

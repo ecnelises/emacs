@@ -46,6 +46,19 @@ main ()
     }
   check (input.events.empty ());
 
+  check (input.function_key (3, false, false));
+  check (input.function_key (11, false, true));
+  check (input.function_key (12, true, true));
+  check (!input.function_key (10, false, false));
+  input.capture_f10 = true;
+  check (input.function_key (10, false, false, 2));
+  for (auto chord : {"F3", "S-F11", "C-S-F12", "F10", "F10"})
+    {
+      uint8_t fields[24];
+      check (input.take (fields) == rev::desktop::key && input.payload == chord);
+    }
+  check (input.events.empty ());
+
   rev::desktop::RowBatch<Row> batch;
   std::vector<Row> visible;
   int layouts = 0;

@@ -7,6 +7,8 @@ combinations still go to the input source. ⌥S and ⌥G start the `M-s` and `M-
 prefixes. To run a named command use `M-x` (⌥X on Cocoa) or ⌘⇧P.
 Use `M-X` for mode-specific commands. Pause after a prefix such as
 `C-x p` for which-key hints. Press `?` to search the entire prefix.
+Use `F1` in place of `C-h` for Help, including `F1 m` for the current
+mode, `F1 k` to inspect a binding and `F1 i` for the Info directory.
 
 ### Win32 and GTK
 

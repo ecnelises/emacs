@@ -159,9 +159,9 @@
     (define (cmd name label op)
       (session-command name label '#() (lambda (ctx) (navigate ctx op))))
     (list
-      (session-command "info" "Open the offline manual directory." '#("C-h i")
+      (session-command "info" "Open the offline manual directory." '#("C-h i" "F1 i")
         (lambda (ctx) (open-info! ctx "dir" "Top")))
-      (session-command "info-emacs-manual" "Read the Emacs manual or the local guide." '#("C-h r")
+      (session-command "info-emacs-manual" "Read the Emacs manual or the local guide." '#("C-h r" "F1 r")
         (lambda (ctx) (open-info! ctx (if (assoc "emacs" (info-directory)) "emacs" "rev") "Top")))
       (session-command "org-info" "Read the Org manual." '#() (lambda (ctx) (open-info! ctx "org" "Top")))
       (session-command "org-info-agenda" "Read the Org agenda manual." '#()

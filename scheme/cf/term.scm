@@ -8,6 +8,7 @@
           open-terminal-buffer! open-inferior-buffer! term-char-mode? term-key->bytes
           term-send! term-paste! term-sync! term-close-buffer!)
   (import (chezscheme) (cf interactive) (cf files) (only (cf terminal) terminal-command)
+          (only (cf function-keys) function-key-bytes)
           (only (cf arguments) current-prefix-argument)
           (only (cf recovery) register-auxiliary-close!)
           (only (cf display-state) store!))
@@ -81,7 +82,7 @@
          ((return) #vu8(13))
          ((tab) #vu8(9))
          ((backspace) #vu8(127))
-         (else #f)))))
+         (else (function-key-bytes key))))))
 
   (define (term-send! s bytes)
     (when (and (term-state? s) (not (term-state-exited? s)) (> (bytevector-length bytes) 0))

@@ -36,6 +36,7 @@
 (define present (foreign-procedure "cf_desktop_present"
                   (size_t integer-64 size_t int int boolean string string string string) int))
 (define composing? (foreign-procedure "cf_desktop_composing" () boolean))
+(define capture-f10! (foreign-procedure "cf_desktop_capture_f10" (int) void))
 (define clear-buffers (foreign-procedure "cf_desktop_buffers_begin" () void))
 (define add-buffer (foreign-procedure "cf_desktop_buffer" (unsigned string int boolean) void))
 (define file-dialog (foreign-procedure "cf_desktop_file" (int string string) iptr))
@@ -233,6 +234,7 @@
       (set! native-region? #f)
       (set! reveal? #t))
     (sync-commands!)
+    (capture-f10! (if (or prefix (project 'debug 'active?) (active-terminal) (remapped? "F10")) 1 0))
     (refresh-buffers!)
     (let ((rects (arrange!)))
       (for-each
@@ -549,8 +551,10 @@
           ((return) (return-key)) ((tab) (if shift? "S-TAB" "TAB"))
           ((backspace) "DEL") ((mark) "C-SPC")
           ((left right up down home end page-up page-down delete) token)
-          (else (and (>= (string-length token) 2) (char=? #\- (string-ref token 1))
-                     (memv (string-ref token 0) '(#\C #\M #\S)) token))))
+          (else (and (>= (string-length token) 2)
+                     (or (char=? #\F (string-ref token 0))
+                         (and (char=? #\- (string-ref token 1)) (memv (string-ref token 0) '(#\C #\M #\S))))
+                     token))))
       (unless (memq name '(mark up down page-up page-down left right home end C-a C-e C-f C-b C-p C-n))
         (set! selecting? #f))
       (cond

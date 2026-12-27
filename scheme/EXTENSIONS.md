@@ -307,7 +307,12 @@ runs only on explicit requests. After an edit, run `M-x imenu` or
   Unclaimed text, marked IME input, native Command shortcuts, terminal
   escape handling and minibuffer input follow host-specific rules.
   C-g and M-x are reserved. Some terminals send Backspace for C-h.
-  Use M-x describe-key or an explicit CSI-u Control-h on those terminals.
+  Use F1 k, M-x describe-key or an explicit CSI-u Control-h on those terminals.
+- Function keys are named `F1` through `F12` in Scheme. For example,
+  replace an Elisp binding for `<f12>` with
+  `(global-set-key! "F12" 'imenu)`. Use `"C-S-F12"` for Control-Shift-F12.
+  The desktop or terminal may reserve some combinations. In a terminal
+  buffer's char mode, function keys go to the child process.
 - Help (`C-h k`, `C-h f`, `C-h v`, `C-h m`, `C-h w`, `C-h a`) now opens a real
   read-only `*Help*` buffer (`special` major mode) with `g` to refresh against
   the inspected buffer and `q` to return, so `C-s`, `C-x 2`, `C-x b` and `M-w`

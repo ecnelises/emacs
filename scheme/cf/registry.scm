@@ -535,6 +535,7 @@
             ((exists (lambda (entry)
                        (exists (lambda (k) (prefix? key k)) (vector->list (vector-ref (car entry) 2))))
                      entries) key)
+            ((and prefix (equal? token "F1")) (binding-picker entries prefix pick))
             ((and prefix (null? fallback)
                   (assoc token '(("C-m" . "RET") ("RET" . "C-m") ("C-i" . "TAB") ("TAB" . "C-i"))))
              => (lambda (alt) (resolve-key entries prefix (cdr alt) pick key)))
@@ -665,7 +666,8 @@
               (session-command "group-redo" "Redo the last workspace undo." '#("C-c , Z")
                  (lambda (ctx) (ctx 'redo-workspace)))
               (session-command "describe-bindings" "Find a key or command and run it."
-                 '#("C-c , h" "s-K" "C-h B" "C-h b") (lambda (ctx) (ctx 'bindings binding-picker))))))
+                 '#("C-c , h" "s-K" "C-h B" "C-h b" "F1 B" "F1 b")
+                 (lambda (ctx) (ctx 'bindings binding-picker))))))
     (for-each
       (lambda (h)
         (let ((spec (car h)))
