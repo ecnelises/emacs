@@ -22,12 +22,12 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
                  "lib-src/emacs-remote.cpp", "lib-src/rev-emacsclient.cpp", "lib-src/hexl.c",
                  "scheme/chez", "scheme/compile.scm", "scheme/chez-edit", "scheme/package.py",
                  "scheme/bundle.py", "nextstep/Cocoa/RevEmacs.icns",
-                 "etc/revemacs.desktop", "etc/images/icons/hicolor/128x128/apps/revemacs.png",
+                 "etc/revemacs.desktop",
                  "scheme/PCRE2-LICENCE.md", "scheme/DAILY.md", "scheme/WORKBENCH.md", "scheme/KEYS.md", "scheme/EXTENSIONS.md", "scheme/review.scm", "scheme/todo-notes.scm", "scheme/EDITING-NOTES.md", "scheme/org-tex.py", "scheme/org-odf.py", "scheme/ssh-file.py", "scheme/babel-python.py", "scheme/babel-ruby.rb", "scheme/evaluate.scm", "scheme/init.scm", "scheme/native.scm", "scheme/mcp.scm", "scheme/attach.scm",
                  "scheme/gui.scm", "scheme/desktop-gui.scm", "scheme/tty.scm"):
         (source / name).parent.mkdir(parents=True, exist_ok=True)
         copy2(root / name, source / name)
-    for name in ("scheme/cf", "src/core", "nextstep/Cocoa/documents"):
+    for name in ("scheme/cf", "src/core", "nextstep/Cocoa/documents", "etc/images/icons/hicolor"):
         copytree(root / name, source / name)
     for header in (root / "lib-src").glob("remote-*.h"):
         copy2(header, source / "lib-src" / header.name)

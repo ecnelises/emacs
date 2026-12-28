@@ -31,8 +31,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>text</string>
 				<string>txt</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Plain text document</string>
 			<key>CFBundleTypeOSTypes</key>
@@ -53,8 +51,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>jsp</string>
 				<string>asp</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>HTML document</string>
 			<key>CFBundleTypeOSTypes</key>
@@ -70,8 +66,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>markdown</string>
 				<string>mkdn</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Markdown document</string>
 			<key>CFBundleTypeRole</key>
@@ -82,8 +76,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>css</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>CSS style sheet</string>
 			<key>CFBundleTypeRole</key>
@@ -95,8 +87,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>xhtml</string>
 				<string>xhtm</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>XHTML document</string>
 			<key>CFBundleTypeRole</key>
@@ -115,8 +105,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>xsd</string>
 				<string>xsdl</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>XML document</string>
 			<key>CFBundleTypeRole</key>
@@ -128,8 +116,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>sgml</string>
 				<string>sgm</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>SGML document</string>
 			<key>CFBundleTypeRole</key>
@@ -140,8 +126,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>yml</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>YAML document</string>
 			<key>CFBundleTypeRole</key>
@@ -153,8 +137,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>js</string>
 				<string>JS</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>JavaScript script</string>
 			<key>CFBundleTypeRole</key>
@@ -167,8 +149,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>php3</string>
 				<string>php4</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>PHP script</string>
 			<key>CFBundleTypeRole</key>
@@ -179,8 +159,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>tcl</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Tcl script</string>
 			<key>CFBundleTypeRole</key>
@@ -191,8 +169,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>rb</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Ruby script</string>
 			<key>CFBundleTypeRole</key>
@@ -203,8 +179,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>py</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Python script</string>
 			<key>CFBundleTypeRole</key>
@@ -216,8 +190,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>pl</string>
 				<string>pm</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Perl script</string>
 			<key>CFBundleTypeRole</key>
@@ -229,8 +201,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>sh</string>
 				<string>csh</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Shell script</string>
 			<key>CFBundleTypeRole</key>
@@ -241,8 +211,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>h</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>C Header Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -253,8 +221,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>c</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>C Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -269,8 +235,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>hxx</string>
 				<string>h++</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>C++ Header Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -285,8 +249,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>cxx</string>
 				<string>c++</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>C++ Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -297,8 +259,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>m</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Objective-C Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -310,8 +270,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>s</string>
 				<string>asm</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Assembly Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -323,8 +281,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>java</string>
 				<string>jav</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Java Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -340,8 +296,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>f95</string>
 				<string>f99</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Fortran Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -352,8 +306,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>pas</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Pascal Source file</string>
 			<key>CFBundleTypeRole</key>
@@ -366,8 +318,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>adb</string>
 				<string>ads</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Ada Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -378,8 +328,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>el</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Emacs Lisp Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -391,8 +339,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>hs</string>
 				<string>lhs</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Haskell Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -403,8 +349,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>lua</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Lua Source File</string>
 			<key>CFBundleTypeRole</key>
@@ -415,8 +359,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>pro</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>IDL Procedure File</string>
 			<key>CFBundleTypeRole</key>
@@ -427,8 +369,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>gp</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>gnuplot file</string>
 			<key>CFBundleTypeRole</key>
@@ -439,8 +379,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>bib</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>BibTeX document</string>
 			<key>CFBundleTypeRole</key>
@@ -457,8 +395,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 				<string>latex</string>
 				<string>texi</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>TeX document</string>
 			<key>CFBundleTypeRole</key>
@@ -469,8 +405,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>org</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>Org document</string>
 			<key>CFBundleTypeRole</key>
@@ -481,8 +415,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.
 			<array>
 				<string>json</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>document.icns</string>
 			<key>CFBundleTypeName</key>
 			<string>JSON document</string>
 			<key>CFBundleTypeRole</key>

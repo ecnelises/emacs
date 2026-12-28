@@ -1,29 +1,12 @@
 COPYRIGHT AND LICENSE INFORMATION FOR IMAGE FILES
 
-Files: hicolor/16x16/apps/emacs.png hicolor/24x24/apps/emacs.png
-       hicolor/32x32/apps/emacs.png hicolor/48x48/apps/emacs.png
-       hicolor/128x128/apps/emacs.png hicolor/scalable/apps/emacs.svg
-       hicolor/scalable/mimetypes/emacs-document.svg
-
-Author: Nicolas Petton <nicolas@petton.fr>
-Copyright (C) 2015-2026 Free Software Foundation, Inc.
+Files: hicolor/*/apps/revemacs.png, hicolor/scalable/apps/revemacs.ico
+Source: nextstep/Cocoa/RevEmacs.icns in this repository
 License: GNU General Public License version 3 or later (see COPYING)
 
-Files: hicolor/16x16/apps/emacs23.png hicolor/24x24/apps/emacs23.png
-       hicolor/32x32/apps/emacs23.png hicolor/48x48/apps/emacs23.png
-       hicolor/128x128/apps/emacs23.png hicolor/scalable/apps/emacs23.svg
-
-Author: Kentaro Ohkouchi <nanasess@fsm.ne.jp>
-Copyright (C) 2015-2026 Free Software Foundation, Inc.
-License: GNU General Public License version 3 or later (see COPYING)
-
-
-Files: hicolor/16x16/apps/emacs22.png hicolor/24x24/apps/emacs22.png
-       hicolor/32x32/apps/emacs22.png hicolor/48x48/apps/emacs22.png
-
-Author: Andrew Zhilin <andrew_zhilin@yahoo.com>
-Copyright (C) 2015-2026 Free Software Foundation, Inc.
-License: GNU General Public License version 3 or later (see COPYING)
+The Windows ICO contains the seven PNG sizes distributed for GTK.
+Use the macOS icon's small artwork for the 16 and 32 pixel sizes.
+The 128 pixel version also appears in README.org.
 
 Files: allout-widgets-dark-bg/closed.png
        allout-widgets-dark-bg/closed.xpm

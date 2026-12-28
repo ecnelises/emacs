@@ -33,10 +33,6 @@ Files: gnus.pbm
   Author: Luis Fernandes <elf@ee.ryerson.ca>
   Copyright (C) 2003-2026 Free Software Foundation, Inc.
 
-Files: splash.png, splash.svg, splash.pbm, splash.xpm
-  Author: Francesc Rocher <francesc.rocher@gmail.com>
-  Copyright (C) 2003-2026 Free Software Foundation, Inc.
-
 Files: checked.xpm, unchecked.xpm
   Author: Chong Yidong <cyd@stupidchicken.com>
   Copyright (C) 2003-2026 Free Software Foundation, Inc.
