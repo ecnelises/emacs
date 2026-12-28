@@ -236,6 +236,9 @@ if(BUILD_TESTING)
   add_test(NAME core.script-job COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/script-job.scm" "${chez_share}" "$<TARGET_FILE:emacs>")
   set_tests_properties(core.script-job PROPERTIES TIMEOUT 30)
+  add_test(NAME core.build-jobs COMMAND "$<TARGET_FILE:emacs>" --script
+    "${PROJECT_SOURCE_DIR}/test/core/build-jobs.scm" "${chez_share}" "$<TARGET_FILE:emacs>")
+  set_tests_properties(core.build-jobs PROPERTIES TIMEOUT 60)
   add_test(NAME core.term-job COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/term-job.scm" "${chez_share}" "$<TARGET_FILE:emacs>")
   set_tests_properties(core.term-job PROPERTIES TIMEOUT 30)

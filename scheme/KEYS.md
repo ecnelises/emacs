@@ -315,7 +315,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-x p S` | Open an [SSH project](REMOTE.md) |
 | `C-x p !` / `C-x p &` / `M-!` | Run at project root / background project job / run in buffer directory |
 | `C-x p c` / `C-x p t` | Compile / test a local or native remote project |
-| `C-x p B` | List running builds across projects |
+| `C-x p B` | Select a running or recent local build by number, command or project |
 | `C-c C-k` / `C-c C-t` / `C-c C-f` | In C and C++ buffers, compile / test / preview formatting |
 | `C-x p O` / `C-x p K` / `C-x p l` | Build output / stop job / source diagnostics |
 | `M-g n` / `M-g p` or `C-x p n` / `C-x p P` | Next / previous build or test diagnostic |

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run several local builds and tests in one project. Use `C-x p B` to
+  select a log and `C-x p K` to stop one process.
 - Recover unsaved local drafts with `M-x recover-file`. Use
   `recover-file-as` to compare with a newer disk version.
 - Find the original names of files left in staging after an interrupted

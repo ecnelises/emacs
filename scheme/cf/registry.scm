@@ -400,7 +400,7 @@
       ("project-shell" "Project Shell" terminal "C-x p s")
       ("project-compile" "Compile Project" compile "C-x p c")
       ("project-open-ssh" "Open SSH Project" ssh "C-x p S")
-      ("project-list-builds" "Inspect Running Builds" builds "C-x p B")
+      ("project-list-builds" "Inspect Running and Recent Builds" builds "C-x p B")
       ("project-async-shell-command" "Run Project Command in Background" shell "C-x p &")
       ("workbench-project-find-file" "Find Project File" file "C-c f" "s-p")
       ("dired-sidebar-toggle-sidebar" "Toggle Project Directory Tree" sidebar-project "C-c ; B" "C-; B")

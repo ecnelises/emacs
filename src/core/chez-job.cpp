@@ -228,48 +228,80 @@ arguments (const char *args, size_t n)
   argv.push_back (nullptr);
   return argv;
 }
+
+// A working directory is shared by any number of independent jobs.
+// Retain only live children. A failed launch must not reserve its key.
+template<class Start>
+int
+start_build (const char *key, Start start) noexcept
+try
+{
+  auto [it, fresh] = builds.try_emplace (key);
+  if (!fresh) return 0;
+  try
+    {
+      if (start (it->second)) return 1;
+    }
+  catch (...) {}
+  builds.erase (it);
+  return 0;
+}
+catch (...) { return 0; }
 }
 
 // Script names are literal arguments, even when they contain shell
 // punctuation. Keep the usual build output, cancellation and directory.
 extern "C" int
-cf_job_start_program (const char *dir, const char *args, size_t n) noexcept
-try
+cf_job_start_program_named (const char *key, const char *dir, const char *args, size_t n) noexcept
 {
-  auto argv = arguments (args, n);
-  if (argv.empty ()) return 0;
+  return start_build (key, [=] (Job &job) {
+    auto argv = arguments (args, n);
+    if (argv.empty ()) return 0;
 #ifdef _WIN32
-  return launch (builds[dir], argv.front (), argv.data (), true, nullptr, dir);
+    return launch (job, argv.front (), argv.data (), true, nullptr, dir);
 #else
-  return launch (builds[dir], argv.front (), argv.data (), true, -1, dir);
+    return launch (job, argv.front (), argv.data (), true, -1, dir);
 #endif
+  });
 }
-catch (...) { return 0; }
+
+extern "C" int
+cf_job_start_named (const char *key, const char *dir, const char *command) noexcept
+{
+  return start_build (key, [=] (Job &job) {
+#ifdef _WIN32
+    std::wstring system (MAX_PATH, L'\0');
+    auto n = GetSystemDirectoryW (system.data (), UINT (system.size ()));
+    if (!n || n >= system.size ()) return 0;
+    system.resize (n);
+    system += L"\\cmd.exe";
+    return launch (job, system, quote_argument (system) + L" /d /s /c \"" + wide (command) + L"\"",
+                   true, nullptr, dir);
+#else
+    const char *args[] = {"sh", "-c", "unset CDPATH; cd \"$1\" && exec /bin/sh -c \"$2\"",
+                          "chez-editor", dir, command, nullptr};
+    return launch (job, "/bin/sh", args, true);
+#endif
+  });
+}
+
+// Keep the original directory-keyed entry points for existing callers.
+extern "C" int
+cf_job_start_program (const char *dir, const char *args, size_t n) noexcept
+{
+  return cf_job_start_program_named (dir, dir, args, n);
+}
 
 extern "C" int
 cf_job_start (const char *dir, const char *command) noexcept
-try
 {
-#ifdef _WIN32
-  std::wstring system (MAX_PATH, L'\0');
-  auto n = GetSystemDirectoryW (system.data (), UINT (system.size ()));
-  if (!n || n >= system.size ()) return 0;
-  system.resize (n);
-  system += L"\\cmd.exe";
-  return launch (builds[dir], system, quote_argument (system) + L" /d /s /c \"" + wide (command) + L"\"",
-                 true, nullptr, dir);
-#else
-  const char *args[] = {"sh", "-c", "unset CDPATH; cd \"$1\" && exec /bin/sh -c \"$2\"",
-                        "chez-editor", dir, command, nullptr};
-  return launch (builds[dir], "/bin/sh", args, true);
-#endif
+  return cf_job_start_named (dir, dir, command);
 }
-catch (...) { return 0; }
 
 extern "C" int
-cf_job_poll (const char *dir, unsigned char *bytes, int n)
+cf_job_poll (const char *key, unsigned char *bytes, int n)
 {
-  auto it = builds.find (dir);
+  auto it = builds.find (key);
   if (it == builds.end ())
     return -256;
   int result = read_output (it->second, bytes, n);
@@ -279,9 +311,9 @@ cf_job_poll (const char *dir, unsigned char *bytes, int n)
 }
 
 extern "C" void
-cf_job_cancel (const char *dir)
+cf_job_cancel (const char *key)
 {
-  if (auto it = builds.find (dir); it != builds.end ())
+  if (auto it = builds.find (key); it != builds.end ())
     builds.erase (it);
 }
 

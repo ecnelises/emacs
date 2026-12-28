@@ -2097,6 +2097,7 @@ visit the next diagnostic.
 | Run a shell command in the project / buffer directory | C-x p ! / M-! | Project |
 | Start a project shell command in the background | C-x p & | Project |
 | Show output | C-x p O | ⌘7 |
+| Choose a running or recent local build | C-x p B | C-x p B |
 | Next error | C-x p n or C-x followed by backtick | ⌘6 |
 | Stop job | C-x p K | ⌘. |
 
@@ -2145,16 +2146,26 @@ project root. These commands run the file once and do not start a REPL.
 jobs appear in the mode line. Ninja counters such as `[3/12]` and CMake
 percentages such as `[ 25%]` update as the tool reports them. Plain Make
 usually supplies no total, so the job label stays visible until exit.
-Two projects fit in the summary, followed by a count of additional jobs.
-Use `C-x p B` (`project-list-builds`) to choose by full directory and read
-the live log snapshot. Use `M-x build-status-mode` to toggle the current
+Two jobs fit in the summary, followed by a count of additional jobs.
+The number after `#` identifies a run, including two builds of the
+same project. Use `M-x build-status-mode` to toggle the current
 buffer, or `(set-default! 'build-status-mode #f)` for the whole profile.
 Include `build` in a custom `mode-line-format`.
 
-Each project can run one job at a time. Run builds in different projects
-concurrently. Stop Job, Build Output and Next Error use the focused
-project. Exiting the editor cancels its jobs. The editor merges standard
-output and error.
+Run several local commands at once, even in one project. For example,
+build a debug configuration while testing an existing release build.
+Use separate output directories if commands could write the same files.
+Existing profiles need no changes. Starting a second command now starts
+another process. Each run has its own progress, output and error cursor.
+
+Use `C-x p B` (`project-list-builds`) to search by number, command or
+directory. Running jobs appear first, followed by up to 16 recent logs.
+Choosing a run opens its output. Build Output and Next Error follow the
+last launch or selection in the focused project. `C-x p K` stops its
+only running job immediately or prompts for the one to stop when there
+are several. Exiting cancels all active jobs. SSH jobs are separate.
+
+The editor merges standard output and error.
 Open Output for a snapshot, select a line to jump and reopen to refresh.
 The newest 256 KiB, up to 1,000 lines and 1,024 characters per line, are
 retained. A partial first line after wrap is dropped. Waiting for input can

@@ -13,8 +13,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 - **Project work.** The project picker narrows earlier results as you
   type. [Project settings](scheme/DAILY.md#project-settings-for-c-c-and-other-modes)
   cover indentation, build and test commands and clangd arguments.
-  Local jobs report progress when available. The mode line summarizes
-  concurrent projects and `C-x p B` lists their jobs.
+  Local builds and tests can run in parallel in one project. The mode
+  line shows progress. Use `C-x p B` to select a live or recent log.
 - **Files and Git.** Dired can create, copy, move and trash local files.
   Magit status groups changes and opens patches from the file list.
   Term buffers share the pane layout with source files.
@@ -33,7 +33,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
 | 1 | Exercise SSH across systems | Edit a Linux project from Windows and macOS. Follow a clangd definition, jump to a compiler error, then reconnect after a conflicting change. |
 | 2 | Keep large projects responsive | Measure cold enumeration, filtering, backspace and cancellation separately. Compare the top matches and input latency with 100,000 paths. |
-| 2 | Improve build and review workflows | Run concurrent builds, cancel one and verify the other log. Explore multiple jobs per root. Retest partial staging after an external edit. |
+| 2 | Improve build and review workflows | Check diagnostics from separate build directories. Retest partial staging after an external edit. |
 | 2 | Make extensions easy to maintain | Reload a package with pending work. Check cleanup, failed reload recovery and isolation between projects. |
 
 ## Longer term
