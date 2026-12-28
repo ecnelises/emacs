@@ -1,6 +1,11 @@
 # Rev Emacs
 
-## Unreleased
+## 0.1.1
+
+- Open Org capture below the source when space permits. Keep the
+  insertion point visible in empty Mac templates and save the final
+  line of a narrowed draft. To reuse the current pane, see the
+  [capture settings](scheme/ORG.md#capture-and-refile).
 
 - Show indentation guides with `M-x indent-bars-mode`. They follow
   the editing mode and project settings or an explicit spacing.
