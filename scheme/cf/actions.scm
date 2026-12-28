@@ -4,7 +4,7 @@
   (export action-commands directory-action directory-batch
           (rename (resolve directory-destination) (publish! publish-file!)))
   (import (chezscheme) (cf interactive) (cf files) (cf git) (cf git-patch) (cf git-history) (cf git-branch) (cf navigator)
-          (cf orderless) (cf hooks))
+          (cf orderless) (cf hooks) (only (cf clang-format) clang-formatter?))
 
   (define (here ctx) (path-parent (absolute-path (ctx 'path))))
 
@@ -153,6 +153,8 @@
               ("Line  Select" . "select-line")))
         (if (eq? 'org (ctx 'mode))
             '(("Org  Toggle task" . "org-ctrl-c-ctrl-c") ("Org  Capture" . "org-capture")) '())
+        (if (and region? (clang-formatter? (ctx 'mode)))
+            '(("Code  Format selected lines" . "clang-format-region")) '())
         (if (editor-tool 'format (ctx 'mode))
             '(("Code  Format buffer" . "workbench-format-buffer")) '())
         (if (editor-tool 'server (ctx 'mode))

@@ -294,7 +294,14 @@ with tempfile.TemporaryDirectory() as tmp:
             assert code.read_text() == "int ok(){return 1;}"
             tty.send(b"\x1b\x1f" + save + quit_keys)
         assert "int ok() { return 1; }" in code.read_text()
-        print("clang-format, undo and redo passed")
+        region = roots[0] / "region.cpp"
+        region.write_text("int  first=1;\nint  middle=2;\nint  last=3;\n")
+        with editor(region) as tty:
+            tty.send(b"\x0e\x00\x05\x03lG")
+            tty.expect(b"Formatted with clang-format")
+            tty.send(save + quit_keys)
+        assert region.read_text() == "int  first=1;\nint middle = 2;\nint  last=3;\n"
+        print("clang-format buffer, selected lines, undo and redo passed")
     config = Path(tmp, "format.scm")
     config.write_text((scheme / "init.scm").read_text() + """
 (editor-formatter! 'c "/bin/sh" "-c" "cat; echo BAD; exit 9")

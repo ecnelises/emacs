@@ -6,7 +6,7 @@
           which-key-deadline which-key-lines key-prompt-lines terminal-key-name)
   (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (only (cf packages) package-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel)
           (only (cf hooks) registered-modes mode-name mode-indent) (cf editing) (cf document-motion)
-          (cf git-rebase) (cf markdown) (only (cf imenu) imenu-command) (cf health)
+          (cf git-rebase) (cf markdown) (only (cf imenu) imenu-command) (cf health) (cf clang-format)
           (only (cf scribble-edit) scribble-edit-commands)
           (only (cf browse-url) browse-url-commands)
           (only (cf which-func) which-function-commands)
@@ -640,6 +640,7 @@
       (babel-commands))
     (define handlers
       (append (editor-actions entries) (editing-commands) (file-commands) (info-commands) (lsp-review-commands) (proposal-commands) (connection-commands)
+              (map (lambda (cmd) (grouped cmd "Code")) (clang-format-commands))
               (map (lambda (cmd) (grouped cmd "Code")) (debug-commands)) (smerge-commands) (ediff-commands) (rectangle-commands)
               (register-commands) (directory-edit-commands) (dired-commands) (term-commands) (ibuffer-commands) (writing-commands) (structure-commands) (occur-commands) (kmacro-commands) (major-mode-commands entries)
               (if (assq 'diff (registered-modes)) (diff-motion-commands) '())

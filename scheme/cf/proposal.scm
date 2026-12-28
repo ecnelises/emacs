@@ -4,7 +4,7 @@
 ;; re-verify base revisions and disk versions on apply, and commit accepted
 ;; hunks across all files in one atomic undo transaction.
 (library (cf proposal)
-  (export open-proposal! proposal-commands)
+  (export open-proposal! open-buffer-proposal! proposal-commands)
   (import (chezscheme) (cf changes) (cf text-edits) (cf change-review)
           (cf files) (cf interactive) (cf json) (cf recovery))
 
@@ -196,18 +196,29 @@
                           (set! hunks-acc (cons (make-proposal-hunk fi edit #t) hunks-acc)))
                         edits))))))))
         file-specs)
-      (when (null? hunks-acc) (fail "No text changes"))
-      (let* ((state (make-proposal-state (string->immutable-string title)
-                                         (ctx 'buffer-id (ctx 'slot))
-                                         (list->vector (reverse files-acc))
-                                         (list->vector (reverse hunks-acc))
-                                         '#()))
-             (n (vector-length (proposal-state-hunks state))))
-        (let-values (((text positions) (render-proposal state)))
-          (proposal-state-positions-set! state positions)
-          (ctx 'make-auxiliary "*Proposal*" text state proposal-keys #t
-               (vector-ref positions 0) 'diff)
-          (format "Review proposal   ~a/~a hunks   SPC toggle   C-c C-c apply   q cancel" n n)))))
+      (show! ctx title (list->vector (reverse files-acc)) (list->vector (reverse hunks-acc)))))
+
+  ;; A formatter has the exact live target, which can be a newly visited
+  ;; file with no bytes on disk yet. Do not resolve a path to a different
+  ;; buffer or relax validation for externally supplied proposals.
+  (define (open-buffer-proposal! ctx title edit)
+    (let* ((i (ctx 'slot)) (path (absolute-path (ctx 'path))) (text (ctx 'view 'visible))
+           (file (make-proposal-file path (ctx 'buffer-id i) (ctx 'stamp)
+                                     (file-version path) (ctx 'dirty? i) text (content-id text)))
+           (edits (normalize-edits text (list edit))))
+      (show! ctx title (vector file)
+             (list->vector (map (lambda (e) (make-proposal-hunk 0 e #t)) edits)))))
+
+  (define (show! ctx title files hunks)
+    (define n (vector-length hunks))
+    (define state (make-proposal-state (string->immutable-string title)
+                                       (ctx 'buffer-id (ctx 'slot)) files hunks '#()))
+    (when (zero? n) (fail "No text changes"))
+    (let-values (((text positions) (render-proposal state)))
+      (proposal-state-positions-set! state positions)
+      (ctx 'make-auxiliary "*Proposal*" text state proposal-keys #t
+           (vector-ref positions 0) 'diff)
+      (format "Review proposal   ~a/~a hunks   SPC toggle   C-c C-c apply   q cancel" n n)))
 
   (define (active ctx)
     (let ((s (ctx 'auxiliary)))

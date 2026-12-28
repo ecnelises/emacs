@@ -835,6 +835,7 @@ tested module. Without that variable the test checks the fallback only.
 | Action | Terminal | Cocoa Code menu |
 | --- | --- | --- |
 | Format unsaved text as one undo group | C-c l f | ⌘⇧Backslash |
+| Format selected C-family lines locally | C-c l G | C-c l G |
 | Show parser, definition count and first syntax issue | C-c l i | Syntax Information |
 | Connect or synchronize open project sources | C-c l s | Connect Language Server |
 | Restart / disconnect | C-c l r / C-c l k | Reconnect / Stop Server |
@@ -980,6 +981,28 @@ To choose a specific version, add this after `(editor-defaults!)` in
 (editor-formatter! 'cpp "C:/LLVM/bin/clang-format.exe" "--assume-filename=%f")
 (editor-server! 'cpp "C:/LLVM/bin/clangd.exe" "--enable-config=false")
 ```
+
+### Format selected C and C++ lines
+
+Select text and press `C-c l G` (`M-x clang-format-region`). This also
+works in Objective-C and Objective-C++. The formatter reads the live
+buffer, including unsaved text. The default profile uses the nearest
+`.clang-format` and needs no server. A selection ending at the start
+of a line excludes that line.
+
+Changes within the selected lines apply as one undo step. Clang can
+also reflow a surrounding statement or a whole function. In that case
+inspect the diff in `*Proposal*`. Press `C-c C-c` to apply or `q` to
+cancel. Neither command writes the file. An edit during formatting
+or review invalidates the old result.
+
+`C-c l f` still uses the configured whole-buffer formatter. With Clang
+you can also use `M-x clang-format-buffer`. `C-c l g` still previews
+a language server's range edits. Existing profiles need no changes.
+For an Elisp `clang-format-executable` setting, use the
+`editor-formatter!` example above in `init.scm`. The region command
+recognizes `clang-format` and numbered executables like `clang-format-19`.
+Custom wrappers keep their whole-buffer command.
 
 ### Debugging a local executable
 

@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tools)
-  (export tool-start! tool-send! tool-read! tool-stop! tool-wait! tool-text format-buffer!
+  (export tool-start! tool-send! tool-read! tool-stop! tool-wait! tool-text format-buffer! format-source!
           clipboard-transfer milliseconds save-formatter format-edit format-point
           format-edits-point program-arguments)
   (import (chezscheme) (cf hooks) (cf files) (cf source) (cf development))
@@ -125,7 +125,9 @@
           (loop (- i 1) (format-point (vector-ref edits (- i 1)) p)))))
 
   (define (format-buffer! ctx)
-    (define argv (editor-tool 'format (ctx 'mode)))
+    (format-source! ctx (editor-tool 'format (ctx 'mode)) #f))
+
+  (define (format-source! ctx argv review)
     (define path (absolute-path (ctx 'path)))
     (unless argv (error 'format "No formatter configured for this mode"))
     (unless (zero? (ctx 'view 'scope)) (error 'format "Widen the buffer before formatting"))
@@ -138,6 +140,8 @@
              (when (and (positive? (string-length s)) (string=? next ""))
                (error 'format "Incomplete formatter output"))
              (if (string=? s next) "Already formatted"
-                 (let-values (((p m) (fresh 'selection)) ((edit) (format-edit s next)))
-                   (fresh 'apply (vector edit) (format-point edit p) (format-point edit m))
-                   (string-append "Formatted with " (car argv)))))))))
+                  (let-values (((p m) (fresh 'selection)) ((edit) (format-edit s next)))
+                    (or (and review (review fresh s edit))
+                        (begin
+                          (fresh 'apply (vector edit) (format-point edit p) (format-point edit m))
+                          (string-append "Formatted with " (car argv)))))))))))

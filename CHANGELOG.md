@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Format selected C-family lines locally with `C-c l G`. Review the
+  diff first if clang-format also changes surrounding lines.
+
 - See errors and warnings from the selected local build beside line
   numbers. Changing the source hides the old diagnostics.
 

@@ -14,6 +14,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   narrows earlier results and restores recent matches on backspace.
   [Project settings](scheme/DAILY.md#project-settings-for-c-c-and-other-modes)
   cover indentation, build and test commands and clangd arguments.
+  Use `C-c l G` for [local range formatting](scheme/DAILY.md#format-selected-c-and-c-lines).
   Local builds and tests can run in parallel in one project. The mode
   line shows progress. Use `C-x p B` to select a live or recent log.
   Error navigation follows Make, Ninja and CMake build directories.
