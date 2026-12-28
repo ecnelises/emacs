@@ -244,12 +244,12 @@ can still race the final check and rename. Avoid shared or sensitive files.
 
 Wait for `Saved SSH file`. Typing during a write keeps newer edits dirty.
 A timeout, cancellation, lost connection or missing acknowledgment can
-leave the final state uncertain. Verify remotely before retrying. On a
-conflict, `C-x C-w` saves to a **new local file** for comparison. Save
-All refuses dirty SSH buffers. Remote buffers stay in memory, outside
-draft recovery, local history and project tooling. Use local Save As
-for a durable copy before quitting. No remote shell, Git or language
-server is started when visiting a file.
+leave the final state uncertain. Use `C-x p R` to verify the server
+contents before retrying. `C-x p W` saves a **new local copy** while
+keeping the SSH buffer and its pending edits. `C-x C-w` visits the new
+local file instead. Save All refuses dirty SSH buffers. Remote buffers
+stay in memory, outside draft recovery and local history. Visiting a
+single file starts no remote shell, Git or language server.
 
 ### One editing session
 

@@ -415,6 +415,16 @@
               (let ((result (use)))
                 (when handle (unlock handle))
                 result)))))
+      ;; Reserve a new local name, then let the exclusive writer defend
+      ;; against creation between the check and publication.
+      (define (copy-new! target s verified!)
+        (with-closed-path target
+          (lambda ()
+            (when (file-exists? target) (error 'copy "Choose a new file. Destination exists"))
+            (save-text target #f s)
+            (unless (equal? s (load-text target))
+              (error 'copy "Could not verify the copy. Original kept"))
+            (verified!))))
       ;; Recovery never writes over either version. Keep the original
       ;; locked until the new UTF-8 file is published and verified.
       (define (recover-as! raw destination)
@@ -427,12 +437,7 @@
                 (when (null? files) (error 'recovery "No unsaved draft" path))
                 (unless (null? (cdr files)) (error 'recovery "Multiple drafts. Inspect directory" dir))
                 (let* ((file (car files)) (s (read-draft file)))
-                  (with-closed-path target
-                    (lambda ()
-                      (save-text target #f s)
-                      (unless (equal? s (load-text target))
-                        (error 'recovery "Could not verify the copy. Draft kept"))
-                      (remove-draft! file s))))
+                  (copy-new! target s (lambda () (remove-draft! file s))))
                 (when handle (unlock handle)))))
           target))
       (define (with-output raw prepare)
@@ -728,6 +733,14 @@
                  (cond (same? "Remote contents verified")
                        (confirmed? "Remote save verified. Newer edits pending")
                        (else "Reverted remote buffer. C-x u to undo"))))))
+          ((remote-save-copy)
+           (let ((i (car args)) (target (expand-path (cadr args))))
+             (unless (ssh-path? (document-path (doc i))) (error 'ssh "Select an SSH file"))
+             (unless (zero? (view 'scope i)) (error 'ssh "Widen before copying the whole file"))
+             ;; No SSH I/O, save hooks or change to the document's base,
+             ;; even when a write acknowledgement is still outstanding.
+             (copy-new! target (text i) void)
+             "Saved local copy. SSH buffer unchanged"))
           ((remote-save)
            (let* ((i (car args)) (d (doc i)) (path (document-path d))
                   (s (if (ssh-path? path) (prepare! (list i) #f '()) (error 'ssh "Expected an SSH file")))

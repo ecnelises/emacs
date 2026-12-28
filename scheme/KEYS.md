@@ -324,6 +324,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-x p O` / `C-x p K` / `C-x p l` | Build output / stop job / source diagnostics |
 | `M-g n` / `M-g p` or `C-x p n` / `C-x p P` | Next / previous build or test diagnostic |
 | `C-x p R` | Verify or reload a remote file, with confirmation for unsaved changes |
+| `C-x p W` | Save a new local copy and keep editing the SSH buffer |
 | `C-x v d` / `C-x v =` / `C-x v D` | Git status / file patch / repository patch |
 | `C-x v i` / `C-x v v` / `C-x v u` | Stage file / next action / restore HEAD in the buffer |
 | `C-x v l` / `C-x v L` / `C-x v h` / `C-x v g` | File / repository / region history / annotate |

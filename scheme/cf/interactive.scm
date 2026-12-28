@@ -303,6 +303,8 @@
                              (lambda () (set-mode! 'smerge-mode #t))))))))
                  (car args))
                skipped))
+            ((remote-save-copy)
+             (submit!) (workspace 'remote-save-copy i (car args)))
             ((open-coded recover-file)
              (submit!) (project 'visit (apply workspace op args) #f))
             ((recover-file-as)

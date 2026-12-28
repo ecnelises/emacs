@@ -92,6 +92,11 @@
                  (target (ctx 'read-file "Move draft to new file")))
             (ctx 'recover-file-as file target)
             "Recovered to a separate file. Original unchanged")))
+      (session-command "remote-save-copy" "Copy the SSH buffer to a new local UTF-8 file."
+        '#("C-x p W")
+        (lambda (ctx)
+          (unless (ssh-path? (ctx 'path)) (error 'ssh "Select an SSH file"))
+          (ctx 'remote-save-copy (ctx 'read-file "Save local copy to new file"))))
       (session-command "revert-buffer" "Reread the visited file as an undoable edit." '#()
         (lambda (ctx)
           (if (ssh-path? (ctx 'path)) (ctx 'project 'remote-revert)

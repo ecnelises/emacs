@@ -112,7 +112,8 @@ actions and live sidebar are unavailable on these URLs.
 | `C-g` | Cancel the active request |
 | `C-x p R` | Fetch and verify the latest remote version, with undoable replacement |
 | `M-x remote-disconnect` | Close idle native file and job connections |
-| `C-x C-w` | Rescue unsaved contents to a new local file |
+| `C-x p W` | Save a new local copy and keep editing the SSH buffer |
+| `C-x C-w` | Save as a new local file and switch to that file |
 
 Recursive operations skip hidden entries and links. Search reads on-disk
 UTF-8 files up to 2 MiB per file and 64 MiB total. It checks the file
@@ -143,13 +144,23 @@ typing only mark the acknowledged revision saved.
 File operations have a 30-second limit. The editor refuses to reload the
 profile during a pending SSH save. Retry `C-c , R` after the save finishes.
 Switching hosts, reloading the profile, cancelling or losing transport
-closes the channel. The next request can reconnect. Interrupted writes are never automatically
-replayed. Verify the remote file before retrying. On a conflict or lost
-reply, keep the buffer open and use local Save As to preserve your work.
+closes the channel. The next request can reconnect. Interrupted writes
+are never automatically replayed. Verify the remote file before retrying.
+On a conflict or lost reply, keep the buffer open and make a local copy.
 These buffers are excluded from local drafts, recent-file history and
 Save All. There is no crash recovery for unsaved remote edits.
 
 ### Recovering from a conflict or interrupted save
+
+Press `C-x p W` (`M-x remote-save-copy`) to write the current buffer to a
+**new local UTF-8 file** and verify the copy. This works offline and
+keeps the SSH address, unsaved state, undo history and any unconfirmed
+save. It refuses existing, open or symbolic-link destinations. Widen
+first if narrowed. Use `C-x C-w` to switch to a new local file instead.
+Both commands work in `ssh://` and `ssh+native://` buffers. Existing
+profiles need no changes. For a custom key in `init.scm`, import
+`(cf extensions)` and use `(global-set-key! "C-c j" 'remote-save-copy)`
+on a free binding.
 
 Use `C-x p R` (`M-x remote-revert-buffer`) to fetch the current file
 without writing anything. The native transport opens a fresh connection.
@@ -165,7 +176,7 @@ The same command works in a Python-backed `ssh://` buffer.
   Even undoing back to the previous save point cannot mark the buffer
   clean while a change is unconfirmed.
 - If there are unsaved edits and the contents differ, type `yes` to
-  replace them or `C-g` to keep them. Use Save As first for a durable
+  replace them or `C-g` to keep them. Use `C-x p W` first for a durable
   local copy if needed. There is no automatic merge.
 - Replacing the text clears selections, saved marks and overlays.
   Verifying a save without replacing text keeps them intact.

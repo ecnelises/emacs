@@ -233,6 +233,16 @@ exec "$HELPER" "$mode"
         send(b"\x1bxremote-disconnect\r", b"Disconnected native file and job channels")
         review.write_text("outside\n")
         send(b"L" + save, b"Remote file changed")
+        local_copy = root / "我的副本.txt"
+        send(b"\x18pW", b"Save local copy to new file")
+        send(bytes(local_copy) + b"\r", b"Saved local copy. SSH buffer unchanged")
+        assert local_copy.read_bytes() == b"Lbefore\n"
+        assert review.read_bytes() == b"outside\n"
+        send(b"\x18pW" + bytes(local_copy) + b"\r", b"Destination exists")
+        link = root / "local-link.txt"
+        link.symlink_to(local_copy)
+        send(b"\x18pW" + bytes(link) + b"\r", b"Refusing a symbolic link")
+        assert link.is_symlink() and local_copy.read_bytes() == b"Lbefore\n"
         send(revert, b"Replace unsaved edits")
         send(cancel, b"ancelled")
         send(save, b"Remote file changed")

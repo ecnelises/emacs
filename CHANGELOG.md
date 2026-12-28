@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Use `C-x p W` to keep a verified local copy of an SSH buffer, even
+  offline, without changing its remote address or save point.
+
 - Type ahead in the local project file and directory pickers or press
   `C-g` to cancel while Git or a directory scan is still running.
 

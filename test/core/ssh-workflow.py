@@ -61,6 +61,10 @@ exec /bin/sh -c "$9"
         assert target.read_text() == "ABα\n"
         target.write_text("external")
         send(b"C" + save, b"Remote file changed")
+        (root / "broken").touch()
+        send(b"\x18pWoffline.txt\r", b"Saved local copy. SSH buffer unchanged")
+        assert (root / "offline.txt").read_text() == "ABCα\n"
+        (root / "broken").unlink()
         send(b"\x15\x18s", b"Save SSH buffers individually")
         assert target.read_text() == "external"
         send(b"\x18\x17rescue.txt\r", b"Saved")
