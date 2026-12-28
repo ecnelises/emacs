@@ -679,6 +679,26 @@ catch (...)
   return TRUE;
 }
 
+void
+show_picker ()
+{
+  if (!IsWindowVisible (picker.hwnd))
+    {
+      ShowWindow (picker.hwnd, SW_SHOW);
+      SetFocus (GetDlgItem (picker.hwnd, ID_GUI_INPUT));
+    }
+}
+
+void
+picker_message (MSG &msg)
+{
+  if (!picker.shortcut (msg) && !IsDialogMessageW (picker.hwnd, &msg))
+    {
+      TranslateMessage (&msg);
+      DispatchMessageW (&msg);
+    }
+}
+
 class Clipboard
 {
   bool opened;
@@ -690,6 +710,37 @@ public:
 }
 
 extern "C" {
+intptr_t
+cf_desktop_pick_scan (const char *title) noexcept
+try
+{
+  if (!*title)
+    {
+      show_picker ();
+      // Leave Return pending until Scheme installs the first set of
+      // matches. Bound the work even during a stream of window events.
+      for (int i = 0; i < 32; ++i)
+        {
+          if (picker.action == cancel_pick || picker.action == accept_pick
+              || picker.action == literal_pick) break;
+          MSG msg;
+          if (!PeekMessageW (&msg, nullptr, 0, 0, PM_REMOVE)) break;
+          if (msg.message == WM_QUIT)
+            {
+              PostQuitMessage (int (msg.wParam));
+              return -1;
+            }
+          picker_message (msg);
+        }
+      return picker.action == cancel_pick ? -1 : 0;
+    }
+  if (picker.action == cancel_pick) return -1;
+  SetWindowTextW (picker.hwnd, wide (title).c_str ());
+  editor->payload = utf8 (input_text (GetDlgItem (picker.hwnd, ID_GUI_INPUT)));
+  return intptr_t (editor->payload.size ());
+}
+catch (...) { return -1; }
+
 int
 cf_desktop_open () noexcept
 try
@@ -963,26 +1014,19 @@ try
       SendMessageW (input, EM_SETSEL, text.size (), text.size ());
     }
   picker.select (selected);
-  picker.action.reset ();
-  // Initializing the query can replace text and clear EN_CHANGE.
-  // Accept input only once the first set of choices is ready.
-  if (!IsWindowVisible (picker.hwnd))
-    {
-      ShowWindow (picker.hwnd, SW_SHOW);
-      SetFocus (input);
-    }
+  if (picker.action != accept_pick && picker.action != literal_pick)
+    picker.action.reset ();
+  show_picker ();
   while (!picker.action)
     {
       MSG msg;
       if (GetMessageW (&msg, nullptr, 0, 0) <= 0) return cancel_pick;
-      if (!picker.shortcut (msg) && !IsDialogMessageW (picker.hwnd, &msg))
-        {
-          TranslateMessage (&msg);
-          DispatchMessageW (&msg);
-        }
+      picker_message (msg);
     }
   int row = picker.selection ();
-  return editor->picker_reply (fields, *picker.action, row, utf8 (input_text (input)));
+  auto action = *picker.action;
+  picker.action.reset ();
+  return editor->picker_reply (fields, action, row, utf8 (input_text (input)));
 }
 catch (...) { return cancel_pick; }
 

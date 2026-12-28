@@ -18,7 +18,7 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
 @property CGFloat lineHeight;
 @property int action, capture;
 @property NSString *token;
-@property BOOL path, keyMenu;
+@property BOOL path, keyMenu, scanning;
 @property BOOL direct;
 @property (readonly) NSDictionary *metalMetrics;
 @property (readonly) NSData *metalReadback;
@@ -586,12 +586,40 @@ cf_gui_mini_row (const char *label)
   @autoreleasepool { [mini addRow:[NSString stringWithUTF8String:label]]; }
 }
 
+// Keep the same field editor and any marked text when the first set
+// of project results arrives. Run only a bounded, nonblocking event pump.
+int
+cf_gui_mini_scan (void)
+{
+  @autoreleasepool
+    {
+      if (!mini.scanning)
+        {
+          mini.scanning = YES;
+          mini.count.stringValue = @"…";
+          [mini updateLayout];
+        }
+      for (int i = 0; i < 32 && !quitPending && !host.action && !host.files.count && !mini.action; ++i)
+        {
+          NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                              untilDate:[NSDate distantPast]
+                                                 inMode:NSDefaultRunLoopMode dequeue:YES];
+          if (!event) break;
+          [mini handleEvent:event];
+          // There are no rows to navigate yet. Preserve early Return/C-j.
+          if (mini.action > 0 && mini.action != 1 && mini.action != 6) mini.action = 0;
+        }
+      [NSApp updateWindows];
+      return !quitPending && !host.action && !host.files.count && mini.action >= 0;
+    }
+}
+
 int
 cf_gui_mini_read (int total, int selected)
 {
   @autoreleasepool
     {
-      mini.action = 0;
+      if (!mini.scanning) mini.action = 0;
       mini.token = nil;
       mini.selected = selected;
       mini.count.stringValue = total > 0 ? [NSString stringWithFormat:@"%d", total] : total < 0 ? @"…" : @"";
@@ -606,7 +634,8 @@ cf_gui_mini_read (int total, int selected)
         }
       [NSApp updateWindows];
       NSTextView *editor = (NSTextView *)mini.field.currentEditor;
-      NSString *before = editor.string.copy ?: @"";
+      NSString *before = mini.scanning ? @"" : (editor.string.copy ?: @"");
+      mini.scanning = NO;
       // Pull events only until committed text changes or a key selects an
       // action. Never call back into Scheme or filter a partial IME preedit.
       // M-x and the template chooser can exchange first responder in

@@ -1967,6 +1967,13 @@ can establish the root.
 Without a root marker, the picker searches below the current directory.
 At an unmarked home or filesystem root it lists only the top level.
 Paste a relative path with or without `./` to rank it first.
+If a local scan takes a while, start typing a file or directory name
+while it runs. Return uses the filtered results when they arrive.
+Press `C-g` to stop the scan, including a pending Git query. Cancelling
+never starts a fallback listing. Existing bindings work unchanged.
+To add a shortcut in `init.scm`, import `(cf extensions)` and use
+`(global-set-key! "C-c j" 'project-find-file)` on an available key.
+
 In a Git repository `git ls-files` includes tracked files and non-ignored
 untracked files. Elsewhere the file picker includes dotfiles and hidden
 directories such as `.github`, skipping VCS metadata, `.cache` and common

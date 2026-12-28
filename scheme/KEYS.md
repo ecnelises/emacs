@@ -311,6 +311,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c l f` | Format the current buffer in the background |
 | `C-c l G` | [Format selected C-family lines with clang-format](DAILY.md#format-selected-c-and-c-lines) |
 | `C-x p p` / `C-x p f` | Switch project / find file |
+| `C-g` during a local project file or directory scan | Cancel the scan and any pending Git query |
 | `C-x p b` / `C-x p C-b` / `C-x p k` | Switch / list / close project buffers |
 | `C-x p d` / `C-x p D` / `C-x p v` | Find directory / Dired at root / Git status |
 | `C-x p g` / `C-x p r` / `M-s r` | Project regexp / query replace / literal search |

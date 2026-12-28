@@ -16,6 +16,7 @@
 (import (only (cf org-speed) org-speed-entry) (only (cf org-typing) org-input-line?) (only (cf text-flow) writing-mode?) (cf kmacro) (cf isearch) (cf arguments))
 (import (cf terminal-buffers) (cf term) (only (cf proposal) open-proposal!))
 (import (cf timing))
+(import (only (cf navigator) call-with-project-scan))
 (define term-mode (foreign-procedure "cf_gui_term_mode" (int) void))
 (define page-mode (foreign-procedure "cf_gui_page_mode" (int) void))
 (define pane-term-size (foreign-procedure "cf_gui_pane_term_size" (int) unsigned))
@@ -46,6 +47,7 @@
 (define mini-title (foreign-procedure "cf_gui_mini_title" (string) void))
 (define mini-row (foreign-procedure "cf_gui_mini_row" (string) void))
 (define mini-read (foreign-procedure "cf_gui_mini_read" (int int) int))
+(define mini-scan (foreign-procedure "cf_gui_mini_scan" () int))
 (define mini-action (foreign-procedure "cf_gui_mini_action" () int))
 (define mini-set (foreign-procedure "cf_gui_mini_set" (string) void))
 (define mini-close (foreign-procedure "cf_gui_mini_close" () void))
@@ -94,6 +96,7 @@
 
 (define mini-keys (foreign-procedure "cf_gui_mini_keys" (int) void))
 (define mini-path (foreign-procedure "cf_gui_mini_path" () void))
+(define project-exchange (make-parameter #f))
 (define (with-minibuffer title run)
   (define previous "")
   (define (exchange label input labels i total)
@@ -108,7 +111,16 @@
                     (vector-ref '#(edit return tab next prev parent literal backtab delete-component chord
                                    forward backward exit cancel history-prev history-next yank-word) action))
                 reply))))
-  (dynamic-wind (lambda () (mini-open title "")) (lambda () (run exchange)) mini-close))
+  (if (project-exchange) (run (project-exchange))
+      (dynamic-wind (lambda () (mini-open title "")) (lambda () (run exchange)) mini-close)))
+
+(call-with-project-scan
+  (lambda (title run)
+    (with-minibuffer (string-append title "   C-g cancel")
+      (lambda (exchange)
+        (let ((show-at (+ (milliseconds) 60)))
+          (parameterize ((project-exchange exchange))
+            (run (lambda () (and (>= (milliseconds) show-at) (zero? (mini-scan)))))))))))
 
 (define (prompt title)
   (macro-input 'prompt (lambda () (read-prompt title))))

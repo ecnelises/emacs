@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Type ahead in the local project file and directory pickers or press
+  `C-g` to cancel while Git or a directory scan is still running.
+
 - Format selected C-family lines locally with `C-c l G`. Review the
   diff first if clang-format also changes surrounding lines.
 

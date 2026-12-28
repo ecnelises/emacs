@@ -10,7 +10,7 @@ from editor_pty import editor, exe
 
 xdotool = sys.argv[4]
 scenario = sys.argv[5] if len(sys.argv) > 5 else "all"
-if scenario not in ("all", "gtk-gui-startup", "gtk-gui", "gtk-gui-workbench"):
+if scenario not in ("all", "gtk-gui-startup", "gtk-gui", "gtk-gui-workbench", "gtk-gui-project"):
     raise ValueError(f"Unknown GTK scenario {scenario}")
 
 
@@ -95,6 +95,51 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
             click(500, 386)
             keys("ctrl+z")
             wait(lambda: "*scratch* —" in xdo("getwindowname", main), "undo the only edit")
+            keys("ctrl+x", "ctrl+c")
+            assert child.wait(timeout=6) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+    if scenario in ("all", "gtk-gui-project"):
+        project = home / "picker"
+        (project / ".git").mkdir(parents=True)
+        (project / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        path = project / "start.txt"
+        path.write_text("untouched")
+        (project / "a.txt").write_text("first")
+        target = project / "picked.cpp"
+        target.write_text("selected")
+        git = project / "git"
+        git.write_text('#!/bin/sh\ncd "$(dirname "$0")" || exit 1\ntouch started\n'
+                       "while [ ! -f release ]; do sleep .03; done\n"
+                       "printf 'a.txt\\0picked.cpp\\0'\n")
+        git.chmod(0o755)
+        child = subprocess.Popen([exe, "-Q", "--", path], cwd=project,
+                                 env=dict(env, PATH=str(project) + ":" + env["PATH"]))
+        try:
+            main = wait(lambda: window("start.txt"), "the project window")[0]
+
+            def start_scan():
+                xdo("windowfocus", "--sync", main)
+                keys("ctrl+x", "p", "f")
+                dialog = wait(lambda: window("Reading project files"), "the scan")[0]
+                xdo("windowfocus", "--sync", dialog)
+                wait(lambda: (project / "started").is_file(), "the Git process")
+
+            start_scan()
+            keys("Down", "ctrl+g")
+            wait(lambda: not window("Reading project files"), "cancel the scan")
+            assert not window("^Files"), "Cancellation started a fallback listing"
+            (project / "started").unlink()
+            start_scan()
+            xdo("type", "--delay", 12, "picked")
+            keys("Return")
+            (project / "release").touch()
+            wait(lambda: target.name in xdo("getwindowname", main), "the pending query")
+            assert path.read_text() == "untouched"
+            xdo("windowfocus", "--sync", main)
             keys("ctrl+x", "ctrl+c")
             assert child.wait(timeout=6) == 0
         finally:

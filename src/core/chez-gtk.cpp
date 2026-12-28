@@ -625,6 +625,8 @@ struct Dialog
   GtkWidget *entry = gtk_entry_new ();
   GtkWidget *list = nullptr;
   bool updating = false;
+  bool scanning = false;
+  int pending = GTK_RESPONSE_NONE;
 
   explicit Dialog (const char *title)
   {
@@ -657,6 +659,7 @@ struct Dialog
   void select (int i)
   {
     auto *model = gtk_tree_view_get_model (GTK_TREE_VIEW (list));
+    if (!model) return;
     int n = gtk_tree_model_iter_n_children (model, nullptr);
     if (!n) return;
     auto *path = gtk_tree_path_new_from_indices (std::clamp (i, 0, n - 1), -1);
@@ -678,6 +681,16 @@ struct Dialog
     gtk_tree_view_insert_column_with_attributes (GTK_TREE_VIEW (list), -1, "", label, "text", 0, nullptr);
     gtk_container_add (GTK_CONTAINER (scroll), list);
     gtk_window_set_default_size (GTK_WINDOW (window), 670, 430);
+    // While scanning there is no gtk_dialog_run to catch the response
+    // or prevent the window manager from destroying the dialog.
+    g_signal_connect (window, "response", G_CALLBACK (+[] (GtkDialog *, int id, Dialog *d) {
+      if (d->scanning && (id < 0 || id == literal_pick)) d->pending = id;
+    }), this);
+    g_signal_connect (window, "delete-event", G_CALLBACK (+[] (GtkWidget *, GdkEvent *, Dialog *d) -> gboolean {
+      if (!d->scanning) return false;
+      d->pending = GTK_RESPONSE_CANCEL;
+      return true;
+    }), this);
     g_signal_connect (list, "row-activated", G_CALLBACK (+[] (GtkTreeView *, GtkTreePath *,
                                                               GtkTreeViewColumn *, Dialog *d) {
       d->respond (GTK_RESPONSE_OK);
@@ -693,6 +706,10 @@ struct Dialog
         case GDK_KEY_Page_Up: d->select (d->index () - 10); break;
         case GDK_KEY_Page_Down: d->select (d->index () + 10); break;
         case GDK_KEY_Tab: d->respond (complete_pick); break;
+        case GDK_KEY_g:
+          if (!(e->state & GDK_CONTROL_MASK)) return false;
+          d->respond (GTK_RESPONSE_CANCEL);
+          break;
         case GDK_KEY_j:
           if (e->state & (GDK_MOD1_MASK | GDK_SHIFT_MASK | GDK_SUPER_MASK)) return false;
           [[fallthrough]];
@@ -732,6 +749,25 @@ cf_desktop_pick_begin (const char *title)
   return 1;
 }
 
+intptr_t
+cf_desktop_pick_scan (const char *title)
+{
+  auto &d = *picker;
+  if (!*title)
+    {
+      d.scanning = true;
+      if (!gtk_widget_get_visible (d.window)) gtk_widget_show_all (d.window);
+      // A busy event stream must not starve the file scan.
+      for (int i = 0; i < 32 && d.pending == GTK_RESPONSE_NONE; ++i)
+        if (!g_main_context_iteration (nullptr, false)) break;
+      return d.pending < 0 && d.pending != GTK_RESPONSE_NONE && d.pending != GTK_RESPONSE_OK ? -1 : 0;
+    }
+  d.scanning = false;
+  gtk_window_set_title (GTK_WINDOW (d.window), title);
+  editor->payload = d.text ();
+  return intptr_t (editor->payload.size ());
+}
+
 // Return on an edit as well as on acceptance. Scheme owns filtering,
 // candidate identities, command history and completion.
 int
@@ -767,7 +803,9 @@ cf_desktop_pick (const char *query, int selected, uint8_t *fields)
   gtk_widget_show_all (d.window);
   d.select (selected);
   d.updating = false;
-  int response = gtk_dialog_run (GTK_DIALOG (d.window));
+  int response = d.pending;
+  d.pending = GTK_RESPONSE_NONE;
+  if (response == GTK_RESPONSE_NONE) response = gtk_dialog_run (GTK_DIALOG (d.window));
   int action = response == GTK_RESPONSE_OK ? accept_pick : response < 0 ? cancel_pick : response;
   return editor->picker_reply (fields, action, d.index (), d.text ());
 }

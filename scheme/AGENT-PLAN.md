@@ -95,6 +95,15 @@ Windows x64 的 `windows` 预设下，新旧版本交替运行四组，每组五
 `git ls-files --cached --others --exclude-standard -z | LC_ALL=C sort -zu`
 逐字节一致。另用回归用例检查文件缺失、链接、嵌套仓库和已打开的文件。
 
+用 `python3 test/core/project-latency.py --embedded` 依次传入编辑器、
+Scheme 库目录和大型 Git 工程中的一个文件。这个手动测试只在临时 HOME
+里写文件。WSL Debian 上同一棵十万文件工作树的十轮终端测量中，
+从发送 `C-x p f` 到收到首屏提示的中位数为 1.26 s。输入 `s` 命中全部
+路径时为 47 ms，退格为 0.37 ms。扫描提示出现后立即或再等 200 ms
+发送 `C-g`，收到取消提示的中位数为 17 ms，最慢一次为 66 ms。
+这些数字包括终端输出，不含真实显示器刷新。每次打开选择器都重新枚举，
+文件系统缓存已预热。Win32 和 GTK 另用可控的慢 Git 进程测试取消和提前回车。
+
 ### F　代码开发和大型项目
 
 Windows x64 与 WSL Debian 已使用 Tree-sitter 0.25.10 和 C++ 语法库 0.23.4

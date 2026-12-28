@@ -292,9 +292,12 @@ if(BUILD_TESTING AND WIN32)
   add_test(NAME core.windows-gui COMMAND "${CMAKE_COMMAND}"
     "-DEDITOR=$<TARGET_FILE:emacs>" "-DPROBE=$<TARGET_FILE:windows-gui-test>"
     -P "${PROJECT_SOURCE_DIR}/test/core/windows-gui.cmake")
+  add_test(NAME core.windows-project COMMAND "${CMAKE_COMMAND}" -DPROJECT_PICKER=ON
+    "-DEDITOR=$<TARGET_FILE:emacs>" "-DPROBE=$<TARGET_FILE:windows-gui-test>"
+    -P "${PROJECT_SOURCE_DIR}/test/core/windows-gui.cmake")
   add_test(NAME core.windows-gutters COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/desktop-rows.scm" --check)
-  set_tests_properties(core.windows-gui core.windows-gutters
+  set_tests_properties(core.windows-gui core.windows-gutters core.windows-project
     PROPERTIES RESOURCE_LOCK windows-display TIMEOUT 45)
 endif()
 
@@ -312,7 +315,7 @@ if(BUILD_TESTING AND UNIX)
         add_test(NAME core.gtk-gutters COMMAND ${gtk_display} "$<TARGET_FILE:emacs>"
           --script "${PROJECT_SOURCE_DIR}/test/core/desktop-rows.scm" --check)
         set_tests_properties(core.gtk-gutters PROPERTIES RESOURCE_LOCK gtk-display TIMEOUT 45)
-        foreach(scenario gtk-gui-startup gtk-gui gtk-gui-workbench)
+        foreach(scenario gtk-gui-startup gtk-gui gtk-gui-workbench gtk-gui-project)
           add_test(NAME core.${scenario} COMMAND ${gtk_display} "${CHEZ_TEST_PYTHON}"
             "${PROJECT_SOURCE_DIR}/test/core/gtk-gui.py" --embedded "$<TARGET_FILE:emacs>"
             "${chez_share}" "${CHEZ_XDOTOOL}" "${scenario}")

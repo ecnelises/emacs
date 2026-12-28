@@ -114,6 +114,24 @@ contents (const std::filesystem::path &file)
   return {std::istreambuf_iterator<char> (in), {}};
 }
 
+// A copy of this probe is first on the fixture's PATH as git.exe.
+// Hold the listing until the test submits a query in the live dialog.
+int
+slow_listing (const std::filesystem::path &root)
+{
+  std::ofstream (root / "started") << GetCurrentProcessId ();
+  for (int n = 0; n < 600; ++n)
+    {
+      if (std::filesystem::exists (root / "release"))
+        {
+          constexpr char names[] = "a.txt\0项目-picked.cpp";
+          return std::fwrite (names, 1, sizeof names, stdout) == sizeof names ? 0 : 1;
+        }
+      Sleep (15);
+    }
+  return 1;
+}
+
 int
 failed (const char *message)
 {
@@ -202,6 +220,12 @@ desktop_terminal (const wchar_t *editor, const wchar_t *file)
 int
 wmain (int argc, wchar_t **argv)
 {
+  if (std::filesystem::path (argv[0]).stem () == L"git")
+    {
+      for (int i = 1; i + 1 < argc; ++i)
+        if (std::wstring_view (argv[i]) == L"-C") return slow_listing (argv[i + 1]);
+      return 2;
+    }
   if (argc != 4) return 2;
   SetThreadDpiAwarenessContext (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   Child child;
@@ -286,6 +310,39 @@ wmain (int argc, wchar_t **argv)
            && PostMessageW (dialog, WM_COMMAND, IDOK, 0)
            && child.wait ([&] { return !IsWindow (dialog); });
   };
+  if (std::wstring_view (argv[3]) == L"--project")
+    {
+      auto root = file.parent_path ();
+      auto scan = [&] {
+        return execute (L"project-find-file") && child.wait ([&] {
+          dialog = child.find (L"#32770", L"Reading project files");
+          return dialog && !contents (root / "started").empty ();
+        });
+      };
+      if (!scan () || !PostMessageW (dialog, WM_COMMAND, IDCANCEL, 0)
+          || !child.wait ([&] { return !IsWindow (dialog) && IsWindowEnabled (editor); }, 2000))
+        return failed ("Cannot cancel a pending Git listing");
+      auto first = contents (root / "started");
+      if (!scan () || !child.wait ([&] {
+            auto second = contents (root / "started");
+            return !second.empty () && first != second;
+          }))
+        return failed ("Cannot restart a cancelled project picker");
+      auto input = GetDlgItem (dialog, ID_GUI_INPUT);
+      if (!SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (L"项目"),
+                                SMTO_ABORTIFHUNG, 2000, &result) || !result
+          || !PostMessageW (dialog, WM_COMMAND, IDOK, 0))
+        return failed ("Cannot submit a query before Git exits");
+      std::ofstream (root / "release") << "go";
+      if (!child.wait ([&] { return child.find (L"RevEmacs.Editor", L"项目-picked.cpp"); }))
+        return failed ("The pending Unicode query did not select the matching file");
+      DWORD code;
+      if (!PostMessageW (editor, WM_CLOSE, 0, 0)
+          || WaitForSingleObject (child.process.value, 5000) != WAIT_OBJECT_0
+          || !GetExitCodeProcess (child.process.value, &code) || code)
+        return failed ("The picker left the editor in a modified state");
+      return 0;
+    }
   if (!execute (L"buffer end-of", true))
     return failed ("The command picker did not accept a query");
   PostMessageW (editor, WM_CHAR, L'Z', 0);
