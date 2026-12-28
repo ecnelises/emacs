@@ -631,6 +631,11 @@
             ((visible)
              (let ((src (if (null? args) d (vector-ref (car current) (car args)))))
                (read-range src 0 (size src))))
+            ((narrow-range)
+             ;; Unlike interactive region narrowing, a capture template
+             ;; can begin with only an insertion point.
+             (check (restrict! d (car args) (cadr args) 0))
+             (vector-set! (cdr current) focus #f))
             ((narrow)
              (let ((m (vector-ref (cdr current) focus)) (p (point d)))
                (unless (and m (not (= m p))) (error 'narrow "Select a nonempty region"))

@@ -16,7 +16,7 @@ with TemporaryDirectory() as tmp:
     path = root / "tasks.org"
     now = date.today()
     # Normal capture edits a narrowed, live indirect view. New context
-    # (including parents and padding) never appears in its accessible text.
+    # such as generated parent headings stays outside the accessible text.
     hidden = "* PRIVATE PREVIOUS\n* Inbox\n* PRIVATE NEXT\n"
     with editor(path, hidden) as (send, check):
         screen = send(capture + b"t", b"Editing capture")
@@ -39,17 +39,31 @@ with TemporaryDirectory() as tmp:
         check(b"x", "x" + hidden + "* TODO 实时中😀!\n")
 
     # A widened or explicitly unrestricted view still shares the same
-    # base. Default captures expose neither generated parents nor gaps.
+    # base. Default captures hide existing text and generated parents.
     views = r'''
       (import (cf extensions))
       (set-default! 'org-capture-templates
         '(("a" "Add" entry (file+olp current "Inbox" "New") "* %?"
            :empty-lines-before 1 :empty-lines-after 1)
+          ("i" "Between" entry (file+headline current "Inbox") "* TODO %?")
+          ("p" "Plain" plain (file+headline current "Inbox") "%?")
           ("u" "Full" entry current "* TODO %?" :unnarrowed #t)
           ("s" "Unsaved" entry current "* TODO %?" :no-save #t)
           ("j" "Jump" entry current "* TODO %?" :jump-to-captured #t)
           ("f" "Fast" entry (file "~/fast.org") "* Task" :immediate-finish #t)))
     '''
+    # The final newline protects the following heading. For a bare %?
+    # the accessible interval is initially empty and grows as we type.
+    for key, prefix in [(b"i", "** TODO "), (b"p", "")]:
+        with editor(path, hidden, views) as (send, check):
+            screen = send(capture + key, b"Editing capture")
+            assert b"Narrow" in screen and b"PRIVATE" not in screen
+            send("写😀".encode() + b"\x1b>!" + finish, b"Capture finished")
+            expected = hidden.replace("* PRIVATE NEXT", prefix + "写😀!\n* PRIVATE NEXT")
+            assert path.read_text() == expected, path.read_text()
+            send(capture + key, b"Editing capture")
+            send(abort, b"Capture aborted")
+            check(b"!", "!" + expected)
     with editor(path, hidden, views) as (send, check):
         screen = send(capture + b"a", b"Editing capture")
         assert b"CAPTURE-tasks.org" in screen and b"Narrow" in screen
@@ -109,7 +123,7 @@ with TemporaryDirectory() as tmp:
         send(b"ktOn agenda" + finish, b"Capture finished")
         assert (root / "inbox.org").read_text() == "* TODO On agenda\n"
         check(b"q!", "!* TODO existing\n")
-        (root / "inbox.org").unlink()
+    (root / "inbox.org").unlink()
 
     with editor(path, "* Existing") as (send, check):
         send(capture, b"[t]Task")
@@ -144,7 +158,7 @@ with TemporaryDirectory() as tmp:
         send(b"\x18bclosed.txt\r\x18k", b"Buffer closed")
         send(b"Closed" + finish, b"Capture finished")
         assert (root / "inbox.org").read_text() == "* TODO Closed\n"
-        (root / "inbox.org").unlink()
+    (root / "inbox.org").unlink()
     inbox = root / "inbox.org"
     with editor(root / "notes.txt", "hello %U") as (send, check):
         send(capture + b"t", b"C-c C-c finish")
@@ -171,8 +185,8 @@ with TemporaryDirectory() as tmp:
         assert reading.read_bytes() == (sent + "** Other\r\n").encode()
         # The source and its active region are restored. C-c c copies
         # the selection in the terminal, so use M-x for this second note.
-        items = sent.replace("*** TODO", "- [ ] Collect\r\n*** TODO") + "** Other\r\n"
-        check(mx + b"org-capture\riCollect\x15" + finish, items, reading)
+        items = sent.replace("*** TODO", "- [ ] Collect!\r\n*** TODO") + "** Other\r\n"
+        check(mx + b"org-capture\riCollect\x1b>!\x15" + finish, items, reading)
         check(capture + b"nidea\r", items + "* idea\r\n", reading)
         check(undo, items, reading)
     groups = r'''
@@ -337,6 +351,25 @@ with TemporaryDirectory() as tmp:
         with editor(path, at_point, settings) as (send, check):
             check(b"\x06"*pos+b"\x1b0"+capture+b"iLocal"+finish+last+b"!", mark(expected, offset))
     if "ORG_SOURCE" in os.environ:
+        active = r"""(require 'org-capture)
+(let* ((file (make-temp-file "capture" nil ".org" "* Before\n* Inbox\n* After\n"))
+       (org-capture-templates
+         (list (list "i" "Between" 'entry (list 'file+headline file "Inbox") "* TODO %?")
+               (list "p" "Plain" 'plain (list 'file+headline file "Inbox") "%?")
+               (list "t" "Task" 'entry (list 'file file) "* TODO %?")))
+       (org-adapt-indentation nil)
+       (org-blank-before-new-entry '((heading . nil)))
+       (org-capture-bookmark nil))
+  (unwind-protect
+      (dolist (key '("i" "p" "t"))
+        (org-capture nil key)
+        (unless (and (buffer-base-buffer) (buffer-narrowed-p) org-capture-mode)
+          (error "Missing indirect capture view"))
+        (princ (format "%d[%s]\n" (- (point) (point-min))
+                       (buffer-substring-no-properties (point-min) (point-max))))
+        (org-capture-kill))
+    (delete-file file)))"""
+        assert upstream(root, "", active) == "8[** TODO ]\n0[]\n7[* TODO \n]\n"
         reference = r"""(require 'org-capture)
 (let* ((file (make-temp-file "capture" nil ".org" "* Work\n* Inbox\n* Other\n"))
        (org-capture-templates

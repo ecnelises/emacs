@@ -134,6 +134,6 @@
               (hashtable-set! drafts (editor-buffer-id) d)
               (set-local! 'org-capture-type kind)
               (set-mode! 'org-capture-mode #t)
-              (unless (or (capture-view-unnarrowed? options) (zero? length))
+              (unless (capture-view-unnarrowed? options)
                 (here 'follow (lambda (clone) (clone 'narrow-range start (+ start length)))))
               "Editing capture"))))))

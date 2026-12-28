@@ -216,7 +216,7 @@ try
       }
     else
       {
-        if (a >= b || b > d->length ())
+        if (a > b || b > d->length ())
           return 0;
         a += d->start ();
         b += d->start ();

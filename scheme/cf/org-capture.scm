@@ -488,11 +488,18 @@
                              (apply string-append (make-list (option entry name (option entry ':empty-lines 0)) eol))))
                     ((start) (string-append (leading-eol before a eol) missing
                                (if (and (zero? a) (string=? missing "")) "" (gap ':empty-lines-before))))
-                    ((body point) (render (caddr entry) added s cursor eol))
-                    ((addition) (string-append start body (gap ':empty-lines-after)))
-                    ((at) (+ a (string-length start))))
-        (commit-capture! ctx drafts (caddr entry) before a addition at (string-length body)
-                         (+ at point) options)))
+                    ((kind) (caddr entry))
+                    ((body point) (render kind added s cursor eol))
+                    ((after) (gap ':empty-lines-after))
+                    ((addition) (string-append start body after))
+                    ((at) (+ a (string-length start)))
+                    ;; Org leaves the separator above a following heading
+                    ;; outside the subtree. A plain %? has no text at all.
+                    ((size) (if (eq? kind 'entry)
+                                (- (+ (string-length body) (string-length after))
+                                   (if (= a (string-length before)) 0 (string-length eol)))
+                                (- (string-length body) (string-length eol)))))
+        (commit-capture! ctx drafts kind before a addition at size (+ at point) options)))
 
     (define (configured) (buffer-value 'org-capture-templates (or templates standard)))
     (define (capture ctx templates mode initial)

@@ -1274,7 +1274,9 @@ After you choose a template, type in the `CAPTURE-…` buffer. For example,
 `C-c c t` opens just `* TODO ` with point after the space. This indirect
 buffer shares the destination's text and has its own point and narrowing.
 The capture header stays visible as you type. Generated parent headings
-and blank lines are outside the restriction. `C-x n w` widens this view.
+and the separator before the next heading stay outside the restriction.
+`M->` goes to the end of the captured text, even in an initially empty
+`plain` template. `C-x n w` widens this view.
 
 - `C-c C-c` finishes and restores the original windows. The editor saves
   a previously clean local file. If it already had unsaved changes or
