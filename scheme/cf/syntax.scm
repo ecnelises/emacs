@@ -4,7 +4,8 @@
   (export code-mode? c-modes c-source-mode c-structure ocaml-structure comment-start syntax-literals
           language-index language-name-at analyze-source source-outline syntax-styles
           syntax-backend syntax-issue syntax-definitions advance-syntax syntax-window
-          syntax-grammar-directory language-completions completion-name-at walk-literals advance-literals literal-at)
+          syntax-grammar-directory syntax-grammar-status language-completions completion-name-at
+          walk-literals advance-literals literal-at)
   (import (chezscheme) (cf source) (cf scheme-forms) (cf document-syntax) (cf ocaml) (cf dune)
           (only (cf ocaml-stdlib) ocaml-stdlib-names)
           (only (cf eldoc-builtins) racket-documentation-names)
@@ -78,13 +79,38 @@
   ;; remains usable in the source tests and with no installed grammars.
   (define parser
     (delay (and (foreign-entry? "cf_parse_source")
+                (or (not (foreign-entry? "cf_tree_sitter_enabled"))
+                    (positive? ((foreign-procedure "cf_tree_sitter_enabled" () int))))
                 (foreign-procedure "cf_parse_source" (string string u8* size_t u8* size_t) int))))
+  (define (grammar-name mode)
+    (case mode
+      ((shell) "bash") ((csharp) "c_sharp") ((objcpp) "cpp")
+      (else (symbol->string mode))))
+  (define (supports-grammar? mode)
+    (not (or (lisp-mode? mode) (memq mode '(markdown ocaml scribble)))))
   ;; Cache hits must respect the same profile input as fresh analysis.
   ;; Org uses this key for the programming languages in source blocks.
   (define (syntax-grammar-directory mode)
-    (and (not (lisp-mode? mode)) (not (memq mode '(markdown ocaml scribble)))
+    (and (supports-grammar? mode)
          (let ((dir (getenv "CHEZ_EDITOR_GRAMMARS")))
            (and dir (path-absolute? dir) (force parser) dir))))
+  ;; The health page must not load native code to test a filename.
+  (define (syntax-grammar-status mode)
+    (define dir (getenv "CHEZ_EDITOR_GRAMMARS"))
+    (define language (grammar mode))
+    (cond
+      ((not (and (code-mode? mode) (supports-grammar? language))) "Scheme")
+      ((not (force parser)) "Scheme  (Tree-sitter runtime not built)")
+      ((or (not dir) (string=? dir "")) "Scheme  (CHEZ_EDITOR_GRAMMARS unset)")
+      ((not (path-absolute? dir)) "Scheme  (set an absolute CHEZ_EDITOR_GRAMMARS path)")
+      (else
+       (let* ((suffix (case (machine-type)
+                        ((i3nt ti3nt a6nt ta6nt arm64nt tarm64nt) ".dll")
+                        ((a6osx ta6osx arm64osx tarm64osx) ".dylib")
+                        (else ".so")))
+              (file (path-build dir (string-append "libtree-sitter-" (grammar-name language) suffix))))
+         (if (file-regular? file) (string-append "Grammar file found  " file)
+             (string-append "Scheme  (missing " file ")"))))))
   (define (parse mode s emit)
     (let ((dir (syntax-grammar-directory mode)))
       (and dir
@@ -95,9 +121,7 @@
              (and (<= sz 524288)
                   (let* ((capacity (min 131072 (+ 16 (string-length s))))
                          (out (make-bytevector (* 12 capacity)))
-                         (language (case mode
-                                     ((shell) "bash") ((csharp) "c_sharp")
-                                     ((objcpp) "cpp") (else (symbol->string mode))))
+                         (language (grammar-name mode))
                          (n ((force parser) dir language bytes sz out capacity)))
                     (and (>= n 0)
                          (do ((i 0 (+ i 12))) ((= i (* 12 n)) #t)

@@ -29,16 +29,22 @@ extern "C" bool cf_gtk_init (const char *icons);
 
 #if defined __APPLE__
 # define REV_PLATFORM "macos"
-# define REV_FEATURES "cocoa metal"
+# define REV_WINDOW_FEATURES "cocoa metal"
 #elif defined _WIN32
 # define REV_PLATFORM "windows"
-# define REV_FEATURES "win32"
+# define REV_WINDOW_FEATURES "win32"
 #elif defined CHEZ_GTK
 # define REV_PLATFORM "linux"
-# define REV_FEATURES "gtk"
+# define REV_WINDOW_FEATURES "gtk"
 #else
 # define REV_PLATFORM "linux"
-# define REV_FEATURES ""
+# define REV_WINDOW_FEATURES ""
+#endif
+
+#ifdef CHEZ_TREESITTER
+# define REV_FEATURES REV_WINDOW_FEATURES " tree-sitter"
+#else
+# define REV_FEATURES REV_WINDOW_FEATURES
 #endif
 
 static const char *

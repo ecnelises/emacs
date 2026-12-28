@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Windows builds can load Tree-sitter grammars from a configured
+  directory. `M-x describe-build` reports whether the runtime is linked.
+
 - Find `clang-format` and `clangd` in installed LLVM and Visual Studio
   directories when launching on Windows without a developer shell.
 

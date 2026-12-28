@@ -88,6 +88,11 @@ Windows x64 的 `windows` 预设下，新旧版本交替运行四组，每组五
 
 ### F　代码开发和大型项目
 
+Windows x64 与 WSL Debian 已使用 Tree-sitter 0.25.10 和 C++ 语法库 0.23.4
+运行 `core.chez-grammar` 对应的脚本。检查了含空格和中文的语法库目录、
+预处理指令、增量修改后的字符位置、切换无效目录和 512 KiB 边界。
+复跑时显式设置 `EMACS_TEST_GRAMMAR_DIR` 并检查日志中的 `Real cpp grammar`。
+
 对照 major modes、Tree-sitter、Eglot、Flymake、Xref、project.el、编译与调试。现有解析器可选，src/core/chez-syntax.cpp 对超过 512 KiB 的输入回退。先验证实际加载的 grammar，比较阈值上下的高亮、缩进和单键成本。
 
 为两个真实 C++ 项目用 `project-default!` 配置不同的缩进、构建目录和 clangd 参数。

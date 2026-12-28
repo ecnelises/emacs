@@ -803,8 +803,14 @@ CMake detects an installed static Tree-sitter library and headers. Set
 `EMACS_CHEZ_TREESITTER=OFF` at configure time to omit this integration.
 To opt into trusted grammar modules, start the editor with an absolute
 `CHEZ_EDITOR_GRAMMARS` directory. For example, put a compatible
-`libtree-sitter-python.dylib` there on macOS or use the `.so` suffix
-on Linux. Grammars execute native code. The editor never searches a
+`libtree-sitter-python.dylib` there on macOS, `libtree-sitter-python.so`
+on Linux or `libtree-sitter-python.dll` on Windows. A Windows build
+can link a static MSVC runtime as described in [INSTALL](../INSTALL).
+Check `(rev-feature? 'tree-sitter)` after importing `(cf extensions)`
+to see whether the editor was built with the runtime. Existing profiles
+keep their built-in syntax support. Choose `M-x c++-ts-mode` to check
+which backend can load the configured C++ grammar.
+Grammars execute native code. The editor never searches a
 visited project for them. The last tree per language supports incremental
 reparsing within the configured directory. Switching to an empty or
 invalid directory cannot select an earlier directory's parser. Restart

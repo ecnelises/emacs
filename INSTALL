@@ -88,6 +88,28 @@ mode, emacsclient and attach are unavailable on Windows.
 Windows regular expression searches use PCRE2,
 including project searches.
 
+Optional Tree-sitter support
+
+For native parsing use the include directory containing tree_sitter/api.h
+and a static runtime library built with the same toolchain. For example,
+after building the runtime with MSVC and /MD, configure with
+
+    cmake --preset windows -DCHEZ_TS_INCLUDE=C:/ts/include -DCHEZ_TS_LIBRARY=C:/ts/lib/tree-sitter.lib
+
+The Scheme scanner works without these files. Rebuild and check
+revemacs --version --verbose for tree-sitter. Set CHEZ_EDITOR_GRAMMARS to a trusted
+absolute directory containing grammar modules such as libtree-sitter-cpp.dll.
+Only the runtime is linked into the editor. The Windows grammar DLL must
+export tree_sitter_cpp for C++. See scheme/DAILY.md for other platforms.
+
+To verify an installed C++ grammar in PowerShell, set
+$env:EMACS_TEST_GRAMMAR_DIR to that directory and run
+
+    ctest --preset windows -R core.chez-grammar -V
+
+Check that the output includes "Real cpp grammar". The normal test also
+runs without third-party grammars to verify the fallback.
+
 This file is part of GNU Emacs.
 
 GNU Emacs is free software: you can redistribute it and/or modify

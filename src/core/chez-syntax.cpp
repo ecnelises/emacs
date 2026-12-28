@@ -6,7 +6,12 @@
 #ifdef CHEZ_TREESITTER
 #include <tree_sitter/api.h>
 #include <cstring>
+#ifdef _WIN32
+#include "chez-win.h"
+#include <filesystem>
+#else
 #include <dlfcn.h>
+#endif
 #include <map>
 #include <memory>
 #include <new>
@@ -85,7 +90,11 @@ definition (const TSTreeCursor &cursor, const std::vector<Bytes> &parents)
 struct Grammar
 {
   std::vector<Symbol> symbols;
+#ifdef _WIN32
+  HMODULE library = nullptr;
+#else
   void *library = nullptr;
+#endif
   TSParser *parser = nullptr;
   TSTree *tree = nullptr;
   const std::string directory;
@@ -102,11 +111,28 @@ struct Grammar
   {
     if (tree) ts_tree_delete (tree);
     if (parser) ts_parser_delete (parser);
+#ifdef _WIN32
+    if (library) FreeLibrary (library);
+#else
     if (library) dlclose (library);
+#endif
   }
 
   bool open (const std::string &name)
   {
+    using Factory = const TSLanguage *(*) ();
+    auto symbol = "tree_sitter_" + name;
+#ifdef _WIN32
+    std::filesystem::path root (rev::win::wide (directory));
+    if (!root.is_absolute ()) return false;
+    auto file = root / rev::win::wide ("libtree-sitter-" + name + ".dll");
+    // A project directory on PATH must never supply a grammar dependency.
+    library = LoadLibraryExW (file.c_str (), nullptr,
+                              LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!library) return false;
+    auto language = reinterpret_cast<Factory> (GetProcAddress (library, symbol.c_str ()));
+#else
+    if (directory.front () != '/') return false;
     auto file = directory + "/libtree-sitter-" + name;
 #ifdef __APPLE__
     file += ".dylib";
@@ -115,8 +141,8 @@ struct Grammar
 #endif
     library = dlopen (file.c_str (), RTLD_LOCAL | RTLD_NOW);
     if (!library) return false;
-    using Factory = const TSLanguage *(*) ();
-    auto language = reinterpret_cast<Factory> (dlsym (library, ("tree_sitter_" + name).c_str ()));
+    auto language = reinterpret_cast<Factory> (dlsym (library, symbol.c_str ()));
+#endif
     if (!language) return false;
     auto p = ts_parser_new ();
     if (!p || !ts_parser_set_language (p, language ()))
@@ -183,7 +209,7 @@ struct Grammar
 Grammar *
 grammar_for (const char *dir, const char *language)
 {
-  if (!dir || *dir != '/' || !language) return nullptr;
+  if (!dir || !*dir || !language) return nullptr;
   Bytes name (language);
   if (name.empty () || name.size () > 40
       || name.find_first_not_of ("abcdefghijklmnopqrstuvwxyz_") != name.npos)
@@ -202,6 +228,16 @@ grammar_for (const char *dir, const char *language)
 
 }
 #endif
+
+extern "C" int
+cf_tree_sitter_enabled () noexcept
+{
+#ifdef CHEZ_TREESITTER
+  return 1;
+#else
+  return 0;
+#endif
+}
 
 // Spans are (scalar start, scalar end, class), in source order.
 extern "C" int

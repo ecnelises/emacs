@@ -56,22 +56,40 @@ target_compile_features(emacs_core PUBLIC cxx_std_23)
 set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
 target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
+if(UNIX OR (WIN32 AND EMACS_BUILD_CHEZ))
+  # Only the runtime is linked. The user selects a trusted grammar
+  # directory at run time. No parser is needed for the Scheme scanner.
+  option(EMACS_CHEZ_TREESITTER "Use an installed static Tree-sitter runtime" ON)
+  if(EMACS_CHEZ_TREESITTER)
+    find_path(CHEZ_TS_INCLUDE tree_sitter/api.h HINTS /opt/homebrew/include)
+    if(WIN32)
+      # A bare tree-sitter.lib can also be a DLL import library. Let
+      # users specify that name explicitly for a known static archive.
+      find_library(CHEZ_TS_LIBRARY NAMES tree-sitter-static.lib libtree-sitter-static.lib)
+    else()
+      find_library(CHEZ_TS_LIBRARY NAMES libtree-sitter.a HINTS /opt/homebrew/lib)
+    endif()
+    if(CHEZ_TS_INCLUDE AND CHEZ_TS_LIBRARY)
+      set(chez_has_treesitter ON)
+      message(STATUS "Rev Emacs Tree-sitter runtime: ${CHEZ_TS_LIBRARY}")
+    endif()
+  endif()
+endif()
+
+function(chez_tree_sitter target)
+  if(chez_has_treesitter)
+    target_compile_definitions(${target} PRIVATE CHEZ_TREESITTER)
+    target_include_directories(${target} PRIVATE "${CHEZ_TS_INCLUDE}")
+    target_link_libraries(${target} PRIVATE "${CHEZ_TS_LIBRARY}" ${CMAKE_DL_LIBS})
+  endif()
+endfunction()
+
 if(UNIX)
   find_package(Iconv REQUIRED)
   find_package(ZLIB REQUIRED)
   set(chez_native_sources src/core/chez-server.cpp src/core/chez-codec.cpp src/core/chez-text.cpp src/core/chez-tty.cpp src/core/chez-tty-common.cpp src/core/chez-job.cpp
                           src/core/chez-terminal.cpp src/core/chez-syntax.cpp src/core/chez-actions.cpp
                           src/core/chez-regexp.cpp src/core/chez-diff.cpp)
-  # Keep standalone packages relocatable. Grammars are loaded only from
-  # an explicitly configured directory, never from a visited project.
-  option(EMACS_CHEZ_TREESITTER "Use an installed static Tree-sitter runtime" ON)
-  if(EMACS_CHEZ_TREESITTER)
-    find_path(CHEZ_TS_INCLUDE tree_sitter/api.h HINTS /opt/homebrew/include)
-    find_library(CHEZ_TS_LIBRARY NAMES libtree-sitter.a HINTS /opt/homebrew/lib)
-  endif()
-  if(EMACS_CHEZ_TREESITTER AND CHEZ_TS_INCLUDE AND CHEZ_TS_LIBRARY)
-    set(chez_has_treesitter ON)
-  endif()
   # A static engine keeps the app self-contained. Editor searches still
   # have the POSIX engine on systems that do not ship PCRE2 archives.
   option(EMACS_CHEZ_PCRE2 "Use PCRE2 for Emacs-style buffer searches" ON)
@@ -92,11 +110,7 @@ if(UNIX)
       target_include_directories(${target} PRIVATE "${CHEZ_PCRE_INCLUDE}")
       target_link_libraries(${target} PRIVATE "${CHEZ_PCRE_LIBRARY}")
     endif()
-    if(chez_has_treesitter)
-      target_compile_definitions(${target} PRIVATE CHEZ_TREESITTER)
-      target_include_directories(${target} PRIVATE "${CHEZ_TS_INCLUDE}")
-      target_link_libraries(${target} PRIVATE "${CHEZ_TS_LIBRARY}" ${CMAKE_DL_LIBS})
-    endif()
+    chez_tree_sitter(${target})
   endfunction()
   add_library(chez_text MODULE ${chez_native_sources})
   target_link_libraries(chez_text PRIVATE emacs_core)
