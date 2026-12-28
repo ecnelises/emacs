@@ -17,7 +17,7 @@ import time
 TARGET = "测试 file.txt"
 
 
-def proxy(sshd):
+def proxy(sshd, delay):
     # macOS session setup needs a peer address. Only give sshd the
     # connected socket, after closing the transient loopback listener.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -29,9 +29,20 @@ def proxy(sshd):
             raise RuntimeError("Unexpected loopback peer")
 
     def upload():
-        while data := os.read(0, 65536):
-            client.sendall(data)
-        client.shutdown(socket.SHUT_WR)
+        try:
+            while data := os.read(0, 65536):
+                time.sleep(delay)
+                # Drop an upload before the host receives it. The fixture
+                # arms this only on an idle, established file connection.
+                gate = Path("drop-before-save")
+                if gate.exists():
+                    gate.rename("upload-dropped")
+                    client.shutdown(socket.SHUT_RDWR)
+                    return
+                client.sendall(data)
+            client.shutdown(socket.SHUT_WR)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # The test may close the other direction first.
 
     with client, peer, subprocess.Popen(
         [sshd, "-i", "-e", "-f", "server.conf"], stdin=peer, stdout=peer
@@ -39,6 +50,7 @@ def proxy(sshd):
         peer.close()
         threading.Thread(target=upload, daemon=True).start()
         while data := client.recv(65536):
+            time.sleep(delay)
             # Interrupt only the reply. Check the *real helper's* committed
             # bytes before breaking the local SSH connection. Never inspect
             # or change anything in the SSH protocol stream.
@@ -89,7 +101,11 @@ PermitTTY no
 ForceCommand {shlex.join(map(str, forced))}
 """)
     sshd = Path(os.environ.get("REV_TEST_SSHD", "/usr/sbin/sshd")).resolve(strict=True)
-    proxy_args = [sys.executable, str(Path(__file__).resolve()), "--proxy", str(sshd)]
+    delay = int(os.environ.get("REV_TEST_SSH_DELAY_MS", "40"))
+    if delay < 0:
+        raise ValueError("REV_TEST_SSH_DELAY_MS must be nonnegative")
+    print(f"OpenSSH proxy delay per transfer in each direction: {delay} ms", flush=True)
+    proxy_args = [sys.executable, str(Path(__file__).resolve()), "--proxy", str(sshd), str(delay)]
     if windows:
         # Only the client runs on Windows. The private server and project
         # stay on the Linux filesystem. No edits to either user's SSH files.
@@ -184,7 +200,21 @@ def workflow(root):
         assert target.read_bytes() == b"!XYZother writer\n"
         send(save, b"Saved SSH file")
         assert target.read_bytes() == b"!XYother writer\n"
-    print("Local OpenSSH, paged read, guarded saves, lost replies, undo, conflict and reconnect passed")
+
+        # The same disconnect can mean that the host never saw the edit.
+        # Reconnecting, comparing and declining a reload must not replay it.
+        (root / "drop-before-save").touch()
+        send(b"\x01" + "未".encode() + save, b"Remote disconnected. C-x p R to verify", 10)
+        assert (root / "upload-dropped").exists()
+        assert target.read_bytes() == b"!XYother writer\n"
+        send(b"\x18p=", b"Difference 1/1", 10)
+        send(b"q", b"Ediff closed")
+        send(b"\x18pR", b"Replace unsaved edits", 10)
+        send(b"\x07", b"ancelled")
+        assert target.read_bytes() == b"!XYother writer\n"
+        send(save, b"Saved SSH file", 10)
+        assert target.read_bytes() == "未!XYother writer\n".encode()
+    print("OpenSSH reads, lost uploads and replies, undo, conflict and reconnect passed")
 
 
 def project_command(project, helper, clangd):
@@ -239,7 +269,7 @@ if __name__ == "__main__":
     if os.geteuid() == 0:
         raise SystemExit("Run the OpenSSH test as an ordinary user")
     if sys.argv[1] == "--proxy":
-        proxy(sys.argv[2])
+        proxy(sys.argv[2], int(sys.argv[3]) / 1000)
     elif sys.argv[1] == "--project-command":
         project_command(*sys.argv[2:])
     else:

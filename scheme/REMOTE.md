@@ -311,9 +311,16 @@ On Linux or macOS, run as an ordinary user with `ssh`, `ssh-keygen`
 and `sshd` installed. Set `REV_TEST_SSHD` to an absolute server path
 if it is outside `/usr/sbin`. These opt-in tests create temporary keys,
 a private project and a connected loopback socket. They leave your SSH
-configuration alone. The first test drops an acknowledgement after a
-save. The second uses `clangd` and `c++` for navigation and conflicting
-edits across a reconnect.
+configuration alone. The first interrupts uploads before the write
+and drops acknowledgements after the helper commits. It checks the
+remote bytes, unsaved text, a local copy, Ediff, undo and explicit retry.
+The second uses `clangd` and `c++` for navigation, compiler diagnostics
+and conflict review across a reconnect.
+
+The test proxy waits 40 ms per transfer in each direction by default.
+Set `REV_TEST_SSH_DELAY_MS=0` to remove the delay, or increase it to
+exercise slower transfers. The delay applies to each read, so these
+checks simulate a slow connection without measuring a network round trip.
 
 ```sh
 cmake --build --preset daily --target check-emacs-openssh

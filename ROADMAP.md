@@ -42,7 +42,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | --- | --- | --- |
 | 1 | Protect edits during failures | Interrupt a save, a batch rename and a remote write. Reopen the files and verify the saved and recoverable versions. |
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
-| 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Test interrupted writes over a delayed connection. |
+| 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
 | 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check native picker latency and ranking when common prefixes match most files. |
 | 2 | Improve build and review workflows | Check diagnostics from interleaved parallel submakes. Review conflicts and renames in linked worktrees. |
 | 2 | Make extensions easy to maintain | Check that keys, annotations and result pages stay with the right project after a reload. |
