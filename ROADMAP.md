@@ -13,6 +13,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 - **Project work.** The project picker merges sorted Git paths,
   narrows earlier results and restores recent matches on backspace.
   Type ahead or press `C-g` while local project files are being read.
+  Win32 and GTK request labels as rows become visible and show the
+  match count without limiting how far you can scroll.
   [Project settings](scheme/DAILY.md#project-settings-for-c-c-and-other-modes)
   cover indentation, build and test commands and clangd arguments.
   Use `C-c l G` for [local range formatting](scheme/DAILY.md#format-selected-c-and-c-lines).
@@ -51,7 +53,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Protect edits during failures | Interrupt a save, a batch rename and a remote write. Reopen the files and verify the saved and recoverable versions. |
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
-| 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check native picker latency and ranking when common prefixes match most files. |
+| 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check ranking and input latency when common prefixes match most files. |
 | 2 | Improve build and review workflows | Exercise mixed Ninja and recursive Make output with truncated logs. Check modify/delete conflicts and a branch rename during review. |
 
 ## Longer term

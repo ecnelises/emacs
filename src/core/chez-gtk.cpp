@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// GTK owns native events and preedit. Scheme drives the main context on
-// the editor thread, so callbacks never have to enter the Scheme heap.
+// GTK owns events and preedit. The editor thread drives the main
+// context and supplies labels synchronously while a picker is live.
 #include "chez-gtk-draw.h"
 #include <algorithm>
 #include <cmath>
@@ -619,11 +619,75 @@ cf_desktop_paste (int crlf)
 }
 
 namespace {
+// A flat model stores only the row count. Fixed-height mode lets GTK
+// request strings for visible cells without measuring the other matches.
+// The selection is always an index into the current Scheme result vector.
+struct RevPickerModel
+{
+  GObject parent;
+  PickerReader reader;
+  int count;
+
+  static RevPickerModel *from (GtkTreeModel *model)
+  {
+    return reinterpret_cast<RevPickerModel *> (model);
+  }
+
+  static int index (GtkTreeIter *it) { return GPOINTER_TO_INT (it->user_data); }
+
+  static gboolean set (GtkTreeModel *model, GtkTreeIter *it, int row)
+  {
+    if (row < 0 || row >= from (model)->count) { it->stamp = 0; return false; }
+    *it = {1, GINT_TO_POINTER (row), model, nullptr};
+    return true;
+  }
+
+  static void init (GtkTreeModelIface *iface)
+  {
+    iface->get_flags = [] (GtkTreeModel *) {
+      return GtkTreeModelFlags (GTK_TREE_MODEL_LIST_ONLY | GTK_TREE_MODEL_ITERS_PERSIST);
+    };
+    iface->get_n_columns = [] (GtkTreeModel *) { return 2; };
+    iface->get_column_type = [] (GtkTreeModel *, int column) -> GType {
+      return column == 0 ? G_TYPE_STRING : column == 1 ? G_TYPE_INT : G_TYPE_INVALID;
+    };
+    iface->get_iter = [] (GtkTreeModel *model, GtkTreeIter *it, GtkTreePath *path) -> gboolean {
+      return gtk_tree_path_get_depth (path) == 1 && set (model, it, gtk_tree_path_get_indices (path)[0]);
+    };
+    iface->get_path = [] (GtkTreeModel *, GtkTreeIter *it) {
+      return gtk_tree_path_new_from_indices (index (it), -1);
+    };
+    iface->get_value = [] (GtkTreeModel *model, GtkTreeIter *it, int column, GValue *value) {
+      if (column == 0)
+        g_value_set_string (g_value_init (value, G_TYPE_STRING),
+                            PickerLabel (from (model)->reader, index (it)).text);
+      else g_value_set_int (g_value_init (value, G_TYPE_INT), index (it));
+    };
+    iface->iter_next = [] (GtkTreeModel *m, GtkTreeIter *it) { return set (m, it, index (it) + 1); };
+    iface->iter_previous = [] (GtkTreeModel *m, GtkTreeIter *it) { return set (m, it, index (it) - 1); };
+    iface->iter_children = [] (GtkTreeModel *m, GtkTreeIter *it, GtkTreeIter *parent) -> gboolean {
+      return !parent && set (m, it, 0);
+    };
+    iface->iter_has_child = [] (GtkTreeModel *, GtkTreeIter *) -> gboolean { return false; };
+    iface->iter_n_children = [] (GtkTreeModel *m, GtkTreeIter *it) { return it ? 0 : from (m)->count; };
+    iface->iter_nth_child = [] (GtkTreeModel *m, GtkTreeIter *it, GtkTreeIter *parent, int n) -> gboolean {
+      return !parent && set (m, it, n);
+    };
+    iface->iter_parent = [] (GtkTreeModel *, GtkTreeIter *, GtkTreeIter *) -> gboolean { return false; };
+  }
+};
+struct RevPickerModelClass { GObjectClass parent; };
+G_DEFINE_TYPE_WITH_CODE (RevPickerModel, rev_picker_model, G_TYPE_OBJECT,
+                         G_IMPLEMENT_INTERFACE (GTK_TYPE_TREE_MODEL, RevPickerModel::init))
+void rev_picker_model_class_init (RevPickerModelClass *) {}
+void rev_picker_model_init (RevPickerModel *) {}
+
 struct Dialog
 {
   GtkWidget *window;
   GtkWidget *entry = gtk_entry_new ();
   GtkWidget *list = nullptr;
+  GtkWidget *matches = nullptr;
   bool updating = false;
   bool scanning = false;
   int pending = GTK_RESPONSE_NONE;
@@ -641,7 +705,17 @@ struct Dialog
     gtk_window_set_default_size (GTK_WINDOW (window), 480, -1);
     gtk_widget_grab_focus (entry);
   }
-  ~Dialog () { gtk_widget_destroy (window); }
+  RevPickerModel *model () const
+  {
+    auto *m = list ? gtk_tree_view_get_model (GTK_TREE_VIEW (list)) : nullptr;
+    return m ? RevPickerModel::from (m) : nullptr;
+  }
+  ~Dialog ()
+  {
+    // GTK accessibility or a pending redraw can retain the model.
+    if (auto *old = model ()) old->reader = nullptr;
+    gtk_widget_destroy (window);
+  }
   const char *text () const { return gtk_entry_get_text (GTK_ENTRY (entry)); }
   void respond (int action) { gtk_dialog_response (GTK_DIALOG (window), action); }
 
@@ -679,7 +753,14 @@ struct Dialog
     auto *label = gtk_cell_renderer_text_new ();
     g_object_set (label, "ellipsize", PANGO_ELLIPSIZE_END, nullptr);
     gtk_tree_view_insert_column_with_attributes (GTK_TREE_VIEW (list), -1, "", label, "text", 0, nullptr);
+    auto *column = gtk_tree_view_get_column (GTK_TREE_VIEW (list), 0);
+    gtk_tree_view_column_set_sizing (column, GTK_TREE_VIEW_COLUMN_FIXED);
+    gtk_tree_view_column_set_expand (column, true);
+    gtk_tree_view_set_fixed_height_mode (GTK_TREE_VIEW (list), true);
     gtk_container_add (GTK_CONTAINER (scroll), list);
+    matches = gtk_label_new ("");
+    gtk_label_set_xalign (GTK_LABEL (matches), 0);
+    gtk_box_pack_start (GTK_BOX (body), matches, false, true, 0);
     gtk_window_set_default_size (GTK_WINDOW (window), 670, 430);
     // While scanning there is no gtk_dialog_run to catch the response
     // or prevent the window manager from destroying the dialog.
@@ -768,28 +849,31 @@ cf_desktop_pick_scan (const char *title)
   return intptr_t (editor->payload.size ());
 }
 
-// Return on an edit as well as on acceptance. Scheme owns filtering,
-// candidate identities, command history and completion.
 int
-cf_desktop_pick_rows (const uint8_t *data, size_t size, size_t count, size_t)
+cf_desktop_pick_model (PickerReader reader, size_t count, size_t total)
 {
+  if (!reader || count > G_MAXINT) return 0;
   auto &d = *picker;
-  auto *store = gtk_list_store_new (2, G_TYPE_STRING, G_TYPE_INT);
-  int i = 0;
-  for (auto rest = bytes (data, size); !rest.empty (); ++i)
+  gtk_label_set_text (GTK_LABEL (d.matches), match_count (count, total).c_str ());
+  if (auto *old = d.model ())
     {
-      auto n = rest.find ('\0');
-      if (n == rest.npos) { g_object_unref (store); return 0; }
-      GtkTreeIter iter;
-      gtk_list_store_insert_with_values (store, &iter, -1, 0, rest.data (), 1, i, -1);
-      rest.remove_prefix (n + 1);
+      if (old->count == int (count))
+        {
+          old->reader = reader;
+          gtk_widget_queue_draw (d.list);
+          return 1;
+        }
+      old->reader = nullptr;
     }
-  if (size_t (i) != count) { g_object_unref (store); return 0; }
-  gtk_tree_view_set_model (GTK_TREE_VIEW (d.list), GTK_TREE_MODEL (store));
-  g_object_unref (store);
+  auto *model = static_cast<RevPickerModel *> (g_object_new (rev_picker_model_get_type (), nullptr));
+  model->reader = reader;
+  model->count = int (count);
+  gtk_tree_view_set_model (GTK_TREE_VIEW (d.list), GTK_TREE_MODEL (model));
+  g_object_unref (model);
   return 1;
 }
 
+// Return on edits as well as acceptance. Scheme owns filtering and history.
 int
 cf_desktop_pick (const char *query, int selected, uint8_t *fields)
 {

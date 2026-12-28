@@ -304,7 +304,9 @@ if(BUILD_TESTING AND WIN32)
     -P "${PROJECT_SOURCE_DIR}/test/core/windows-gui.cmake")
   add_test(NAME core.windows-gutters COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/desktop-rows.scm" --check)
-  set_tests_properties(core.windows-gui core.windows-gutters core.windows-project
+  add_test(NAME core.windows-picker COMMAND "$<TARGET_FILE:windows-gui-test>"
+    "$<TARGET_FILE:emacs>" "${PROJECT_SOURCE_DIR}/test/core/desktop-picker.scm" --picker "${chez_share}")
+  set_tests_properties(core.windows-gui core.windows-gutters core.windows-project core.windows-picker
     PROPERTIES RESOURCE_LOCK windows-display TIMEOUT 45)
 endif()
 
@@ -322,7 +324,7 @@ if(BUILD_TESTING AND UNIX)
         add_test(NAME core.gtk-gutters COMMAND ${gtk_display} "$<TARGET_FILE:emacs>"
           --script "${PROJECT_SOURCE_DIR}/test/core/desktop-rows.scm" --check)
         set_tests_properties(core.gtk-gutters PROPERTIES RESOURCE_LOCK gtk-display TIMEOUT 45)
-        foreach(scenario gtk-gui-startup gtk-gui gtk-gui-workbench gtk-gui-project)
+        foreach(scenario gtk-gui-startup gtk-gui gtk-gui-workbench gtk-gui-project gtk-gui-picker)
           add_test(NAME core.${scenario} COMMAND ${gtk_display} "${CHEZ_TEST_PYTHON}"
             "${PROJECT_SOURCE_DIR}/test/core/gtk-gui.py" --embedded "$<TARGET_FILE:emacs>"
             "${chez_share}" "${CHEZ_XDOTOOL}" "${scenario}")

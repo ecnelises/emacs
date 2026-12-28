@@ -10,7 +10,8 @@ from editor_pty import editor, exe
 
 xdotool = sys.argv[4]
 scenario = sys.argv[5] if len(sys.argv) > 5 else "all"
-if scenario not in ("all", "gtk-gui-startup", "gtk-gui", "gtk-gui-workbench", "gtk-gui-project"):
+if scenario not in ("all", "gtk-gui-startup", "gtk-gui", "gtk-gui-workbench",
+                    "gtk-gui-project", "gtk-gui-picker"):
     raise ValueError(f"Unknown GTK scenario {scenario}")
 
 
@@ -72,6 +73,25 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                GDK_SCALE="1", GDK_DPI_SCALE="1", GTK_THEME="Adwaita",
                XDG_CONFIG_HOME=str(home / "config"), LC_ALL="C.UTF-8", G_DEBUG="fatal-criticals")
     env.pop("CHEZ_EDITOR_PROFILE", None)
+    if scenario in ("all", "gtk-gui-picker"):
+        path = home / "unused"
+        script = Path(__file__).resolve().with_name("desktop-picker.scm")
+        child = subprocess.Popen([exe, "--script", script, sys.argv[3], "--check"], cwd=home, env=env)
+        try:
+            for step, arrow in (("tail", "Up"), ("replace", "Down"), ("shorten", "Down"),
+                                ("empty", None), ("reopen", "Up")):
+                dialog = wait(lambda: window(f"^Picker {step}$"), step)[0]
+                xdo("windowfocus", "--sync", dialog)
+                if arrow:
+                    keys(arrow, "Return")
+                else:
+                    keys("Escape")
+            assert child.wait(timeout=6) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
     if scenario in ("all", "gtk-gui-startup"):
         # The exact same executable must honor -nw with a working display.
         path = home / "terminal.txt"

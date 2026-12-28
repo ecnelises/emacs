@@ -13,26 +13,15 @@ struct Picker
 {
   HWND hwnd = nullptr, list = nullptr;
   std::optional<desktop::PickerAction> action;
-  std::string labels;
-  std::vector<size_t> offsets;
+  desktop::PickerReader read = nullptr;
+  int length = 0;
 
-  bool rows (std::string_view data, size_t count, size_t total)
+  bool rows (desktop::PickerReader reader, size_t count, size_t total)
   {
-    if (count > INT_MAX || count > data.size ()) return false;
-    labels.assign (data);
-    offsets.clear ();
-    offsets.reserve (count);
-    for (size_t pos = 0; pos < labels.size (); )
-      {
-        offsets.push_back (pos);
-        auto end = labels.find ('\0', pos);
-        if (end == labels.npos) return false;
-        pos = end + 1;
-      }
-    if (offsets.size () != count) return false;
-    auto caption = std::to_wstring (std::min (count, total));
-    if (total > count) caption += L" of " + std::to_wstring (total);
-    caption += total == 1 ? L" match" : L" matches";
+    if (!reader || count > INT_MAX) return false;
+    read = reader;
+    length = int (count);
+    auto caption = wide (desktop::match_count (count, total));
     SetDlgItemTextW (hwnd, ID_GUI_COUNT, caption.c_str ());
     ListView_SetItemCountEx (list, int (count), LVSICF_NOSCROLL);
     fit_column ();
@@ -45,8 +34,8 @@ struct Picker
   {
     if (!(item.mask & LVIF_TEXT) || !item.pszText || item.cchTextMax < 1) return;
     item.pszText[0] = 0;
-    if (size_t (item.iItem) >= offsets.size ()) return;
-    auto text = wide (labels.c_str () + offsets[item.iItem]);
+    if (!read || item.iItem < 0 || item.iItem >= length) return;
+    auto text = wide (desktop::PickerLabel (read, item.iItem).text);
     auto n = std::min (text.size (), size_t (item.cchTextMax - 1));
     if (n && IS_HIGH_SURROGATE (text[n - 1])) --n;
     std::copy_n (text.data (), n, item.pszText);
@@ -57,8 +46,8 @@ struct Picker
 
   void select (int row) const
   {
-    if (offsets.empty ()) return;
-    row = std::clamp (row, 0, int (offsets.size ()) - 1);
+    if (!length) return;
+    row = std::clamp (row, 0, length - 1);
     constexpr UINT state = LVIS_FOCUSED | LVIS_SELECTED;
     ListView_SetItemState (list, row, state, state);
     ListView_EnsureVisible (list, row, FALSE);

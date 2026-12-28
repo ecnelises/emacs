@@ -990,6 +990,7 @@ catch (...) { return 0; }
 void
 cf_desktop_pick_end ()
 {
+  picker.read = nullptr;
   EnableWindow (editor->hwnd, TRUE);
   if (picker.hwnd) DestroyWindow (picker.hwnd);
   picker = {};
@@ -998,8 +999,8 @@ cf_desktop_pick_end ()
 }
 
 int
-cf_desktop_pick_rows (const uint8_t *labels, size_t size, size_t count, size_t total) noexcept
-try { return picker.rows (bytes (labels, size), count, total); }
+cf_desktop_pick_model (rev::desktop::PickerReader reader, size_t count, size_t total) noexcept
+try { return picker.rows (reader, count, total); }
 catch (...) { return 0; }
 
 int

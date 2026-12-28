@@ -24,6 +24,29 @@ enum EventKind { idle, insert, key, point, scroll, refresh, quit, buffer, open_p
 enum PickerAction { cancel_pick, edit_pick, accept_pick, complete_pick, literal_pick,
                     previous_pick, next_pick };
 
+// Labels are supplied by the live Scheme picker on the UI thread.
+// Copy at most 260 UTF-8 encoded scalars. No pointer into the Scheme
+// heap may escape an invocation or outlive the dialog.
+using PickerReader = size_t (*) (size_t, uintptr_t, size_t);
+
+struct PickerLabel
+{
+  char text[4 * 260 + 1];
+  PickerLabel (PickerReader reader, size_t row)
+  {
+    size_t n = reader ? reader (row, reinterpret_cast<uintptr_t> (text), sizeof text - 1) : 0;
+    text[n < sizeof text ? n : 0] = 0;
+  }
+};
+
+inline std::string
+match_count (size_t count, size_t total)
+{
+  auto caption = std::to_string (std::min (count, total));
+  if (total > count) caption += " of " + std::to_string (total);
+  return caption + (total == 1 ? " match" : " matches");
+}
+
 struct Event
 {
   EventKind kind;

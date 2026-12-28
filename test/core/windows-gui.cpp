@@ -226,6 +226,27 @@ wmain (int argc, wchar_t **argv)
         if (std::wstring_view (argv[i]) == L"-C") return slow_listing (argv[i + 1]);
       return 2;
     }
+  if (argc == 5 && std::wstring_view (argv[3]) == L"--picker")
+    {
+      Child child;
+      if (!child.launch (argv[1], L" --script " + quote_argument (argv[2]) + L" "
+                         + quote_argument (argv[4]) + L" --check", CREATE_NO_WINDOW, SW_SHOWNOACTIVATE))
+        return failed ("Could not start the picker test");
+      auto pick = [&] (const wchar_t *title, UINT key) {
+        HWND dialog = nullptr;
+        if (!child.wait ([&] { return (dialog = child.find (L"#32770", title)) != nullptr; })) return false;
+        return (!key || PostMessageW (GetDlgItem (dialog, ID_GUI_INPUT), WM_KEYDOWN, key, 1))
+          && PostMessageW (dialog, WM_COMMAND, key ? IDOK : IDCANCEL, 0);
+      };
+      DWORD code;
+      if (!pick (L"Picker tail", VK_UP) || !pick (L"Picker replace", VK_DOWN)
+          || !pick (L"Picker shorten", VK_DOWN) || !pick (L"Picker empty", 0)
+          || !pick (L"Picker reopen", VK_UP)
+          || WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+          || !GetExitCodeProcess (child.process.value, &code) || code != 0)
+        return failed ("Could not navigate the virtual list across model changes");
+      return 0;
+    }
   if (argc != 4) return 2;
   SetThreadDpiAwarenessContext (DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   Child child;

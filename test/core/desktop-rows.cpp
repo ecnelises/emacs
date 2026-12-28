@@ -19,6 +19,17 @@ check (bool value)
 int
 main ()
 {
+  using rev::desktop::match_count;
+  using rev::desktop::PickerLabel;
+  check (match_count (0, 0) == "0 matches" && match_count (1, 1) == "1 match");
+  check (match_count (24, 100000) == "24 of 100000 matches");
+  auto read = [] (size_t row, uintptr_t dest, size_t available) {
+    if (!row) return available + 1;
+    std::memset (reinterpret_cast<void *> (dest), 'x', available);
+    return available;
+  };
+  check (!PickerLabel (read, 0).text[0] && !PickerLabel (nullptr, 1).text[0]);
+  check (std::strlen (PickerLabel (read, 1).text) == 4 * 260);
   using rev::desktop::Marker;
   using rev::desktop::gutter_width;
   check (gutter_width (0, 12) == 0 && gutter_width (2, 8) == 48);
