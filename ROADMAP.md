@@ -28,6 +28,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 - **Remote development.** [SSH projects](scheme/REMOTE.md) support
   browsing, editing, search, builds and language servers through a
   matching helper. Single-file SSH access remains available separately.
+  Compare with the server in Ediff (`C-x p =`), keep a local copy
+  (`C-x p W`) or verify an interrupted save (`C-x p R`).
 - **Customization.** [Chez Scheme](scheme/EXTENSIONS.md) drives commands,
   modes and profiles. See [Workbench](scheme/WORKBENCH.md) for migration
   from Elisp. Use `M-x list-packages` to load bundled packages and

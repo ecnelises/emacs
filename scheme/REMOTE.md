@@ -110,6 +110,7 @@ actions and live sidebar are unavailable on these URLs.
 | `C-x p K` | Cancel the remote job |
 | `C-c g` | Choose Git status, working-tree diff or index diff and confirm with `yes` |
 | `C-g` | Cancel the active request |
+| `C-x p =` | Compare this buffer with a fresh read-only SSH snapshot |
 | `C-x p R` | Fetch and verify the latest remote version, with undoable replacement |
 | `M-x remote-disconnect` | Close idle native file and job connections |
 | `C-x p W` | Save a new local copy and keep editing the SSH buffer |
@@ -161,6 +162,21 @@ Both commands work in `ssh://` and `ssh+native://` buffers. Existing
 profiles need no changes. For a custom key in `init.scm`, import
 `(cf extensions)` and use `(global-set-key! "C-c j" 'remote-save-copy)`
 on a free binding.
+
+Use `C-x p =` (`M-x remote-diff`) to open [Ediff](DAILY.md#comparing-and-merging).
+A is your live buffer. B is a read-only snapshot fetched from the server.
+Use `n` and `p` to move, `=` to highlight characters, `b` to copy one change
+from B into A, `u` to restore the hunk and `q` to return. `g` recalculates
+against the same snapshot. Quit and run `C-x p =` again to fetch a new one.
+`ediff-current-file` and `diff-buffer-with-file` use the same comparison
+for both SSH transports. You can bind `'remote-diff` in `init.scm` in the
+same way as `'remote-save-copy`.
+
+Comparing never writes to the server or acknowledges a pending save.
+Taking a hunk changes the live buffer and leaves the previous save
+base in place. If the server has changed, a normal save still checks
+against that base. Make a copy of any work you need to keep before
+accepting a full reload.
 
 Use `C-x p R` (`M-x remote-revert-buffer`) to fetch the current file
 without writing anything. The native transport opens a fresh connection.

@@ -69,7 +69,7 @@
     (error 'remote
       (case code
         ((2 3) "Remote file unavailable. Check permissions, file type and links")
-        ((4 8) "Remote file changed. Nothing overwritten")
+        ((4 8) "Remote file changed. Nothing overwritten. C-x p = to compare")
         ((5) "Remote file must be UTF-8 text")
         ((7) "Remote file exceeds 16 MiB")
         ((9) "Invalid remote edit")

@@ -135,6 +135,9 @@ def workflow(root):
         target.write_bytes(b"other writer\n")
         send(b"X" + save, b"Remote file changed")
         assert target.read_bytes() == b"other writer\n"
+        send(b"\x18p=", b"Difference 1/1", 10)
+        send(b"q", b"Ediff closed")
+        assert target.read_bytes() == b"other writer\n"
         send(b"\x18pR", b"Replace unsaved edits")
         send(b"yes\r", b"Reverted remote buffer")
         send(b"\x01!" + save, b"Saved SSH file")
@@ -146,7 +149,8 @@ def workflow(root):
             deadline = time.monotonic() + 5
             while not (root / "reply-held").exists():
                 if time.monotonic() > deadline:
-                    raise AssertionError("the helper did not publish the requested bytes")
+                    raise AssertionError(("the helper did not publish the requested bytes",
+                                          expected[:80], target.read_bytes()[:80]))
                 time.sleep(0.01)
             try:
                 if more:
@@ -160,6 +164,11 @@ def workflow(root):
 
         # Type during a delayed acknowledgement, then break the transport.
         lose_reply(b"X", b"!Xother writer\n", (b"Y", b"!XYother"))
+        rescue = root / "offline.txt"
+        send(b"\x18pW" + bytes(rescue) + b"\r", b"Saved local copy. SSH buffer unchanged")
+        assert rescue.read_bytes() == b"!XYother writer\n"
+        send(b"\x18p=", b"Difference 1/1", 10)
+        send(b"q", b"Ediff closed")
         send(b"\x18pR", b"Remote save verified. Newer edits pending", 10)
         assert target.read_bytes() == b"!Xother writer\n"
         send(save, b"Saved SSH file")
@@ -223,6 +232,7 @@ def project_workflow(root, local):
     assert (project / "main.cpp").read_text() == main
     assert (project / "answer.hpp").read_text() == "// 中文 😀\nconstexpr int answer = 42;\n"
     assert (project / "broken.cpp").read_text() == "int changed;\n"
+    assert (local / "local-copy.cpp").read_bytes() == b"int mine;\n"
 
 
 if __name__ == "__main__":

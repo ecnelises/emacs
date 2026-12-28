@@ -244,8 +244,9 @@ can still race the final check and rename. Avoid shared or sensitive files.
 
 Wait for `Saved SSH file`. Typing during a write keeps newer edits dirty.
 A timeout, cancellation, lost connection or missing acknowledgment can
-leave the final state uncertain. Use `C-x p R` to verify the server
-contents before retrying. `C-x p W` saves a **new local copy** while
+leave the final state uncertain. Use `C-x p =` to compare your edits
+with the server and `C-x p R` to verify a save before retrying.
+`C-x p W` saves a **new local copy** while
 keeping the SSH buffer and its pending edits. `C-x C-w` visits the new
 local file instead. Save All refuses dirty SSH buffers. Remote buffers
 stay in memory, outside draft recovery and local history. Visiting a
@@ -1363,9 +1364,12 @@ project root. See [project limits](#navigate-a-project-from-scheme).
 
 `M-x ediff-files` and `ediff-buffers` compare two live documents.
 Append `3` to compare a third. `ediff-current-file` compares the active
-buffer (A) to a read-only snapshot of the file on disk (B). The top
-panes follow the current difference. The bottom control buffer shows
-the original hunks until you refresh.
+buffer (A) to a read-only snapshot of the file on disk or over SSH (B).
+For [SSH comparisons](REMOTE.md#recovering-from-a-conflict-or-interrupted-save),
+`C-x p =` fetches the latest contents. The top panes follow the current
+difference. The bottom control buffer shows the original hunks until
+you refresh. Quitting restores point and the active selection in
+unchanged panes.
 
 | Control key | Action |
 | --- | --- |

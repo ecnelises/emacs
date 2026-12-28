@@ -262,6 +262,18 @@
           (string-append (tab-status) (if close? "Tab closed" "Tab switched")))))
     (define (replace-active next)
       (transform (tree) (lambda (node) (if (= (focus) (car node)) next node))))
+    ;; Comparison highlights temporarily replace each visible selection.
+    ;; Restore the original point and mark only for a surviving, unchanged
+    ;; view. A hunk copy or a new restriction invalidates old offsets.
+    (define (comparison-selection node)
+      (let*-values (((i) (slot node))
+                    ((p m) (view 'pane-selection (car node) i))
+                    ((offset size) (view 'bounds i))
+                    ((stamp) (view 'stamp i)) ((scope) (view 'scope i)))
+        (lambda ()
+          (let ((j (slot node)))
+            (when (and j (member node (all)) (= stamp (view 'stamp j)) (= scope (view 'scope j)))
+              (view 'restore-selection j (car node) (+ offset p) (and m (+ offset m))))))))
     ;; Keep the controller focused. Reuse live panes across hunk jumps
     ;; so a Cocoa comparison never tears down the two source views.
     (define reveal '())
@@ -466,12 +478,14 @@
          (let* ((ids (ids)) (rest (cdr (memv (focus) ids))))
            (publish! (tree) (car (if (pair? rest) rest ids)))) "Other pane")
         ((focus) (publish! (tree) (car args)))
-        ((window-register)
-         (let ((saved (frame)) (owner-id (pane-frame-id owner)))
+        ((window-register comparison-register)
+         (let ((saved (frame)) (owner-id (pane-frame-id owner))
+               (selections (if (eq? op 'comparison-register) (map comparison-selection (all)) '())))
            (lambda ()
              (select-frame! owner-id)
              (let ((old (frame)))
                (restore! saved)
+               (for-each (lambda (restore) (restore)) selections)
                (remember! old)
                "Restored window configuration"))))
         ((undo redo) (history! (eq? op 'undo)) "Window layout restored")

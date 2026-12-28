@@ -69,7 +69,7 @@
         20000 4194368 (if next "SSH failed during save. C-x p R to verify before retrying"
                                  "SSH failed. Check host, login and remote Python 3")
         (lambda (s)
-          (cond ((equal? s "CHEZ1 conflict") (error 'ssh "Remote file changed. Nothing overwritten"))
+          (cond ((equal? s "CHEZ1 conflict") (error 'ssh "Remote file changed. Nothing overwritten. C-x p = to compare"))
                 ((equal? s "CHEZ1 refused") (error 'ssh "Remote file refused. Check type, size and permissions"))
                 ((and next (equal? s "CHEZ1 saved")) (reply new))
                 ((and (not next) (eqv? 0 (find-string s "CHEZ1 file\n" 0)))

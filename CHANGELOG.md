@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Review an SSH snapshot in Ediff with `C-x p =`. Quitting a comparison
+  now restores point and selection in unchanged panes.
+
 - Use `C-x p W` to keep a verified local copy of an SSH buffer, even
   offline, without changing its remote address or save point.
 

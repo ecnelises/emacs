@@ -309,6 +309,19 @@
                  (j (append! d view mode source bounds)))
             (clone-buffer-locals! (document-id (doc source)) (document-id d))
             j)))
+      ;; Save As can keep the public id, and a document can be reopened at
+      ;; the same slot while a read is in flight. Check the object as well
+      ;; as the revision and any unconfirmed save before using the reply.
+      (define (guard-remote-read i)
+        (let* ((d (doc i)) (stamp (view 'stamp i)) (saved (document-saved d))
+               (sent (document-unconfirmed d)))
+          (unless (ssh-path? (document-path d)) (error 'ssh "Select an SSH file"))
+          (unless (zero? (view 'scope i)) (error 'ssh "Widen before reading the remote file"))
+          (lambda (slot)
+            (unless (and (eq? d (doc slot)) (eq? sent (document-unconfirmed d))
+                         (= stamp (view 'stamp slot)) (= saved (document-saved d))
+                         (zero? (view 'scope slot)))
+              (error 'ssh "Stale remote read discarded. Buffer changed")))))
       (define next-check 0)
       (define (read-reload i requested automatic?)
         (define d (doc i))
@@ -699,20 +712,12 @@
                    (when (eq? (mode-name (buffer-edit-mode (document-id d) uri)) 'org)
                      (initialize-org-display! (document-id d) view i s #t))
                    i))))
+          ((guard-remote-read) (guard-remote-read (car args)))
           ((remote-revert)
-           ;; Capture the document object, not merely its path or slot.
-           ;; Save As preserves its public id, and a closed file can be
-           ;; reopened at the same slot while a reply is in flight.
            (let* ((i (car args)) (d (doc i)) (path (document-path d))
-                  (stamp (view 'stamp i)) (saved (document-saved d))
-                  (sent (document-unconfirmed d)))
-             (unless (ssh-path? path) (error 'ssh "Select an SSH file"))
-             (unless (zero? (view 'scope i)) (error 'ssh "Widen before reverting"))
+                  (sent (document-unconfirmed d)) (verify (guard-remote-read i)))
              (lambda (slot fresh prompt)
-               (unless (and (eq? d (doc slot)) (eq? sent (document-unconfirmed d))
-                            (= stamp (view 'stamp slot))
-                            (= saved (document-saved d)) (zero? (view 'scope slot)))
-                 (error 'ssh "Stale remote read discarded. Buffer changed"))
+               (verify slot)
                (let* ((local (text slot)) (same? (equal? local fresh))
                       (confirmed? (and sent (equal? fresh (remote-write-text sent)))))
                  ;; A lost acknowledgement may arrive indirectly through

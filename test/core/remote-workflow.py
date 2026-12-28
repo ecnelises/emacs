@@ -228,9 +228,11 @@ exec "$HELPER" "$mode"
     review = tree / "conflict.txt"
     review.write_text("before\n")
     revert = b"\x18pR"
+    compare = b"\x18p="
     with editor(source, "local", override, initial=url(review)[:-1].decode(),
                 greeting=b"Opened native SSH file", **env) as (send, _):
         send(b"\x1bxremote-disconnect\r", b"Disconnected native file and job channels")
+        send(compare, b"No differences")
         review.write_text("outside\n")
         send(b"L" + save, b"Remote file changed")
         local_copy = root / "我的副本.txt"
@@ -243,6 +245,13 @@ exec "$HELPER" "$mode"
         link.symlink_to(local_copy)
         send(b"\x18pW" + bytes(link) + b"\r", b"Refusing a symbolic link")
         assert link.is_symlink() and local_copy.read_bytes() == b"Lbefore\n"
+        send(compare, b"Difference 1/1")
+        send(b"a", b"SSH snapshot is read-only")
+        send(b"wa", b"Quit Ediff to save or verify")
+        send(b"b", b"Copied B to A")
+        send(b"u", b"Restored original difference")
+        send(b"q", b"Ediff closed")
+        assert review.read_bytes() == b"outside\n"
         send(revert, b"Replace unsaved edits")
         send(cancel, b"ancelled")
         send(save, b"Remote file changed")
@@ -254,6 +263,10 @@ exec "$HELPER" "$mode"
         assert review.read_text() == "Noutside\n"
         review.write_text("latest\n")
         (root / "delayed").touch()
+        send(compare, b"Remote GET running")
+        send("早".encode(), b"Stale remote read discarded")
+        send(compare, b"Remote GET running")
+        send(cancel, b"Cancelled remote request")
         send(revert, b"Remote GET running")
         send(b"A", b"Stale remote read discarded")
         send(save, b"Remote file changed")
@@ -261,10 +274,14 @@ exec "$HELPER" "$mode"
         send(cancel, b"Cancelled remote request")
         (root / "delayed").unlink()
         # Simulate a peer that already published this exact snapshot.
-        review.write_text("NAoutside\n")
+        review.write_text("N早Aoutside\n")
+        send(b"\x1bxdiff-buffer-with-file\r", b"No differences")
+        # Comparing a snapshot does not acknowledge a save, even if the
+        # two texts happen to match at this point.
+        send(b"\x1b:(document-dirty? (current-document))\r", b"=> #t")
         send(revert, b"Remote contents verified")
         send(b"B" + save, b"Saved SSH file")
-        assert review.read_text() == "NABoutside\n"
+        assert review.read_text() == "N早ABoutside\n"
     print("Remote conflict review, undo, cancellation and verification passed")
 
     # Local isolated repository. No configured hooks, remotes or network.

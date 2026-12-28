@@ -36,6 +36,17 @@ with TemporaryDirectory(prefix="rev-ediff-") as temp:
         check(undo, right.replace("right", "left"))
         check(undo, left)
     print("Two-pane comparison, character refinement, shifted copies, restore and undo passed")
+    # Reviewing a difference must not turn the highlighted hunk into the
+    # next insertion point or discard the source's active region.
+    with editor(a, left, size=(35, 160)) as (send, check):
+        send(b"\x05" + start, b"Difference 1/2")
+        send(b"n", b"Difference 2/2")
+        send(b"q", b"Ediff closed")
+        check(b"!", left.replace("equal", "equal!"))
+    with editor(a, left, size=(35, 160)) as (send, check):
+        send(b"\x00\x05" + start, b"Difference 1/2")
+        send(b"q", b"Ediff closed")
+        check(b"\x17", left[5:])
     with editor(a, "old\n", size=(35, 150)) as (send, check):
         send(mx("ediff-current-file"), b"No differences")
         send(b"X" + mx("ediff-current-file"), b"Difference 1/1")

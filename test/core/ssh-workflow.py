@@ -65,6 +65,11 @@ exec /bin/sh -c "$9"
         send(b"\x18pWoffline.txt\r", b"Saved local copy. SSH buffer unchanged")
         assert (root / "offline.txt").read_text() == "ABCα\n"
         (root / "broken").unlink()
+        send(b"\x1bxediff-current-file\r", b"Difference 1/1")
+        send(b"b", b"Copied B to A")
+        send(b"g", b"No differences")
+        send(undo, "ABCα".encode())
+        send(save, b"Remote file changed")
         send(b"\x15\x18s", b"Save SSH buffers individually")
         assert target.read_text() == "external"
         send(b"\x18\x17rescue.txt\r", b"Saved")

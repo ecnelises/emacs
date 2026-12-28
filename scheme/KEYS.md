@@ -262,7 +262,7 @@ In a prompt `C-g` cancels just that prompt.
 
 | Command or prefix | Action |
 | --- | --- |
-| `M-x ediff-files` / `ediff-buffers` / `ediff-current-file` | [Compare files, buffers or the on-disk version](DAILY.md#comparing-and-merging) |
+| `M-x ediff-files` / `ediff-buffers` / `ediff-current-file` | [Compare files, buffers or a disk or SSH snapshot](DAILY.md#comparing-and-merging) |
 | `n` / `p` / `a` / `b` in Ediff | Next / previous difference, copy A to B / B to A |
 | `u` / `g` / `q` in Ediff | Restore hunk / rescan / close |
 | `M-x ediff-merge-files-with-ancestor` | Merge A and B using a common ancestor |
@@ -323,6 +323,7 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c C-k` / `C-c C-t` / `C-c C-f` | In C and C++ buffers, compile / test / preview formatting |
 | `C-x p O` / `C-x p K` / `C-x p l` | Build output / stop job / source diagnostics |
 | `M-g n` / `M-g p` or `C-x p n` / `C-x p P` | Next / previous build or test diagnostic |
+| `C-x p =` | Review local edits against a read-only SSH snapshot in Ediff |
 | `C-x p R` | Verify or reload a remote file, with confirmation for unsaved changes |
 | `C-x p W` | Save a new local copy and keep editing the SSH buffer |
 | `C-x v d` / `C-x v =` / `C-x v D` | Git status / file patch / repository patch |
