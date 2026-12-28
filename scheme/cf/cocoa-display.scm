@@ -4,14 +4,14 @@
 (library (cf cocoa-display)
   (export make-cocoa-display)
   (import (chezscheme) (cf runtime) (cf hooks) (cf display) (cf decorations) (cf timing)
-          (cf inline) (cf org-inline) (cf org-layout) (cf org-table-guide)
+          (cf inline) (cf org-inline) (cf org-layout) (cf org-table-guide) (only (cf term) term-char-mode?)
           (only (cf mode-line) mode-line-guides)
           (cf rectangle) (only (cf syntax) syntax-issue syntax-grammar-directory))
 
   ;; Only text layout and style inputs determine whether spans can be
   ;; reused. Rulers, input policy and selection can change independently.
   (define-record-type snapshot
-    (fields config revision folds headings inline active guides emphasis
+    (fields config revision folds headings inline active guides emphasis gutter?
             attributes window))
 
   (define (make-cocoa-display workspace view panes viewport hint-size)
@@ -142,10 +142,15 @@
       (define-values (point mark) (view 'pane-selection id))
       (define org? (eq? mode 'org))
       (define focused? (= id (panes 'focused)))
-      (define emphasis (and org? (buffer-value 'org-capture-mode #f)))
+      (define terminal? (and (eq? mode 'term) (term-char-mode? (workspace 'auxiliary slot))))
+      (define emphasis (or terminal? (and org? (buffer-value 'org-capture-mode #f))))
       (define options (display-options))
       (define home (pages 'workbench))
-      (define style (if home 0 (gutter-style mode)))
+      ;; Keep the previous pane's ruler width while hiding its numbers.
+      ;; Resizing the PTY twice on entry can reflow the prompt.
+      (define style (cond (home 0)
+                          ((eq? mode 'term) (if (and old (snapshot-gutter? old)) 3 0))
+                          (else (gutter-style mode))))
       (define weight (buffer-value 'font-weight))
       (define han-weight (buffer-value 'han-font-weight))
       (define variable (buffer-value 'variable-pitch-font))
@@ -179,7 +184,7 @@
         (input-state id (cond ((buffer-value 'buffer-read-only) 1)
                               ((buffer-value 'bind-printable-keys) 2)
                               (else 0))
-                     (case (buffer-value 'cursor-type) ((box) 1) ((hbar) 2) (else 0))
+                     (if terminal? 1 (case (buffer-value 'cursor-type) ((box) 1) ((hbar) 2) (else 0)))
                      (if emphasis 1 0))
         (set-marks id (if (or home (eq? mode 'term)) 0 (whitespace-marks)))
         (unless same-config?
@@ -235,6 +240,6 @@
       (when (and emphasis focused? (or guides-changed? (not same-buffer?) (not (snapshot-emphasis old))))
         (reveal-caret id))
       (hashtable-set! cache id
-        (make-snapshot config rev folds headings inline active guides emphasis attributes window)))
+        (make-snapshot config rev folds headings inline active guides emphasis (positive? style) attributes window)))
 
     (values decorate (lambda (id) (hashtable-delete! cache id)) (lambda () (hashtable-clear! cache)))))

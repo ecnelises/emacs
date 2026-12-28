@@ -88,6 +88,7 @@
       ("eglot-show-call-hierarchy" "Show Call Hierarchy" callers)
       ("eglot-show-type-hierarchy" "Show Type Hierarchy" parents)
       ("eglot" "Connect Language Server" start)
+      ("eglot-ensure" "Connect Unless Already Connected" ensure)
       ("eglot-reconnect" "Restart Language Server" reconnect)
       ("eglot-shutdown" "Disconnect Language Server" stop)
       ("eglot-rename" "Review Symbol Rename" rename)
@@ -179,6 +180,12 @@
                 (mode-default-key! name "C-c C-c" 'comment-region)
                 (mode-default-key! name "C-M-\\" 'indent-region))
               c-modes)
+    (for-each (lambda (name)
+                (when (assq name modes)
+                  (mode-default-key! name "C-c C-k" 'project-compile)
+                  (mode-default-key! name "C-c C-t" 'workbench-project-test)
+                  (mode-default-key! name "C-c C-f" 'eglot-format)))
+              '(c cpp objc objcpp))
     (when (and (assq 'conf modes) (assq 'conf-space modes))
       (add! "conf-mode" "Select a configuration format from its contents."
         (lambda (ctx)
@@ -392,6 +399,8 @@
       ("project-vc-dir" "Project Git Status" git "C-x p v")
       ("project-shell" "Project Shell" terminal "C-x p s")
       ("project-compile" "Compile Project" compile "C-x p c")
+      ("project-open-ssh" "Open SSH Project" ssh "C-x p S")
+      ("project-list-builds" "Inspect Running Builds" builds "C-x p B")
       ("project-async-shell-command" "Run Project Command in Background" shell "C-x p &")
       ("workbench-project-find-file" "Find Project File" file "C-c f" "s-p")
       ("dired-sidebar-toggle-sidebar" "Toggle Project Directory Tree" sidebar-project "C-c ; B" "C-; B")
@@ -648,6 +657,8 @@
               (map (lambda (entry) (grouped entry "Project")) (project-management-commands))
               (map language-entry language-commands) (map display-entry display-commands)
         (list syntax-info workbench-format-buffer
+              (grouped (counted-command "build-status-mode" "Toggle build progress in this buffer."
+                         '#() (minor-mode-toggle 'build-status-mode "Build status" #f)) "Project")
               (grouped (counted-command "text-scale-adjust" "Adjust type size by a signed count, or reset with zero."
                          '#("C-x C-+" "C-x C-=" "C-x +")
                          (lambda (ctx) (adjust-display! ctx 'adjust))) "View")

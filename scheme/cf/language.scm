@@ -4,7 +4,7 @@
 (library (cf language)
   (export make-language-service)
   (import (chezscheme) (cf tools) (cf json) (cf hooks) (cf files) (cf ssh)
-          (cf navigator) (cf recovery) (cf lsp-protocol) (cf lsp-render) (cf rpc))
+          (only (cf runtime) project-server-program runtime-ref) (cf navigator) (cf recovery) (cf lsp-protocol) (cf lsp-render) (cf rpc))
 
   (define-record-type document
     (fields id path uri mode (mutable stamp) (mutable version) (mutable diagnostics) (mutable layers)))
@@ -16,8 +16,6 @@
   ;; can shift when an unrelated document closes, so snapshots use IDs.
   (define (remote-path uri)
     (let-values (((host name) (ssh-endpoint uri))) name))
-  (define (server-program mode remote?)
-    (or (and remote? (editor-tool 'remote-server mode)) (editor-tool 'server mode)))
   (define (make-sources workspace view remote-directory)
     (define previous #f)
     (define groups (make-hashtable equal-hash equal?))
@@ -25,22 +23,28 @@
     (define (classify! i)
       (unless (workspace 'untitled? i)
         (let* ((mode (mode-name (workspace 'mode i))) (raw (workspace 'path i))
-               (remote (and (native-ssh-path? raw) (remote-directory (workspace 'id i))))
-               (args (server-program mode remote)))
-          (when args
+               (remote (and (native-ssh-path? raw) (remote-directory (workspace 'id i)))))
+          ;; Skip unrelated modes before resolving paths and walking parents.
+          (when (and (or remote (not (ssh-path? raw)))
+                     (or (editor-tool 'server mode)
+                         (and remote (editor-tool 'remote-server mode))
+                         (exists (lambda (rule)
+                                   (and (eq? mode (cadar rule)) (eq? (caddar rule) 'eglot-server-program)))
+                                 (runtime-ref 'project-defaults))))
             (let ((path (guard (c (else #f)) (if remote (remote-path raw) (absolute-path raw)))))
               (when path
                 (let*-values (((root recursive?) (if remote (values remote #t) (project-root (path-parent path))))
-                              ((key) (cons root args))
+                              ((key) (cons root (project-server-program root mode)))
                               ((start n) (view 'bounds i))
                               ((files) (hashtable-ref groups key '())))
                   ;; Keep a server warm for temporarily narrowed documents
                   ;; without sending it a partial view.
-                  (hashtable-set! groups key
-                    (if (and (zero? (view 'scope i)) (<= n 1048576)
-                             (or remote (not (file-symbolic-link? path))))
-                        (cons (list (workspace 'id i) path mode (view 'stamp i)) files)
-                        files)))))))))
+                  (when (cdr key)
+                    (hashtable-set! groups key
+                      (if (and (zero? (view 'scope i)) (<= n 1048576)
+                               (or remote (not (file-symbolic-link? path))))
+                          (cons (list (workspace 'id i) path mode (view 'stamp i)) files)
+                          files))))))))))
     (define (refresh!)
       (let* ((slots (iota (workspace 'count)))
              (current (map (lambda (i) (list (workspace 'id i) (workspace 'path i)
@@ -102,7 +106,7 @@
            (stream 'send (json-object "id" id "error"
                            (json-object "code" -32601 "message" "Client method unavailable"))))
           ((equal? method "textDocument/publishDiagnostics")
-           (let* ((path (uri-path (field params "uri"))) (d (find-path path))
+           (let* ((path (uri-path (field params "uri") remote)) (d (find-path path))
                   (v (field params "version")) (items (field params "diagnostics")))
              (when (and d (vector? items) (or (not v) (eqv? v (document-version d))))
                (unless (equal? (document-diagnostics d) items)
@@ -135,7 +139,7 @@
           (tool-start! channel root argv))
       (set! stream (make-language-stream channel receive!))
       (ask! 'initialize "initialize"
-        (json-object "processId" 'null "rootUri" (uri root)
+        (json-object "processId" 'null "rootUri" (uri root remote)
           "capabilities" (client-capabilities))
         #f #f)
       "Starting language server…")
@@ -163,7 +167,7 @@
                      (stamp (cadddr file)) (d (find-path path)))
                 (cond
                   ((not d)
-                   (let ((doc (make-document id path (uri path) mode stamp (next!) #f '())))
+                   (let ((doc (make-document id path (uri path remote) mode stamp (next!) #f '())))
                      (set! docs (cons doc docs))
                      (notify "textDocument/didOpen"
                        (json-object "textDocument"
@@ -354,7 +358,7 @@
           (set! sessions (cons s sessions))
           (call! s 'connect))))
     (define (request! op dir path mode p argument deliver)
-      (define args (server-program mode (native-ssh-path? dir)))
+      (define args (project-server-program dir mode))
       (define key (cons dir args))
       (define s (lookup key))
       (unless args (error 'lsp "No language server configured"))
@@ -364,9 +368,13 @@
         (error 'lsp "Open the original source file"))
       (cond
         ((or (not s) (eq? op 'reconnect))
-         (unless (memq op '(start reconnect)) (error 'lsp "Use C-c l s to connect this project"))
+         (unless (memq op '(start ensure reconnect)) (error 'lsp "Use C-c l s to connect this project"))
          (when s (remove! s))
          (start! key))
+        ;; An explicit ensure must leave an outstanding query alone.
+        ((eq? op 'ensure)
+         (if ((session-peer s) 'initializing?) "Language server initializing…"
+             (format "~a connected" (car args))))
         (else
          (invalidate! #f)
          (set! sessions (cons s (remq s sessions)))
@@ -392,12 +400,12 @@
       (case op
         ((connections) (map info sessions))
         ((ready-for?)
-         (let* ((dir (car args)) (program (server-program (cadr args) (native-ssh-path? dir)))
+         (let* ((dir (car args)) (program (project-server-program dir (cadr args)))
                 (key (cons dir program)) (peer (lookup key)))
            (and peer (not ((session-peer peer) 'initializing?))
                 (begin (invalidate! #f) (assq (caddr args) (or (sources key) '()))))))
         ((current-info)
-         (let ((s (lookup (cons (car args) (server-program (cadr args) (native-ssh-path? (car args)))))))
+         (let ((s (lookup (cons (car args) (project-server-program (car args) (cadr args))))))
            (unless s (error 'lsp "Connect to this project first"))
            (info s)))
         ((info stop-listed restart-listed)
@@ -409,7 +417,7 @@
              (else (remove! s) (start! (session-key s))))))
         ((stop)
          (if (null? args) (begin (for-each remove! sessions) (invalidate! #t))
-             (let ((s (lookup (cons (car args) (server-program (cadr args) (native-ssh-path? (car args)))))))
+             (let ((s (lookup (cons (car args) (project-server-program (car args) (cadr args))))))
                (when s (remove! s))))
          "Language server stopped")
         ((running?) (exists (lambda (s) ((session-peer s) 'running?)) sessions))

@@ -27,6 +27,7 @@ EditorSurface::Row::at (size_t scalar) const
 size_t
 EditorSurface::Row::scalar (UINT32 offset) const
 {
+  if (offset <= units.front ()) return from;
   return from + size_t (std::upper_bound (units.begin (), units.end (), offset) - units.begin () - 1);
 }
 
@@ -104,6 +105,7 @@ EditorSurface::appearance (const wchar_t *family, int size, int weight, int line
                            int theme, const uint8_t *rgb)
 {
   staged.invalidate ();
+  if (line_numbers == 3 && numbers != 3) reserved_gutter = gutter ();
   numbers = line_numbers;
   cursor_type = cursor;
   colors.set (theme, rgb);
@@ -224,8 +226,9 @@ EditorSurface::add_row (size_t line, size_t from, size_t end, std::string_view t
 {
   auto &row = staged.prepare (rows, line, from, end, flags, text, faces, count);
   if (row.reused ()) return;
-  row.text = wide (text);
-  for (UINT32 i = 0; i < row.text.size (); ++i)
+  row.text.assign (row.indent, L' ');
+  row.text.append (wide (text));
+  for (UINT32 i = row.indent; i < row.text.size (); ++i)
     {
       auto &c = row.text[i];
       if (c >= 0xdc00 && c <= 0xdfff) continue;
@@ -284,6 +287,7 @@ EditorSurface::pan (float columns)
 float
 EditorSurface::gutter () const
 {
+  if (numbers == 3) return reserved_gutter;
   return numbers ? std::max (48.0f, 20 + space_width * std::to_wstring (total).size ()) : 0;
 }
 
@@ -592,7 +596,7 @@ EditorSurface::paint_pane (HWND window, bool selected)
       if (focused)
         fill ({numbers ? gutter () : 0, y, dims.width, std::min (bottom, y + row_height)},
               blend (paper, ink, 0.045f));
-      if (numbers)
+      if (numbers && numbers != 3)
         label (std::to_wstring (desktop::line_label (numbers, row.line, current_line)), canvas.ui.Get (),
                {0, y + 4, gutter () - 9, std::min (bottom, y + row_height)},
                focused ? accent : muted, true);

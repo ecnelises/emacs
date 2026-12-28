@@ -4,7 +4,7 @@
 (library (cf git)
   (export magit-commands git-status git-root git-write git-next)
   (import (chezscheme) (cf special) (cf interactive) (cf files) (cf recovery) (cf navigator)
-          (cf git-query) (cf orderless) (cf git-repo) (cf git-patch)
+          (cf git-query) (cf orderless) (cf git-repo) (cf git-patch) (only (cf source) find-string)
           (only (cf changes) conflict-marker-width conflict-marker-size?))
 
   (define (description ch)
@@ -305,6 +305,18 @@
       (define root (git-here view))
       (define status (git-query root 0 ""))
       (define-values (branch rows) (status-rows status))
+      (define (recent)
+        ;; An unborn branch still has a useful index and worktree.
+        (guard (c (else '()))
+          (let ((items (git-lines root '("log" "-5" "--no-show-signature"
+                                         "--format=%H %s" "--"))))
+            (cons (page-heading "Recent commits")
+              (map (lambda (row)
+                     (let* ((end (or (find-string row " " 0) 0)) (id (substring row 0 end)))
+                       (unless (git-object? id) (error 'git "Invalid revision"))
+                       (page-link (string-append "  " (substring id 0 9) "  "
+                                                 (substring row (+ end 1) (string-length row)))
+                                  "magit-status-show-revision" "" id))) items)))))
       (define (section title include? index?)
         (let ((entries (filter (lambda (row) (include? (cdr row))) rows)))
           (if (null? entries) '()
@@ -312,20 +324,37 @@
                     (map (lambda (entry)
                            (let* ((item (cdr entry)) (name (change-path item))
                                   (code ((if index? change-index change-tree) item)))
-                             (page-link name "magit-status-visit-file"
+                             (page-link (format "  ~a   ~a" (if (unmerged? item) #\! code) name)
+                               "magit-status-visit-file"
                                (cond ((unmerged? item) "conflict") ((change-old item)
                                       (string-append "from " (change-old item)))
                                      ((eqv? code #\?) "new") (else (description code)))
                                (string-append (if index? "+" "-") name))))
                          entries)))))
       (set! displayed (capture-review root status rows))
-      (append (list (page-heading (format "Head   ~a   ~a" branch root)))
-              (if (null? rows) (list (page-text "Working tree clean")) '())
+      (append (list (page-heading (format "Head   ~a" branch))
+                    (page-text (format "  ~a" root))
+                    (page-text (if (null? rows) "  Working tree clean"
+                                   (format "  ~a changed paths    ~a staged    ~a conflicts"
+                                     (length rows)
+                                     (length (filter (lambda (r) (can-unstage? (cdr r))) rows))
+                                     (length (filter (lambda (r) (unmerged? (cdr r))) rows))))))
               (section "Unmerged" unmerged? #f)
               (section "Untracked files" (lambda (x) (eqv? (change-tree x) #\?)) #f)
               (section "Unstaged changes"
                 (lambda (x) (and (not (unmerged? x)) (not (memv (change-tree x) '(#\? #\space))))) #f)
-              (section "Staged changes" (lambda (x) (and (not (unmerged? x)) (can-unstage? x))) #t)))
+              (section "Staged changes" (lambda (x) (and (not (unmerged? x)) (can-unstage? x))) #t)
+              (recent)))
+    (define (show-revision ctx)
+      (let ((id (ctx 'page-value)) (root (git-here ctx)))
+        (unless (and displayed (equal? root (review-root displayed)) (string? id) (git-object? id))
+          (error 'magit "Select a recent commit"))
+        (ctx 'pick "Commit patch"
+          (orderless-filter
+            (map (lambda (line) (cons line line))
+                 (git-lines root (list "show" "--no-show-signature" "--no-ext-diff" "--no-textconv"
+                                       "--format=fuller" "--stat" "--patch" id "--")))))
+        "Magit status"))
     (define (status ctx)
       ;; Pin the repository for refresh, buffer switching and all actions,
       ;; even when the document underneath Dired belongs to another tree.
@@ -333,7 +362,7 @@
                      (ctx 'read-directory "Git repository"))))
         (parameterize ((project-override dir))
           (show-page! ctx "*Magit*" render keys
-            "s stage   u unstage   d diff   c commit   RET visit   g refresh   q return"))))
+            "s stage   u unstage   d diff   c commit   RET visit/show   g refresh   q return"))))
     (define (act ctx op)
       (define key (ctx 'page-value))
       (define root (git-here ctx))
@@ -342,6 +371,11 @@
           (when key (ctx 'page 'refresh))
           answer))
       (cond
+        ((git-object? key)
+         (case op
+           ((diff) (show-revision ctx))
+           ((commit) (write! 'commit (cons displayed #f)))
+           (else (error 'magit "Select a changed file"))))
         ((not key)
          (case op
            ((stage unstage commit) (write! op))
@@ -390,6 +424,7 @@
     (append
       (list (session-command "magit-status" "Inspect the Git worktree and index." '#("C-x g") status)
             (session-command "magit-dispatch" "Choose a Git operation." '#("C-x M-g") dispatch)
+            (session-command "magit-status-show-revision" "Inspect a recent commit." '#() show-revision)
             (action "magit-stage" "Stage a saved worktree change." 'stage)
             (action "magit-unstage" "Unstage an index change." 'unstage)
             (action "magit-commit" "Review and commit staged changes." 'commit)

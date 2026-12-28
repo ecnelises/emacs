@@ -486,8 +486,8 @@
                                        replace-regexp replace-references directory-search diagnostics compile test shell git kill-buffers
                                        definition references index back script racket-run racket-test ocaml-run
                                        scribble-build
-                                       stop output next-error previous-error
-                                       remote-revert remote-disconnect))
+                                       builds stop output next-error previous-error
+                                       ssh remote-revert remote-disconnect))
                (error 'session "Unknown project action"))
              ;; The Git chooser can delegate to a review buffer, which
              ;; submits its own action once the user chooses a hunk.

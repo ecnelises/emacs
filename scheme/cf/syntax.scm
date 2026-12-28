@@ -155,7 +155,7 @@
     (define ruby? (eq? mode 'ruby))
     (define semicolon? (or lisp? (memq mode '(llvm asm))))
     (define cpp? (memq mode '(cpp objcpp)))
-    (define digit-separators? (memq mode '(c cpp objc objcpp)))
+    (define c-family? (memq mode '(c cpp objc objcpp)))
     (define hash? (memq mode '(python shell ruby awk perl conf yaml cmake make dockerfile toml mir ssh-config tcl)))
     (define slash? (not (or semicolon? hash? (memq mode '(sql xml fortran json)))))
     (define local-words
@@ -186,6 +186,9 @@
     (define (keyword? word)
       (or (hashtable-contains? (if ruby? ruby-keywords common-keywords) word)
           (and (pair? local-words) (member (string-downcase word) local-words))
+          (and cpp? (member word '("alignas" "alignof" "concept" "constinit" "co_await" "co_return"
+                                   "co_yield" "decltype" "requires" "static_assert" "thread_local"
+                                   "static_cast" "dynamic_cast" "const_cast" "reinterpret_cast")))
           (and (memq mode c-modes)
                (member word '("auto" "bool" "char" "constexpr" "consteval" "default" "delete"
                               "double" "explicit" "extends" "final" "float" "friend" "implements"
@@ -287,11 +290,25 @@
                       (until start (+ i 1) (string-append ")" (substring s (+ r 2) i) "\"")
                              2 "Unterminated raw string"))
                      (else (scan (+ i 1))))))))
+    (define (directive-end i)
+      (and (let back ((k (- i 1)))
+             (or (< k 0) (eqv? (at k) #\newline)
+                 (and (char-whitespace? (at k)) (back (- k 1)))))
+           (let spaces ((a (+ i 1)))
+             (if (memv (at a) '(#\space #\tab)) (spaces (+ a 1))
+                 (let word ((b a))
+                   (if (and (< b n) (id-char? (at b))) (word (+ b 1))
+                       (and (member (substring s a b)
+                              '("if" "ifdef" "ifndef" "elif" "elifdef" "elifndef" "else" "endif"
+                                "define" "undef" "include" "include_next" "import" "pragma"
+                                "line" "error" "warning" "embed")) b)))))))
     (let loop ((i (resume)) (prev #f))
       (let* ((c (at i)) (j (+ 1 i)) (d (at j)))
         (cond
           ((not c) (or issue (and (pair? stack) (cons (cdar stack) "Unclosed delimiter"))))
           ((char-whitespace? c) (loop j prev))
+          ((and c-family? (not literals-only?) (eqv? c #\#) (directive-end i))
+           => (lambda (end) (emit i end 1) (loop end #f)))
           ((or (and semicolon? (eqv? c #\;)) (and hash? (eqv? c #\#))
                (and (eq? mode 'fortran) (eqv? c #\!))
                (and (eq? mode 'asm) (or (and (eqv? c #\#) (not (and d (char-numeric? d))))
@@ -321,7 +338,7 @@
            => (lambda (end) (loop end #f)))
           ;; C23 and C++14 use apostrophes inside numbers. Keep them
           ;; distinct from character literals such as u8'X'.
-          ((and digit-separators? (char-numeric? c)
+          ((and c-family? (char-numeric? c)
                 (or (zero? i) (not (id-char? (at (- i 1))))))
            (let number ((k j))
              (cond ((and (< k n) (id-char? (at k))) (number (+ k 1)))
@@ -461,7 +478,9 @@
                                (member word '("iostream" "string" "string_view" "vector" "tuple"
                                               "map" "memory" "set" "unordered_map" "unordered_set"))))
                   (found 'cpp))
-                (set! prev word)))))
+                (set! prev (if (and (eqv? (string-ref text a) #\#) (>= (- b a) 8)
+                                    (string=? (substring text (- b 7) b) "include"))
+                               "include" word))))))
         'c)))
 
   ;; Keep embedded definitions and diagnostics out of the prose index.

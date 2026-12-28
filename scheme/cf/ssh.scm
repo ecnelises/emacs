@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf ssh)
-  (export ssh-request ssh-endpoint ssh-command ssh-quote)
+  (export ssh-project-uri ssh-parent-uri ssh-request ssh-endpoint ssh-command ssh-quote)
   (import (chezscheme) (cf files) (only (cf source) find-string))
 
   (define (ssh-endpoint uri)
@@ -24,6 +24,18 @@
                    (not (exists (lambda (c) (char<? c #\space)) (string->list path))))
         (error 'ssh "Invalid SSH target. Use a host alias for ports and options"))
       (values host path)))
+  ;; Remote paths always use POSIX separators, even on a Windows client.
+  (define (ssh-project-uri target)
+    (let* ((uri (if (native-ssh-path? target) target (string-append "ssh+native://" target)))
+           (uri (if (eqv? (string-ref uri (- (string-length uri) 1)) #\/)
+                    uri (string-append uri "/"))))
+      (let-values (((host path) (ssh-endpoint uri))) uri)))
+  (define (ssh-parent-uri uri)
+    (let-values (((host path) (ssh-endpoint uri)))
+      (let loop ((i (- (string-length path) 1)))
+        (if (char=? (string-ref path i) #\/)
+            (string-append "ssh+native://" host (substring path 0 (+ i 1)))
+            (loop (- i 1))))))
   (define (ssh-quote s)
     (when (find-string s "\x0;" 0) (error 'ssh "Invalid shell argument"))
     (with-output-to-string

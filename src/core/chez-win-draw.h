@@ -72,6 +72,7 @@ class EditorSurface
   size_t total = 1, point = 0, current_line = 0;
   int64_t mark = -1;
   int numbers = 1, cursor_type = 0;
+  float reserved_gutter = 0;
   bool modified = false;
   desktop::Palette colors;
 

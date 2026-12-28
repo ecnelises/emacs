@@ -626,7 +626,7 @@ static int requested = -1;
   // A selection notification can arrive while NSTextStorage is still
   // editing. Asking for glyph bounds then can typeset a whole paragraph
   // just before TextKit invalidates it again.
-  if ((canvas || self.emphasizeCaret) && self.editable)
+  if (self.emphasizeCaret || (canvas && self.editable))
     [self setNeedsDisplayInRect:self.visibleRect avoidAdditionalLayout:YES];
 }
 
@@ -680,7 +680,8 @@ static int requested = -1;
 
 - (void)addCursorTo:(CFTextFrame *)packet
 {
-  if (!self.editable || self.window.firstResponder != self || self.selectedRange.length
+  // A live PTY owns the caret in its read-only transcript.
+  if ((!self.editable && !self.emphasizeCaret) || self.window.firstResponder != self || self.selectedRange.length
       || (!self.window.isKeyWindow && !self.emphasizeCaret)) return;
   CFCursorStyle style = self.cursorStyle;
   if (self.hasMarkedText) style = CFCursorBar;

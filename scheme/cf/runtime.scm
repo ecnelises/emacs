@@ -4,14 +4,14 @@
 (library (cf runtime)
   (export with-runtime fresh-runtime with-buffer activate-buffer! forget-buffer! clone-buffer-locals! buffer-edit-mode explicit-buffer-modes
           runtime-ref runtime-set! current-major-mode editor-buffer-id
-          set-default! mode-default! set-local! kill-local-variable! local-variable?
+          set-default! mode-default! set-local! kill-local-variable! local-variable? project-default! project-setting project-server-program
           buffer-value default-value default-bound? buffer-indent-width with-variable-bindings
           variable-source variable-names mode-hook! printable-keys?
           minor-modes active-minor-modes mode-enabled? set-mode! word-motion-style
           global-set-key! local-set-key! mode-set-key! mode-default-key! minor-mode-set-key!
           binding-layers key-source user-key? user-roots command-roots validate-bindings! effective-commands registered-command
           current-scope scope-procedure scope-track! scope-binding! with-scope unload-scope! loaded-scopes)
-  (import (chezscheme) (cf scope) (cf hooks) (cf org-icalendar-options)
+  (import (chezscheme) (cf scope) (cf hooks) (cf org-icalendar-options) (cf paths)
           (only (cf uniquify) uniquify-style? uniquify-default)
           (only (cf whitespace) whitespace-options whitespace-default)
           (only (cf indent) python-indentation) (only (cf org-startup) org-startup-modes))
@@ -49,7 +49,7 @@
   (define (clone-buffer-locals! source target)
     (clone-bindings! source target)
     (for-each (lambda (field) (table! field target (table field source)))
-              '(locals org-file-settings local-keys)))
+              '(locals project-values org-file-settings local-keys)))
   (define (forget-buffer! id)
     (forget-bindings! id)
     (runtime-set! 'tracked-points
@@ -58,7 +58,7 @@
     (for-each (lambda (field)
                 (when (assq id (runtime-ref field))
                   (runtime-set! field (remq (assq id (runtime-ref field)) (runtime-ref field)))))
-              '(locals org-file-settings org-preview-state org-math-images org-clock-overlays local-keys
+              '(locals project-values org-file-settings org-preview-state org-math-images org-clock-overlays local-keys
                 decorations text-properties major-modes mark-rings)))
   (define (major name)
     (unless (symbol? name) (error 'major-mode "Expected a mode symbol"))
@@ -87,6 +87,7 @@
                     (and old (not (eq? (mode-name (cddr old)) (mode-name mode)))))
             (forget-buffer! id))
           (table! 'major-modes id (cons explicit? mode))
+          (table! 'project-values id (directory-values path (mode-name mode)))
           (parameterize ((current-edit-mode mode))
             (with-buffer id (mode-name mode)
               (lambda ()
@@ -109,7 +110,7 @@
   (define (minor-modes)
     (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
            'delete-trailing-whitespace-mode 'whitespace-mode 'whitespace-newline-mode
-           'which-function-mode 'hi-lock-mode 'show-paren-mode 'eldoc-mode
+           'which-function-mode 'hi-lock-mode 'show-paren-mode 'eldoc-mode 'build-status-mode
            (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
@@ -165,7 +166,7 @@
                     (and (list? value) (for-all (lambda (p) (and (pair? p) (string? (car p)) (string? (cdr p)))) value)))
                    ((display-line-numbers) (memq value '(code absolute relative #f #t)))
                    ((display-line-numbers-width) (and (fixnum? value) (<= 1 value 12)))
-                   ((python-indent-offset ocaml-indent-offset dune-indent-offset scribble-indent-offset)
+                   ((c-basic-offset python-indent-offset ocaml-indent-offset dune-indent-offset scribble-indent-offset)
                     (and (fixnum? value) (<= 1 value 16)))
                    ((syntax-highlighting electric-indent-mode electric-pair-mode indent-tabs-mode buffer-read-only
                      bind-printable-keys python-indent-guess-indent-offset which-key-mode xterm-mouse-mode)
@@ -335,12 +336,53 @@
                         (and (list? value) (<= (length value) 32)
                              (for-all (lambda (item)
                                         (or (memq item '(buffer path modified mode position percent
-                                                               selection scope tabs buffers encoding clock timer which-func))
+                                                               selection scope tabs buffers encoding clock timer build which-func))
                                             (and (string? item) (< (string-length item) 128)
                                                  (not (exists control? (string->list item)))))) value))))
                    (else (and (valid-calendar-option? name value)
                               (or (not (memq name (minor-modes))) (boolean? value))))))
       (error 'variable (format "Invalid value for ~a" name))))
+  ;; Only the trusted profile can register project settings. Cache matching
+  ;; directory defaults on activation, below file and explicit local values.
+  (define (project-default! dir mode name value)
+    (define (argument? x)
+      (and (string? x) (positive? (string-length x))
+           (not (exists (lambda (c) (char<? c #\space)) (string->list x)))))
+    (unless (and (string? dir) (path-absolute? dir) (file-directory? dir)
+                 (or (not mode) (symbol? mode)) (symbol? name))
+      (error 'project-default! "Expected absolute directory, mode or #f, and variable"))
+    (case name
+      ((eglot-server-program)
+       (unless (and mode (list? value) (pair? value) (for-all argument? value))
+         (error 'project-default! "Choose a mode and a nonempty server argument list")))
+      ((compile-command test-command)
+       (unless (and (not mode) (argument? value))
+         (error 'project-default! "Build prompts require mode #f and a command")))
+      (else (validate name value)))
+    (let* ((base (parameterize ((current-directory dir)) (current-directory)))
+           (key (list base mode name)))
+      (scope-binding! 'project-defaults #f key (cons key value))))
+  ;; External commands require an exact root, even in nested checkouts.
+  (define (project-setting root mode name)
+    (get (runtime-ref 'project-defaults) (list root mode name) #f))
+  (define (project-server-program root mode)
+    (or (if (native-ssh-path? root) (editor-tool 'remote-server mode)
+            (project-setting root mode 'eglot-server-program))
+        (editor-tool 'server mode)))
+  (define (directory-values path mode)
+    (define rules (runtime-ref 'project-defaults))
+    (define (priority entry)
+      (+ (* 2 (string-length (caar entry))) (if (cadar entry) 1 0)))
+    (if (or (null? rules) (ssh-path? path) (not (string? path))) '()
+        (let ((file (native-path (if (path-absolute? path) path (path-build (current-directory) path)))))
+          (define (matches? entry)
+            (let* ((key (car entry)) (prefix (directory-prefix (car key))))
+              (and (or (not (cadr key)) (eq? mode (cadr key)))
+                   (not (memq (caddr key) '(compile-command test-command eglot-server-program)))
+                   (<= (string-length prefix) (string-length file))
+                   (string=? prefix (substring file 0 (string-length prefix))))))
+          (map (lambda (entry) (cons (caddar entry) (cdr entry)))
+               (list-sort (lambda (a b) (> (priority a) (priority b))) (filter matches? rules))))))
   (define (set-default! name value)
     (validate name value)
     (scope-binding! 'defaults #f name (cons name value)))
@@ -366,6 +408,7 @@
     (cons 'profile
           (list (cons 'display-line-numbers (display-default 1))
                 '(display-line-numbers-width . 1)
+                '(build-status-mode . #t)
                 (cons 'uniquify-buffer-name-style uniquify-default)
                 '(imenu-create-index-function . #f)
                 '(imenu-generic-expression)
@@ -566,6 +609,7 @@
     (list (cons 'dynamic (dynamic-values))
           (cons 'buffer (table 'locals (editor-buffer-id)))
           (cons 'file (table 'org-file-settings (editor-buffer-id)))
+          (cons 'project (table 'project-values (editor-buffer-id)))
           (cons 'major (table 'mode-values (current-major-mode)))
           (cons 'default (runtime-ref 'defaults))
           (cons 'profile icalendar-defaults)
@@ -596,11 +640,13 @@
       ((or (assq name (dynamic-values))
            (assq name (table 'locals (editor-buffer-id)))
            (assq name (table 'org-file-settings (editor-buffer-id)))
+           (assq name (table 'project-values (editor-buffer-id)))
            (assq name (table 'mode-values (current-major-mode)))) => cdr)
       (else (default-setting name fallback))))
   (define (buffer-indent-width mode)
     (let ((width (max 1 (mode-indent mode))))
       (case (mode-name mode)
+        ((c cpp objc objcpp) (buffer-value 'c-basic-offset width))
         ((python) (buffer-value 'python-indent-offset width))
         ((ocaml) (buffer-value 'ocaml-indent-offset width))
         ((scribble) (buffer-value 'scribble-indent-offset width))

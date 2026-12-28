@@ -583,6 +583,8 @@
         (toggle-inside! #f #t))
       (session-command "org-indent-mode" "Toggle virtual outline indentation." '#()
         (toggle-org-display 'org-startup-indented "Org indentation"))
+      (session-command "org-hide-leading-stars-mode" "Toggle hiding all but the final heading star." '#()
+        (toggle-org-display 'org-hide-leading-stars "Hide leading stars"))
       (session-command "org-num-mode" "Toggle virtual heading numbers." '#()
         (toggle-org-display 'org-startup-numerated "Org numbering"))
       (session-command "org-cycle" "Cycle subtree visibility or advance a table field." '#() org-tab!)

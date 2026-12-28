@@ -7,7 +7,11 @@
           regular-file-stamp check-buffer-path! directory-entries directory-info)
   (import (chezscheme) (cf orderless) (cf files) (cf recovery) (cf git-query) (only (cf source) find-string))
 
-  (define info (foreign-procedure "cf_path_info" (string u8*) int))
+  (define info
+    (if (char=? (directory-separator) #\\)
+        (let ((kind (foreign-procedure "cf_path_info" (string void*) int)))
+          (lambda (path scratch) (kind path 0)))
+        (foreign-procedure "cf_path_info" (string u8*) int)))
 
   ;; Includes device, inode, size and change times. A missing path is valid
   ;; for a destination or a tracked deletion. Never treat a link as missing.
@@ -39,7 +43,7 @@
             (else
              (let ((fallback (or manifest
                                  (and (marker? d '("Cargo.toml" "go.mod" "pyproject.toml" "package.json"
-                                                   "CMakeLists.txt" "build.zig" "mix.exs" "Package.swift"
+                                                   "CMakeLists.txt" "build.ninja" "build.zig" "mix.exs" "Package.swift"
                                                    "dune-project" "dune-workspace"))
                                       d))))
                (if (equal? (path-parent d) d) (values (or fallback dir) (and fallback #t))

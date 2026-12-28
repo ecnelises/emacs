@@ -127,6 +127,10 @@ main ()
   batch.publish (visible);
   check (layouts == 9 && *visible[0].layout == 9);
   batch.begin ();
+  add (1, 10, "汉字", 2, (4 << 4) | 6);
+  batch.publish (visible);
+  check (layouts == 10 && visible[0].indent == 4 && visible[0].marks == 3);
+  batch.begin ();
   batch.publish (visible);
   check (visible.empty ());
 }

@@ -603,7 +603,8 @@ Use `?` for actions.
 | `D` | Move the marked files or current file to .rev-trash after confirmation. |
 | `z` | Reverse a Wdired rename or trash operation in this directory. |
 | `U` | Clear all marks in this Dired root, including hidden marks. |
-| `C` / `R` | Copy / rename a single file, or copy / move several marked files into an existing directory. |
+| `C` / `R` | Copy or move. A single file accepts a new name or an existing directory. Multiple files require a directory. |
+| `N` | Create an empty file. Existing entries are never overwritten. |
 | `+` | Create a directory. |
 
 Filters and marks belong to each Dired buffer and last until you close it.
@@ -635,6 +636,13 @@ during review. The editor checks again after confirmation. Each file
 publishes separately. If a later operation fails, completed files stay
 in place and the remaining files stay marked. Check the destination
 before retrying. Ordinary buffer undo does not reverse file operations.
+
+Open `magit-status` with `C-x g`. The heading shows the branch and
+tracking state. The summary counts changed paths, staged files and
+conflicts. Select a file and use `s`, `u`, `d` or `RET` to stage, unstage,
+inspect the diff or visit the file. The five most recent commits appear
+after the change sections. Use `RET` or `d` on a commit to search its patch.
+Press `g` to refresh the snapshot.
 
 `C-c ; e` lists context actions. `copy-file` copies saved bytes,
 `rename-file` moves a closed, owned, single-link file on the same

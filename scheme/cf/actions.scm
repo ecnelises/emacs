@@ -44,7 +44,7 @@
   (define (file-action ctx op base source)
     (define from
       (cond
-        ((eq? op 'mkdir) #f)
+        ((memq op '(mkdir create)) #f)
         (source (resolve base (if (pair? source) (car source) source)))
         ((eq? op 'copy)
          (let ((name (ctx 'prompt "Copy from (RET current): ")))
@@ -52,17 +52,22 @@
         (else (resolve base (ctx 'prompt "Rename closed file: ")))))
     (define before (and from (or (regular-file-stamp from) (error 'file "Source file not found"))))
     (define (destination)
-      (let* ((title (case op ((copy) "Copy to: ") ((rename) "Rename to: ") (else "New directory: ")))
-             (to (resolve base (ctx 'prompt title))))
+      (let* ((title (case op ((copy) "Copy to: ") ((rename) "Rename to: ") ((create) "New file: ") (else "New directory: ")))
+             (path (resolve base (ctx 'prompt title)))
+             (to (if (and from (file-directory? path)) (resolve path (path-last from)) path)))
         (check-target! ctx to)
         (ctx 'with-closed-path to
           (lambda ()
             (unless (ctx 'confirm
                       (if from (format "~a ~s to ~s?" (if (eq? op 'copy) "Copy" "Rename")
                                        (path-last from) to)
-                          (format "Create directory ~s?" to)))
+                          (format "Create ~a ~s?" (if (eq? op 'create) "file" "directory") to)))
               (error 'file "Cancelled"))
-            (publish! op from to before)))))
+            (if (eq? op 'create)
+                ;; R6RS default file options require exclusive creation.
+                (begin (close-port (open-file-output-port to (file-options)))
+                       (string-append "Created " to))
+                (publish! op from to before))))))
     (when (and (pair? source) (not (equal? (cdr source) before)))
       (error 'file "Source file changed. Refresh and re-mark it"))
     (when from (check-buffer-path! ctx from (eq? op 'rename) before))

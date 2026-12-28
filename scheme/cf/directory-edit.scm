@@ -157,10 +157,14 @@
               (format "Move ~a file(s) to .rev-trash? ~s" (length files)
                 (map (lambda (f) (path-last (car f))) (list-head files (min 5 (length files))))))
       (error 'dired "Cancelled"))
-    (unless (file-exists? trash #f) (mkdir trash #o700))
-    (unless (and (= (directory-info trash metadata) 2)
-                 (= 1 (bytevector-u64-native-ref metadata 72))
-                 (zero? (bitwise-and #o077 (bytevector-u64-native-ref metadata 56))))
+    (unless (if (char=? (directory-separator) #\\)
+                ;; Windows' synthetic mode bits cannot describe ACLs.
+                (= 1 (publish 8 "" trash #vu8()))
+                (begin
+                  (unless (file-exists? trash #f) (mkdir trash #o700))
+                  (and (= (directory-info trash metadata) 2)
+                       (= 1 (bytevector-u64-native-ref metadata 72))
+                       (zero? (bitwise-and #o077 (bytevector-u64-native-ref metadata 56))))))
       (error 'dired "Expected a private .rev-trash directory"))
     (let ((folder (mkdir-private trash "deleted")))
       (guard (c (else (guard (c (else (void))) (delete-directory folder)) (raise c)))

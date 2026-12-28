@@ -438,6 +438,7 @@ rulers_visible (NSScrollView *scroll, BOOL numbers)
       [v.backgroundColor setFill];
       NSRectFill (rect);
     }
+  if (self.numberStyle == 3) return; // Reserved, blank terminal gutter.
   NSString *s = v.string;
   NSLayoutManager *layout = v.layoutManager;
   NSIndexSet *hidden = ((CFCodeView *)v).hiddenCharacters;
@@ -1824,7 +1825,8 @@ cf_gui_line_numbers (int pane, int style, int digits, int currentLine, int lineC
       for (int n = lineCount; n >= 10; n /= 10) ++width;
       width = MAX (width, (NSUInteger)MAX (1, MIN (12, digits)));
       NSUInteger line = MAX (1, currentLine);
-      NSUInteger kind = style == 2 ? 2 : style == 1 ? 1 : 0;
+      NSUInteger kind = style == 3 ? 3 : style == 2 ? 2 : style == 1 ? 1 : 0;
+      if (kind == 3) width = ruler.digits;
       if (ruler.numberStyle == kind && ruler.currentLine == line && ruler.digits == width)
         return;
       ruler.numberStyle = kind;

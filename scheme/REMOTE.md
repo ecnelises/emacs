@@ -1,5 +1,12 @@
 # Native remote development
 
+Press `C-x p S` (`project-open-ssh`) and enter `dev@host/work/project`.
+The command opens the remote directory picker. Choose a file, then use
+`C-x p f` to search that tree or `C-c l s` to connect its language server.
+Set up the host alias and remote helper below before the first visit.
+On Windows the client keeps remote paths in POSIX form, including
+language server diagnostics and definition jumps.
+
 Use `C-x C-f` and enter `ssh+native://dev@host/work/project/main.cpp`.
 To browse first, enter `ssh+native://dev@host/work/project/` with a
 trailing slash, or use `C-x d`. Filter names, press Return on a directory

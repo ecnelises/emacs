@@ -36,6 +36,9 @@ base_kind (Bytes t, bool anonymous)
 {
   if (t == "ERROR") return 6;
   if (t.find ("comment") != t.npos) return 3;
+  if (t == "preproc_directive" || (anonymous && t.size () > 1 && t.front () == '#'
+                                   && t[1] >= 'a' && t[1] <= 'z')) return 1;
+  if (t == "system_lib_string") return 2;
   if (t == "primitive_type" || t == "sized_type_specifier") return 1;
   if (t == "string" || t == "string_literal" || t == "template_string"
       || t == "raw_string_literal" || t == "character_literal" || t == "char_literal"

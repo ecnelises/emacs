@@ -108,7 +108,7 @@
     (define (build op)
       (case op
         ((stop-all running? poll)
-         (let ((answer #f))
+         (let ((answer #f) (before (build-progress)))
            (vector-for-each
              (lambda (dir)
                (let ((job (hashtable-ref builds dir #f)))
@@ -121,7 +121,7 @@
                                (set! answer (if (= (hashtable-size builds) 1) done
                                                 (format "~a  ~a" (path-last dir) done))))))))))
              (hashtable-keys builds))
-           answer))
+           (or answer (and (eq? op 'poll) (not (eq? before (build-progress))) 'build-progress))))
         (else
          (let* ((dir (root-of))
                 (job (or (hashtable-ref builds dir #f)
@@ -379,7 +379,8 @@
                     ((eq? op 'rename)
                      (review-rename! result old arg path p root workspace view text server choose))
                     ((code-action? op) (action! (select-action op result pick)))
-                    ((hierarchy-request op) (browse-hierarchy op result expand! pick uri-path
+                    ((hierarchy-request op) (browse-hierarchy op result expand! pick
+                                              (lambda (url) (uri-path url native?))
                                               (if native? ssh-location server-jump)))
                     (format?
                      (unless (and (vector? result) (positive? (vector-length result)))
@@ -389,7 +390,7 @@
                      (complete! result p (and (pair? combined) (suggestions 'at-point p))
                                 resume force-picker?))
                     (else (visit-language-result op result pick
-                            (if native? ssh-location server-jump) path)))))))))
+                            (if native? ssh-location server-jump) path native?)))))))))
     (define (current-dir) (or (project-override) (workspace 'directory (focused))))
     (define (local-directory)
       (when (ssh-path? (workspace 'path (focused)))
@@ -412,10 +413,7 @@
             (error 'project-files "Project scan limit exceeded"))))
       (list-sort string<? paths))
     (define (native-here) (native-ssh-path? (workspace 'path (focused))))
-    (define (remote-dir uri)
-      (let-values (((host path) (ssh-endpoint uri)))
-        (string-append "ssh+native://" host (path-parent path)
-                       (if (equal? (path-parent path) "/") "" "/"))))
+    (define remote-dir ssh-parent-uri)
     (define (remote-root)
       (hashtable-ref remote-roots (workspace 'id (focused))
                      (remote-dir (workspace 'path (focused)))))
@@ -589,6 +587,7 @@
          (if (car args) (complete-remote (car args))
              (and (native-here) (remote-dir (workspace 'path (focused))))))
         ((visit-existing) (visit-file (car args)))
+        ((ssh) (open-uri (ssh-project-uri (prompt "SSH project [user@]host/absolute/path: "))))
         ((open-path)
          (if (ssh-path? (car args)) (open-uri (car args))
              (begin (navigate 'open (car args)) "Opened file")))
@@ -691,6 +690,12 @@
            (remember-position! old)))
         ((cancel) (or (remote 'cancel) (jobs 'cancel) (tasks 'cancel) (begin (server 'cancel) #f)))
         ((running?) (or (remote 'running?) (jobs 'running?) (tasks 'running?) (server 'running?) (debugger 'running?) (build 'running?)))
+        ((builds)
+         (let ((rows (map (lambda (entry) (cons (format "~a   ~a" (cdr entry) (car entry)) (car entry)))
+                          (build-progress))))
+           (when (null? rows) (error 'build "No local builds running"))
+           (let ((dir (pick "Running builds" (orderless-filter rows))))
+             ((hashtable-ref builds dir #f) 'output))))
         ((poll-build) (debugger 'poll #f) (remote 'poll #f) (jobs 'poll #f) (tasks 'poll #f) (build 'poll))
         ((poll)
          (or (remote 'poll #t) (jobs 'poll #t) (tasks 'poll #t) (debugger 'poll #t)

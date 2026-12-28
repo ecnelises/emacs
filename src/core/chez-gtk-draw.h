@@ -39,6 +39,7 @@ class Surface
   int ime_cursor = 0, row_height = 24, baseline = 16, cell = 10, offset = 0;
   int tab_stop = 80 * PANGO_SCALE;
   int numbers = 0, cursor_type = 0;
+  int reserved_gutter = 0;
   bool modified = false;
   desktop::Palette colors;
 

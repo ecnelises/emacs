@@ -46,6 +46,7 @@ Surface::appearance (const char *family, int size, int weight, int lines, int cu
                      int theme, const uint8_t *rgb)
 {
   staged.invalidate ();
+  if (lines == 3 && numbers != 3) reserved_gutter = gutter ();
   numbers = lines;
   cursor_type = cursor;
   colors.set (theme, rgb);
@@ -68,6 +69,7 @@ Surface::appearance (const char *family, int size, int weight, int lines, int cu
 int
 Surface::gutter () const
 {
+  if (numbers == 3) return reserved_gutter;
   return numbers ? std::max (48, 20 + cell * int (std::to_string (total).size ())) : 0;
 }
 
@@ -98,7 +100,7 @@ Surface::add_row (size_t line, size_t from, size_t end, std::string_view text,
 {
   auto &row = staged.prepare (rows, line, from, end, flags, text, faces, count);
   if (row.reused ()) return;
-  std::string shown;
+  std::string shown (row.indent, ' ');
   shown.reserve (text.size ());
   for (auto p = text.data (), limit = p + text.size (); p < limit; p = g_utf8_next_char (p))
     {
@@ -248,6 +250,7 @@ Surface::hit (double x, double y) const
   int index, trailing;
   pango_layout_xy_to_index (row.layout.get (), int ((x - left () + offset) * PANGO_SCALE),
                             0, &index, &trailing);
+  if (index < row.offsets.front ()) return row.from;
   auto it = std::lower_bound (row.offsets.begin (), row.offsets.end (), index);
   return std::min (row.end (), row.from + size_t (it - row.offsets.begin ()) + trailing);
 }
@@ -296,6 +299,7 @@ Surface::draw_marks (cairo_t *cr, const Row &row, int y) const
       auto *it = pango_layout_get_iter (layout);
       do
         {
+          if (pango_layout_iter_get_index (it) < row.offsets.front ()) continue;
           auto kind = desktop::marker_at (text, pango_layout_iter_get_index (it), row.marks);
           if (!kind) continue;
           PangoRectangle pos;
@@ -397,7 +401,7 @@ Surface::paint (cairo_t *cr, const desktop::Panes<Surface> &panes) const
       auto &row = rows[i];
       bool here = tabs && active && i == *active;
       if (here) fill (cr, gutter (), y, w - gutter (), std::min (bottom - y, row_height), ink, .045);
-      if (numbers)
+      if (numbers && numbers != 3)
         draw (std::to_string (desktop::line_label (numbers, row.line, current_line)),
               0, y + (row_height - 15) / 2, gutter () - 9,
               here ? accent : colors[4], true);

@@ -79,7 +79,12 @@
                       (match? (string-foldcase (substring file offset (string-length file)))))))
               (entries s)))
     (define width (fold-left (lambda (w e) (max w (string-length (vector-ref e 3)))) 0 shown))
-    (define (pad d) (string-append d (make-string (- width (string-length d)) #\space)))
+    ;; Keep permissions flush left and right-align sizes before the date,
+    ;; including rows from expanded directories.
+    (define (pad d)
+      (let ((i (if (and (dired-state-details? s) (not (string=? d ""))) 12 0)))
+        (string-append (substring d 0 i) (make-string (- width (string-length d)) #\space)
+                       (substring d i (string-length d)))))
     (define (mark-column file stamp)
       (cond ((hashtable-ref flags file #f) => (lambda (old) (if (equal? stamp old) "D " "D!")))
             ((hashtable-ref marks file #f) => (lambda (old) (if (equal? stamp old) "* " "*!")))
@@ -163,7 +168,7 @@
       ("m" . dired-mark) ("u" . dired-unmark) ("U" . dired-unmark-all-marks)
       ("t" . dired-toggle-marks) ("*" . dired-mark-visible) ("%" . dired-mark-files-regexp)
       ("d" . dired-flag-file-deletion) ("x" . dired-do-flagged-delete) ("D" . dired-do-delete)
-      ("C" . dired-do-copy) ("R" . dired-do-rename) ("+" . dired-create-directory)
+      ("C" . dired-do-copy) ("R" . dired-do-rename) ("+" . dired-create-directory) ("N" . dired-create-file)
       ("M" . dired-do-chmod) ("Z" . dired-do-compress) ("z" . dired-undo)
       ("W" . wdired-change-to-wdired-mode) ("C-x C-q" . wdired-change-to-wdired-mode)
       ("s" . dired-sort-toggle-or-edit) ("(" . dired-hide-details-mode) ("." . dired-toggle-hidden)
@@ -316,8 +321,8 @@
   (define (transfer op)
     (lambda (ctx)
       (let* ((s (state ctx)) (root (dired-state-root s)) (at (current-row ctx s)))
-        (if (eq? op 'mkdir)
-            (let ((message (run ctx (directory-action 'mkdir root #f))))
+        (if (memq op '(mkdir create))
+            (let ((message (run ctx (directory-action op root #f))))
               (refresh! ctx s at) message)
             (let ((files (dired-buffer-selection ctx s)))
               (let ((message
@@ -421,6 +426,7 @@
             ("Parent directory" . "dired-up-directory") ("Toggle details" . "dired-hide-details-mode")
             ("Toggle dotfiles" . "dired-toggle-hidden") ("Sort" . "dired-sort-toggle-or-edit")
             ("Copy marked or current file" . "dired-do-copy") ("Move marked or rename current file" . "dired-do-rename")
+            ("New empty file" . "dired-create-file")
             ("Create directory" . "dired-create-directory") ("Limit to terms" . "dired-limit")
             ("Clear filter" . "dired-limit-clear") ("Edit directory names" . "wdired-change-to-wdired-mode")
             ("Move to .rev-trash" . "dired-do-delete") ("Permissions" . "dired-do-chmod")
@@ -457,6 +463,7 @@
       (cmd "dired-do-copy" "Copy marked or current files." (transfer 'copy))
       (cmd "dired-do-rename" "Move marked files or rename the current file." (transfer 'rename))
       (cmd "dired-create-directory" "Create a directory here." (transfer 'mkdir))
+      (cmd "dired-create-file" "Create an empty file without overwriting an entry." (transfer 'create))
       (cmd "dired-sort-toggle-or-edit" "Choose the listing order."
         (option (lambda (ctx s)
                   (let ((order (ctx 'pick "Sort by"

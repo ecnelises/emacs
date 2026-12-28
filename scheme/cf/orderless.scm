@@ -37,7 +37,9 @@
           (lambda (s base) (and (test s) 0))
           (lambda (s base)
             (cond ((and (<= (+ base n) (string-length s))
-                        (string=? w (substring s base (+ base n))))
+                        (let prefix ((i 0))
+                          (or (= i n) (and (char=? (string-ref w i) (string-ref s (+ base i)))
+                                           (prefix (+ 1 i))))))
                    (if (= (+ base n) (string-length s)) 0 1))
                   ((test s) 2)
                   (else
@@ -47,27 +49,66 @@
                            (else (loop (+ i 1) (if (char=? (string-ref s i) (string-ref w k))
                                                   (+ k 1) k)))))))))))
 
-  (define (path-rank query)
-    ;; Accept a pasted ./path and keep an exact relative path ahead of
-    ;; hundreds of other matches with the same basename.
-    (let* ((q (string-normalize-nfc (string-foldcase query)))
-           (q (if (and (>= (string-length q) 2) (string=? (substring q 0 2) "./"))
-                  (substring q 2 (string-length q)) q))
-           (tests (map path-term (components q))))
-      (lambda (s)
-        (let ((base (let loop ((i (string-length s)))
-                      (if (or (zero? i) (char=? (string-ref s (- i 1)) #\/))
-                          i (loop (- i 1))))))
-          (if (string=? s q) 0
-              (let loop ((rest tests) (rank 0))
-                (if (null? rest) (+ rank 1)
-                    (let ((k ((car rest) s base)))
-                      (and k (loop (cdr rest) (max rank k)))))))))))
+  (define (path-query query)
+    (let ((q (string-normalize-nfc (string-foldcase query))))
+      (if (and (>= (string-length q) 2) (string=? (substring q 0 2) "./"))
+          (substring q 2 (string-length q)) q)))
 
+  ;; Keep surviving row indices in traversal order, independent of score.
+  ;; Appending positive terms can only narrow this set. Backspacing,
+  ;; normalization changes and extended exclusions can reintroduce rows.
   (define (path-filter rows)
-    ;; Project traversal is already bounded. Let the user scroll to every
-    ;; matching path, including the last of many identical basenames.
-    (make-filter rows path-rank 5 (lambda (row) (string-normalize-nfc (car row))) #f))
+    (define entries
+      (list->vector
+        (map (lambda (row)
+               (let* ((s (string-normalize-nfc (string-foldcase (car row))))
+                      (base (let loop ((i (string-length s)))
+                              (if (or (zero? i) (char=? (string-ref s (- i 1)) #\/))
+                                  i (loop (- i 1))))))
+                 (vector s base (display-label (car row)) (cdr row)))) rows)))
+    (define n (vector-length entries))
+    (define indices (make-vector n))
+    (define ranks (make-bytevector n))
+    (define previous #f)
+    (define survivors 0)
+    (lambda (query)
+      (define q (path-query query))
+      (define words (components q))
+      (define tests (map path-term words))
+      (define narrow? (and previous (<= (string-length previous) (string-length q))
+                           (string=? previous (substring q 0 (string-length previous)))))
+      (define limit (if narrow? survivors n))
+      (define offsets (make-vector 5 0))
+      (define (score row)
+        (let ((s (vector-ref row 0)) (base (vector-ref row 1)))
+          (cond ((null? tests) 0)
+                ((string=? s q) 0)
+                (else
+                 (let loop ((rest tests) (rank 0))
+                   (if (null? rest) (+ rank 1)
+                       (let ((k ((car rest) s base)))
+                         (and k (loop (cdr rest) (max rank k))))))))))
+      (set! previous #f)
+      (set! survivors 0)
+      (do ((i 0 (+ i 1))) ((= i limit))
+        (let* ((j (if narrow? (vector-ref indices i) i))
+               (rank (score (vector-ref entries j))))
+          (when rank
+            (vector-set! indices survivors j)
+            (bytevector-u8-set! ranks survivors rank)
+            (vector-set! offsets rank (+ 1 (vector-ref offsets rank)))
+            (set! survivors (+ 1 survivors)))))
+      (set! previous (and (not (exists (lambda (w) (char=? #\! (string-ref w 0))) words)) q))
+      (let ((labels (make-vector survivors)) (targets (make-vector survivors)))
+        (do ((i 1 (+ i 1))) ((= i 5))
+          (vector-set! offsets i (+ (vector-ref offsets i) (vector-ref offsets (- i 1)))))
+        (do ((i (- survivors 1) (- i 1))) ((negative? i))
+          (let* ((row (vector-ref entries (vector-ref indices i)))
+                 (rank (bytevector-u8-ref ranks i)) (j (- (vector-ref offsets rank) 1)))
+            (vector-set! offsets rank j)
+            (vector-set! labels j (vector-ref row 2))
+            (vector-set! targets j (vector-ref row 3))))
+        (values labels targets survivors))))
   (define orderless-filter
     (case-lambda
       ((rows) (orderless-filter rows car))

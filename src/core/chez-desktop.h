@@ -457,6 +457,7 @@ struct RowSource
   size_t line, from, line_end;
   bool folded;
   unsigned marks = 0;
+  unsigned indent = 0; // Virtual spaces, excluded from source offsets.
   std::string utf8, faces;
   size_t previous = std::string::npos;
   bool reused () const { return previous != std::string::npos; }
@@ -481,13 +482,15 @@ public:
     row.from = from;
     row.line_end = end;
     row.folded = flags & 1;
-    row.marks = flags >> 1;
+    row.marks = (flags >> 1) & 7;
+    row.indent = flags >> 4;
     auto ranges = bytes (faces, count * 3 * sizeof (uint32_t));
     if (valid)
       {
         // Both frames arrive in line order, including across folded gaps.
         while (cursor < rows.size () && rows[cursor].line < line) ++cursor;
         if (cursor < rows.size () && rows[cursor].line == line
+            && rows[cursor].indent == row.indent
             && rows[cursor].utf8 == text && rows[cursor].faces == ranges)
           {
             row.previous = cursor++;

@@ -108,7 +108,7 @@
           (pick "Code actions"
                 (orderless-filter (map row (append (filter preferred? usable) (remp preferred? usable)))))) #f))
 
-  (define (visit-language-result op result pick jump path)
+  (define (visit-language-result op result pick jump path . remote)
     (define (location file range name)
       (let ((at (position-pair (field range "start"))))
         (jump file (car at) (cdr at))
@@ -128,7 +128,7 @@
       (define (add! item parent)
         (define loc (or (field item "location") item))
         (define url (or (field loc "uri") (field loc "targetUri")))
-        (define file (cond (url (uri-path url)) ((eq? op 'documentSymbol) path)
+        (define file (cond (url (apply uri-path url remote)) ((eq? op 'documentSymbol) path)
                            (else (error 'lsp "No server location"))))
         (define range (or (field loc "targetSelectionRange") (field loc "selectionRange")
                           (field loc "targetRange") (field loc "range")))

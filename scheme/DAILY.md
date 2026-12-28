@@ -183,6 +183,42 @@ For the former implementation and its build instructions, use revision
 `elisp-cocoa` presets and `tools/chez/run` were retired. Use
 `scheme/run terminal` or `scheme/run cocoa`.
 
+### Project settings for C, C++ and other modes
+
+Translate directory-local Elisp settings into calls to `project-default!`
+in your personal Scheme profile before `profile-serve`. Use an existing
+absolute directory. This editor does not load a repository's
+`.dir-locals.el` or evaluate project Scheme files on visit.
+
+```scheme
+(import (cf extensions))
+(define app-root "/home/me/src/app")
+(project-default! app-root #f 'display-line-numbers 'relative)
+(project-default! app-root 'cpp 'c-basic-offset 4)
+(project-default! app-root #f 'compile-command "ninja -C build")
+(project-default! app-root #f 'test-command "ctest --test-dir build")
+(for-each
+  (lambda (mode)
+    (project-default! app-root mode 'eglot-server-program
+      '("clangd" "--compile-commands-dir=build" "--background-index"
+        "--enable-config=false")))
+  '(c cpp))
+```
+
+Use `#f` for all modes, or a mode symbol such as `cpp` for both
+`c++-mode` and `c++-ts-mode`. More specific directories win, then
+mode-specific settings. Explicit buffer and file settings take priority.
+Directory settings apply on mode activation. Reload the profile and
+revisit a file or run `normal-mode` after changing them.
+
+Build prompts and server arguments apply only at the exact project
+root. Generate `build/compile_commands.json` with CMake's
+`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` for the example. C and C++ share
+a connection when their argument lists match. Use `M-x eglot-ensure`
+to start a missing server without cancelling an existing request.
+In C, C++, Objective-C and Objective-C++, `C-c C-k` compiles, `C-c C-t`
+tests and `C-c C-f` previews server formatting of the region or buffer.
+
 ### Editing an SSH file
 
 For a [native project](REMOTE.md), install the matching emacs-remote on
@@ -2103,6 +2139,16 @@ project root. These commands run the file once and do not start a REPL.
 (editor-runner! 'racket 'test "raco" "test")
 (editor-runner! 'ocaml 'run "ocaml")
 ```
+
+`build-status-mode` is on by default. Local compilation, test and shell
+jobs appear in the mode line. Ninja counters such as `[3/12]` and CMake
+percentages such as `[ 25%]` update as the tool reports them. Plain Make
+usually supplies no total, so the job label stays visible until exit.
+Two projects fit in the summary, followed by a count of additional jobs.
+Use `C-x p B` (`project-list-builds`) to choose by full directory and read
+the live log snapshot. Use `M-x build-status-mode` to toggle the current
+buffer, or `(set-default! 'build-status-mode #f)` for the whole profile.
+Include `build` in a custom `mode-line-format`.
 
 Each project can run one job at a time. Run builds in different projects
 concurrently. Stop Job, Build Output and Next Error use the focused

@@ -282,6 +282,15 @@ int
 cf_path_info (const char *path, unsigned char *out) noexcept
 try
 {
+  // Project enumeration only needs the kind. Avoid opening a handle
+  // and querying a version for every path returned by git ls-files.
+  if (!out)
+    {
+      DWORD attributes = GetFileAttributesW (wide (path).c_str ());
+      if (attributes == INVALID_FILE_ATTRIBUTES) return -1;
+      if (attributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) return 0;
+      return (attributes & FILE_ATTRIBUTE_DIRECTORY) ? 2 : 1;
+    }
   auto file = open_path (wide (path));
   FileInfo info;
   if (!info.read (file)) return -1;
@@ -357,6 +366,13 @@ try
 {
   fs::path destination (wide (to));
   if (op == 2) return exclusive_result (CreateDirectoryW (destination.c_str (), nullptr));
+  if (op == 8) // Create or verify Dired's trash with a private Windows ACL.
+    {
+      auto user = current_user ();
+      if (user.empty ()) return -1;
+      auto sid = reinterpret_cast<TOKEN_USER *> (user.data ())->User.Sid;
+      return private_directory (destination, sid) ? 1 : -1;
+    }
   auto src = wide (from);
   DWORD access = GENERIC_READ | ((op == 1 || op == 7) ? DELETE : 0);
   auto source = open_path (src, access, FILE_SHARE_READ);
