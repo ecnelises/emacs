@@ -8,18 +8,17 @@ Rev Emacs is a fork of GNU Emacs for people who want to customize their
 editor in Scheme. It runs on macOS, Linux and Windows, with the same
 commands and personal settings in a desktop window or a terminal.
 
-You can keep an Org outline, a project shell and a source file in
-neighboring panes. Jump from a build error to the line that failed,
-review a patch in Magit, or evaluate a new command without restarting
-the editor.
+Keep your code, notes and shell in neighboring panes. Jump from a build
+error to the line that failed, review a patch in Magit, or try a new
+command without restarting the editor.
 
 * Get started
 
 Run =revemacs= to open a window. Add =-nw= to edit in the current terminal.
 
 #+begin_src sh
-revemacs notes.org
-revemacs -nw notes.org
+revemacs main.cpp
+revemacs -nw main.cpp
 #+end_src
 
 Building from source? Follow the [[file:INSTALL][installation guide]]. Use the =daily=
@@ -38,7 +37,7 @@ open buffers and projects. Press =M-x= to find a command by name.
 | Find a file in the project  | =C-x p f= |
 | Browse a directory in Dired | =C-x d=   |
 | Review Git changes          | =C-x g=   |
-| Show today's Org agenda     | =C-c A=   |
+| Open a project terminal     | =C-c t=   |
 | Cancel the current command  | =C-g=     |
 | Quit the editor             | =C-x C-c= |
 
@@ -52,11 +51,11 @@ Rev Emacs uses Chez Scheme for commands and extensions. It leaves
 [[file:scheme/init.scm][the bundled profile]] to =~/.config/revemacs/init.scm=.
 On Windows the usual location is =%USERPROFILE%/.config/revemacs/init.scm=.
 
-Try a change before saving it. Open an Org file, press =M-:= and
-evaluate this expression to align body text with headings.
+To try a setting, press =M-:= in a file and evaluate this expression.
+It turns on relative line numbers in the current buffer.
 
 #+begin_src scheme
-(set-local! 'org-startup-indented #t)
+(set-local! 'display-line-numbers 'relative)
 #+end_src
 
 See the [[file:scheme/WORKBENCH.md][migration guide]] for moving from Elisp and the
