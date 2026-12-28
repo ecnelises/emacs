@@ -4,12 +4,9 @@
 (library (cf directory-edit)
   (export directory-edit-commands directory-edit-action
           wdired-editable-entries wdired-apply-renames!)
-  (import (chezscheme) (cf interactive) (cf files) (cf actions) (cf navigator) (cf text-flow))
+  (import (chezscheme) (cf interactive) (cf files) (cf actions) (cf navigator) (cf text-flow)
+          (cf rename-batch))
 
-  ;; Source is the reviewed (path . stamp) cell. An inverse step keeps
-  ;; that exact pre-move cell so undo cannot bless an intervening edit.
-  (define-record-type rename-step (fields source destination previous))
-  (define-record-type transfer (fields step temporary (mutable current)))
   (define history '())
   (define publish (foreign-procedure "cf_file_action" (int string string u8*) int))
   (define set-mode (foreign-procedure "cf_file_chmod" (string int u8*) int))
@@ -35,11 +32,6 @@
                  (equal? stamp (bytevector-truncate! now 56)))
       (error 'dired (format "Source changed or not a single owned file: ~s" (path-last file))))
     (check-buffer-path! ctx file #t stamp))
-  (define (mkdir-private root prefix)
-    (let loop ((n 0))
-      (when (> n 64) (error 'dired "Cannot allocate a temporary directory"))
-      (let ((path (path-build root (format "~a-~a-~a" prefix (get-process-id) (random #x3fffffff)))))
-        (if (file-exists? path #f) (loop (+ n 1)) (begin (mkdir path #o700) path)))))
   ;; A rename changes ctime. Propagate the new stamp only to entries
   ;; that were for this exact path and version before our own operation.
   ;; This covers repeated undo and retrying edits after a clean rollback.
@@ -58,16 +50,6 @@
                 (when (equal? (car entry) root)
                   (for-each (lambda (step) (refresh! (rename-step-source step))) (cdr entry))))
               history))
-
-  (define (moved-stamp path before)
-    (define now (file-version path))
-    ;; Device, inode, size and mtime must survive the move. Never carry a
-    ;; new writer's version into a rollback when the name was replaced.
-    (unless (and now (for-all (lambda (i) (= (bytevector-u64-native-ref now i)
-                                             (bytevector-u64-native-ref before i)))
-                              '(0 8 16 24 32)))
-      (error 'wdired "File changed during rename"))
-    now)
 
   ;; Move to a private staging directory first so A -> B and B -> A
   ;; work. All renames are exclusive, including rollback after a failure.
@@ -89,50 +71,6 @@
               (check-buffer-path! ctx b #t #f)
               (when (file-exists? b #f) (error 'wdired "Destination already exists")))))
         plan))
-    (define (execute!)
-      (define stage (mkdir-private root ".rev-rename"))
-      (define transfers
-        (map (lambda (step i)
-               (make-transfer step (path-build stage (number->string i)) (rename-step-source step)))
-             plan (iota (length plan))))
-      (define trail '())
-      (define (move! item dest forward?)
-        (let* ((row (or (transfer-current item) (error 'wdired "Missing file version")))
-               (path (car row)) (stamp (cdr row)))
-          (publish-file! 'rename path dest stamp)
-          ;; Record success before the fallible stat. If we cannot
-          ;; identify the moved file, leave it in place for inspection.
-          (when forward? (set! trail (cons (cons item path) trail)))
-          (transfer-current-set! item #f)
-          (transfer-current-set! item (cons dest (moved-stamp dest stamp)))))
-      (define (cleanup!) (guard (c (else (void))) (delete-directory stage)))
-      (define (rollback! reason)
-        (define failed? #f)
-        (define changes '())
-        (for-each
-          (lambda (op)
-            (guard (c (else (transfer-current-set! (car op) #f) (set! failed? #t)))
-              (let* ((item (car op)) (path (cdr op)) (step (transfer-step item)))
-                (move! item path #f)
-                (when (equal? path (from step))
-                  (set! changes (cons (cons (rename-step-source step) (cdr (transfer-current item)))
-                                      changes))))))
-          trail)
-        (restored! root changes)
-        (cleanup!)
-        (if failed?
-            (error 'wdired (format "Rename interrupted. Inspect ~s and ~s" root stage))
-            (raise reason)))
-      (guard (c (else (rollback! c)))
-        (for-each (lambda (item) (move! item (transfer-temporary item) #t)) transfers)
-        (for-each (lambda (item) (move! item (rename-step-destination (transfer-step item)) #t))
-                  transfers)
-        (let ((inverse (map (lambda (item)
-                              (let ((step (transfer-step item)))
-                                (make-rename-step (transfer-current item) (from step) (rename-step-source step))))
-                            transfers)))
-          (cleanup!)
-          inverse)))
     (unless (pair? plan) (error 'wdired "No changes"))
     (validate!)
     (reserve ctx (append sources destinations)
@@ -145,7 +83,7 @@
                            (list-head plan (min 3 (length plan)))) ", ")))))
           (error 'dired "Cancelled"))
         (validate!)
-        (execute!))))
+        (publish-rename-batch! root plan publish-file! restored!))))
 
   (define (remember root plan)
     (set! history (cons (cons root plan) (list-head history (min 31 (length history))))))

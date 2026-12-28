@@ -623,8 +623,14 @@ listing root. Keep the same number of lines. Press `C-c C-c` or `C-x C-s`
 to review and apply the renames, or `C-c C-k` to cancel. The editor checks
 file versions again after confirmation. Staging inside the root allows
 swaps. After a successful rollback you can correct the failed names in
-Wdired and retry. If another writer prevents rollback, the error identifies
-the staging directory. Check both locations before editing again.
+Wdired and retry. If a session stops during a rename, trash or undo,
+look for `.rev-rename-*/RECOVER.txt` in the listing root. Rev Emacs writes
+this plan before moving the first file. Each row links a numbered file
+to its file ID, byte size, original path and destination. Some moves
+may have finished. Check all three locations before moving any remaining
+files to unused paths. If another writer prevents rollback, the error
+identifies the plan. Successful operations remove it automatically.
+Existing profiles and key bindings need no changes.
 In Dired, press `z` repeatedly to reverse successive rename or trash
 batches. The session keeps up to 32 batches. A file changed outside the
 batch must be reviewed again. Close affected files before renaming or
