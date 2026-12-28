@@ -2280,18 +2280,21 @@ narrowing hide the marks. Existing line number settings still apply.
 The editor merges standard output and error.
 Open Output for a snapshot, select a line to jump and reopen to refresh.
 The newest 256 KiB, up to 1,000 lines and 1,024 characters per line, are
-retained. A partial first line after wrap is dropped. Waiting for input can
-delay pipe draining. Stop or normal editor exit kills the active process
-group. Detached children can outlive it. This runner does not emulate an
-interactive terminal.
+retained. The completed job says `(truncated)` if the byte or line
+limit discarded rows. Incomplete leading rows do not become paths.
+Waiting for input can delay pipe draining. Stop or normal editor exit
+kills the active process group. Detached children can outlive it.
+This runner does not emulate an interactive terminal.
 
 Locations use plain `path:line:column:`, `path:line:`, MSVC's
 `path(line,column):` or `path(line):`, Ruby's `ruby: path:line:`, OCaml's
 `File "path", line N, characters A-B:` and Chez's `at line N, char M of PATH`
 in exception messages. Windows drive letters are accepted.
 
-Local builds track Make and Ninja directory messages. If a tool omits
-them, the editor recognizes a literal directory in `make -C`, `ninja -C`,
+Local builds track Make and Ninja directory messages as output arrives.
+A diagnostic keeps its source directory even after the corresponding
+message scrolls out of the retained log. If a tool omits these messages,
+the editor recognizes a literal directory in `make -C`, `ninja -C`,
 `cmake --build` or `ctest --test-dir`, including quoted paths with spaces.
 Both the output picker and error navigation use the directory for that
 line. Absolute paths still work. A jump must lead to an unchanged file

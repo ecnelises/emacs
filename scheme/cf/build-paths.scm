@@ -2,7 +2,7 @@
 ;; Infer working directories for local build diagnostics. Neither a
 ;; command nor a line of output is evaluated or used to change directory.
 (library (cf build-paths)
-  (export build-log-locations build-path-options)
+  (export make-build-location-reader build-log-locations build-path-options)
   (import (chezscheme) (cf paths) (only (cf source) find-string))
 
   (define (join dir name)
@@ -110,7 +110,7 @@
           (unique (filter string?
                     (map (lambda (d) (join d (alternatives-name path))) (alternatives-dirs path)))))))
 
-  (define (build-log-locations command log parse)
+  (define (make-build-location-reader command parse)
     (define base (command-directory command))
     (define active '())
     (define dirs (list base))
@@ -151,15 +151,20 @@
           (set! overflow? #t) (set! dirs '(invalid)))))
     ;; Keep the immutable directory choices with each row. Never stat a
     ;; path from the log until the user actually requests a jump.
-    (let ((locations (make-vector (vector-length log) #f)))
+    (lambda (line complete?)
+      (let ((event (directory-event line)))
+        (cond (event (when (and complete? (not overflow?)) (update! event)) #f)
+              ((parse line)
+               => (lambda (loc)
+                    (let* ((name (native-path (car loc)))
+                           (file (cond ((path-absolute? name) name)
+                                       ((null? (cdr dirs)) (join (car dirs) name))
+                                       (else (make-alternatives name dirs)))))
+                      (and (not (eq? file 'invalid)) (cons file (cdr loc))))))
+              (else #f)))))
+
+  (define (build-log-locations command log parse)
+    (let ((locations (make-vector (vector-length log)))
+          (resolve (make-build-location-reader command parse)))
       (do ((i 0 (+ i 1))) ((= i (vector-length log)) locations)
-        (let* ((line (vector-ref log i)) (event (directory-event line)))
-          (cond (event (unless overflow? (update! event)))
-                ((parse line)
-                 => (lambda (loc)
-                      (let* ((name (native-path (car loc)))
-                             (file (cond ((path-absolute? name) name)
-                                         ((null? (cdr dirs)) (join (car dirs) name))
-                                         (else (make-alternatives name dirs)))))
-                        (unless (eq? file 'invalid)
-                          (vector-set! locations i (cons file (cdr loc)))))))))))))
+        (vector-set! locations i (resolve (vector-ref log i) #t))))))

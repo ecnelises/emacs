@@ -119,6 +119,40 @@ def parallel_make(root):
     print("Interleaved GNU Make diagnostics, disambiguation and reverse navigation passed")
 
 
+def mixed_make_ninja(root):
+    make = shutil.which("make", path="/usr/bin:/bin")
+    ninja = shutil.which("ninja")
+    if not make or not ninja or b"GNU Make" not in subprocess.run(
+            [make, "--version"], capture_output=True).stdout:
+        return
+    libs = {k: os.environ[k] for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") if k in os.environ}
+    work = root / "nested"
+    obj = work / "obj 目录"
+    obj.mkdir(parents=True)
+    (root / "mixed.mk").write_text(
+        "all:\n\t@$(MAKE) -C nested\n\t@echo 'top.c:2:3: warning: parent'\n")
+    (work / "Makefile").write_text(f'all:\n\t@"{ninja}" -C "obj 目录"\n')
+    (root / "top.c").write_text("top\n  parent\n")
+    code = "one\n  missing\n"
+    for shadow in (work, root):
+        (shadow / "leaf.c").write_text("shadow\n  untouched\n")
+    for noise in ("awk 'BEGIN {for(i=0;i<1200;i++)print i}'", "head -c 300000 /dev/zero && echo"):
+        (obj / "build.ninja").write_text(
+            f"rule output\n  command = {noise} && echo 'leaf.c:2:3: error: nested'\n"
+            "  description = nested test\nbuild all: output\n")
+        with editor(obj / "leaf.c", code, LC_ALL="C", **libs) as (send, check):
+            send(b"\x18pcmake -w -f mixed.mk\r", b"compile exited 0 (truncated)", 15)
+            send(b"\x18pn", b"leaf.c:2:3: error: nested")
+            send(b"\x1b:(point)\r", b"=> 6")
+            send(b"\x18pn", b"top.c:2:3: warning: parent")
+            send(b"\x1b:(point)\r", b"=> 6")
+            send(b"\x18pP", b"leaf.c:2:3: error: nested")
+            check(b"!", "one\n  !missing\n")
+        for shadow in (work, root):
+            assert (shadow / "leaf.c").read_text() == "shadow\n  untouched\n"
+    print("Recursive Make and Ninja diagnostics survived line and byte limits")
+
+
 def marker_jobs(root):
     code = "int i;\nint j;\nint k;\n"
     error, warning = b"\x1b[31m!", b"\x1b[33m?"
@@ -145,6 +179,7 @@ with TemporaryDirectory() as tmp:
     (root / ".chez-project").touch()
     directory_jobs(root)
     parallel_make(root)
+    mixed_make_ninja(root)
     marker_jobs(root)
     # The same line from tools reporting four different column conventions.
     for unit, column in (("auto", 4), ("utf-8", 9), ("utf-16", 5), ("display", 13)):
