@@ -299,6 +299,9 @@ if(BUILD_TESTING AND WIN32)
   add_test(NAME core.windows-gui COMMAND "${CMAKE_COMMAND}"
     "-DEDITOR=$<TARGET_FILE:emacs>" "-DPROBE=$<TARGET_FILE:windows-gui-test>"
     -P "${PROJECT_SOURCE_DIR}/test/core/windows-gui.cmake")
+  add_test(NAME core.windows-window COMMAND "${CMAKE_COMMAND}" -DWINDOW_TEST=ON
+    "-DEDITOR=$<TARGET_FILE:emacs>" "-DPROBE=$<TARGET_FILE:windows-gui-test>"
+    -P "${PROJECT_SOURCE_DIR}/test/core/windows-gui.cmake")
   add_test(NAME core.windows-project COMMAND "${CMAKE_COMMAND}" -DPROJECT_PICKER=ON
     "-DEDITOR=$<TARGET_FILE:emacs>" "-DPROBE=$<TARGET_FILE:windows-gui-test>"
     -P "${PROJECT_SOURCE_DIR}/test/core/windows-gui.cmake")
@@ -307,6 +310,7 @@ if(BUILD_TESTING AND WIN32)
   add_test(NAME core.windows-picker COMMAND "$<TARGET_FILE:windows-gui-test>"
     "$<TARGET_FILE:emacs>" "${PROJECT_SOURCE_DIR}/test/core/desktop-picker.scm" --picker "${chez_share}")
   set_tests_properties(core.windows-gui core.windows-gutters core.windows-project core.windows-picker
+    core.windows-window
     PROPERTIES RESOURCE_LOCK windows-display TIMEOUT 45)
 endif()
 

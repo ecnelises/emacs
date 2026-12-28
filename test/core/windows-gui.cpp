@@ -90,6 +90,10 @@ UINT
 menu_item (HWND window, int menu, const wchar_t *label)
 {
   auto handle = GetSubMenu (GetMenu (window), menu);
+  // Activate the popup as the menu loop would before reading its entries.
+  DWORD_PTR ignored;
+  if (!SendMessageTimeoutW (window, WM_INITMENUPOPUP, reinterpret_cast<WPARAM> (handle),
+                            MAKELPARAM (menu, 0), SMTO_ABORTIFHUNG, 2000, &ignored)) return 0;
   for (int i = 0, count = GetMenuItemCount (handle); i < count; ++i)
     {
       wchar_t text[128];
@@ -257,6 +261,39 @@ wmain (int argc, wchar_t **argv)
     return failed ("The Windows GUI did not open the Unicode file");
   if (!GetClassLongPtrW (editor, GCLP_HICON))
     return failed ("The editor did not load its application icon");
+  if (std::wstring_view (argv[3]) == L"--window")
+    {
+      auto submenu = GetSubMenu (GetMenu (editor), 2);
+      auto checked = [&] (int row) {
+        return (GetMenuState (submenu, row, MF_BYPOSITION) & MF_CHECKED) != 0;
+      };
+      if (!submenu || GetMenuItemCount (submenu) != 0)
+        return failed ("An unopened buffer menu was already built");
+      const wchar_t *label = L"窗口 && 编辑 😀.txt";
+      if (!menu_item (editor, 2, label) || GetMenuItemCount (submenu) != 1 || !checked (0))
+        return failed ("Opening Buffers did not show the selected Unicode file");
+      if (!PostMessageW (editor, WM_CHAR, L'A', 1)
+          || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L".txt *"); })
+          || !command (editor, 0, L"&New buffer")
+          || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); })
+          || GetMenuItemCount (submenu) != 1)
+        return failed ("Background tab changes eagerly rebuilt the Buffers popup");
+      if (!command (editor, 2, L"窗口 && 编辑 😀.txt   ●")
+          || GetMenuItemCount (submenu) != 2 || checked (0) || !checked (1)
+          || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L".txt *"); })
+          || !command (editor, 0, L"&Save\t")
+          || !child.wait ([&] { return contents (file) == "Ainitial\r\n"; })
+          || !command (editor, 0, L"&Close buffer")
+          || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); })
+          || !menu_item (editor, 2, L"*scratch*") || GetMenuItemCount (submenu) != 1 || !checked (0))
+        return failed ("Reopening Buffers lost the modified state, selection or slot");
+      DWORD code;
+      if (!PostMessageW (editor, WM_CLOSE, 0, 0)
+          || WaitForSingleObject (child.process.value, 5000) != WAIT_OBJECT_0
+          || !GetExitCodeProcess (child.process.value, &code) || code)
+        return failed ("The Windows menu test left a dirty buffer");
+      return 0;
+    }
 
   for (wchar_t c : std::wstring_view (L"中文😀"))
     PostMessageW (editor, WM_CHAR, c, 0);

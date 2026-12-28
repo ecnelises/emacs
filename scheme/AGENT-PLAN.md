@@ -133,6 +133,12 @@ Scheme 库目录和大型 Git 工程中的一个文件。这个手动测试只�
 这里仅统计 `publish`，不含筛选、后续事件循环和合成器显示。
 另用键盘测试从末行移动、同长度替换、缩短、空列表取消和重新打开。
 
+Windows x64 上用 `--script test/core/desktop-rows.scm --buffers` 在
+1,000 个标签间每轮切换 20 次。九轮中位数从 `13404af` 的 410 ms
+降到 5 ms。计时从提交已有的标签名称开始，只包括更新原生标签列表，
+不含生成名称、展开菜单和绘制屏幕。用 `core.windows-window`
+检查打开 Buffers 时的选中项、未保存标记、中文、& 字符和关闭后的序号。
+
 ### F　代码开发和大型项目
 
 Windows x64 与 WSL Debian 已使用 Tree-sitter 0.25.10 和 C++ 语法库 0.23.4

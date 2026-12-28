@@ -38,6 +38,7 @@ struct Window : Input
 {
   HWND hwnd = nullptr;
   HMENU buffers = nullptr;
+  bool buffers_changed = true;
   Canvas canvas;
   std::wstring caption;
   wchar_t high = 0;
@@ -54,6 +55,31 @@ struct Window : Input
   bool open ();
   void menu (UINT command);
   LRESULT message (UINT msg, WPARAM wp, LPARAM lp);
+
+  // The tab strip already owns the current buffer list. Avoid making
+  // USER32 rebuild hundreds of menu items on a tab switch or first edit.
+  void prepare_buffers ()
+  {
+    if (!buffers_changed) return;
+    for (int i = GetMenuItemCount (buffers) - 1; i >= 0; --i)
+      if (!DeleteMenu (buffers, i, MF_BYPOSITION)) return;
+    const auto &tabs = canvas.tabs;
+    for (size_t i = 0; i < tabs.entries.size (); ++i)
+      {
+        const auto &tab = tabs.entries[i];
+        if (tab.slot > last_buffer - first_buffer) continue;
+        std::wstring label;
+        for (auto c : wide (tab.name))
+          {
+            if (c == L'&') label += L'&';
+            label += c;
+          }
+        if (tab.dirty) label += L"   ●";
+        UINT flags = MF_STRING | (int (i) == tabs.current ? MF_CHECKED : MF_UNCHECKED);
+        if (!AppendMenuW (buffers, flags, first_buffer + tab.slot, label.c_str ())) return;
+      }
+    buffers_changed = false;
+  }
 
   void place_ime ()
   {
@@ -380,6 +406,10 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
       high = 0;
       DestroyCaret ();
       InvalidateRect (hwnd, nullptr, FALSE);
+      return 0;
+    case WM_INITMENUPOPUP:
+      if (reinterpret_cast<HMENU> (wp) != buffers || HIWORD (lp)) break;
+      prepare_buffers ();
       return 0;
     case WM_COMMAND:
       menu (LOWORD (wp));
@@ -888,24 +918,12 @@ void cf_desktop_capture_f10 (int capture) { editor->capture_f10 = capture != 0; 
 void cf_desktop_buffers_begin ()
 {
   editor->canvas.tabs.clear ();
-  while (GetMenuItemCount (editor->buffers) > 0) DeleteMenu (editor->buffers, 0, MF_BYPOSITION);
+  editor->buffers_changed = true;
 }
 
 void
 cf_desktop_buffer (unsigned slot, const char *name, int selected, int dirty) noexcept
-try
-{
-  editor->canvas.tabs.add (slot, name, selected, dirty);
-  if (slot > last_buffer - first_buffer) return;
-  std::wstring label;
-  for (auto c : wide (name))
-    {
-      if (c == L'&') label += L'&';
-      label += c;
-    }
-  if (dirty) label += L"   ●";
-  AppendMenuW (editor->buffers, MF_STRING | (selected ? MF_CHECKED : MF_UNCHECKED), first_buffer + slot, label.c_str ());
-}
+try { editor->canvas.tabs.add (slot, name, selected, dirty); }
 catch (...) {}
 
 intptr_t
