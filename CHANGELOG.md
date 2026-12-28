@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Follow Make and Ninja directory changes in local build logs. Jump to
+  relative compiler locations from separate CMake build directories.
+
 - Drop stale selections and overlays when a local or remote reload
   replaces text. Keep them when verification fails or nothing changed.
 

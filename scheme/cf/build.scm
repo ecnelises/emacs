@@ -2,7 +2,7 @@
 (library (cf build)
   (export make-build build-offset build-column-unit step-build-location make-progress-reader build-progress
           (rename (lines build-output-lines) (location build-location)))
-  (import (chezscheme) (only (cf hooks) project-commands editor-tool) (only (cf cells) cell)
+  (import (chezscheme) (cf build-paths) (only (cf hooks) project-commands editor-tool) (only (cf cells) cell)
           (only (cf runtime) buffer-value project-setting) (only (cf tools) program-arguments))
 
   (define launch (foreign-procedure "cf_job_start_named" (string string string) int))
@@ -120,10 +120,12 @@
   ;; Skip non-location rows and wrap in both directions. A fresh reverse
   ;; traversal starts on the last row even if the output has a single entry.
   (define (step-build-location log cursor backwards? eligible?)
+    (step-location log cursor backwards? location eligible?))
+  (define (step-location log cursor backwards? parse eligible?)
     (let ((n (vector-length log)) (step (if backwards? -1 1)))
       (let loop ((i (if (and backwards? (< cursor 0)) 0 cursor)) (left n))
         (and (positive? left)
-             (let* ((next (modulo (+ i step) n)) (loc (location (vector-ref log next))))
+             (let* ((next (modulo (+ i step) n)) (loc (parse (vector-ref log next))))
                (if (and loc (eligible? loc)) next (loop next (- left 1))))))))
 
   ;; Record the unit at launch. The user may switch buffers, change
@@ -274,6 +276,7 @@
     (define started #f)
     (define columns 'scalar)
     (define log '#())
+    (define locations '#())
     (define cursor -1)
     (define status "No build output")
     (define chunk #f)
@@ -343,6 +346,7 @@
         (when reader (publish! (symbol->string kind)))
         (set! cursor -1)
         (set! log '#())
+        (set! locations '#())
         (set! used 0)
         (set! end 0)
         (set! truncated? #f)
@@ -353,6 +357,8 @@
         (bytevector-copy! output end bytes 0 head)
         (bytevector-copy! output 0 bytes head end)
         (set! log (lines bytes truncated?))
+        (set! locations
+          (build-log-locations description log (lambda (line) (location line columns))))
         (set! cursor (min cursor (- (vector-length log) 1)))))
     (define (finish result)
       (set! active #f)
@@ -383,7 +389,7 @@
                         (set! used (min size (+ used n))))
                       (and (> budget 1) (loop (- budget 1)))))))))
     (define (select i)
-      (let* ((line (vector-ref log i)) (loc (location line columns)))
+      (let* ((line (vector-ref log i)) (loc (vector-ref locations i)))
         (set! cursor i)
         (when loc (visit root started (car loc) (cadr loc) (caddr loc) columns))
         line))
@@ -405,5 +411,5 @@
              (select (choose status log (max 0 cursor)))))
         ((next-error previous-error)
          (when active (snapshot!))
-         (let ((i (step-build-location log cursor (eq? op 'previous-error) values)))
+         (let ((i (step-location locations cursor (eq? op 'previous-error) values values)))
            (if i (select i) (string-append status " (no locations)"))))))))

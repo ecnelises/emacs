@@ -3,13 +3,14 @@
 import os
 from pathlib import Path
 import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 
 from editor_pty import editor, undo
 
 
-def exercise(root, name, code, command, profile="", rebuild=True, failure=1):
-    with editor(root / name, code, profile, TMPDIR=str(root)) as (send, check):
+def exercise(root, name, code, command, profile="", rebuild=True, failure=1, **env):
+    with editor(root / name, code, profile, TMPDIR=str(root), **env) as (send, check):
         send(b"\x18pc" + command.encode() + b"\r", f"compile exited {failure}".encode(), 30)
         send(b"\x18pn", (f'File "{name}", line ' if name.endswith(".ml") else name + ":").encode())
         send(b"\x03z:", b"Eval Scheme")
@@ -39,9 +40,47 @@ def run_saved(path, code, mode, failure, marker, profile=""):
             send(b"yes\r", b"racket-test exited 0", 30)
 
 
+def directory_jobs(root):
+    # A jump to the project root instead of the compiler's working
+    # directory must not silently edit a different file with the same name.
+    out = root / "out 目录"
+    out.mkdir()
+    shadow = root / "local.cpp"
+    shadow.write_text("unchanged\n123456\n")
+    code = "one\n  missing\n"
+    if shutil.which("make", path="/usr/bin:/bin"):
+        (out / "Makefile").write_text("all:\n\t@echo 'local.cpp:2:3: error: test'\n")
+        exercise(out, "local.cpp", code, 'make -C "out 目录"', rebuild=False, failure=0)
+        if shutil.which("c++", path="/usr/bin:/bin"):
+            (out / "Makefile").write_text("all:\n\t@c++ -fsyntax-only ../main.cpp\n")
+            exercise(root, "main.cpp", "int main() {\n  return missing;\n}\n",
+                     'make -C "out 目录"', failure=2)
+    # A CMake toolchain outside the system prefix may bring its own
+    # shared libraries. Carry only that search path into the PTY.
+    libs = {k: os.environ[k] for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") if k in os.environ}
+    ninja = shutil.which("ninja")
+    if ninja:
+        (out / "build.ninja").write_text(
+            "rule compile\n  command = echo 'local.cpp:2:3: error: test'\n"
+            "  description = testing\nbuild all: compile\n")
+        exercise(out, "local.cpp", code, f'"{ninja}" -C "out 目录"', rebuild=False, failure=0, **libs)
+        cmake = shutil.which("cmake")
+        if cmake:
+            (root / "CMakeLists.txt").write_text(
+                'cmake_minimum_required(VERSION 3.15)\nproject(test NONE)\n'
+                'add_custom_target(check ALL COMMAND "${CMAKE_COMMAND}" -E echo '
+                '"local.cpp:2:3: error: test" COMMENT "testing" VERBATIM)\n')
+            subprocess.run([cmake, "-G", "Ninja", "-S", root, "-B", root / "obj 目录",
+                            "-DCMAKE_MAKE_PROGRAM=" + ninja], check=True)
+            exercise(root / "obj 目录", "local.cpp", code,
+                     f'"{cmake}" --build "obj 目录"', rebuild=False, failure=0, **libs)
+    assert shadow.read_text() == "unchanged\n123456\n"
+
+
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
     (root / ".chez-project").touch()
+    directory_jobs(root)
     # The same line from tools reporting four different column conventions.
     for unit, column in (("auto", 4), ("utf-8", 9), ("utf-16", 5), ("display", 13)):
         exercise(root, "a.cpp", "a\n\t你😀missing\n",

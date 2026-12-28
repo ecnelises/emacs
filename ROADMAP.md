@@ -16,6 +16,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   cover indentation, build and test commands and clangd arguments.
   Local builds and tests can run in parallel in one project. The mode
   line shows progress. Use `C-x p B` to select a live or recent log.
+  Error navigation follows Make, Ninja and CMake build directories.
 - **Files and Git.** Dired can create, copy, move and trash local files.
   Wdired records a recovery plan for interrupted renames. Reopen a
   local draft with `M-x recover-file` or save it with `recover-file-as`.
@@ -38,7 +39,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Test interrupted writes over a delayed connection. |
 | 2 | Keep large projects responsive | Measure cold enumeration, filtering, backspace and cancellation separately. Compare the top matches and input latency with 100,000 paths. |
-| 2 | Improve build and review workflows | Check diagnostics from separate build directories. Review conflicts and renames in linked worktrees. |
+| 2 | Improve build and review workflows | Check diagnostics from interleaved parallel submakes. Review conflicts and renames in linked worktrees. |
 | 2 | Make extensions easy to maintain | Check that keys, annotations and result pages stay with the right project after a reload. |
 
 ## Longer term

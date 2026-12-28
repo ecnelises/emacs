@@ -2215,9 +2215,18 @@ interactive terminal.
 Locations use plain `path:line:column:`, `path:line:`, MSVC's
 `path(line,column):` or `path(line):`, Ruby's `ruby: path:line:`, OCaml's
 `File "path", line N, characters A-B:` and Chez's `at line N, char M of PATH`
-in exception messages. Windows drive letters are accepted. Use uncolored output
-and root-relative paths. Positions start at one. Direct clang, clang++,
-Swift, Dune and OCaml compiler invocations use UTF-8 byte columns.
+in exception messages. Windows drive letters are accepted.
+
+Local builds track Make and Ninja directory messages. If a tool omits
+them, the editor recognizes a literal directory in `make -C`, `ninja -C`,
+`cmake --build` or `ctest --test-dir`, including quoted paths with spaces.
+Both the output picker and error navigation use the directory for that
+line. Absolute paths still work. A jump must lead to an unchanged file
+inside the project. For custom shell scripts or presets that change
+directory silently, emit absolute paths. Existing profiles need no changes.
+
+Positions start at one. Direct clang, clang++, Swift, Dune and
+OCaml compiler invocations use UTF-8 byte columns.
 Simple prefixes like `xcrun` and `ccache` work too. Racket and raco count
 characters from zero and expand tabs to stops eight columns apart.
 Other commands default to Unicode scalars. For builds behind a shell
