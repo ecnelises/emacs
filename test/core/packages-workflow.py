@@ -166,7 +166,7 @@ with TemporaryDirectory() as tmp:
     for name in ("review.scm", "todo-notes.scm"):
         (root / name).write_bytes((scheme / name).read_bytes())
     config = """(import (cf extensions))
-      (define here (path-parent (car (command-line))))
+      (define here (or (getenv "REV_EXAMPLE_ROOT") (path-parent (car (command-line)))))
       (register-package! 'review "1" (path-build here "review.scm") '() '(review-unsaved))
       (register-package! 'notes "1" (path-build here "todo-notes.scm") '()
                          '(todo-notes todo-notes-mode))"""
@@ -195,6 +195,84 @@ with TemporaryDirectory() as tmp:
         value("(unload-package! 'review)", "review")
         send(b"\x03U", b"Unbound key C-c U")
     print("Bundled packages, asynchronous highlights, links and cleanup passed")
+
+    # A failed reload in another project must keep both local modes,
+    # annotations and the last page. A good replacement retires them.
+    source = root / "todo-notes.scm"
+    content = source.read_text()
+    source.write_text(content + """
+      (define-interactive (slow-notes ctx) "Delay one scan"
+        (run-process! '("sh" "-c" "while [ ! -f ready ]; do sleep 0.02; done; echo 1")
+                      "" notes-report))""")
+    first, second = (root / name for name in ("project-one", "project-two"))
+    for project in first, second:
+        project.mkdir()
+        (project / ".projectile").touch()
+    a, b = first / "a.txt", second / "b.txt"
+    one, two = "TODO: alpha\n", "FIXME: beta\n"
+    b.write_text(two)
+    projects = config + """
+      (define-interactive (notes-again ctx) "Reopen" (ctx 'page 'visit "*Code Notes*"))"""
+    with editor(a, one, projects, companions=[b], REV_EXAMPLE_ROOT=str(root)) as (send, check):
+        toggle = mx("todo-notes-mode")
+
+        def switch(file, project):
+            send(b"\x18b" + file.name.encode() + b"\r", file.name.encode())
+            value("(project-name)", '"' + project.name + '"')
+
+        def marked(tag, label):
+            value("(get-text-property 0 'todo-notes-tag)", '"' + tag + '"')
+            value("(overlays-at-point)", f"((todo-notes 0 {len(label) - 1} todo-note))")
+
+        def cleared():
+            value("(get-text-property 0 'todo-notes-tag)", "#f")
+            value("(overlays-at-point)", "()")
+            send(key, b"Unbound key C-c j")
+            send(mx("notes-again"), b"Page unavailable")
+
+        send(toggle, b"todo-notes-mode on")
+        send(mx("slow-notes"), b"Scheme process running")
+        switch(b, second)
+        (first / "ready").touch()
+        send(b"", b"Stale result discarded. Buffer changed")
+        cleared()
+        switch(a, first)
+        send(key, b"*Code Notes*")
+        send(b"", b"TODO: alpha")
+        send(b"q", b"Cancelled")
+        marked("TODO:", one)
+        switch(b, second)
+        send(key, b"Unbound key C-c j")
+        send(toggle + key, b"*Code Notes*")
+        send(b"", b"FIXME: beta")
+        send(b"q", b"Cancelled")
+        marked("FIXME:", two)
+        source.write_text(content + "\n(error 'notes \"failed project reload\")\n")
+        evaluate("(reload-package! 'notes)", b"failed project reload")
+        marked("FIXME:", two)
+        switch(a, first)
+        marked("TODO:", one)
+        send(mx("notes-again"), b"*Code Notes*")
+        send(b"", b"FIXME: beta")
+        send(b"v", b"Visited note")
+        value("(project-name)", '"project-two"')
+        marked("FIXME:", two)
+        source.write_text(content)
+        value("(reload-package! 'notes)", "notes")
+        cleared()
+        switch(a, first)
+        cleared()
+        send(toggle + key, b"*Code Notes*")
+        send(b"", b"TODO: alpha")
+        send(b"q", b"Cancelled")
+        marked("TODO:", one)
+        switch(b, second)
+        value("(unload-package! 'notes)", "notes")
+        cleared()
+        switch(a, first)
+        cleared()
+        assert a.read_text() == one and b.read_text() == two
+    print("Cross-project package keys, annotations, page targets, reload and unload passed")
 
     previous, following = b"\x03\x1bp", b"\x03\x1bn"
     raw = "top\r\n中文😀 TODO: first\r\n    FIXME: skip\r\n🙂 TODO: last\r\n"

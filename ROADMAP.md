@@ -38,6 +38,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   from Elisp. Use `M-x list-packages` to load bundled packages and
   inspect missing dependencies. `M-x check-health` reports tools
   for the current project. Extensions own their process sessions.
+  Cross-project tests cover delayed results, local keys, annotations
+  and page links during package reloads.
 
 ## Next priorities
 
@@ -48,7 +50,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
 | 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check native picker latency and ranking when common prefixes match most files. |
 | 2 | Improve build and review workflows | Exercise mixed Ninja and recursive Make output with truncated logs. Check modify/delete conflicts and a branch rename during review. |
-| 2 | Make extensions easy to maintain | Check that keys, annotations and result pages stay with the right project after a reload. |
+| 2 | Make extensions easy to maintain | Keep file outlines tied to their source after editing, switching buffers or closing the source. |
 
 ## Longer term
 
