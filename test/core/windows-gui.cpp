@@ -688,17 +688,19 @@ wmain (int argc, wchar_t **argv)
       || !PostMessageW (editor, WM_KEYDOWN, VK_F4, 2) || !command (editor, 0, L"&Save\t")
       || !child.wait ([&] { return contents (table).ends_with ("21 |λλλ"); }))
     return failed ("F3 and repeated F4 did not record and replay a keyboard macro");
-  HWND macro_input = nullptr;
-  if (!execute (L"insert-kbd-macro")
-      || !child.wait ([&] {
-           dialog = child.find (L"#32770", L"Macro name");
-           macro_input = dialog ? FindWindowExW (dialog, nullptr, L"Edit", nullptr) : nullptr;
-           return macro_input && IsWindowVisible (macro_input) && IsWindowEnabled (macro_input);
-         })
-      || !SendMessageTimeoutW (macro_input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (L"add-lambda"),
-                               SMTO_ABORTIFHUNG, 2000, &result) || !result
-      || !PostMessageW (dialog, WM_COMMAND, IDOK, 0)
-      || !child.wait ([&] { return !IsWindow (dialog); }) || !command (editor, 0, L"&Save\t")
+  auto reply = [&] (const wchar_t *title, const wchar_t *text) {
+    HWND input = nullptr;
+    return child.wait ([&] {
+      dialog = child.find (L"#32770", title);
+      input = dialog ? FindWindowExW (dialog, nullptr, L"Edit", nullptr) : nullptr;
+      return input && IsWindowVisible (input) && IsWindowEnabled (input);
+    }) && SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (text),
+                               SMTO_ABORTIFHUNG, 2000, &result) && result
+      && PostMessageW (dialog, WM_COMMAND, IDOK, 0)
+      && child.wait ([&] { return !IsWindow (dialog); });
+  };
+  if (!execute (L"insert-kbd-macro") || !reply (L"Macro name", L"add-lambda")
+      || !command (editor, 0, L"&Save\t")
       || !child.wait ([&] {
            return contents (table).find ("(define-keyboard-macro! \"add-lambda\"") != std::string::npos;
          })
@@ -709,6 +711,22 @@ wmain (int argc, wchar_t **argv)
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)
     return failed ("Failed to close the Markdown table");
+  auto notes = output / L"笔记.org";
+  std::ofstream (notes, std::ios::binary) << "* Keep\r\n";
+  if (!child.start (argv[1], notes.c_str ())
+      || !child.wait ([&] { editor = child.find (L"RevEmacs.Editor", L"笔记.org"); return editor; })
+      || !execute (L"org-capture") || !reply (L"Org capture", L"t")
+      || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"CAPTURE-"); })
+      || !PostMessageW (editor, WM_CHAR, L'中', 1) || !execute (L"beginning-of-buffer")
+      || !PostMessageW (editor, WM_KEYDOWN, VK_END, 1) || !PostMessageW (editor, WM_CHAR, L'!', 1)
+      || !execute (L"org-capture-finalize")
+      || !child.wait ([&] { return contents (notes) == "* Keep\r\n* TODO 中!\r\n"
+                                   && !child.find (L"RevEmacs.Editor", L"CAPTURE-"); }))
+    return failed ("The Org capture draft lost focus, narrowing or CRLF on finish");
+  PostMessageW (editor, WM_CLOSE, 0, 0);
+  if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
+      || !GetExitCodeProcess (child.process.value, &code) || code)
+    return failed ("Failed to close after Org capture");
   auto prose = output / L"段落.md";
   std::string lead = "> - [ ] 中文 " + std::string (56, 'x');
   std::ofstream (prose, std::ios::binary) << lead << " end\r\n> - [x] next";

@@ -2,7 +2,7 @@
 ;; The pinned heading follows the first visible line, while the field
 ;; readout follows point. Two windows can show different parts of a table.
 (library (cf org-table-guide)
-  (export make-org-guide)
+  (export make-org-guide capture-guide)
   (import (chezscheme) (cf org-outline) (cf org-table) (cf inline)
           (only (cf org-inline) table-cookie) (only (cf runtime) buffer-value editor-buffer-id set-mode!))
   (define (index rows)
@@ -43,8 +43,8 @@
       (when (and active? follow? (not number) (buffer-value 'org-table-exit-follow-field-mode-when-leaving-table))
         (set-mode! 'org-table-follow-field-mode #f))
       (map clean (filter values (list label value)))))
-  ;; Both hosts reserve up to two rows above the editable text. Keep
-  ;; capture actions visible even when the echo area changes or scrolls.
+  ;; Keep capture actions visible after typing clears the echo area.
+  ;; AppKit and the terminal can reserve two rows. Other GUIs use one.
   (define (capture-guide width)
     (define actions "C-c C-c finish  C-c C-k abort")
     (define refile "C-c C-w refile")
