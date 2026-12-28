@@ -10,7 +10,7 @@
           (only (cf runtime) editor-buffer-id runtime-ref set-mode! mode-enabled? set-local!
                 mode-hook! local-set-key!)
           (only (cf registers) track! visit-mark) (only (cf org-edit) org-refile-entry))
-  (define-record-type capture-view (fields restore unnarrowed? no-save? jump?))
+  (define-record-type capture-view (fields restore unnarrowed? no-save? jump? split?))
   (define-record-type draft (fields kind target left right inserted start padding view save?))
   ;; A profile reload replaces command closures and buffer-local keymaps.
   ;; Tie the session to the live buffer ID. Its saved layout can refer
@@ -162,6 +162,12 @@
             (remember! d)
             (unless (capture-view-unnarrowed? options)
               (here 'follow (lambda (clone) (clone 'narrow-range start (+ start length)))))
+            ;; Show the caller above the draft, even if resolving its
+            ;; destination temporarily selected a different file.
+            (when (capture-view-split? options)
+              (let ((slot (here 'slot)))
+                ((capture-view-restore options))
+                (here 'follow (lambda (origin) (origin 'window 'other-buffer slot)))))
             "Editing capture")
           ;; Widen only the new view. The base keeps its point, mark
           ;; and restriction as the insertion moves them through markers.

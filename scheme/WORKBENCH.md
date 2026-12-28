@@ -183,6 +183,7 @@ leaves the last working commands in place.
 With the bundled profile, `C-c c` or `M-x org-capture` offers Task, Today,
 Deadline, Event, Note, Journal and Link. Press the template letter and
 type in a [narrowed capture buffer](ORG.md#capture-and-refile).
+It opens below the original when there is room in a single pane.
 `C-c C-c` finishes and `C-c C-k` aborts. Both return to your original
 windows. Captures go to the current Org buffer or `~/inbox.org` from
 other modes. `C-c o` keeps quick TODO entry. In a terminal `C-c c` with
@@ -276,6 +277,7 @@ in `init.scm`. Elisp's `t` becomes `#t`.
 
 ```scheme
 (import (cf extensions))
+(set-default! 'org-capture-split-window #f)
 (set-default! 'org-capture-templates
   '(("t" "Task" entry default "* TODO %?"
      :unnarrowed #t :no-save #t :jump-to-captured #t)))

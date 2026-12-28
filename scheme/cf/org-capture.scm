@@ -533,7 +533,10 @@
                       ((restore) (and (not (memq mode '(visit store))) (ctx 'capture-return)))
                       ((options) (and restore
                                       (make-capture-view restore (option entry ':unnarrowed #f)
-                                        (option entry ':no-save #f) (option entry ':jump-to-captured #f)))))
+                                        (option entry ':no-save #f) (option entry ':jump-to-captured #f)
+                                        (and (not (option entry ':immediate-finish #f))
+                                             (buffer-value 'org-capture-split-window)
+                                             (>= (ctx 'single-window-height) 20))))))
           (define (publish here)
             (if (eq? mode 'visit) (visit here entry outline anywhere?)
                 (insert here entry s cursor outline anywhere? builtin? options)))

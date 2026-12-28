@@ -61,6 +61,8 @@ cat >>"$dir/.ui.scm" <<'SCM'
 (set-default! 'org-agenda-files '())
 (when (or (getenv "CF_UI_ORG_EDIT") (getenv "CF_UI_CAPTURE"))
   (editor-theme! 'solarized-light #f)
+  (when (equal? (getenv "CF_UI_CAPTURE") "current")
+    (set-default! 'org-capture-split-window #f))
   (set-default! 'org-default-notes-file (string-append (getenv "HOME") "/capture.org"))
   (set-default! 'org-table-header-line-p #t)
   (set-default! 'org-use-speed-commands #t))
@@ -103,10 +105,12 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
     HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
   fi
   for backend in metal appkit; do
-    make_capture_target
     if [ "$backend" = appkit ]; then export EMACS_COCOA_METAL=appkit; fi
-    HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_CAPTURE=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/capture.org"
-    tail -n 1 "$dir/capture.org" | grep -Fx '* TODO 中文😀'
+    for layout in split current; do
+      make_capture_target
+      HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_CAPTURE="$layout" "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/capture.org"
+      tail -n 1 "$dir/capture.org" | grep -Fx '* TODO 中文😀'
+    done
     unset EMACS_COCOA_METAL
   done
   rm -f "$dir/capture.org"

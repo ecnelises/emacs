@@ -181,6 +181,8 @@
                      (geometry 'scroll-peer id slot (workspace 'id slot) (cadr args) (caddr args))))))
             ((capture-windows) (project 'window 'window-register))
             ((capture-return) (project 'window 'return-register))
+            ((single-window-height)
+             (if (null? (cdr (project 'window 'ids))) (or (geometry 'pane-rows) 0) 0))
             ((capture-comparison) (project 'window 'comparison-register))
             ((comparison)
              (let ((targets (car args)) (j (focused)))

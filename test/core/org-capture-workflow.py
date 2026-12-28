@@ -18,6 +18,26 @@ with TemporaryDirectory() as tmp:
     # Normal capture edits a narrowed, live indirect view. New context
     # such as generated parent headings stays outside the accessible text.
     hidden = "* PRIVATE PREVIOUS\n* Inbox\n* PRIVATE NEXT\n"
+    # With enough room the source stays above a focused editing pane.
+    # The destination itself must not replace the source on a file switch.
+    other = b"\x18o"
+    separate = root / "source.txt"
+    with editor(separate, "Original document", size=(30, 100)) as (send, check):
+        screen = send(mx + b"org-capture\rt", b"Editing capture")
+        assert b"Original document" in screen and b"CAPTURE-inbox.org" in screen
+        send(b"Below" + other, b"Other pane")
+        send(other + finish, b"Capture finished")
+        assert (root / "inbox.org").read_text() == "* TODO Below\n"
+        send(other, b"Split first")
+        check(b"!", "!Original document")
+    (root / "inbox.org").unlink()
+    one = "(import (cf extensions)) (set-default! 'org-capture-split-window #f)"
+    with editor(path, hidden, one, size=(30, 100)) as (send, check):
+        send(capture + b"t", b"Editing capture")
+        send(other, b"Split first")
+        send(abort, b"Capture aborted")
+        check(b"!", "!" + hidden)
+
     with editor(path, hidden) as (send, check):
         screen = send(capture + b"t", b"Editing capture")
         assert b"TODO" in screen and b"PRIVATE" not in screen, screen[-900:]
@@ -415,7 +435,7 @@ with TemporaryDirectory() as tmp:
   (unwind-protect
       (dolist (key '("i" "p" "t"))
         (org-capture nil key)
-        (unless (and (buffer-base-buffer) (buffer-narrowed-p) org-capture-mode)
+        (unless (and (= 2 (count-windows)) (buffer-base-buffer) (buffer-narrowed-p) org-capture-mode)
           (error "Missing indirect capture view"))
         (princ (format "%d[%s]\n" (- (point) (point-min))
                        (buffer-substring-no-properties (point-min) (point-max))))

@@ -2,6 +2,7 @@
 // Inspect pixels produced by the default editor, never a reference bitmap.
 #import <Cocoa/Cocoa.h>
 #import <IOKit/hidsystem/IOLLEvent.h>
+#include <string.h>
 
 static void
 textKey (NSWindow *w, NSString *text, NSString *s, int code, NSEventModifierFlags flags)
@@ -884,14 +885,16 @@ captureTaskRow (NSWindow *w)
     && !task.hidden && !NSIsEmptyRect (task.visibleRect) ? task : nil;
 }
 
-// Exercise M-x, a mouse selection and real TextKit input in both
-// renderers. Reuse the same pane, initially scrolled far down the file.
+// Exercise both a new capture pane and a reused pane initially scrolled
+// far down the file. Drive the mouse and keyboard paths in both renderers.
 static void
 checkCaptureUI (void)
 {
   [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
     static int step, attempts;
     static NSRange original;
+    static NSTextView *source;
+    BOOL split = !strcmp (getenv ("CF_UI_CAPTURE"), "split");
     NSWindow *w = nil;
     for (NSWindow *candidate in NSApp.windows)
       if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
@@ -905,10 +908,17 @@ checkCaptureUI (void)
       {
       case 0:
         if (![v.string containsString:@"Heading 1499"]) return;
+        source = v;
         original = NSMakeRange ([v.string rangeOfString:@"Heading 1499"].location, 0);
         v.selectedRange = original;
         [v scrollRangeToVisible:original];
-        key (w, @"x", 7, NSEventModifierFlagOption);
+        if (split) key (w, @"x", 7, NSEventModifierFlagOption);
+        else
+          {
+            key (w, @"c", 8, NSEventModifierFlagControl);
+            key (w, @"c", 8, 0);
+            step++;
+          }
         break;
       case 1:
         if (!v.isFieldEditor) return;
@@ -919,13 +929,22 @@ checkCaptureUI (void)
         {
           NSButton *task = captureTaskRow (w);
           if (!task) return;
-          [task performClick:nil];
+          if (split) [task performClick:nil];
+          else key (w, @"t", 17, 0);
         }
         break;
       case 3:
         {
           if (![v.string isEqualToString:@"* TODO \n"]) return;
           REQUIRE (v.editable && !find (w.contentView, @"ChezMinibufferView"));
+          REQUIRE ((v != source) == split);
+          if (split)
+            {
+              REQUIRE (source.window == w && [source.string hasSuffix:@"* TODO \n"]);
+              NSRect upper = [source convertRect:source.visibleRect toView:nil];
+              NSRect lower = [v convertRect:v.visibleRect toView:nil];
+              REQUIRE (NSMidY (upper) > NSMidY (lower));
+            }
           REQUIRE ([w.title hasPrefix:@"CAPTURE-"] && [bar.string containsString:@"Narrow"]);
           REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (7, 0)));
           NSRect caret = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
@@ -950,8 +969,9 @@ checkCaptureUI (void)
         if (![v.string containsString:@"Heading 1499"] || w.documentEdited) return;
         REQUIRE ([v.string hasSuffix:@"* TODO 中文😀\n"] && NSEqualRanges (v.selectedRange, original));
         REQUIRE (![w.title hasPrefix:@"CAPTURE-"] && !v.enclosingScrollView.hasHorizontalRuler);
-        NSLog (@"%@ M-x capture, click, focused draft, marked text and return passed",
-               metal ? @"Metal" : @"AppKit");
+        REQUIRE (v == source && matchingPanes (w.contentView, @"* TODO 中文😀\n") == 0);
+        NSLog (@"%@ %@ capture, focused draft, marked text and return passed",
+               metal ? @"Metal" : @"AppKit", split ? @"M-x and click" : @"C-c c t");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }
@@ -973,9 +993,6 @@ checkOrgEditingUI (void)
     NSWindow *w = nil;
     for (NSWindow *candidate in NSApp.windows)
       if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
-    if (!w || ![w.firstResponder isKindOfClass:NSTextView.class]) return;
-    NSTextView *v = (NSTextView *)w.firstResponder;
-    NSTextView *bar = find (w.contentView, @"ChezModeLine");
     if (step == 50)
       {
         if (!captureTaskRow (w)) return;
@@ -983,6 +1000,9 @@ checkOrgEditingUI (void)
         step++;
         return;
       }
+    if (![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    NSTextView *v = (NSTextView *)w.firstResponder;
+    NSTextView *bar = find (w.contentView, @"ChezModeLine");
     if (v.isFieldEditor || !ready (v)) return;
     if (step < 50 && (step < 21 || step > 22) && ![v.string containsString:@"第二项"]) return;
     NSRange item = [v.string rangeOfString:@"第二项"];

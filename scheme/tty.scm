@@ -915,6 +915,7 @@
       (lambda () base-handlers) pages
       (lambda (op . args)
         (case op
+          ((pane-rows) (list-ref (assv (panes 'focused) (pane-rectangles dimensions)) 4))
           ((viewport) (apply pane-viewport args))
           ((scroll-peer) (apply scroll-peer! view pane-viewport args))
           (else #f))) quoted-key))

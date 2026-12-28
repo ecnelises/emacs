@@ -301,7 +301,8 @@
                    ((org-priority-highest org-priority-lowest org-priority-default)
                     (or (and (char? value) (char<=? #\A value #\Z))
                         (and (fixnum? value) (<= 0 value 64))))
-                   ((org-group-tags org-use-speed-commands org-priority-enable-commands org-priority-start-cycle-with-default) (boolean? value))
+                   ((org-group-tags org-use-speed-commands org-priority-enable-commands
+                     org-capture-split-window org-priority-start-cycle-with-default) (boolean? value))
                    ((org-indirect-buffer-display) (memq value '(other-window current-window new-frame)))
                    ((org-speed-commands)
                     (and (list? value) (for-all (lambda (item)
@@ -490,6 +491,7 @@
                 '(org-cite-global-bibliography)
                 '(Info-directory-list)
                 '(org-use-speed-commands . #f)
+                '(org-capture-split-window . #t)
                 '(org-indirect-buffer-display . other-window)
                 '(org-speed-commands)
                 '(org-tag-persistent-alist)

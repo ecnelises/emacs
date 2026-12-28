@@ -1270,7 +1270,18 @@ Use `t` for Task, `s` for Today, `d` for Deadline, `e` for Event, `n` for
 Note, `j` for Journal or `l` for Link. For an event, enter a date and time
 such as `+2 16:15` or just a time for today. Task templates use the first
 active keyword if the file has no TODO keyword.
-After you choose a template, type in the `CAPTURE-…` buffer. For example,
+After you choose a template, type in the focused `CAPTURE-…` buffer.
+In a single window at least 20 rows tall the draft opens below the
+source. Smaller windows and existing splits reuse the selected pane.
+`C-x o` switches between panes. Existing profiles get the split by
+default. To always reuse the current pane, add this to `init.scm`.
+
+```scheme
+(import (cf extensions))
+(set-default! 'org-capture-split-window #f)
+```
+
+Window placement and narrowing are independent. For example,
 `C-c c t` opens just `* TODO ` with point after the space. This indirect
 buffer shares the destination's text and has its own point and narrowing.
 The capture header stays visible as you type. Generated parent headings

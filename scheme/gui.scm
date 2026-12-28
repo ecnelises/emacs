@@ -556,6 +556,7 @@
   (define (pane-geometry op . args)
     (case op
       ((graphic?) #t)
+      ((pane-rows) (div (pane-term-size (panes 'focused)) 65536))
       ((viewport) (apply pane-viewport args))
       ((scroll-peer) (apply scroll-peer! view pane-viewport args))
       ((vertical)
