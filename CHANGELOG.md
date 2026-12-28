@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Show indentation guides with `M-x indent-bars-mode`. They follow
+  the editing mode and project settings or an explicit spacing.
+
 - Load `imenu-list` from `M-x list-packages` to browse a source outline.
   Use `o` to see a definition alongside the list and Return to jump.
 

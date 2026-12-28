@@ -459,10 +459,34 @@ struct RowSource
   unsigned marks = 0;
   unsigned indent = 0; // Virtual spaces, excluded from source offsets.
   unsigned diagnostic = 0; // 1 warning, 2 error. No effect on glyph layout.
+  unsigned bar_step = 0; // Leading source indentation in display columns.
   std::string utf8, faces;
   size_t previous = std::string::npos;
   bool reused () const { return previous != std::string::npos; }
 };
+
+// Use the same eight-cell stops as the native layouts. Virtual Org
+// padding moves the origin but cannot create a bar by itself.
+template<class Emit>
+void each_indent_bar (const RowSource &row, float origin, float cell,
+                      float left, float right, Emit emit)
+{
+  if (!row.bar_step) return;
+  unsigned column = row.indent, next = column + row.bar_step;
+  for (char c : row.utf8)
+    {
+      if (c == ' ') ++column;
+      else if (c == '\t') column += 8 - column % 8;
+      else break;
+      while (column >= next)
+        {
+          float x = origin + (float (next - row.bar_step) + .5f) * cell;
+          if (x >= right) return;
+          if (x >= left) emit (x);
+          next += row.bar_step;
+        }
+    }
+}
 
 template<class Row>
 class RowBatch
@@ -486,6 +510,7 @@ public:
     row.marks = (flags >> 1) & 7;
     row.indent = (flags >> 4) & 0x3fff;
     row.diagnostic = (flags >> 18) & 3;
+    row.bar_step = (flags >> 20) & 31;
     auto ranges = bytes (faces, count * 3 * sizeof (uint32_t));
     if (valid)
       {
@@ -516,6 +541,7 @@ public:
           old.folded = row.folded;
           old.marks = row.marks;
           old.diagnostic = row.diagnostic;
+          old.bar_step = row.bar_step;
           row = std::move (old);
         }
     rows.swap (next);

@@ -194,6 +194,8 @@
         (format "Whitespace ~a ~a" key (if old "off" "on")))))
   (define (whitespace-commands)
     (list
+      (counted-command "indent-bars-mode" "Show guides at each indentation level." '#()
+        (minor-mode-toggle 'indent-bars-mode "Indent Bars" #f))
       (counted-command "whitespace-mode" "Highlight whitespace in the current buffer." '#()
         (minor-mode-toggle 'whitespace-mode "Whitespace" #f))
       (counted-command "global-whitespace-mode" "Enable whitespace highlighting by default." '#()

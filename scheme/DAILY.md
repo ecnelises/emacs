@@ -752,6 +752,12 @@ text Tab between spaces and a literal tab. See [keys](KEYS.md).
 
 ### Whitespace
 
+Use `M-x indent-bars-mode` to show a vertical guide at the start of
+each complete indentation level. Tabs advance to the next eight-column
+stop. A terminal tab arrow takes precedence if it shares a cell with
+a guide. Text, selection and indentation commands are unchanged.
+[Choose a spacing or enable guides for a language](EXTENSIONS.md#indentation-guides).
+
 `M-x whitespace-mode` shows tabs, spaces before tabs, trailing space,
 text beyond column 80 and a missing final newline. Use
 `M-x whitespace-toggle-options` to change a style in this buffer.

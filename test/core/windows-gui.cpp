@@ -681,7 +681,8 @@ wmain (int argc, wchar_t **argv)
       && command (editor, 0, L"&Save\t")
       && child.wait ([&] { return contents (wide_file).find ('!') != std::string::npos; });
   };
-  if (!execute (L"whitespace-newline-mode") || !execute (L"whitespace-mode") || !type_at_column ())
+  if (!execute (L"whitespace-newline-mode") || !execute (L"whitespace-mode")
+      || !execute (L"indent-bars-mode") || !type_at_column ())
     return failed ("Cannot click past a marked tab");
   auto initial_column = contents (wide_file).find ('!');
   if (!initial_column || !command (editor, 1, L"&Undo") || !execute (L"untabify")

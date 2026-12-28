@@ -35,6 +35,27 @@ main ()
   marks.clear ();
   rev::desktop::each_marker ("", 0, 4, visit);
   check (marks == decltype (marks) {{0, Marker::newline}});
+  rev::desktop::RowSource guide {};
+  guide.utf8 = "  \t    变量  \t";
+  guide.bar_step = 4;
+  std::vector<float> bars;
+  auto bar = [&] (float x) { bars.push_back (x); };
+  rev::desktop::each_indent_bar (guide, 10, 9.5f, 10, 180, bar);
+  check (bars == std::vector<float> {14.75f, 52.75f, 90.75f});
+  bars.clear ();
+  // Moving horizontally changes only the visible coordinates.
+  rev::desktop::each_indent_bar (guide, -30, 10, 10, 55, bar);
+  check (bars == std::vector<float> {15});
+  bars.clear ();
+  guide.indent = 3;
+  guide.utf8 = "  abc";
+  rev::desktop::each_indent_bar (guide, 10, 10, 10, 200, bar);
+  check (bars.empty ());
+  guide.indent = 0;
+  guide.utf8 = "\t";
+  guide.bar_step = 3;
+  rev::desktop::each_indent_bar (guide, 0, 10, 0, 200, bar);
+  check (bars == std::vector<float> {5, 35});
   int lines = 0, dots = 0;
   auto line = [&] (float x, float y, float u, float v) {
     check (x >= 0 && x <= 10 && u >= 0 && u <= 10 && y >= 0 && v >= 0);
@@ -109,7 +130,7 @@ main ()
   add (1, 12, "汉字", 2);
   check (*visible[1].layout == 2 && visible[1].from == 11);
   batch.begin ();
-  add (1, 13, "汉字", 2, (2 << 18) | 7);
+  add (1, 13, "汉字", 2, (16 << 20) | (2 << 18) | 7);
   add (7, 79, "style", 5);
   add (8, 90, "new", 3);
   add (9, 101, "new", 3);
@@ -117,6 +138,7 @@ main ()
   check (layouts == 7 && visible.size () == 4);
   check (*visible[0].layout == 2 && visible[0].from == 13 && visible[0].line_end == 23 && visible[0].folded);
   check (visible[0].marks == 3 && visible[0].diagnostic == 2 && visible[0].indent == 0);
+  check (visible[0].bar_step == 16);
   check (*visible[1].layout == 5 && *visible[2].layout == 6 && *visible[3].layout == 7);
 
   batch.begin ();
@@ -124,7 +146,7 @@ main ()
   add (1, 10, "汉字", 2);
   batch.publish (visible);
   check (layouts == 8 && *visible[1].layout == 2 && !visible[1].folded && !visible[1].marks);
-  check (!visible[1].diagnostic);
+  check (!visible[1].diagnostic && !visible[1].bar_step);
   // A font or palette change must invalidate even an exact match.
   batch.invalidate ();
   batch.begin ();

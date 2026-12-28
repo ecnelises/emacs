@@ -18,6 +18,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Use `C-c l G` for [local range formatting](scheme/DAILY.md#format-selected-c-and-c-lines).
   The optional [imenu-list](scheme/EXTENSIONS.md#imenu-indexes) package
   shows a file outline with source preview in a neighboring pane.
+  `M-x indent-bars-mode` draws guides using the buffer's indentation.
   Local builds and tests can run in parallel in one project. The mode
   line shows progress. Use `C-x p B` to select a live or recent log.
   Interleaved Make output prompts for a source when several files match.

@@ -109,7 +109,7 @@
   ;; Only user-defined modes belong in the scoped extension registry.
   (define (minor-modes)
     (cons* 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
-           'delete-trailing-whitespace-mode 'whitespace-mode 'whitespace-newline-mode
+           'delete-trailing-whitespace-mode 'whitespace-mode 'whitespace-newline-mode 'indent-bars-mode
            'which-function-mode 'hi-lock-mode 'show-paren-mode 'eldoc-mode 'build-status-mode
            (runtime-ref 'minors)))
   (define (validate name value)
@@ -150,6 +150,7 @@
                    ((whitespace-style)
                     (and (list? value) (for-all (lambda (x) (memq x whitespace-options)) value)))
                    ((whitespace-line-column) (or (not value) (and (fixnum? value) (<= 1 value 100000))))
+                   ((indent-bars-spacing) (or (not value) (and (fixnum? value) (<= 1 value 16))))
                    ((compilation-column-unit) (memq value '(auto scalar utf-8 utf-16 display)))
                    ((fill-prefix) (or (not value) (string? value)))
                    ((uniquify-buffer-name-style) (uniquify-style? value))
@@ -435,6 +436,8 @@
                 '(show-trailing-whitespace . #f)
                 '(whitespace-mode . #f)
                 '(whitespace-newline-mode . #f)
+                '(indent-bars-mode . #f)
+                '(indent-bars-spacing . #f)
                 (cons 'whitespace-style whitespace-default)
                 '(whitespace-line-column . 80)
                 '(org-babel-min-lines-for-block-output . 10)

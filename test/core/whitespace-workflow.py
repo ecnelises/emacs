@@ -68,6 +68,36 @@ with TemporaryDirectory() as tmp:
         check(b"\x05!", source.replace("Z", "Z!"))
         check(undo, source)
 
+    def strip_ansi(data):
+        return re.sub(rb"\x1b\[[0-9;?]*[a-zA-Z]", b"", data).decode()
+
+    bars = mx("indent-bars-mode")
+    profile = """(import (cf extensions))
+        (mode-default! 'text 'indent-bars-spacing 3)
+        (mode-default! 'text 'whitespace-style '(space-mark tab-mark newline-mark))"""
+    source = "   one  two\r\n\t汉字\n  \t    tail\n  partial\nword\tplain"
+    with editor(path, source, profile) as (send, check):
+        shown = strip_ansi(send(bars, b"Indent Bars mode on"))
+        assert "│  one  two" in shown and "│  │    汉字" in shown, repr(shown)
+        assert "│  │  │  │  tail" in shown, repr(shown)
+        assert "│ partial" not in shown and "word│" not in shown, repr(shown)
+        marks = strip_ansi(send(mx("whitespace-mode"), b"Whitespace mode on"))
+        assert "│··one··two↵" in marks and "→  │    汉字↵" in marks, repr(marks)
+        assert "··partial↵" in marks and "word→   plain" in marks, repr(marks)
+        check(b"\x0e\x01\x06!", source.replace("汉字", "!汉字"))
+        check(undo, source)
+        assert "│" not in strip_ansi(send(bars, b"Indent Bars mode off"))
+        check(b"", source)
+
+    # The default spacing follows the buffer's effective indentation.
+    profile = """(import (cf extensions))
+        (mode-default! 'cpp 'c-basic-offset 2)"""
+    with editor(root / "bars.cpp", "    int x;\n", profile) as (send, check):
+        shown = strip_ansi(send(bars, b"Indent Bars mode on"))
+        assert "│ │ int x;" in shown, repr(shown)
+        check(b"", "    int x;\n")
+    print("Indent bars follow effective indentation, mixed tabs and spaces without modifying text")
+
     source = "汉字\tx\r\ne\u0301\ty\n👩‍💻\tz\n\t\tA"
     expanded = "汉字    x\r\ne\u0301       y\n👩‍💻      z\n                A"
     with editor(path, source) as (_, check):

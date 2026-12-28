@@ -615,6 +615,11 @@ EditorSurface::paint_pane (HWND window, bool selected)
         if (span.background)
           draw_range (row, span.range.startPosition, span.range.startPosition + span.range.length,
                       y, D2D1::ColorF (colors[span.color], .27f));
+      if (row.bar_step && (!focused || composition.empty ()))
+        desktop::each_indent_bar (row, origin, space_width, left, dims.width, [&] (float x) {
+          x = std::floor (x);
+          fill ({x, y, x + 1, edge_y}, blend (paper, ink, .22f));
+        });
       if (!focused || composition.empty ()) draw_selection (row, y, dims.width);
       auto run = display_run (row, focused);
       canvas.brush->SetColor (ink);

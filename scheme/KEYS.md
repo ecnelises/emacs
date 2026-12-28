@@ -114,6 +114,7 @@ bindings. In Org, Ctrl+Shift with Left or Right changes TODO workflows.
 | M-% / M-x replace-string | Confirm individual changes / replace all from point or within the active region |
 | C-k, M-d, M-DEL, C-w | Kill to line end, forward word, backward word, or region. Consecutive kills combine. |
 | M-x tabify, M-x untabify | Convert spaces and tabs at eight-column stops in the region or buffer |
+| M-x indent-bars-mode | Toggle [indentation guides](EXTENSIONS.md#indentation-guides) in this buffer |
 | M-x whitespace-mode, M-x whitespace-toggle-options | [Show whitespace or change the visible styles](DAILY.md#whitespace) |
 | M-x whitespace-newline-mode | Show a return mark at each line break |
 | M-x toggle-trailing-whitespace | Mark trailing spaces and tabs except at point |

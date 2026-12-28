@@ -192,7 +192,8 @@
                               (else 0))
                      (if terminal? 1 (case (buffer-value 'cursor-type) ((box) 1) ((hbar) 2) (else 0)))
                      (if emphasis 1 0))
-        (set-marks id (if (or home (eq? mode 'term)) 0 (whitespace-marks)))
+        (set-marks id (if (or home (eq? mode 'term)) 0
+                          (+ (whitespace-marks) (* 8 (indent-bar-step (workspace 'mode slot))))))
         (unless same-config?
           (appearance id theme (if (positive? style) 1 0)
                       (vector-ref options 3) (vector-ref options 4) (vector-ref options 5)

@@ -414,6 +414,11 @@ Surface::paint (cairo_t *cr, const desktop::Panes<Surface> &panes) const
       cairo_save (cr);
       cairo_rectangle (cr, left (), y, w - left () - (more ? 14 : 0), std::min (row_height, bottom - y));
       cairo_clip (cr);
+      if (row.bar_step && (!here || !composing ()))
+        desktop::each_indent_bar (row, left () - offset, tab_stop / (8.f * PANGO_SCALE),
+                                  left (), w, [&] (float x) {
+          fill (cr, std::floor (x), y, 1, row_height, ink, .22);
+        });
       if (!here || !composing ()) selection (cr, row, y);
       auto run = display (row, here);
       color (cr, ink);

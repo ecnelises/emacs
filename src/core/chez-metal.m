@@ -168,6 +168,52 @@ static char appearanceContext;
     }
 }
 
+// The first fragment of a logical line owns its guides. Walking the
+// visible fragments avoids rescanning a long line for each glyph.
+- (void)drawIndentBars:(NSRange)range at:(NSPoint)origin inView:(CFMetalTextView *)view
+{
+  NSUInteger step = (unsigned)view.whitespaceMarks >> 3;
+  NSColor *ink = [view.textColor blendedColorWithFraction:0.78 ofColor:view.backgroundColor];
+  if (!step || !ink || !view.font) return;
+  NSString *text = self.textStorage.string;
+  CGFloat cell = [@"        " sizeWithAttributes:@{NSFontAttributeName:view.font}].width / 8;
+  if (cell <= 0) return;
+  NSRect visible = view.visibleRect;
+  NSRange marked = view.markedRange;
+  [self enumerateLineFragmentsForGlyphRange:range
+    usingBlock:^(NSRect line, NSRect used, NSTextContainer *container, NSRange glyphs, BOOL *stop) {
+      if (!glyphs.length || !line.size.height) return;
+      NSRange chars = [self characterRangeForGlyphRange:glyphs actualGlyphRange:NULL];
+      NSUInteger start = chars.location;
+      if (start >= text.length || (marked.length && NSIntersectionRange (chars, marked).length)) return;
+      if (start)
+        {
+          unichar prev = [text characterAtIndex:start - 1];
+          if (prev != '\n' && prev != '\r') return;
+        }
+      CGFloat x = origin.x + NSMinX (line) + [self locationForGlyphAtIndex:glyphs.location].x;
+      NSUInteger column = 0, next = step;
+      for (NSUInteger i = start; i < NSMaxRange (chars); ++i)
+        {
+          unichar c = [text characterAtIndex:i];
+          if (c == ' ') ++column;
+          else if (c == '\t') column += 8 - column % 8;
+          else break;
+          if ([view.hiddenCharacters containsIndex:i]) break;
+          while (column >= next)
+            {
+              CGFloat left = floor (x + (next - step + 0.5) * cell);
+              if (left >= NSMaxX (visible)) return;
+              NSRect bar = NSMakeRect (left, NSMinY (line) + origin.y, 1, NSHeight (line));
+              if (NSIntersectsRect (visible, bar))
+                [self fillBackgroundRectArray:&bar count:1 forCharacterRange:NSMakeRange (i, 1)
+                                        color:ink];
+              next += step;
+            }
+        }
+    }];
+}
+
 - (void)drawWhitespace:(NSRange)range at:(NSPoint)origin inView:(CFMetalTextView *)view
 {
   int flags = view.whitespaceMarks;
@@ -203,10 +249,12 @@ static char appearanceContext;
 // Draw at the TextKit baseline in both the AppKit and atlas paths.
 - (void)drawGlyphsForGlyphRange:(NSRange)range atPoint:(NSPoint)origin
 {
-  [super drawGlyphsForGlyphRange:range atPoint:origin];
   CFMetalTextView *view = (CFMetalTextView *)self.textContainers.firstObject.textView;
+  if (range.length && (view.whitespaceMarks >> 3))
+    [self drawIndentBars:range at:origin inView:view];
+  [super drawGlyphsForGlyphRange:range atPoint:origin];
   if (!range.length) return;
-  if (view.whitespaceMarks) [self drawWhitespace:range at:origin inView:view];
+  if (view.whitespaceMarks & 7) [self drawWhitespace:range at:origin inView:view];
   if (!view.hasVirtualLabels) return;
   NSRange chars = [self characterRangeForGlyphRange:range actualGlyphRange:NULL];
   [self.textStorage enumerateAttributesInRange:chars options:0

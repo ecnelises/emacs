@@ -549,6 +549,23 @@ buffer-local keys, so `C-x b`, `C-x 2`, `C-s` and `M-w` work in it.
 - `q` in Dired runs `quit-window` and keeps the buffer. Close it with
   `C-x k`. `C-x C-s` reports that nothing needs saving.
 
+## Indentation guides
+
+`M-x indent-bars-mode` toggles guides in the current buffer. An existing
+profile stays unchanged. To replace an Elisp `indent-bars-mode` hook
+in `init.scm`, enable the mode after `(editor-defaults!)`.
+
+~~~scheme
+(import (cf extensions))
+(mode-default! 'cpp 'indent-bars-mode #t)
+(mode-default! 'python 'indent-bars-mode #t)
+(mode-default! 'text 'indent-bars-spacing 2)
+~~~
+
+`indent-bars-spacing` accepts an integer from 1 to 16, or `#f` to
+follow the mode and project indentation settings. A mode without an
+indentation width uses four columns. Spacing affects display only.
+
 ## Whitespace mode
 
 Replace `(setq-default show-trailing-whitespace t)` in Elisp with

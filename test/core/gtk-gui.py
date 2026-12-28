@@ -392,7 +392,7 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 subprocess.run([exe.with_name("emacsclient"), "-s", server, "-n", path],
                                cwd=home, env=env, timeout=6, check=True)
                 wait(lambda: path.name in xdo("getwindowname", main), "tab stops")
-                for command in ("whitespace-mode", "whitespace-newline-mode"):
+                for command in ("whitespace-mode", "whitespace-newline-mode", "indent-bars-mode"):
                     keys("alt+x")
                     pick("^M-x$", command)
                     xdo("windowfocus", "--sync", main)

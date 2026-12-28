@@ -55,6 +55,23 @@
 (define (reset-ink) (display "\x1b;[0m") (display paper))
 (define marked-tabs '#("" "→" "→ " "→  " "→   " "→    " "→     " "→      " "→       "))
 
+;; Number the cells inside a tab exactly as the normal renderer does.
+;; A complete indentation level gets a bar in its first cell. Leave
+;; the existing tab arrow visible when whitespace marks are also on.
+(define (indent-limit s step)
+  (if (zero? step) 0
+      (let loop ((i 0) (x 0))
+        (case (and (< i (string-length s)) (string-ref s i))
+          ((#\space) (loop (+ i 1) (+ x 1)))
+          ((#\tab) (loop (+ i 1) (+ x (- 8 (modulo x 8)))))
+          (else (- x (modulo x step)))))))
+(define (marked-indent-tab x w step limit arrow?)
+  (let ((s (make-string w #\space)))
+    (do ((i 0 (+ i 1))) ((or (= i w) (>= (+ x i) limit)))
+      (when (zero? (modulo (+ x i) step)) (string-set! s i #\│)))
+    (when arrow? (string-set! s 0 #\→))
+    s))
+
 ;; All document and filename text goes through this renderer. Escape
 ;; sequences are emitted only by the editor, never by a buffer.
 (define (render s width start lo hi . style)
@@ -62,6 +79,8 @@
   (define mapping (and (>= (length style) 4) (list-ref style 3)))
   (define hints? (and mapping (>= (length style) 5) (list-ref style 4)))
   (define marks (if (>= (length style) 6) (list-ref style 5) 0))
+  (define step (if (>= (length style) 7) (list-ref style 6) 0))
+  (define limit (indent-limit s step))
   (define (position i)
     (+ start (if mapping (vector-ref mapping (min i (- (vector-length mapping) 1))) i)))
   (define spans (if (null? style) '#() (car style)))
@@ -101,12 +120,14 @@
                                 (vector-ref (if (positive? org) accents inks) index))))))))
          (when (<= (+ x w) width)
            (let ((marker
-                   (and (positive? marks) (= j (+ i 1))
+                   (and (or (positive? marks) (< x limit)) (= j (+ i 1))
                         (or (not mapping) (= (+ (position i) 1) (position j)))
                         (case (string-ref s i)
-                          ((#\space) (and (bitwise-bit-set? marks 0) "·"))
+                          ((#\space) (if (and (< x limit) (zero? (modulo x step))) "│"
+                                         (and (bitwise-bit-set? marks 0) "·")))
                           ((#\xa0) (and (bitwise-bit-set? marks 0) "°"))
-                          ((#\tab) (and (bitwise-bit-set? marks 1) (vector-ref marked-tabs w)))
+                          ((#\tab) (if (< x limit) (marked-indent-tab x w step limit (bitwise-bit-set? marks 1))
+                                       (and (bitwise-bit-set? marks 1) (vector-ref marked-tabs w))))
                           (else #f)))))
              (if (and marker (zero? color))
                  (begin (display "\x1b;[2m") (display marker) (display "\x1b;[22m"))
@@ -314,6 +335,7 @@
     (define data (setting (lambda () (style-for slot))))
     (define home (pages 'workbench))
     (define whitespace (if (or home (eq? mode 'term)) 0 (setting whitespace-marks)))
+    (define bar-step (if home 0 (setting (lambda () (indent-bar-step (workspace 'mode slot))))))
     (define previous (hashtable-ref pane-digits id 0))
     (define style (setting (lambda () (pane-gutter-style mode home (positive? previous)))))
     (define issue (and data (syntax-issue data)))
@@ -450,7 +472,8 @@
                             lo hi spans focus number mapping hints
                             (line-whitespace-marks whitespace
                               (and (< (+ row 1) count) (= (+ from (string-length text)) b)
-                                   (not (folded-row folds row))))))))))))
+                                   (not (folded-row folds row))))
+                            (if (and (= from a) (zero? hide)) bar-step 0)))))))))
       (track! (+ offset height) left-edge available id height #f 0 "")
       (paint (+ offset height)
         (lambda ()

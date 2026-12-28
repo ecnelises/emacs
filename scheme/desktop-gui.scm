@@ -332,6 +332,7 @@
              (syntax? (buffer-value 'syntax-highlighting))
              (highlights (display-highlights view p))
              (whitespace (if (or home (eq? (major) 'term)) 0 (whitespace-marks)))
+             (bar-step (if home 0 (indent-bar-step (workspace 'mode slot))))
              (parens (and active? (not home)
                           (paren-spans (view 'stamp slot) p
                             (lambda (q) (display-visible? view folds top stop q)))))
@@ -344,7 +345,7 @@
              (outline (and (eq? (major) 'org) (org-layout-for slot)))
              (issues (and (memv numbers '(1 2)) (project 'build-marks slot)))
              (next (list (id) (view 'stamp slot) (view 'scope) top height slice spans folds
-                         active? whitespace outline issues)))
+                         active? whitespace bar-step outline issues)))
         (unless (equal? (pane-state-frame s) next)
           (begin-rows)
           (do ((v top (+ v 1))) ((>= v stop))
@@ -369,8 +370,10 @@
                    (faces (row-faces spans from to)))
               (when (zero? (set-row i from b preview (bytevector-length preview)
                                     faces (div (bytevector-length faces) 12)
-                                    ;; Fold, whitespace, 14 bits of virtual indent, diagnostic.
+                                    ;; Fold, whitespace, 14 bits of virtual indent, diagnostic, 5 bits of bar spacing.
                                     (+ (* 16 (min 8192 pad)) (* marks 2) (if folded? 1 0)
+                                       (if (and (= from a) (zero? hidden))
+                                           (bitwise-arithmetic-shift-left bar-step 20) 0)
                                        (if issues (bitwise-arithmetic-shift-left (hashtable-ref issues i 0) 18) 0))))
                 (error 'gui "Cannot lay out this line"))))
           (end-rows top total)

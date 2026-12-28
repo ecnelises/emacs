@@ -3,7 +3,7 @@
   (export font-families use-system-fonts! make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
           windowed-syntax? windowed-display? hi-lock-settings display-highlights make-paren-highlighter display-visible?
           display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty
-          whitespace-marks line-whitespace-marks pane-gutter-style gutter-digits)
+          whitespace-marks line-whitespace-marks indent-bar-step pane-gutter-style gutter-digits)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose) (cf line-context)
           (only (cf orderless) orderless-filter orderless-exact-filter)
           (only (cf hi-lock) hi-lock-settings hi-lock-spans highlight-spans)
@@ -12,6 +12,13 @@
           (only (cf show-paren) make-paren-highlighter)
           (only (cf markdown-blocks) markdown-underline?)
           (only (cf org-font-lock) make-org-fontifier make-org-context))
+  ;; Return zero for a plain display. Keep project and mode overrides
+  ;; in the same units as indentation commands, independent of zoom.
+  (define (indent-bar-step mode)
+    (if (and (buffer-value 'indent-bars-mode) (not (eq? (mode-name mode) 'term)))
+        (or (buffer-value 'indent-bars-spacing)
+            (if (zero? (mode-indent mode)) 4 (buffer-indent-width mode)))
+        0))
   (define (workbench-spans layout point)
     (define spans '())
     (define (add a b color)
