@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Find `clang-format` and `clangd` in installed LLVM and Visual Studio
+  directories when launching on Windows without a developer shell.
+
 - Press `h` on a modified file in Magit status to stage or unstage a
   hunk. Toggle context with `C` to separate nearby edits.
 

@@ -9,6 +9,33 @@
   (define (windows-host?)
     (memq (machine-type) '(i3nt ti3nt a6nt ta6nt arm64nt tarm64nt)))
 
+  ;; A desktop launch usually lacks a developer shell's PATH. Only
+  ;; try known LLVM executables in absolute installation directories.
+  (define (windows-llvm name)
+    (define base (string-downcase name))
+    (define (under root tail)
+      (and root (path-absolute? root) (path-build root tail)))
+    (define (in root bin)
+      (let ((dir (under root bin)))
+        (and dir (let ((file (path-build dir (if (equal? (path-extension base) "exe")
+                                                base (string-append base ".exe")))))
+                   (and (file-regular? file) file)))))
+    (define (visual-studio root)
+      (or (in root "VC\\Tools\\Llvm\\x64\\bin")
+          (in root "VC\\Tools\\Llvm\\bin")))
+    (define programs (getenv "ProgramFiles"))
+    (and (member base '("clangd" "clangd.exe" "clang-format" "clang-format.exe"))
+         (or (in (getenv "LLVMInstallDir") "bin")
+             (visual-studio (getenv "VSINSTALLDIR"))
+             (in programs "LLVM\\bin")
+             (exists
+               (lambda (version)
+                 (let ((root (under (under programs "Microsoft Visual Studio") version)))
+                   (and root (file-directory? root)
+                        (exists (lambda (edition) (visual-studio (path-build root edition)))
+                                '("Community" "Professional" "Enterprise" "BuildTools")))))
+               '("18" "2022")))))
+
   (define (resolve-program name)
     (define windows? (windows-host?))
     (define separator (if windows? #\; #\:))
@@ -39,7 +66,8 @@
                  ((or (= i n) (and (not quoted?) (char=? (string-ref path i) separator)))
                   (let ((dir (directory path a i)))
                     (or (and (not quoted?) (path-absolute? dir) (available (path-build dir name)))
-                        (and (< i n) (loop (+ i 1) (+ i 1) #f)))))
+                        (if (< i n) (loop (+ i 1) (+ i 1) #f)
+                            (and windows? (windows-llvm name))))))
                  ((and windows? (char=? (string-ref path i) #\")) (loop (+ i 1) a (not quoted?)))
                  (else (loop (+ i 1) a quoted?))))))))
 

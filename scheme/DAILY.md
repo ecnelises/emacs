@@ -951,6 +951,18 @@ formatting cancels publication of the whole group. An external disk
 change detected during preparation stops the save. Write operations are
 guarded separately per file, including the final replacement check.
 
+On Windows, a bare `clang-format` or `clangd` is resolved on `PATH`
+first, then in `LLVMInstallDir`, `VSINSTALLDIR` and common LLVM and
+Visual Studio installations under Program Files. This also works from
+a desktop shortcut. Existing profiles keep their explicit paths.
+To choose a specific version, add this after `(editor-defaults!)` in
+`init.scm` and adjust the path for your installation.
+
+```scheme
+(editor-formatter! 'cpp "C:/LLVM/bin/clang-format.exe" "--assume-filename=%f")
+(editor-server! 'cpp "C:/LLVM/bin/clangd.exe" "--enable-config=false")
+```
+
 ### Debugging a local executable
 
 Compile with debugging information, for example
@@ -2379,7 +2391,8 @@ Switching from a numbered file to `M-x term` keeps a blank margin in
 that pane. Its width follows zoom and the last file's line number
 width. A pane without line numbers gives all its columns to the shell.
 Existing profiles need no changes. To reserve at least six digits,
-use `(set-default! 'display-line-numbers-width 6)` in `init.scm`.
+import `(cf extensions)` and add
+`(set-default! 'display-line-numbers-width 6)` to `init.scm`.
 In a mode hook, use `set-local!` instead.
 
 `out/daily/revemacs -nw` starts the editor on a POSIX terminal.
