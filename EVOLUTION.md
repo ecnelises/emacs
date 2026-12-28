@@ -9847,6 +9847,6 @@ remains unmeasured.
 ## Remaining stages
 
 [ROADMAP.md](ROADMAP.md) tracks current priorities. For the original
-plan, see `git show c1a8b01:ROADMAP.md`, the
+plan, see `git show 1c21a07:ROADMAP.md`, the
 [remaining storage work](BUFFER.md#next-boundaries) and
 [extension migration](#extension-migration).

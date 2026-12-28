@@ -52,4 +52,4 @@ Report the platform, renderer and workload alongside performance claims.
 
 [EVOLUTION.md](EVOLUTION.md) and [BUFFER.md](BUFFER.md) preserve earlier
 engineering notes. To read the retired Elisp host's roadmap and test
-results, run `git show c1a8b01:ROADMAP.md`.
+results, run `git show 1c21a07:ROADMAP.md`.
