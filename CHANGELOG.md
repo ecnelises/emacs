@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Visit nested Windows files in linked Git worktrees. Switching
+  branches now checks unsaved and narrowed buffers opened by relative
+  path as well.
+
 - If a relative diagnostic could come from several parallel Make jobs,
   select the matching source before jumping to the reported line.
 

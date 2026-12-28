@@ -251,6 +251,13 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/test/core/${probe}.scm" "${chez_share}")
     set_tests_properties(core.${probe} PROPERTIES TIMEOUT 30)
   endforeach()
+  find_program(chez_test_git NAMES git)
+  if(chez_test_git)
+    add_test(NAME core.git-worktree COMMAND "${CMAKE_COMMAND}"
+      "-DEDITOR=$<TARGET_FILE:emacs>" "-DSHARE=${chez_share}" "-DGIT=${chez_test_git}"
+      -P "${PROJECT_SOURCE_DIR}/test/core/git-worktree.cmake")
+    set_tests_properties(core.git-worktree PROPERTIES TIMEOUT 60)
+  endif()
   foreach(probe recover-file rename-batch)
     add_test(NAME core.${probe} COMMAND "${CMAKE_COMMAND}"
       "-DEDITOR=$<TARGET_FILE:emacs>" "-DSHARE=${chez_share}" "-DPROBE=${probe}"

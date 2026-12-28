@@ -29,12 +29,17 @@
     (when (null? choices) (fail "No other local branches"))
     (ctx 'pick title (orderless-filter choices)))
   (define (open-files ctx root)
-    (define start (string-foldcase (string-normalize-nfc (string-append root "/"))))
+    (define start (string-foldcase (string-normalize-nfc (directory-prefix root))))
+    (define (local-path p)
+      ;; A buffer may have been opened from a relative command-line path.
+      ;; Keep checking its spelling even if its parent no longer exists.
+      (guard (e (else (native-path (if (path-absolute? p) p (path-build (current-directory) p)))))
+        (absolute-path p)))
     (filter values (map
       (lambda (i)
         (let ((p (ctx 'buffer-path i)))
           (and (not (ctx 'untitled? i)) (not (ssh-path? p))
-               (prefix? start (string-foldcase (string-normalize-nfc p)))
+               (prefix? start (string-foldcase (string-normalize-nfc (local-path p))))
                (begin
                  (when (or (ctx 'dirty? i) (positive? (ctx 'scope i)))
                    (fail (format "Save and widen ~a before changing the worktree" (ctx 'buffer-name i))))
@@ -135,8 +140,9 @@
       (filter values
         (map (lambda (s)
                (and (prefix? "worktree " s)
-                    (let ((path (substring s 9 (string-length s))))
-                      (and (path-absolute? path) (file-directory? path) (not (equal? path root))
+                    (let ((path (native-path (substring s 9 (string-length s)))))
+                      (and (path-absolute? path) (file-directory? path)
+                           (not ((if (windows-host?) string-ci=? string=?) path root))
                            (cons path path)))))
              fields)))
     (when (null? choices) (fail "No other local worktrees"))

@@ -4,6 +4,7 @@
           auxiliary-directory minor-mode-toggle)
   (import (chezscheme) (cf command-reader) (cf runtime) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring)
           (cf arguments) (cf terminal-buffers) (only (cf recovery) content-id)
+          (only (cf files) absolute-path)
           (only (cf line-context) current-line-context make-command-context))
 
   ;; Session actions can ask questions and prepare edits. Publish a local
@@ -300,7 +301,8 @@
                      (when j
                        (guard (e (else (set! skipped (+ skipped 1))))
                          (workspace 'revert j #f #t)
-                         (when (member (workspace 'path j) (cadr args))
+                          (when (and (pair? (cadr args))
+                                     (member (absolute-path (workspace 'path j)) (cadr args)))
                            (with-buffer id (mode-name (workspace 'mode j))
                              (lambda () (set-mode! 'smerge-mode #t))))))))
                  (car args))

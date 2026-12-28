@@ -167,7 +167,7 @@
                    (name (change-path item))
                    (actions
                      (append
-                       (if (file-regular? (path-build root name)) '(("Open file" . open)) '())
+                       (if (guard (e (else #f)) (checked-path root name)) '(("Open file" . open)) '())
                        (if (memv (change-tree item) '(#\space #\?)) '() '(("Worktree diff" . tree)))
                        (if (memv (change-index item) '(#\space #\?)) '() '(("Index diff" . index)))
                        (if (and ctx (unmerged? item) (ctx 'available? "git-mark-resolved"))

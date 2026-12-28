@@ -1493,7 +1493,11 @@ Save separately to publish it to disk.
 Create a branch with `C-x v b c`, switch with `C-x v b s`, or use
 `C-x v w w` to visit the same file in another local worktree.
 Branch changes require clean, widened buffers and a clean tracked
-worktree. `git-stash` saves tracked changes including the index.
+worktree. The check includes relative paths opened at startup and
+nested Windows files. The worktree picker omits the current checkout
+and visits the matching path in the chosen one. Existing `init.scm`
+profiles need no changes.
+`git-stash` saves tracked changes including the index.
 `git-stash-apply` restores the selected entry and retains the stash.
 `C-x v m` can fast-forward or prepare a merge for review. Resolve
 conflicts with Smerge, save and use `git-mark-resolved` on each file
