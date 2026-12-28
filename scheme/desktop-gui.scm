@@ -53,9 +53,11 @@
   (let ((out (make-bytevector n)))
     (when (zero? (copy-payload out n)) (error 'gui "Missing input"))
     (utf8->string out)))
-(define (prompt title)
+(define (read-prompt title)
   (let ((n (input-dialog title)))
     (if (negative? n) (error 'gui "Cancelled") (payload n))))
+(define (prompt title)
+  (macro-input 'prompt (lambda () (read-prompt title))))
 ;; Keep the same native entry (including any IME preedit) when the
 ;; results arrive. A submitted query waits for its first matching row.
 (define scan-picker (make-parameter #f))
@@ -117,9 +119,11 @@
 (define (read-path! title base directory?)
   (select-path (cond (directory? 2) ((string=? title "Save as new file") 1) (else 0)) base ""))
 (define (quoted-key title . choices)
-  (prompt (if (null? choices) title
-              (apply string-append title
-                (map (lambda (row) (format " [~a]~a" (car row) (cdr row))) (car choices))))))
+  (macro-input 'key
+    (lambda ()
+      (read-prompt (if (null? choices) title
+                       (apply string-append title
+                         (map (lambda (row) (format " [~a]~a" (car row) (cdr row))) (car choices))))))))
 
 (define-values (base-handlers startup-warning) (startup-editor-profile root))
 (define-values (initial attach) (open-workspace (cddr (command-line))))
@@ -531,7 +535,9 @@
         (case result
           ((isearch-forward isearch-backward search-forward search-backward
             isearch-forward-regexp isearch-backward-regexp re-search-forward re-search-backward)
-           (isearch result (lambda (title query) (values 'return (prompt title)))))
+           (isearch result
+             (lambda (title query)
+               (macro-input 'isearch (lambda () (values 'return (read-prompt title)))))))
           ((query-replace replace-string query-replace-regexp replace-regexp)
            (replace-in-buffer! result workspace view selection slot prompt
              (lambda (title) (show!) (quoted-key title))))

@@ -5,6 +5,7 @@
   (export rev-version rev-api-version rev-build-revision rev-platform rev-feature?
           rev-version-at-least? require-rev-api!
           define-interactive editor-command! define-minor-mode! commandp call-interactively current-prefix-argument
+          define-keyboard-macro!
           advice-add! advice-remove! advice-member? advice-list
           global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
           mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook! file-hook! command-hook!
@@ -37,7 +38,7 @@
           extension-commands)
   (import (chezscheme) (cf version) (only (cf snippets) define-snippet!) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf proposal) open-proposal!) (cf text-properties) (only (cf which-func) which-function-at)
-          (only (cf eldoc) eldoc-at)
+          (only (cf eldoc) eldoc-at) (only (cf kmacro) define-keyboard-macro!)
           (only (cf completion-source) register-completion-source! completion-candidate completion-source-names)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks) (cf advice))

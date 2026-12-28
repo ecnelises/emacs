@@ -483,6 +483,7 @@ for you. In a fenced block the language name is text only.
 | C-x z, then z | Repeat the last command or insertion, keeping the prefix count |
 | F3 / F4 | Start or insert a counter / finish and run |
 | C-x C-k r / n | Run on selected lines / name the macro for M-x |
+| M-x insert-kbd-macro | Insert a named or recent recording as Scheme at point |
 | C-x C-k TAB / C-c | Insert counter / set counter from a prefix |
 | C-x C-k C-p / C-n | Rotate the macro ring |
 | C-M-s / C-M-r / C-M-% | Forward, backward and query-replace regexp |
@@ -504,7 +505,10 @@ Use ESC followed by the Control key in a basic terminal for Control-Meta
 letters. Use M-x for a missing function key or a Control-Meta punctuation
 key that your terminal cannot send. A macro records commands, typed text,
 prefix arguments and supported prompt responses, including searches.
-C-g aborts a recording. Macros and registers live in the current session.
+C-g aborts a recording. The macro ring and registers live in the current
+session. To keep a macro, open your `init.scm`, run `M-x insert-kbd-macro`,
+and enter a name for the last recording or a macro you already named.
+Review [the generated definition](EXTENSIONS.md#keyboard-macros) before saving.
 Local file bookmarks persist in the editor state directory unless state
 is off. Use `bookmark-rename`, `bookmark-delete` and `list-registers` from M-x.
 

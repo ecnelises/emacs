@@ -688,6 +688,23 @@ wmain (int argc, wchar_t **argv)
       || !PostMessageW (editor, WM_KEYDOWN, VK_F4, 2) || !command (editor, 0, L"&Save\t")
       || !child.wait ([&] { return contents (table).ends_with ("21 |λλλ"); }))
     return failed ("F3 and repeated F4 did not record and replay a keyboard macro");
+  HWND macro_input = nullptr;
+  if (!execute (L"insert-kbd-macro")
+      || !child.wait ([&] {
+           dialog = child.find (L"#32770", L"Macro name");
+           macro_input = dialog ? FindWindowExW (dialog, nullptr, L"Edit", nullptr) : nullptr;
+           return macro_input && IsWindowVisible (macro_input) && IsWindowEnabled (macro_input);
+         })
+      || !SendMessageTimeoutW (macro_input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (L"add-lambda"),
+                               SMTO_ABORTIFHUNG, 2000, &result) || !result
+      || !PostMessageW (dialog, WM_COMMAND, IDOK, 0)
+      || !child.wait ([&] { return !IsWindow (dialog); }) || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] {
+           return contents (table).find ("(define-keyboard-macro! \"add-lambda\"") != std::string::npos;
+         })
+      || !command (editor, 1, L"&Undo") || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (table).ends_with ("21 |λλλ"); }))
+    return failed ("Could not export and undo a recorded keyboard macro");
   PostMessageW (editor, WM_CLOSE, 0, 0);
   if (WaitForSingleObject (child.process.value, 6000) != WAIT_OBJECT_0
       || !GetExitCodeProcess (child.process.value, &code) || code)

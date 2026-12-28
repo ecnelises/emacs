@@ -394,6 +394,29 @@ runs only on explicit requests. After an edit, run `M-x imenu` or
   for the single-submission interface and [DAILY.md](DAILY.md) for
   asynchronous work and file hooks. Never store a live ctx for later.
 
+## Keyboard macros
+
+To keep a recorded sequence, put point in `init.scm` after your profile
+setup and run `M-x insert-kbd-macro`. Enter a new command name for the
+latest recording, or the name of a macro saved with `C-x C-k n`. The
+editor asks before inserting recorded prompt answers or search text.
+Check for private data before sharing the file. Undo removes the whole
+definition in one step. Save and reload with `C-c , R`.
+
+For an Elisp keyboard macro, write down the commands and text it sends
+or record the sequence again. A Scheme definition looks like this.
+
+```scheme
+(import (only (cf extensions) define-keyboard-macro!))
+(define-keyboard-macro! "insert-label"
+  '((type "# ") ("move-end-of-line") (paste "!") ("next-line" 2)))
+```
+
+Run it with `M-x insert-label`. A command step accepts an optional prefix
+count. `type` follows the mode's typing rules and `paste` inserts literal
+text. File confirmations always require fresh input. Existing profiles
+need no changes. Macros declared by an extension go away when it unloads.
+
 ## Local projects
 
 In `M-:` and interactive commands, `(project-current)` returns the

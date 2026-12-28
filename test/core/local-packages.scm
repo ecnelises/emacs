@@ -8,6 +8,7 @@
 (when (file-regular? (path-build root "editor.fasl")) (load (path-build root "editor.fasl")))
 (import (cf native) (cf runtime) (cf interactive) (cf packages) (cf special)
         (only (cf source) find-string)
+        (only (cf extensions) define-keyboard-macro!) (only (cf kmacro) macro-request?)
         (only (cf files) save-text))
 (define (check expected actual)
   (unless (equal? expected actual) (error 'packages "Unexpected value" expected actual)))
@@ -38,6 +39,29 @@
   (find (lambda (row) (equal? (page-row-value row) name)) rows))
 (check '() (registered-packages))
 (check '() (bundled-problems))
+;; Macro definitions are scoped commands. Reject invalid input before
+;; registration. Keep the old command when a replacement fails.
+(with-scope 'labels
+  (lambda () (define-keyboard-macro! 'tag-line '((type "# ") ("next-line" 2)))))
+(let ((tag (registered-command "tag-line")))
+  (check #t (and tag (macro-request? (run "tag-line" (lambda (op) 3)))))
+  (check #t (fails? (lambda () (define-keyboard-macro! 'tag-line '((type "X"))))))
+  (check #t (fails? (lambda ()
+                      (with-scope 'labels
+                        (lambda ()
+                          (define-keyboard-macro! 'tag-line '((type "changed")))
+                          (define-keyboard-macro! 'other '(("next-line" 100001))))))))
+  (check #t (eq? tag (registered-command "tag-line")))
+  (unload-scope! 'labels)
+  (check #f (registered-command "tag-line"))
+  (check #t (fails? (lambda () ((session-action-proc (cdr tag)) (lambda (op) 1))))))
+(for-each
+  (lambda (steps)
+    (check #t (fails? (lambda () (define-keyboard-macro! 'bad-macro steps))))
+    (check #f (registered-command "bad-macro")))
+  '(() ((reply prompt "x")) ((paste #f)) (("bad name")) (("repeat"))
+    (("query") (reply confirm "yes")) ((type "x") (reply key "x"))))
+(check #t (fails? (lambda () (define-keyboard-macro! 'next-line '((type "x"))))))
 (check '(review todo-notes imenu-list nxml-tools) (bundled-packages))
 (let ((directory (runtime-ref 'bundle-root)))
   (dynamic-wind

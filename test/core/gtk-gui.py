@@ -208,6 +208,16 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 contents("中文!😀initial\r\nZqq")
                 keys("BackSpace", "BackSpace", "ctrl+s")
                 contents("中文!😀initial\r\nZ")
+                # GTK collects a complete query at once. Replay its answer
+                # through the common macro stream, without a second dialog.
+                keys("ctrl+Home", "F3", "alt+x")
+                pick("^M-x$", "isearch-forward")
+                pick("^I-search", "i")
+                xdo("windowfocus", "--sync", main)
+                keys("exclam", "F4", "ctrl+s")
+                contents("中文!😀i!ni!tial\r\nZ")
+                keys("ctrl+z", "ctrl+z", "ctrl+End", "ctrl+s")
+                contents("中文!😀initial\r\nZ")
                 keys("alt+b", "question", "ctrl+s")
                 contents("中文!😀initial\r\n?Z")
                 keys("ctrl+z", "ctrl+Home", "alt+shift+period", "alt+b", "alt+f", "exclam", "ctrl+s")
