@@ -330,6 +330,12 @@ if(BUILD_TESTING)
       # first use and starts an independent interpreter for each session.
       # Keep two cold source builds from competing for the startup limit.
       set_tests_properties(core.chez-tty core.chez-coding PROPERTIES RESOURCE_LOCK chez-source)
+      if(EMACS_CHEZ_SLOW_TEST_HOST)
+        # Allow the library compiler to finish on heavily loaded hosts.
+        # Warm launches and interactive input retain their own limits.
+        set_property(TEST core.chez-tty core.chez-coding APPEND PROPERTY
+          ENVIRONMENT "CHEZ_TEST_COMPILE_TIMEOUT=150")
+      endif()
       chez_pty_timeout(core.chez-tty 240)
       chez_pty_timeout(core.chez-coding 90)
     endif()

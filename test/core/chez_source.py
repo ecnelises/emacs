@@ -21,10 +21,9 @@ def source_command(argv):
 
 
 def startup_timeout(command, default):
-    # The first source launch also runs the library compiler. Its work
-    # can overlap another cold build in parallel CTest runs. Keep the
-    # shorter startup limit once the front end's imports are cached.
-    if "--compile-imported-libraries" in command:
-        if not (Path(command[-2]).parent / "cf" / "tty.fasl").is_file():
-            default = 45
-    return int(os.environ.get("CHEZ_TEST_STARTUP_TIMEOUT", default))
+    # Only a cold source tree pays for compiling every import. Preserve
+    # the per-launch bound for the embedded editor and subsequent PTYs.
+    if ("--compile-imported-libraries" in command
+            and not (Path(command[-2]).parent / "cf" / "tty.fasl").is_file()):
+        return int(os.getenv("CHEZ_TEST_COMPILE_TIMEOUT", os.getenv("CHEZ_TEST_STARTUP_TIMEOUT", 45)))
+    return int(os.getenv("CHEZ_TEST_STARTUP_TIMEOUT", default))
