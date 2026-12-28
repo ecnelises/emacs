@@ -7,6 +7,7 @@
   (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (only (cf packages) package-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel)
           (only (cf hooks) registered-modes mode-name mode-indent) (cf editing) (cf document-motion)
           (cf git-rebase) (cf markdown) (only (cf imenu) imenu-command) (cf health) (cf clang-format)
+          (only (cf desktop) named-desktop-command)
           (only (cf scribble-edit) scribble-edit-commands)
           (only (cf browse-url) browse-url-commands)
           (only (cf which-func) which-function-commands)
@@ -359,6 +360,9 @@
       ("desktop-read" "Restore Session Layout" desktop-read)
       ("desktop-remove" "Remove Saved Session Layout" desktop-remove)
       ("desktop-save-mode" "Toggle Automatic Session Layout" desktop-save-mode)
+      ("desktop-save-as" "Save Named Desktop" desktop-save-as)
+      ("desktop-switch" "Switch Named Desktop" desktop-switch)
+      ("desktop-delete" "Delete Named Desktop" desktop-delete)
       ("make-frame-command" "New Frame" new-frame "C-x 5 2")
       ("make-frame" "New Editor Frame" new-frame)
       ("delete-frame" "Close Frame" delete-frame "C-x 5 0")
@@ -382,7 +386,11 @@
       ("switch-project" "Switch Open Project" switch-project "C-c w p")))
 
   (define (window-entry row)
-    (command-entry "Window" (lambda (ctx op) (ctx 'window op)) row))
+    (command-entry "Window"
+      (if (memq (caddr row) '(desktop-save-as desktop-switch desktop-delete))
+          named-desktop-command
+          (lambda (ctx op) (ctx 'window op)))
+      row))
 
   (define projects
     '(("project-find-file" "Find Project File" file "C-x p f")

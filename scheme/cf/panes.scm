@@ -446,8 +446,9 @@
     (define desktop (make-desktop workspace view snapshot restore-desktop!))
     (lambda (op . args)
       (case op
-        ((desktop-read desktop-save desktop-remove desktop-save-mode desktop-startup desktop-exit)
-         (desktop op))
+        ((desktop-read desktop-save desktop-remove desktop-save-mode desktop-startup desktop-exit
+                       desktop-capture desktop-install)
+         (apply desktop op args))
         ((focused) (focus))
         ((frame-id) (pane-frame-id owner))
         ((frame-ids) (map pane-frame-id frames))

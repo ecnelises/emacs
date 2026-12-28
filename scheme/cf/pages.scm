@@ -284,6 +284,7 @@
                          "next-buffer" "previous-buffer"
                          "switch-to-buffer-other-window" "scratch-buffer" "ibuffer" "list-buffers"
                          "desktop-save" "desktop-read" "desktop-remove" "desktop-save-mode"
+                         "desktop-save-as" "desktop-switch" "desktop-delete"
                          "server-start" "server-mode" "server-stop" "server-status" "server-edit"
                          "make-frame-command" "make-frame" "other-frame" "delete-frame" "delete-other-frames"
                          "find-file-other-frame" "switch-to-buffer-other-frame"

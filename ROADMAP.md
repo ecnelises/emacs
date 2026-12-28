@@ -33,6 +33,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Review both paths of a staged rename and resolve conflicts in a
   linked worktree without touching the primary checkout's index.
   Term buffers share the pane layout with source files.
+  Save named layouts with `M-x desktop-save-as` and return to one with
+  `desktop-switch` without closing other buffers.
 - **Remote development.** [SSH projects](scheme/REMOTE.md) support
   browsing, editing, search, builds and language servers through a
   matching helper. Single-file SSH access remains available separately.

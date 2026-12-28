@@ -540,6 +540,21 @@ files, enable it in your profile. The desktop contains no document text
 or undo history. Recover unsaved edits separately with `M-x recover-file`
 or `--recover`.
 
+For several layouts, run `M-x desktop-save-as` and enter a name such
+as `Review` or `写作`. Use `desktop-switch` to pick one, even after a
+restart. A named layout records only documents shown in its frames
+and tabs. Switching leaves other buffers open, including their unsaved
+edits and undo history. If all its files are missing, the current layout
+stays in place. Saving the same name again or using `desktop-delete`
+asks for confirmation. Names stay inside the editor state file.
+
+Existing profiles keep their automatic desktop and key bindings.
+`desktop-save-mode` continues to write the separate startup layout.
+Each state file can hold up to 2 MiB of UTF-8 metadata. With
+`CHEZ_EDITOR_STATE=off`, layouts last for this session only. To bind
+a desktop picker in `init.scm`, import `(cf extensions)` and add
+`(global-set-key! "C-c w D" 'desktop-switch)` after your defaults.
+
 There is no fixed buffer count. Available memory, file handles and
 draft locks still constrain a session. Split commands allow 128 visible
 panes. If a terminal cannot fit the tree it shows the focused view alone.

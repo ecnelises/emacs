@@ -630,7 +630,7 @@
         ((window)
          (case (car args)
            ((other-buffer) (navigate 'other-buffer (cadr args)))
-           ((focus new-frame other-frame select-frame delete-frame visit-frame comparison visit-peer)
+           ((focus new-frame other-frame select-frame delete-frame visit-frame comparison visit-peer desktop-install)
             (apply navigate args))
            ((switch-project) (switch-project!))
            ((save-layout load-layout) (navigate (car args) (root-of)))

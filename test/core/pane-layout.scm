@@ -75,3 +75,51 @@
 (for-each (lambda (tag) (check #f (parse-split tag "right" "below")))
           '(#() "other" "right " "right 1/0" "below -1/3" "below 2/2" "right 1/65536"
             "right 1/2/3" "below 2/4 " "right 1e8"))
+
+;; Named layouts preserve exact divider proportions and survive replacement.
+;; Running through the same panes as the live editor also catches accidental
+;; sharing with the regular desktop-save slot.
+(define named #f)
+(define label "临时布局")
+(define confirmations 0)
+(define (context op . args)
+  (case op
+    ((window) (apply panes args))
+    ((private-data)
+     (check "desktops" (car args))
+     (if (null? (cdr args)) named
+         (begin (check named (cadr args)) (set! named (caddr args)))))
+    ((prompt) label)
+    ((confirm) (set! confirmations (+ confirmations 1)) #t)
+    ((pick)
+     (let-values (((labels targets count) ((cadr args) label)))
+       (check label (vector-ref labels 0))
+       (vector-ref targets 0)))
+    (else (error 'named-desktop "Unexpected request" op))))
+(named-desktop-command context 'desktop-save-as)
+(panes 'balance)
+(named-desktop-command context 'desktop-switch)
+(check resized (geometry))
+(panes 'balance)
+(named-desktop-command context 'desktop-save-as)
+(panes 'desktop-read)
+(check resized (geometry))
+(named-desktop-command context 'desktop-switch)
+(check original (geometry))
+(named-desktop-command context 'desktop-delete)
+(check 2 confirmations)
+
+;; A state file exceeding load-source's byte ceiling must not replace
+;; the last usable desktop even when its scalar count is well below it.
+(define (too-large op . args)
+  (case op
+    ((count) 256)
+    ((untitled?) #t)
+    ((dirty? auxiliary remote?) #f)
+    ((name) (make-string 3000 #\中))
+    ((private-data) (error 'test "Oversized state reached the writer"))
+    (else (apply workspace op args))))
+(define jumbo (make-panes too-large view (lambda (i) (check 0 i))))
+(check "Desktop too large"
+       (guard (c ((message-condition? c) (condition-message c)))
+         (jumbo 'desktop-save)))
