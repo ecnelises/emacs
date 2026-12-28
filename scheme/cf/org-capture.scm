@@ -458,10 +458,13 @@
               (ctx 'apply (vector (vector a a extra)) (+ a (string-length padding) (org-pos items last)) #f)))
         "Capture target"))
     (define (insert ctx entry s cursor outline anywhere? builtin? options)
-      (require-org ctx)
-      (let*-values (((before) (ctx 'view 'visible)) ((rows) (org-scan before)) ((eol) (org-newline rows))
+      (if options (check (eq? (ctx 'mode) 'org) "Select an Org buffer") (require-org ctx))
+      ;; Template addresses refer to the full destination, even if the
+      ;; invoking view currently shows just one subtree.
+      (let*-values (((before) (ctx 'buffer-text (ctx 'base-buffer)))
+                    ((rows) (org-scan before)) ((eol) (org-newline rows))
                     ((keywords) (org-task-keywords rows)) ((step) (org-level-step rows))
-                    ((p m) (ctx 'selection))
+                    ((p) (ctx 'absolute-point))
                     ((a added missing)
                      (if (eq? anywhere? 'here)
                          (let* ((i (org-row-at rows p)) (parents (org-parents rows i)))

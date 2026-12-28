@@ -57,13 +57,20 @@
       (error 'org-capture "No stored capture yet"))
     (visit-mark ctx 'org-last-capture #f 0)
     "Last capture")
-  (define (leave! ctx d plans jump)
+  (define (with-wide-view ctx run)
+    (if (zero? (ctx 'scope)) (run ctx)
+        (begin (ctx 'widen) (ctx 'follow run))))
+  (define (leave! ctx d jump)
     (let ((id (editor-buffer-id)))
-      (ctx 'finish-auxiliary plans (draft-target d) jump
+      (ctx 'finish-auxiliary '() (draft-target d) jump
         (lambda (base)
           (hashtable-delete! drafts id)
           (base 'recheck-saved)
-          (unless jump ((capture-view-restore (draft-view d))))))))
+          (if jump
+              (let-values (((start size) (base 'accessible-bounds)))
+                (unless (<= start jump (+ start size))
+                  (with-wide-view base (lambda (wide) (wide 'move jump #f)))))
+              ((capture-view-restore (draft-view d))))))))
   (define (finish-capture! ctx)
     (define d (need))
     (define range (extent ctx d))
@@ -73,7 +80,7 @@
     (define (finish here)
       (when at (record! (draft-target d) at))
       (let ((dirty? (here 'dirty? target)))
-        (leave! here d '() jump)
+        (leave! here d jump)
         (cond ((not range) "Capture released. Check edits outside the captured entry before saving")
               (dirty? "Capture finished. Target has unsaved changes")
               (else "Capture finished"))))
@@ -92,9 +99,13 @@
       (unless (or (= a b) (equal? body (draft-inserted d)) (equal? body (draft-padding d))
                   (ctx 'confirm (format "Discard ~a captured characters?" (- b a))))
         (error 'org-capture "Cancelled"))
-      (leave! ctx d
-        (if (= a b) '()
-            (list (vector (draft-target d) (ctx 'stamp i) (vector (vector a b ""))))) #f)
+      ;; Delete the guarded insertion through the clone. Its parent may
+      ;; be narrowed to an unrelated subtree, even after capture began.
+      (if (= a b) (leave! ctx d #f)
+          (with-wide-view ctx
+            (lambda (here)
+              (here 'apply (vector (vector a b "")) a #f)
+              (here 'follow (lambda (done) (leave! done d #f))))))
       "Capture aborted"))
   (define (refile-capture! ctx)
     (define d (need))
@@ -103,6 +114,8 @@
       (error 'org-capture "Only entry templates can be refiled"))
     (unless (and range (< (draft-start d) (cdr range)))
       (error 'org-capture "Capture changed outside entry. Check it before refiling"))
+    (unless (zero? (ctx 'scope (ctx 'base-buffer)))
+      (error 'org-capture "Widen the target buffer before refiling"))
     ;; Refile needs the headings outside the capture. Run the command
     ;; against the base, returning to the draft even on cancellation.
     (let* ((base (ctx 'base-buffer)) (return! (ctx 'capture-return))
@@ -118,10 +131,10 @@
                     return!))
              (target (assq 'org-last-refile (runtime-ref 'tracked-points))))
         (when target (record! (cadr target) (cddr target)))
-        (ctx 'follow (lambda (here) (leave! here d '() #f)))
+        (ctx 'follow (lambda (here) (leave! here d #f)))
         msg)))
   (define (commit-capture! ctx kind before a addition start length at options)
-    (define base (ctx 'slot))
+    (define base (ctx 'base-buffer))
     (define id (ctx 'buffer-id base))
     (define (busy? i)
       (let ((d (hashtable-ref drafts (ctx 'buffer-id i) #f)))
@@ -139,18 +152,18 @@
                (save? (not (or (capture-view-no-save? options) (ctx 'untitled? base) (ctx 'dirty? base))))
                (d (make-draft kind id (substring before 0 a) (substring before a (string-length before))
                               addition start padding options save?)))
-          ;; Allocate before changing the target. Inserting through the
-          ;; clone leaves the base point, mark and restriction independent.
+          (define (insert! here)
+            ;; A read-only target or a command hook can reject insertion.
+            ;; Do not leave an empty, unrestricted clone on that path.
+            (guard (e (else
+                       (here 'follow (lambda (failed) (failed 'finish-auxiliary '() id #f)))
+                       (raise e)))
+              (here 'apply (vector (vector a a addition)) at #f))
+            (remember! d)
+            (unless (capture-view-unnarrowed? options)
+              (here 'follow (lambda (clone) (clone 'narrow-range start (+ start length)))))
+            "Editing capture")
+          ;; Widen only the new view. The base keeps its point, mark
+          ;; and restriction as the insertion moves them through markers.
           (ctx 'clone-indirect (string-append "CAPTURE-" (ctx 'buffer-name base)) #f 'current-window)
-          (ctx 'follow
-            (lambda (here)
-              ;; A read-only target or a command hook can reject insertion.
-              ;; Do not leave an empty, unrestricted clone on that path.
-              (guard (e (else
-                         (here 'follow (lambda (failed) (failed 'finish-auxiliary '() id #f)))
-                         (raise e)))
-                (here 'apply (vector (vector a a addition)) at #f))
-              (remember! d)
-              (unless (capture-view-unnarrowed? options)
-                (here 'follow (lambda (clone) (clone 'narrow-range start (+ start length)))))
-              "Editing capture"))))))
+          (ctx 'follow (lambda (here) (with-wide-view here insert!)))))))

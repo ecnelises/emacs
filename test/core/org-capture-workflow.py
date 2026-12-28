@@ -59,6 +59,33 @@ with TemporaryDirectory() as tmp:
         send(b"\x18o" + finish, b"Capture finished")
         assert path.read_text() == hidden + "* DONE From clone\n"
 
+    # A narrowed target keeps its own restriction and point. Capture can
+    # insert and remove text outside it without widening the caller.
+    narrow = b"\x0e" + mx + b"org-narrow-to-subtree\r"
+    source = "* One\n* Work\n正文\n* End\n"
+    with editor(path, source) as (send, check):
+        send(narrow, b"Buffer narrowed")
+        send(b"\x0e" + capture + b"t", b"Editing capture")
+        send(b"Discard" + abort, b"Type yes")
+        restored = send(b"yes\r", b"Capture aborted")
+        assert b"Narrow" in restored and path.read_text() == source
+        send(capture + b"tKeep" + finish, b"Capture finished")
+        saved = source + "* TODO Keep\n"
+        assert path.read_text() == saved
+        check(b"!" + top + b"=", saved.replace("* Work\n正文", "=* Work\n!正文"))
+    with editor(path, source) as (send, check):
+        send(narrow + capture + b"tOutside\x15" + finish, b"Capture finished")
+        check(b"!", source + "!* TODO Outside\n")
+    with editor(path, source) as (send, check):
+        send(narrow + b"\x05\x1b0" + capture + b"tLocal", b"Editing capture")
+        send(b"\x03\x17", b"Widen the target buffer")
+        send(finish, b"Capture finished")
+        assert path.read_text() == source.replace("* Work\n", "* Work\n* TODO Local\n")
+    with editor(path, source) as (send, check):
+        send(b"\x0e\x03\x18b", b"tasks.org::Work")
+        send(b"\x18o" + capture + b"tOther" + finish, b"Capture finished")
+        check(top + b"=", source.replace("* Work", "=* Work") + "* TODO Other\n")
+
     # A widened or explicitly unrestricted view still shares the same
     # base. Default captures hide existing text and generated parents.
     views = r'''
@@ -67,12 +94,16 @@ with TemporaryDirectory() as tmp:
         '(("a" "Add" entry (file+olp current "Inbox" "New") "* %?"
            :empty-lines-before 1 :empty-lines-after 1)
           ("i" "Between" entry (file+headline current "Inbox") "* TODO %?")
+          ("b" "Before" entry current "* TODO %?" :prepend #t)
           ("p" "Plain" plain (file+headline current "Inbox") "%?")
           ("u" "Full" entry current "* TODO %?" :unnarrowed #t)
           ("s" "Unsaved" entry current "* TODO %?" :no-save #t)
           ("j" "Jump" entry current "* TODO %?" :jump-to-captured #t)
           ("f" "Fast" entry (file "~/fast.org") "* Task" :immediate-finish #t)))
     '''
+    with editor(path, source, views) as (send, check):
+        send(narrow + b"\x0e" + capture + b"bBefore" + finish, b"Capture finished")
+        check(b"!" + top + b"=", "* TODO Before\n" + source.replace("* Work\n正文", "=* Work\n!正文"))
     # The final newline protects the following heading. For a bare %?
     # the accessible interval is initially empty and grows as we type.
     for key, prefix in [(b"i", "** TODO "), (b"p", "")]:

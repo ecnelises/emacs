@@ -125,6 +125,7 @@
                (string-ref s 0)))
             ((graphic? viewport vertical) (apply geometry op args))
             ((move) (submit!) (apply view 'seek args))
+            ((widen) (submit!) (view 'widen))
             ((narrow-range)
              (let ((a (car args)) (b (cadr args)))
                (unless (and (fixnum? a) (fixnum? b) (<= 0 a b (view 'size)))

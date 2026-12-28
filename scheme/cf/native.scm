@@ -534,7 +534,7 @@
       ;; address to the front end, even across undo and buffer switches.
       (define (view op . args)
         (ready)
-        (let ((d (if (memq op '(narrow widen seek)) (writable current focus)
+        (let ((d (if (memq op '(narrow narrow-range widen seek)) (writable current focus)
                      (vector-ref (car current) focus))))
           (case op
             ((replace-output)

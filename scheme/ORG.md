@@ -1277,6 +1277,12 @@ The capture header stays visible as you type. Generated parent headings
 and the separator before the next heading stay outside the restriction.
 `M->` goes to the end of the captured text, even in an initially empty
 `plain` template. `C-x n w` widens this view.
+
+If the destination already shows one subtree, capture still resolves
+headings against the whole file. Finishing or aborting keeps the
+destination's restriction. An explicit jump to a stored entry outside
+that restriction widens the destination.
+
 Reloading `init.scm` with `C-c , R` keeps the active draft and its keys.
 If you clone this view with `C-x 4 c`, both copies share edits. Return to
 the original `CAPTURE-…` buffer to finish or abort.
@@ -1290,8 +1296,9 @@ the original `CAPTURE-…` buffer to finish or abort.
   discarding an edited draft. If text outside the insertion changed,
   review it and undo the outside edit to retry, or use
   `org-capture-finalize` to keep all changes without saving them.
-- `C-c C-w` refiles the captured entry and its descendants. Cancelling
-  the picker keeps the draft. Save refiled buffers with `C-x s`.
+- `C-c C-w` refiles the captured entry and its descendants. Refiling
+  needs an unrestricted destination buffer. Cancelling the picker
+  keeps the draft. Save refiled buffers with `C-x s`.
 
 With a terminal selection use `C-c a c` or `M-x org-capture`.
 `M-x org-capture-string` prompts for initial text to use for `%i`.
@@ -1533,7 +1540,7 @@ with that release loaded under `-Q`. They check each line start with
 | Previews | Inline displays reveal the active line. Custom preview handlers, multiline TeX and arbitrary math commands remain unsupported. |
 | Tables | Named remote references stay in the current document. Symbolic Calc, units, arbitrary Lisp, the external constants catalog and merged table.el cells remain unsupported. |
 | Tasks | Bulk prompts and clock-out use the minibuffer. Habit history is textual and does not include every color or scoring rule. Diary expressions, astronomy, holiday providers, sticky agenda buffers and arbitrary skip functions are unavailable. |
-| Capture | Templates and date hierarchies can use Scheme procedures. Interactive capture requires a local, unrestricted Org destination. |
+| Capture | Templates and date hierarchies can use Scheme procedures. Interactive capture requires a local Org destination. |
 | Citations | The basic exporter resolves local bibliography entries. Full CSL styles and multiline citation editing are unavailable. |
 | Integration | Rev has its own document snapshots, persistence and Scheme extensions. The Elisp element cache, persistence internals, Customize and package loader have no direct equivalent. |
 | Other modules | Nested export lists, complex links, backend templates, custom publishing functions and terminal-dependent Babel programs remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |
