@@ -38,6 +38,27 @@ with TemporaryDirectory() as tmp:
         assert path.read_text() == hidden + "* TODO 实时中😀!\n"
         check(b"x", "x" + hidden + "* TODO 实时中😀!\n")
 
+    # A reload recreates the command registry while a capture is live.
+    # Its minor mode and guards must survive in this buffer alone.
+    reload_init = b"\x03,R"
+    with editor(path, hidden) as (send, check):
+        send(capture + b"tBefore" + reload_init, b"Reloaded")
+        send(b" after" + finish, b"Capture finished")
+        saved = hidden + "* TODO Before after\n"
+        assert path.read_text() == saved
+        send(capture + b"t" + reload_init, b"Reloaded")
+        send(abort, b"Capture aborted")
+        send(b"\x03oQuick" + reload_init, b"Reloaded")
+        send(b"\r", b"Task added")
+        check(b"", saved + "* TODO Quick\n")
+
+    # Clones share edits but only the capture view owns the session.
+    with editor(path, hidden) as (send, check):
+        send(capture + b"tFrom clone\x184c", b"tasks.org<2>")
+        send(finish, b"DONE")
+        send(b"\x18o" + finish, b"Capture finished")
+        assert path.read_text() == hidden + "* DONE From clone\n"
+
     # A widened or explicitly unrestricted view still shares the same
     # base. Default captures hide existing text and generated parents.
     views = r'''

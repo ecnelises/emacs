@@ -1277,6 +1277,9 @@ The capture header stays visible as you type. Generated parent headings
 and the separator before the next heading stay outside the restriction.
 `M->` goes to the end of the captured text, even in an initially empty
 `plain` template. `C-x n w` widens this view.
+Reloading `init.scm` with `C-c , R` keeps the active draft and its keys.
+If you clone this view with `C-x 4 c`, both copies share edits. Return to
+the original `CAPTURE-…` buffer to finish or abort.
 
 - `C-c C-c` finishes and restores the original windows. The editor saves
   a previously clean local file. If it already had unsaved changes or

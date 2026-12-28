@@ -49,7 +49,11 @@
   (define (clone-buffer-locals! source target)
     (clone-bindings! source target)
     (for-each (lambda (field) (table! field target (table field source)))
-              '(locals project-values org-file-settings local-keys)))
+              '(locals project-values org-file-settings local-keys))
+    ;; Only the original capture view owns the draft and can finalize it.
+    (when (assq 'org-capture-mode (table 'locals source))
+      (scope-binding! 'locals target 'org-capture-mode #f)
+      (scope-binding! 'locals target 'org-capture-type #f)))
   (define (forget-buffer! id)
     (forget-bindings! id)
     (runtime-set! 'tracked-points
