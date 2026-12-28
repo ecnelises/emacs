@@ -2197,6 +2197,13 @@ marks unsaved edits. Click × on the active tab to close it. When
 closing, choose whether to save each modified buffer. Cancelling keeps
 unsaved buffers open.
 
+In the Windows picker, resize the dialog to see more entries or read
+long paths. The count at the bottom shows how many results are listed
+and, when the command limits the list, how many matched in total.
+Use Up/Down or Ctrl+P/Ctrl+N to move one row, Page Up/Page Down to move
+by a screen, Return to accept and Ctrl+G or Escape to cancel. Tab
+retains the command's own completion behavior.
+
 Alt is Meta in the editor. Alt+B and Alt+F move one word. Alt+< and
 Alt+> move to the start and end of the buffer. Alt+: opens the live
 Scheme prompt. F1 opens the same help prefix as Ctrl+H. F3 starts a

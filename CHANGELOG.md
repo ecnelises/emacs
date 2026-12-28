@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Resize the Windows picker and navigate with Ctrl+N and Ctrl+P.
+  Large result lists now load text on demand. Windows and GTK keep
+  the current results when moving the selection.
 - Toggle leading stars and body indentation in Org. Keep the cursor
   visible and the text area steady when switching to a terminal buffer.
 - Create, copy, move and trash files in local Dired with aligned size

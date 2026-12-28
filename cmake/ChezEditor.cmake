@@ -77,7 +77,7 @@ if(WIN32)
   target_link_options(emacs PRIVATE /STACK:16777216)
   target_link_libraries(emacs PRIVATE emacs_core pcre2::pcre2-8-static
     "${chez_kernel}" "${chez_zlib}/zlib.lib" "${chez_lz4}" rpcrt4 ole32 advapi32 user32
-    bcrypt d2d1 dwrite imm32 shell32 windowscodecs)
+    bcrypt comctl32 d2d1 dwrite imm32 shell32 windowscodecs)
 else()
   add_executable(emacsclient lib-src/rev-emacsclient.cpp)
   add_dependencies(emacsclient rev-version)

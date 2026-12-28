@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "chez-win-draw.h"
 #include "chez-desktop.h"
-#include "chez-win-gui-resource.h"
+#include "chez-win-picker.h"
 #include <windowsx.h>
 #include <imm.h>
 #include <shobjidl.h>
@@ -622,39 +622,59 @@ try
 }
 catch (...) { EndDialog (dialog, IDCANCEL); return TRUE; }
 
-// Keep the dialog alive between Scheme queries. Candidate order and
-// identity are determined by the same matcher as in the terminal.
-struct Picker
-{
-  HWND hwnd = nullptr;
-  std::optional<PickerAction> action;
-
-  bool shortcut (const MSG &msg, HWND list)
-  {
-    if (msg.message == WM_SYSKEYDOWN && (msg.wParam == 'P' || msg.wParam == 'N'))
-      action = msg.wParam == 'P' ? previous_pick : next_pick;
-    else if (msg.message != WM_KEYDOWN) return false;
-    else if (msg.wParam == VK_TAB && !(GetKeyState (VK_SHIFT) < 0)) action = complete_pick;
-    else if ((msg.wParam == VK_RETURN || (msg.wParam == 'J' && GetKeyState (VK_SHIFT) >= 0))
-             && GetKeyState (VK_CONTROL) < 0) action = literal_pick;
-    else if (msg.wParam == VK_UP || msg.wParam == VK_DOWN || msg.wParam == VK_PRIOR || msg.wParam == VK_NEXT)
-      SendMessageW (list, WM_KEYDOWN, msg.wParam, msg.lParam);
-    else return false;
-    return true;
-  }
-};
 Picker picker;
 
 INT_PTR CALLBACK
-picker_proc (HWND dialog, UINT msg, WPARAM wp, LPARAM)
+picker_proc (HWND dialog, UINT msg, WPARAM wp, LPARAM lp)
+try
 {
-  if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD (wp) == IDCANCEL)) picker.action = cancel_pick;
+  if (msg == WM_INITDIALOG)
+    {
+      picker.hwnd = dialog;
+      picker.list = GetDlgItem (dialog, ID_GUI_RESULTS);
+      ListView_SetUnicodeFormat (picker.list, TRUE);
+      ListView_SetExtendedListViewStyle (picker.list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+      LVCOLUMNW column {LVCF_WIDTH};
+      ListView_InsertColumn (picker.list, 0, &column);
+      picker.layout ();
+      return TRUE;
+    }
+  if (msg == WM_GETMINMAXINFO)
+    {
+      auto &size = reinterpret_cast<MINMAXINFO *> (lp)->ptMinTrackSize;
+      RECT r {0, 0, 245, 140};
+      MapDialogRect (dialog, &r);
+      size = {r.right, r.bottom};
+      return TRUE;
+    }
+  if (msg == WM_SIZE && wp != SIZE_MINIMIZED && picker.list)
+    {
+      picker.layout ();
+      return TRUE;
+    }
+  if (msg == WM_NOTIFY && reinterpret_cast<NMHDR *> (lp)->idFrom == ID_GUI_RESULTS)
+    {
+      auto code = reinterpret_cast<NMHDR *> (lp)->code;
+      if (code == LVN_GETDISPINFOW)
+        {
+          picker.supply (reinterpret_cast<NMLVDISPINFOW *> (lp)->item);
+          return TRUE;
+        }
+      if (code != NM_DBLCLK || reinterpret_cast<NMITEMACTIVATE *> (lp)->iItem < 0) return FALSE;
+      picker.action = accept_pick;
+    }
+  else if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD (wp) == IDCANCEL)) picker.action = cancel_pick;
   else if (msg != WM_COMMAND) return FALSE;
   else if (LOWORD (wp) == ID_GUI_INPUT && HIWORD (wp) == EN_CHANGE) picker.action = edit_pick;
-  else if (LOWORD (wp) == IDOK || (LOWORD (wp) == ID_GUI_RESULTS && HIWORD (wp) == LBN_DBLCLK))
-    picker.action = accept_pick;
+  else if (LOWORD (wp) == IDOK) picker.action = accept_pick;
   else return FALSE;
   // A synchronous WM_SETTEXT can arrive while the message pump is waiting.
+  PostMessageW (dialog, WM_NULL, 0, 0);
+  return TRUE;
+}
+catch (...)
+{
+  picker.action = cancel_pick;
   PostMessageW (dialog, WM_NULL, 0, 0);
   return TRUE;
 }
@@ -905,10 +925,11 @@ cf_desktop_pick_begin (const char *title) noexcept
 try
 {
   auto name = wide (title);
+  INITCOMMONCONTROLSEX controls {sizeof controls, ICC_LISTVIEW_CLASSES};
+  if (!InitCommonControlsEx (&controls)) return 0;
   auto dialog = CreateDialogW (GetModuleHandleW (nullptr), MAKEINTRESOURCEW (ID_GUI_PICKER),
                                editor->hwnd, picker_proc);
   if (!dialog) return 0;
-  picker.hwnd = dialog;
   SetWindowTextW (dialog, name.c_str ());
   EnableWindow (editor->hwnd, FALSE);
   return 1;
@@ -926,31 +947,22 @@ cf_desktop_pick_end ()
 }
 
 int
-cf_desktop_pick (const char *query, const uint8_t *labels, size_t size, int selected, uint8_t *fields) noexcept
+cf_desktop_pick_rows (const uint8_t *labels, size_t size, size_t count, size_t total) noexcept
+try { return picker.rows (bytes (labels, size), count, total); }
+catch (...) { return 0; }
+
+int
+cf_desktop_pick (const char *query, int selected, uint8_t *fields) noexcept
 try
 {
   auto input = GetDlgItem (picker.hwnd, ID_GUI_INPUT);
-  auto list = GetDlgItem (picker.hwnd, ID_GUI_RESULTS);
   auto text = wide (query);
   if (input_text (input) != text)
     {
       SetWindowTextW (input, text.c_str ());
       SendMessageW (input, EM_SETSEL, text.size (), text.size ());
     }
-  SendMessageW (list, WM_SETREDRAW, FALSE, 0);
-  SendMessageW (list, LB_RESETCONTENT, 0, 0);
-  for (auto rest = bytes (labels, size); !rest.empty (); )
-    {
-      auto n = rest.find ('\0');
-      if (n == rest.npos) return cancel_pick;
-      auto label = wide (rest.substr (0, n));
-      if (SendMessageW (list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM> (label.c_str ())) < 0)
-        return cancel_pick;
-      rest.remove_prefix (n + 1);
-    }
-  SendMessageW (list, LB_SETCURSEL, selected, 0);
-  SendMessageW (list, WM_SETREDRAW, TRUE, 0);
-  InvalidateRect (list, nullptr, TRUE);
+  picker.select (selected);
   picker.action.reset ();
   // Initializing the query can replace text and clear EN_CHANGE.
   // Accept input only once the first set of choices is ready.
@@ -963,13 +975,13 @@ try
     {
       MSG msg;
       if (GetMessageW (&msg, nullptr, 0, 0) <= 0) return cancel_pick;
-      if (!picker.shortcut (msg, list) && !IsDialogMessageW (picker.hwnd, &msg))
+      if (!picker.shortcut (msg) && !IsDialogMessageW (picker.hwnd, &msg))
         {
           TranslateMessage (&msg);
           DispatchMessageW (&msg);
         }
     }
-  int row = int (SendMessageW (list, LB_GETCURSEL, 0, 0));
+  int row = picker.selection ();
   return editor->picker_reply (fields, *picker.action, row, utf8 (input_text (input)));
 }
 catch (...) { return cancel_pick; }

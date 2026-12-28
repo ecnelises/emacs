@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "chez-win-process.h"
+#include "chez-win-gui-resource.h"
+#include <commctrl.h>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -236,7 +238,8 @@ wmain (int argc, wchar_t **argv)
       return button && IsWindowVisible (button) && IsWindowEnabled (button);
     }) && PostMessageW (button, BM_CLICK, 0, 0);
   };
-  auto execute = [&] (const wchar_t *name) {
+  auto execute = [&] (const wchar_t *name, bool probe = false) {
+    auto issue = [] (const char *why) { std::fprintf (stderr, "Picker: %s\n", why); return false; };
     HWND input = nullptr;
     if (!command (editor, 1, L"&Commands")
         || !child.wait ([&] {
@@ -244,17 +247,46 @@ wmain (int argc, wchar_t **argv)
              input = dialog ? FindWindowExW (dialog, nullptr, L"Edit", nullptr) : nullptr;
              return input && IsWindowVisible (input) && IsWindowEnabled (input);
            }))
-      return false;
-    auto list = FindWindowExW (dialog, nullptr, L"ListBox", nullptr);
-    if (!list || !SendMessageTimeoutW (list, LB_GETCOUNT, 0, 0, SMTO_ABORTIFHUNG, 2000, &result)
+      return issue ("dialog did not open");
+    auto list = GetDlgItem (dialog, ID_GUI_RESULTS);
+    if (!list || !SendMessageTimeoutW (list, LVM_GETITEMCOUNT, 0, 0, SMTO_ABORTIFHUNG, 2000, &result)
         || LRESULT (result) <= 0)
-      return false;
+      return issue ("no initial choices");
+    if (probe)
+      {
+        if (!(GetWindowLongPtrW (list, GWL_STYLE) & LVS_OWNERDATA)) return issue ("expected a virtual list");
+        RECT before, frame;
+        GetWindowRect (list, &before);
+        GetWindowRect (dialog, &frame);
+        if (!SetWindowPos (dialog, nullptr, 0, 0, frame.right - frame.left + 80,
+                           frame.bottom - frame.top + 60, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+            || !child.wait ([&] {
+                 RECT after;
+                 return GetWindowRect (list, &after) && after.right - after.left > before.right - before.left
+                        && after.bottom - after.top > before.bottom - before.top;
+               })) return issue ("list did not grow with dialog");
+        if (!PostMessageW (input, WM_KEYDOWN, VK_DOWN, 1)
+            || !child.wait ([&] {
+                 return SendMessageTimeoutW (list, LVM_GETNEXTITEM, WPARAM (-1), LVNI_SELECTED,
+                                             SMTO_ABORTIFHUNG, 2000, &result) && result == 1;
+               })) return issue ("Down did not select the next row");
+        if (!SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (L"无结果😀xyzzy"),
+                                  SMTO_ABORTIFHUNG, 2000, &result)
+            || !child.wait ([&] {
+                 wchar_t count[64];
+                 return SendMessageTimeoutW (list, LVM_GETITEMCOUNT, 0, 0, SMTO_ABORTIFHUNG, 2000, &result)
+                        // M-x keeps the "No matching command" explanation.
+                        && result == 1 && SendMessageTimeoutW (GetDlgItem (dialog, ID_GUI_COUNT), WM_GETTEXT,
+                           64, reinterpret_cast<LPARAM> (count), SMTO_ABORTIFHUNG, 2000, &result)
+                        && std::wstring_view (count) == L"0 matches";
+               })) return issue ("unmatched query did not clear the results");
+      }
     return SendMessageTimeoutW (input, WM_SETTEXT, 0, reinterpret_cast<LPARAM> (name),
                                 SMTO_ABORTIFHUNG, 2000, &result) && result
            && PostMessageW (dialog, WM_COMMAND, IDOK, 0)
            && child.wait ([&] { return !IsWindow (dialog); });
   };
-  if (!execute (L"buffer end-of"))
+  if (!execute (L"buffer end-of", true))
     return failed ("The command picker did not accept a query");
   PostMessageW (editor, WM_CHAR, L'Z', 0);
   if (!command (editor, 0, L"&Save\t")
@@ -374,8 +406,8 @@ wmain (int argc, wchar_t **argv)
     return failed ("The Windows view menu did not open");
   if (!child.wait ([&] {
         dialog = child.find (L"#32770", L"Font family");
-        auto list = dialog ? FindWindowExW (dialog, nullptr, L"ListBox", nullptr) : nullptr;
-        return list && SendMessageTimeoutW (list, LB_GETCOUNT, 0, 0, SMTO_ABORTIFHUNG, 2000, &result)
+        auto list = dialog ? GetDlgItem (dialog, ID_GUI_RESULTS) : nullptr;
+        return list && SendMessageTimeoutW (list, LVM_GETITEMCOUNT, 0, 0, SMTO_ABORTIFHUNG, 2000, &result)
                && result > 5;
       }))
     return failed ("The font picker did not load installed font families");

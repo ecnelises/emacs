@@ -7,5 +7,6 @@
 #define ID_GUI_PROMPT 102
 #define ID_GUI_INPUT 1001
 #define ID_GUI_RESULTS 1002
+#define ID_GUI_COUNT 1003
 
 #endif

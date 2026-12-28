@@ -735,7 +735,27 @@ cf_desktop_pick_begin (const char *title)
 // Return on an edit as well as on acceptance. Scheme owns filtering,
 // candidate identities, command history and completion.
 int
-cf_desktop_pick (const char *query, const uint8_t *data, size_t size, int selected, uint8_t *fields)
+cf_desktop_pick_rows (const uint8_t *data, size_t size, size_t count, size_t)
+{
+  auto &d = *picker;
+  auto *store = gtk_list_store_new (2, G_TYPE_STRING, G_TYPE_INT);
+  int i = 0;
+  for (auto rest = bytes (data, size); !rest.empty (); ++i)
+    {
+      auto n = rest.find ('\0');
+      if (n == rest.npos) { g_object_unref (store); return 0; }
+      GtkTreeIter iter;
+      gtk_list_store_insert_with_values (store, &iter, -1, 0, rest.data (), 1, i, -1);
+      rest.remove_prefix (n + 1);
+    }
+  if (size_t (i) != count) { g_object_unref (store); return 0; }
+  gtk_tree_view_set_model (GTK_TREE_VIEW (d.list), GTK_TREE_MODEL (store));
+  g_object_unref (store);
+  return 1;
+}
+
+int
+cf_desktop_pick (const char *query, int selected, uint8_t *fields)
 {
   auto &d = *picker;
   d.updating = true;
@@ -744,18 +764,6 @@ cf_desktop_pick (const char *query, const uint8_t *data, size_t size, int select
       gtk_entry_set_text (GTK_ENTRY (d.entry), query);
       gtk_editable_set_position (GTK_EDITABLE (d.entry), -1);
     }
-  auto *store = gtk_list_store_new (2, G_TYPE_STRING, G_TYPE_INT);
-  int i = 0;
-  for (auto rest = bytes (data, size); !rest.empty (); ++i)
-    {
-      auto n = rest.find ('\0');
-      if (n == rest.npos) break;
-      GtkTreeIter iter;
-      gtk_list_store_insert_with_values (store, &iter, -1, 0, rest.data (), 1, i, -1);
-      rest.remove_prefix (n + 1);
-    }
-  gtk_tree_view_set_model (GTK_TREE_VIEW (d.list), GTK_TREE_MODEL (store));
-  g_object_unref (store);
   gtk_widget_show_all (d.window);
   d.select (selected);
   d.updating = false;

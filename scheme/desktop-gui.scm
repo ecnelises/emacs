@@ -44,7 +44,8 @@
 (define ask-save (foreign-procedure "cf_desktop_save_changes" (string) int))
 (define input-dialog (foreign-procedure "cf_desktop_prompt" (string) iptr))
 (define begin-pick (foreign-procedure "cf_desktop_pick_begin" (string) int))
-(define list-dialog (foreign-procedure "cf_desktop_pick" (string u8* size_t int u8*) int))
+(define update-choices (foreign-procedure "cf_desktop_pick_rows" (u8* size_t size_t size_t) int))
+(define list-dialog (foreign-procedure "cf_desktop_pick" (string int u8*) int))
 (define end-pick (foreign-procedure "cf_desktop_pick_end" () void))
 (define copy-text (foreign-procedure "cf_desktop_copy" (u8* size_t) int))
 (define paste-text (foreign-procedure "cf_desktop_paste" (boolean) iptr))
@@ -68,14 +69,18 @@
       (let loop ((query (pick-initial-query options)))
         (let*-values (((labels choices total) (candidates query))
                       ((n) (vector-length choices))
-                      ((bytes) (string->utf8
-                                 (with-output-to-string
-                                   (lambda ()
-                                     (vector-for-each
-                                       (lambda (s) (display (display-label s)) (write-char #\nul))
-                                       labels))))))
+                      ((bytes) (call-with-bytevector-output-port
+                                 (lambda (port)
+                                   (vector-for-each
+                                     (lambda (s) (put-string port (display-label s)) (put-char port #\nul))
+                                     labels))
+                                 (make-transcoder (utf-8-codec) 'none))))
+          ;; Moving the selection leaves the native model intact. Install
+          ;; labels only when the matcher produces a fresh set of targets.
+          (when (zero? (update-choices bytes (bytevector-length bytes) n total))
+            (error 'gui "Cannot display picker results"))
           (let select ((index (pick-initial-index options query n)))
-            (let ((action (list-dialog query bytes (bytevector-length bytes) index fields)))
+            (let ((action (list-dialog query index fields)))
               (when (zero? action) (error 'gui "Cancelled"))
               (let ((input (payload (bytevector-s64-native-ref fields 0)))
                     (i (bytevector-s64-native-ref fields 8)))

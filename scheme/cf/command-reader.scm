@@ -142,7 +142,8 @@
         (let*-values (((query count) (command-query input))
                       ((rows) (matches query first?)))
           (if (null? rows)
-              (values '#("No matching command") '#(#f) 1)
+              ;; Keep the explanatory row for Return, but it isn't a match.
+              (values '#("No matching command") '#(#f) 0)
               (values (list->vector (map cadr rows))
                       (list->vector (map (lambda (row) (cons (caddr row) (or count prefix))) rows))
                       (length rows)))))
