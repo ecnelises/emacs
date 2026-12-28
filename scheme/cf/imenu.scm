@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; One accessible-buffer index for Imenu, Consult and Scheme extensions.
 (library (cf imenu)
-  (export imenu-index imenu-candidates imenu-command imenu-locations)
+  (export imenu-index imenu-candidates imenu-command imenu-locations for-each-imenu-entry)
   (import (chezscheme) (cf interactive) (cf orderless)
           (only (cf runtime) buffer-value with-buffer)
           (only (cf buffer-regexp) regexp-hits)
@@ -94,25 +94,27 @@
                  (loop j (+ i 1) (+ row 1) (+ i 1)))
                 (else (loop j (+ i 1) row start)))))))
 
+  (define (for-each-imenu-entry ctx slot add)
+    (let ((mode (ctx 'buffer-mode slot)))
+      (with-buffer (ctx 'buffer-id slot) mode
+        (lambda ()
+          (when (indexer mode)
+            (let*-values (((text) (ctx 'visible slot))
+                          ((entries scopes?)
+                           (imenu-locations mode (ctx 'buffer-id slot) (ctx 'stamp slot)
+                             (ctx 'scope slot) 'menu (lambda () text) #f)))
+              (for-each-entry text entries add)))))))
+
   (define (imenu-candidates ctx multi?)
     (define here (ctx 'slot))
     (define slots (if multi? (cons here (remv here (iota (ctx 'count)))) (list here)))
     (define out '())
     (define (collect slot)
-      (let* ((mode (ctx 'buffer-mode slot))
-             (build (with-buffer (ctx 'buffer-id slot) mode (lambda () (indexer mode)))))
-        (when build
-          (let*-values (((text) (ctx 'visible slot))
-                        ((entries scopes?)
-                         (with-buffer (ctx 'buffer-id slot) mode
-                           (lambda ()
-                             (imenu-locations mode (ctx 'buffer-id slot) (ctx 'stamp slot)
-                               (ctx 'scope slot) 'menu (lambda () text) #f))))
-                        ((prefix) (if multi? (string-append (ctx 'buffer-name slot) ":") "")))
-            (for-each-entry text entries
-              (lambda (row col p name)
-                (let ((label (format "~a~a:~a  ~a" prefix row col name)))
-                  (set! out (cons (cons label (cons slot p)) out)))))))))
+      (let ((prefix (if multi? (string-append (ctx 'buffer-name slot) ":") "")))
+        (for-each-imenu-entry ctx slot
+          (lambda (row col p name)
+            (let ((label (format "~a~a:~a  ~a" prefix row col name)))
+              (set! out (cons (cons label (cons slot p)) out)))))))
     (for-each collect slots)
     (reverse out))
   (define (imenu-command entries)

@@ -37,12 +37,12 @@
   (find (lambda (row) (equal? (page-row-value row) name)) rows))
 (check '() (registered-packages))
 (check '() (bundled-problems))
-(check '(review todo-notes) (bundled-packages))
+(check '(review todo-notes imenu-list) (bundled-packages))
 (let ((directory (runtime-ref 'bundle-root)))
   (dynamic-wind
     (lambda () (runtime-set! 'bundle-root (path-build root "missing-resources")))
     (lambda ()
-      (check '(review todo-notes) (map car (bundled-problems)))
+      (check '(review todo-notes imenu-list) (map car (bundled-problems)))
       (check #f (page-entry "review")))
     (lambda () (runtime-set! 'bundle-root directory))))
 (let ((entry (page-entry "review")))
@@ -91,6 +91,31 @@
                (map page-row-label rows))
         (check notes (text 0))
         (unload-package! 'todo-notes)))))
+;; The optional outline is shipped in every installation. It must work
+;; without a language server, external picker or Tree-sitter grammar.
+(register-bundled-package! 'imenu-list)
+(define definitions "; 中文😀\r\n(define (first) 1)\r\n(define (second) 2)\r\n")
+(call-with-editor-view commands (vector definitions)
+  (lambda (run-editor text selection undo redo switch view)
+    (define (ctx op . args)
+      (case op
+        ((slot lookup-id stamp scope) 0)
+        ((buffer-name) "defs.scm") ((buffer-id) 'defs) ((buffer-mode) 'scheme)
+        ((visible-size) (view 'size)) ((visible) (text 0))
+        ((page)
+         (check 'show (car args))
+         (check "*Imenu*" (cadr args))
+         (set! rows ((caddr args) ctx)))
+        (else (error 'test "Unexpected outline query" op))))
+    (with-buffer 'defs 'scheme
+      (lambda ()
+        (run "imenu-list" ctx)
+        (check '("defs.scm" "2:10  first" "3:10  second") (map page-row-label rows))
+        (check (find-string definitions "second" 0)
+               (page-location-point (page-row-value (caddr rows))))
+        (check definitions (text 0))
+        (unload-package! 'imenu-list)))))
+
 (check '() (package-problems))
 
 ;; Registration must survive a missing parent. Before trying to install

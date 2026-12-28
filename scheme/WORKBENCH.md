@@ -8,7 +8,9 @@ Use `C-c W` for the dashboard, `M-x` to find a command, `C-c , R` to
 reload the profile and `-Q` at startup to load the bundled profile.
 
 Use `M-x list-packages` and press Return on [review](review.scm) to add
-an Unsaved button and a navigable buffer list. The
+an Unsaved button and a navigable buffer list. Load
+[imenu-list](imenu-list.scm) to browse definitions and headings with
+a source preview in a neighboring pane. The
 [extension guide](EXTENSIONS.md#local-scheme-packages)
 covers local maps, live evaluation and Help.
 

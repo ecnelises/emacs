@@ -16,6 +16,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   [Project settings](scheme/DAILY.md#project-settings-for-c-c-and-other-modes)
   cover indentation, build and test commands and clangd arguments.
   Use `C-c l G` for [local range formatting](scheme/DAILY.md#format-selected-c-and-c-lines).
+  The optional [imenu-list](scheme/EXTENSIONS.md#imenu-indexes) package
+  shows a file outline with source preview in a neighboring pane.
   Local builds and tests can run in parallel in one project. The mode
   line shows progress. Use `C-x p B` to select a live or recent log.
   Interleaved Make output prompts for a source when several files match.
@@ -50,7 +52,6 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
 | 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check native picker latency and ranking when common prefixes match most files. |
 | 2 | Improve build and review workflows | Exercise mixed Ninja and recursive Make output with truncated logs. Check modify/delete conflicts and a branch rename during review. |
-| 2 | Make extensions easy to maintain | Keep file outlines tied to their source after editing, switching buffers or closing the source. |
 
 ## Longer term
 

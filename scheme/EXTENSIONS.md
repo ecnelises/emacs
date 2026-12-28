@@ -239,6 +239,26 @@ When the profile includes `(consult-commands)`, `M-g i` uses Consult's
 picker and `M-g I` searches all open buffers. The line and column in a
 candidate start at one. `M-,` returns to the previous location.
 
+For a browsable outline, press Return on **imenu-list** in
+`M-x list-packages`, then run `M-x imenu-list` in your source buffer.
+Use `n` and `p` to choose a definition, `o` to show it in another pane
+and Return to visit it. The outline keeps the keyboard focus after
+`o`. Use `C-x o` to edit the source and again to return. Press `g` to
+refresh after edits and `q` to close the outline. It follows the same
+buffer across switches, includes only accessible text and refuses
+stale links. A closed buffer cannot be silently replaced by another
+file with the same name.
+
+Existing profiles keep their Imenu bindings. To replace an Elisp
+`imenu-list` shortcut, put this after `(editor-defaults!)` in
+`init.scm` and reload with `C-c , R`. Choose an unused key.
+
+~~~scheme
+(import (cf extensions))
+(register-bundled-package! 'imenu-list)
+(global-set-key! "C-c i" 'imenu-list)
+~~~
+
 Port an Elisp `imenu-generic-expression` to a list of group labels,
 Emacs-style regular expressions and capture numbers (0 through 9).
 Use `#f` for an ungrouped entry. In a Scheme string double the backslashes
@@ -491,6 +511,12 @@ target raises an error even if its slot has been reused. A scalar point
 also checks the revision and narrowing before a jump. Use
 `(page-location-point location)` for that offset or supply `#f` when building
 a link that follows the buffer across edits. See [review.scm](review.scm).
+
+A page action can call `(ctx 'page 'preview)` for the selected
+revision-checked location. This moves point in a visible source pane
+or opens a new one without changing the page's keyboard focus. The
+point in the link is relative to the accessible text. See
+[imenu-list.scm](imenu-list.scm) for an example.
 
 Pass optional character bindings and a hint to show-page!. Use arrows,
 n/p, Tab, g to refresh, b to switch, q to hide or C-x k to forget the page.
@@ -908,11 +934,11 @@ present but a command such as `magit-status` is absent, check whether
 the optional command groups in `init.scm` are enabled. For a missing
 formatter or server, see [tool configuration](DAILY.md#tool-configuration).
 
-Try `M-x list-packages` and press Return on **review** or **todo-notes**
-to load it for this session. You can also use `M-x load-bundled-package`.
-Both use the running editor's resources. No download or manual copying
-is needed. A package with a name or command already in use is omitted
-from the bundled choices.
+Try `M-x list-packages` and press Return on **review**, **todo-notes**
+or **imenu-list** to load a package for this session. You can also use
+`M-x load-bundled-package`. Both commands use the editor's resources.
+No download or manual copying is needed. A package with a name or
+command already in use is omitted from the bundled choices.
 
 To keep the commands available after restart, put these registrations
 after `(editor-defaults!)` in `init.scm` and reload with `C-c , R`.

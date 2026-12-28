@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Load `imenu-list` from `M-x list-packages` to browse a source outline.
+  Use `o` to see a definition alongside the list and Return to jump.
+
 - Review a rename with both paths from Magit status or the Git picker.
   Conflict rows now identify the sides and stay out of staged counts.
 

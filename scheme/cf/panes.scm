@@ -322,6 +322,22 @@
         (prune-tabs! old (or other i))
         (set! recent (remq old recent))
         (publish! (tree) (focus))))
+    ;; A result page may reveal a location without moving keyboard focus
+    ;; or replacing an unrelated pane. Closing the page prunes its leaf.
+    (define (preview! i point columns)
+      (define peer (find (lambda (node) (eqv? i (slot node))) (all)))
+      (define node (or peer (leaf i)))
+      (unless peer
+        (when (>= (length (all)) 128) (error 'panes "Too many visible panes"))
+        (change! (replace-active
+                   (if (>= columns 100)
+                       (list 'right (current) node 1/3)
+                       (list 'below (current) node)))
+                 (focus)))
+      (reveal! node point #f))
+    (define (reveal! node point mark)
+      (view 'restore-selection (slot node) (car node) point mark)
+      (set! reveal (cons (car node) (remv (car node) reveal))))
     (define (other-buffer! i)
       (let ((visible (find (lambda (node) (and (not (= (focus) (car node))) (eqv? i (slot node)))) (all))))
         (cond (visible (publish! (tree) (car visible)))
@@ -500,6 +516,7 @@
         ((comparison) (apply show-comparison args))
         ;; Run a bounded projection or motion in another visible pane.
         ;; Never change the selected frame, buffer MRU or keyboard focus.
+        ((preview) (apply preview! args))
         ((visit-peer)
          (let* ((nodes (all)) (rest (cdr (memv (focus) (ids))))
                 (target (car args))
@@ -511,8 +528,7 @@
              (lambda ()
                ((cadr args) (car node) (slot node)
                  (lambda (p m)
-                   (view 'restore-selection (slot node) (car node) p m)
-                   (set! reveal (cons (car node) (remv (car node) reveal)))))))))
+                   (reveal! node p m)))))))
         ((take-reveal)
          (and (memv (car args) reveal)
               (begin (set! reveal (remv (car args) reveal)) #t)))

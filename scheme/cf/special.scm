@@ -18,7 +18,7 @@
 ;; page-link or page-action is available to the command as (ctx 'page-value).
 (library (cf special)
   (export show-page! page-heading page-text page-link page-action workbench-action!
-          page-location page-location? page-location-slot page-location-point
+          page-location page-location? page-location-slot page-location-point same-page-position?
           page-row? page-row-kind page-row-label page-row-detail
           page-row-command page-row-value)
   (import (chezscheme) (only (cf scope) scope-binding! current-scope scope-procedure))
@@ -48,6 +48,13 @@
       (error 'page "Invalid buffer position"))
     (make-location (ctx 'buffer-id slot) (and point (ctx 'stamp slot))
                    (and point (ctx 'scope slot)) point))
+  ;; Selection may follow a freshly rendered link at the same offset.
+  ;; Activation still checks the new link's exact revision.
+  (define (same-page-position? a b)
+    (and (page-location? a) (page-location? b)
+         (eq? (location-id a) (location-id b))
+         (eqv? (location-scope a) (location-scope b))
+         (page-location-point a) (eqv? (page-location-point a) (page-location-point b))))
   (define (page-location-slot ctx loc)
     (unless (page-location? loc) (error 'page "Select a buffer link"))
     (let ((i (ctx 'lookup-id (location-id loc))))

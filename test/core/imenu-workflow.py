@@ -62,3 +62,57 @@ with TemporaryDirectory() as tmp:
     with editor(root / "empty.txt", "no definitions") as (send, check):
         send(mx("imenu"), b"No definitions or headings")
         check(b"!", "!no definitions")
+
+    config = """
+(import (cf extensions))
+(register-bundled-package! 'imenu-list)
+(define-interactive (last-outline ctx) "Return to outline" (ctx 'page 'visit "*Imenu*"))
+"""
+    listing = mx("imenu-list")
+    visit = mx("last-outline")
+    other_pane = b"\x18o"
+    source = "; 中文😀\r\n(define (same x) 1)\r\n(define (same y) 2)\r\n"
+    with editor(root / "outline.scm", source, config) as (send, check):
+        send(listing, b"*Imenu*")
+        send(b"", b"2:10  same")
+        send(b"", b"3:10  same")
+        send(b"no", b"Showing source")
+        check(b"o" + other_pane + b"!", source.replace("same y", "!same y"))
+        send(other_pane + b"o", b"Target changed")
+        send(b"pn\r", b"Target changed")
+        send(b"g", b"3:10  !same")
+        send(b"o", b"Showing source")
+        check(b"\r?", source.replace("same y", "?!same y"))
+        send(other_pane, b"Split first")
+
+    with editor(root / "narrow.rkt", "#lang racket\n" + source, config, size=(20, 84)) as (send, check):
+        send(b"\x0e\x0e\x00\x1b>\x18nn", b"C-x n w to widen")
+        send(listing, b"2:10  same")
+        send(b"no", b"Showing source")
+        check(other_pane + b"!\x18nw", "#lang racket\n" + source.replace("same y", "!same y"))
+
+    # Reopen and refresh from a different project. A closed source must
+    # never redirect the old links to a replacement at the same slot.
+    a, b = root / "one", root / "two"
+    for project in (a, b):
+        project.mkdir()
+        (project / ".projectile").touch()
+    other = b / "other.org"
+    other.write_text("* Other\n")
+    notes = "* 甲\n** 乙\n"
+    with editor(a / "original.org", notes, config, companions=[other]) as (send, check):
+        switch = b"\x18bother.org\r"
+        send(listing, "** 乙".encode())
+        send(b"q", b"Cancelled")
+        send(switch + visit, b"*Imenu*")
+        send(b"g", "** 乙".encode())
+        check(b"n\r!", notes.replace("**", "!**"))
+        check(undo, notes)
+        send(b"\x18k", b"Buffer closed")
+        send(visit, b"Target buffer was closed")
+        assert other.read_text() == "* Other\n"
+
+    with editor(root / "custom.txt", text, settings + config) as (send, check):
+        send(listing, "第二 😀".encode())
+        check(b"n\r!", text.replace("第二", "!第二"))
+    print("File outline preview, refresh, target checks, narrowing and custom providers passed")

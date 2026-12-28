@@ -81,7 +81,8 @@
   ;; opening a project must never make its files show up as bundled packages.
   (define catalog
     '((review "1" "review.scm" (review-unsaved) "Review unsaved buffers")
-      (todo-notes "1" "todo-notes.scm" (todo-notes todo-notes-mode) "Browse TODO and FIXME notes")))
+      (todo-notes "1" "todo-notes.scm" (todo-notes todo-notes-mode) "Browse TODO and FIXME notes")
+      (imenu-list "1" "imenu-list.scm" (imenu-list) "Browse definitions and preview source")))
   (define (bundled-packages) (map car catalog))
   (define (register-bundled-package! name)
     (let ((entry (or (assq name catalog) (error 'package "Unknown bundled package" name)))
