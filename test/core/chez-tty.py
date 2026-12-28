@@ -46,6 +46,13 @@ class Screen:
         while data:
             data = data[os.write(self.master, data):]
 
+    def reload(self, expected=b"Reloaded Scheme profile", tail=b""):
+        # Both hosts compile the Scheme profile again. Use the warm
+        # launch budget, including the slow builder setting, for reload
+        # only. The command following the reload keeps its own deadline.
+        self.send(prefix + b"R" + tail)
+        self.expect(expected, startup_timeout(command, startup_limit))
+
     def expect(self, marker, seconds=3):
         deadline = time.monotonic() + seconds
         while marker not in self.pending:
@@ -139,8 +146,12 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\r" + save)
         tty.expect(b"Saved")
         profile.write_text(base.replace("C-c j j", "C-x p"))
-        tty.send(prefix + b"R")
-        tty.expect(b"Conflicting prefix")
+        tty.reload(b"Conflicting prefix C-x p in C-x p ")
+        # Both registration orders diagnose the shorter prefix. Change
+        # the suffix so terminal damage tracking repaints the message.
+        for keys, suffix in (('"C-c j" "C-c j j"', b'j'), ('"C-c j k" "C-c j"', b'k')):
+            profile.write_text(base.replace('"C-c j j"', keys))
+            tty.reload(b"Conflicting prefix C-c j in C-c j " + suffix)
         tty.send(b"\x05a\x03jj" + save + quit_keys)
     assert source.read_text() == "TESTA"
     del os.environ["CHEZ_EDITOR_PROFILE"]
@@ -182,8 +193,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(b"\x1b[6~X\x1b[5~\x01Y" + save)
         tty.expect(b"Saved")
         profile.write_text(config_body)
-        tty.send(prefix + b"R")
-        tty.expect(b"Reloaded Scheme profile")
+        tty.reload()
         tty.send(b"\x03W")
         tty.expect(b"Workbench")
         tty.send(b"\x07" + quit_keys)
@@ -448,8 +458,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Copied")
         tty.expect(b"Copied")
         config.write_text(original_profile + "\n(kill-ring-limit! 1)\n")
-        tty.send(prefix + b"R\x03n")
-        tty.expect(b"Reloaded Scheme profile")
+        tty.reload(tail=b"\x03n")
         tty.expect(b"Unbound key C-c n")
         tty.send(b"\x03y")
         tty.expect(b"Kill ring 1/1")
@@ -679,10 +688,10 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Reject archive")
         assert not Path(tmp, "log.org").exists()
         opts.write_text(base.replace('(org-commands)', "'()"))
-        tty.send(prefix + b"R\x03$")
+        tty.reload(tail=b"\x03$")
         tty.expect(b"Unbound key C-c $")
         opts.write_text(profile_with_archive)
-        tty.send(prefix + b"R\x03\x18$yes\r")
+        tty.reload(tail=b"\x03\x18$yes\r")
         tty.expect(b"Archived to 2024 December")
         tty.send(save + quit_keys)
     del os.environ["CHEZ_EDITOR_PROFILE"]
@@ -1028,8 +1037,7 @@ with tempfile.TemporaryDirectory() as tmp:
             tty.expect(b"Chez *")
             init.write_text(body.replace("(define input-filter values)",
                                          "(define input-filter string-upcase)"))
-            tty.send(prefix + b"R")
-            tty.expect(b"Reloaded Scheme profile")
+            tty.reload()
             tty.send(b"b" + save + quit_keys)
         assert table.read_text() == "aB"
         table.write_text("")
@@ -1042,8 +1050,7 @@ with tempfile.TemporaryDirectory() as tmp:
 (file-hook! 'mode-activated (lambda (path why)
   (when (eq? why 'reload) (error 'profile "Mode activation failed"))))
 """)
-            tty.send(prefix + b"R")
-            tty.expect(b"Mode activation failed")
+            tty.reload(b"Mode activation failed")
             tty.send(b"b" + save + quit_keys)
         assert table.read_text() == "AB"
         with editor("-Q", table) as tty:
@@ -1166,13 +1173,11 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Chez *")
         profile.write_text(source.replace("(define input-filter values)",
                                           "(define input-filter string-upcase)"))
-        tty.send(prefix + b"R")
-        tty.expect(b"Reloaded Scheme profile")
+        tty.reload()
         tty.send(b"b")
         tty.expect(b"aB")
         profile.write_text(source + '\n(error \'profile "late failure")\n')
-        tty.send(prefix + b"R")
-        tty.expect(b"late failure")
+        tty.reload(b"late failure")
         tty.send(b"c")
         tty.expect(b"aBC")
         tty.send(b"\x1f\x1f\x1b\x1f" + save + quit_keys)
@@ -1215,8 +1220,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(open_key + bytes(b) + b"\r")
         tty.expect(b"blocked visit")
         profile.write_text(source + "\n(file-hook! 'after-save (lambda () #t))\n")
-        tty.send(prefix + b"R")
-        tty.expect(b"two-argument handler")
+        tty.reload(b"two-argument handler")
         tty.send(b"\x01Q" + save)
         tty.expect(b"save blocked")
         assert place.read_text() == "ZYoutside"
@@ -1224,8 +1228,7 @@ with tempfile.TemporaryDirectory() as tmp:
 (file-hook! 'after-save (lambda (path text) (error 'log "notification failed")))
 (file-hook! 'before-close (lambda (path dirty?) (error 'close "keep open")))
 """)
-        tty.send(prefix + b"R")
-        tty.expect(b"Reloaded Scheme profile")
+        tty.reload()
         tty.send(save)
         tty.expect(b"File saved. An after-save hook failed")
         assert place.read_text() == "QZYoutside"
@@ -1237,8 +1240,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Saved 2 buffers. File saved. An after-save hook failed")
         assert place.read_text() == "AQZYoutside" and b.read_text() == "Babc"
         profile.write_text(source)
-        tty.send(prefix + b"R")
-        tty.expect(b"Reloaded Scheme profile")
+        tty.reload()
         tty.send(b"\x15\x18s")
         tty.expect(b"Saved 0 buffers")
         assert b.read_text() == "Babc"
@@ -1282,8 +1284,7 @@ with tempfile.TemporaryDirectory() as tmp:
         profile.write_text(source + """
 (editor-mode! 'custom '(".c") "!!" 3)
 """)
-        tty.send(prefix + b"R")
-        tty.expect(b"Reloaded Scheme profile")
+        tty.reload()
         tty.send(b"\x01" + prefix + b"/\x05\r\t" + save + quit_keys)
     assert u.read_text() == "# ba"
     assert v.read_text() == "!! // a\n   "
@@ -1596,8 +1597,7 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Previous location")
         tty.send(b"\x1bxreplace\r\rsquared\ryes\r")
         tty.expect(b"2 matches")
-        tty.send(prefix + b"R")
-        tty.expect(b"Reloaded Scheme profile")
+        tty.reload()
         tty.send(b"\x18u\x15\x18s")
         tty.expect(b"Saved 1 buffer")
         assert entry.read_text().endswith("(calc-square 7))")

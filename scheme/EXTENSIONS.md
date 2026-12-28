@@ -355,6 +355,11 @@ runs only on explicit requests. After an edit, run `M-x imenu` or
   Help and the Cocoa Scheme menu. Use distinct names for new commands.
   Existing profile and editor command names are reserved. Rebind their keys
   to change behavior.
+- Keys in the default command list must be unambiguous. If a profile
+  reload reports `Conflicting prefix C-x p in C-x p f`, keep the longer
+  project binding and give the custom command an unused key, for example
+  `(keys "C-c j j")` in its `define-command` form in `init.scm`. The
+  previous working profile remains active after a failed reload.
 - Bindings resolve in the order local-set-key!, active minor-mode-set-key!
   maps (most recently declared first), mode-set-key!, global-set-key! and
   profile defaults. All take a key string and a symbol or command name.
