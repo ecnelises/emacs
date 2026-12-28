@@ -595,9 +595,14 @@ EditorSurface::paint_pane (HWND window, bool selected)
         fill ({numbers ? gutter () : 0, y, dims.width, std::min (bottom, y + row_height)},
               blend (paper, ink, 0.045f));
       if (numbers && numbers != 3)
-        label (std::to_wstring (desktop::line_label (numbers, row.line, current_line)), canvas.ui.Get (),
-               {0, y + 4, gutter () - 9, std::min (bottom, y + row_height)},
-               focused ? accent : muted, true);
+        {
+          auto color = row.diagnostic ? D2D1::ColorF (colors[row.diagnostic == 2 ? 6 : 8])
+                                      : focused ? accent : muted;
+          if (row.diagnostic && y + 4 < bottom)
+            fill ({2, y + 2, 5, std::min (bottom, y + row_height) - 2}, color);
+          label (std::to_wstring (desktop::line_label (numbers, row.line, current_line)), canvas.ui.Get (),
+                 {0, y + 4, gutter () - 9, std::min (bottom, y + row_height)}, color, true);
+        }
       bool more = origin + row.width > dims.width || row.end () < row.line_end;
       float edge_y = std::min (bottom, y + row_height);
       if (offset_x > 0 && row.width > 0)

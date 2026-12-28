@@ -12,13 +12,22 @@
   ;; reused. Rulers, input policy and selection can change independently.
   (define-record-type snapshot
     (fields config revision folds headings inline active guides emphasis gutter?
-            attributes window))
+            attributes window issues))
 
   (define (make-cocoa-display workspace view panes viewport hint-size)
     (define cache (make-eqv-hashtable))
     (define workbench-style (foreign-procedure "cf_gui_workbench" (int int u8* int) void))
     (define appearance (foreign-procedure "cf_gui_appearance" (int int int string int string string int int u8*) void))
     (define line-numbers (foreign-procedure "cf_gui_line_numbers" (int int int int int) void))
+    (define build-lines (foreign-procedure "cf_gui_build_lines" (int u8* int) void))
+    (define (send-issues id issues)
+      (let* ((count (if issues (hashtable-size issues) 0)) (data (make-bytevector (* count 8))))
+        (when issues
+          (let-values (((rows levels) (hashtable-entries issues)))
+            (do ((i 0 (+ i 1))) ((= i count))
+              (bytevector-u32-native-set! data (* 8 i) (vector-ref rows i))
+              (bytevector-u32-native-set! data (+ (* 8 i) 4) (vector-ref levels i)))))
+        (build-lines id data count)))
     (define org-inline-view (foreign-procedure "cf_gui_org_inline" (int u8* iptr int string) void))
     (define org-view (foreign-procedure "cf_gui_org_layout" (int u8* iptr int) void))
     (define fold-view (foreign-procedure "cf_gui_folds" (int u8* int) void))
@@ -147,6 +156,7 @@
       (define options (display-options))
       (define home (pages 'workbench))
       (define style (pane-gutter-style mode home (and old (snapshot-gutter? old))))
+      (define issues (and (memv style '(1 2)) (project 'build-marks slot)))
       (define weight (buffer-value 'font-weight))
       (define han-weight (buffer-value 'han-font-weight))
       (define variable (buffer-value 'variable-pitch-font))
@@ -232,10 +242,11 @@
           (let ((info (view 'line-at point)))
             (line-numbers id style (buffer-value 'display-line-numbers-width)
                           (+ 1 (vector-ref info 0)) (vector-ref info 1))))
+      (unless (and old (eq? issues (snapshot-issues old))) (send-issues id issues))
       ;; Reveal after header and gutter layout, once per entry or resize.
       (when (and emphasis focused? (or guides-changed? (not same-buffer?) (not (snapshot-emphasis old))))
         (reveal-caret id))
       (hashtable-set! cache id
-        (make-snapshot config rev folds headings inline active guides emphasis (positive? style) attributes window)))
+        (make-snapshot config rev folds headings inline active guides emphasis (positive? style) attributes window issues)))
 
     (values decorate (lambda (id) (hashtable-delete! cache id)) (lambda () (hashtable-clear! cache)))))

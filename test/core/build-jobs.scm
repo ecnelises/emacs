@@ -68,7 +68,10 @@
   '(begin
      (import (chezscheme))
      (define first? (equal? (cadr (command-line)) "alpha"))
-     (display (if first? "[1/3] alpha\nalpha.c:2:3: alpha\n" "[ 40%] beta\nbeta.c:4:5: beta\n"))
+     (display (if first? "[1/3] alpha\nalpha.c:2:3: error: alpha\n"
+                  (string-append "[ 40%] beta\nbeta.c:7: note: no warning: expected\n"
+                    "beta.c:6: warning: beta\n2>beta.c(4,5): error C2660: beta\n"
+                    "beta.c:4:5: warning: beta\n")))
      (flush-output-port)
      (let loop ()
        (unless (file-exists? "finish")
@@ -98,12 +101,22 @@
     (save-text finish #f "go")
     (wait-for (lambda () (not (jobs 'running?))))
     (check '() (build-progress))
+    ;; A later finish in a different job must not change the chosen log.
+    (check '() (jobs 'diagnostics))
     (set! query "beta")
     (check "beta done" (jobs 'builds))
+    (let* ((report (cdr (assoc dir (jobs 'diagnostics)))) (path (path-build dir "beta.c")))
+      (let-values (((time lines) (report path)))
+        (check #t (time? time))
+        (check 2 (hashtable-size lines))
+        (check 2 (hashtable-ref lines 3 #f))
+        (check 1 (hashtable-ref lines 5 #f)))
+      (let-values (((time other) (report (path-build dir "alpha.c")))) (check #f other)))
     (jobs 'previous-error)
     (check (list dir "beta.c" 4 5) jumped)
     (set! query "alpha")
     (check #t (contains? (jobs 'builds) "alpha.c:2:3"))
+    (check '() (jobs 'diagnostics))
     ;; Defaults are shared across launches, but not between test and compile.
     (set! input "")
     (jobs 'compile)

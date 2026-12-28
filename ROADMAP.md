@@ -17,6 +17,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Local builds and tests can run in parallel in one project. The mode
   line shows progress. Use `C-x p B` to select a live or recent log.
   Error navigation follows Make, Ninja and CMake build directories.
+  The selected log marks errors and warnings beside source line numbers.
 - **Files and Git.** Dired can create, copy, move and trash local files.
   Wdired records a recovery plan for interrupted renames. Reopen a
   local draft with `M-x recover-file` or save it with `recover-file-as`.

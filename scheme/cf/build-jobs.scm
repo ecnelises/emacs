@@ -9,6 +9,15 @@
     (define commands (make-hashtable string-hash string=?))
     (define jobs '())
     (define (active? job) (job 'running?))
+    (define diagnostics '())
+    ;; Keep the first job in each root, even when it is still running
+    ;; or has no errors. An older job must not replace its diagnostics.
+    (define (publish!)
+      (let loop ((todo jobs) (seen '()) (out '()))
+        (if (null? todo) (set! diagnostics out)
+            (let* ((job (car todo)) (root (job 'root)) (report (job 'diagnostics)))
+              (if (member root seen) (loop (cdr todo) seen out)
+                  (loop (cdr todo) (cons root seen) (if report (cons (cons root report) out) out)))))))
     ;; Most recently launched or selected comes first. Keep at most
     ;; sixteen completed logs, never dropping a job that still needs polls.
     (define (trim!)
@@ -16,9 +25,11 @@
         (set! jobs (filter (lambda (job)
                              (or (active? job)
                                  (and (positive? left) (begin (set! left (- left 1)) #t))))
-                           jobs))))
+                           jobs)))
+      (publish!))
     (define (focus! job)
-      (set! jobs (cons job (remq job jobs))))
+      (set! jobs (cons job (remq job jobs)))
+      (publish!))
     (define (here root)
       (filter (lambda (job) (equal? root (job 'root))) jobs))
     (define (select title choices)
@@ -49,6 +60,7 @@
       (case op
         ((running?) (and (exists active? jobs) #t))
         ((poll) (poll!))
+        ((diagnostics) diagnostics)
         ((stop-all)
          (for-each (lambda (job) (when (active? job) (job 'stop))) jobs)
          (trim!))

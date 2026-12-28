@@ -2,7 +2,7 @@
 (library (cf build)
   (export make-build build-offset build-column-unit step-build-location make-progress-reader build-progress
           (rename (lines build-output-lines) (location build-location)))
-  (import (chezscheme) (cf build-paths) (only (cf hooks) project-commands editor-tool) (only (cf cells) cell)
+  (import (chezscheme) (cf build-paths) (cf build-marks) (only (cf hooks) project-commands editor-tool) (only (cf cells) cell)
           (only (cf runtime) buffer-value project-setting) (only (cf tools) program-arguments))
 
   (define launch (foreign-procedure "cf_job_start_named" (string string string) int))
@@ -56,8 +56,25 @@
     (define start
       (let loop ((i 0))
         (cond ((and (< i n) (char=? (string-ref line i) #\space)) (loop (+ i 1)))
+              ;; Parallel MSBuild prefixes cl.exe output with e.g. 2>.
+              ((number i ">") => (lambda (pos) (loop (cdr pos))))
               ((after i "--> ")) ((after i "ruby: ")) ((after i "ruby.exe: "))
               (else i))))
+    (define (severity? i word)
+      (let ((end (+ i (string-length word))))
+        (and (<= end n)
+             (or (= end n) (memv (string-ref line end) '(#\: #\space)))
+             (string-ci=? word (substring line i end)))))
+    (define (source-location end row col rest)
+      (let ((loc (list (substring line start end) row col)))
+        ;; Preserve the public three-field build-location result. Only
+        ;; local build snapshots need the optional diagnostic severity.
+        (if (not (and (pair? units) (pair? (cdr units)) (eq? (cadr units) 'diagnostic))) loc
+            (let skip ((i rest))
+              (cond ((or (after i " ") (after i ":")) (skip (+ i 1)))
+                    ((or (severity? i "error") (severity? i "fatal error")) (append loc '(2)))
+                    ((severity? i "warning") (append loc '(1)))
+                    (else loc))))))
     ;; OCaml diagnostics enclose the path in quotes and count from
     ;; byte zero. A multi-line diagnostic jumps to the first character.
     (define (ocaml path)
@@ -83,7 +100,7 @@
       (let* ((row (number (+ i 1) ","))
              (pos (if row (number (cdr row) ")") (number (+ i 1) ")"))))
         (and pos (> i start) (or (after (cdr pos) ":") (after (cdr pos) " :"))
-             (list (substring line start i) (if row (car row) (car pos)) (if row (car pos) 1)))))
+             (source-location i (if row (car row) (car pos)) (if row (car pos) 1) (cdr pos)))))
     (define drive? (and (< (+ start 2) n) (char<=? #\a (char-downcase (string-ref line start)) #\z)
                         (char=? #\: (string-ref line (+ start 1)))
                         (memv (string-ref line (+ start 2)) '(#\/ #\\))))
@@ -102,9 +119,10 @@
                  ((#\:) (let ((row (number (+ i 1) ":")))
                           (and (> i start) row (not (timestamp? i))
                                (let ((col (or (number (cdr row) ":" #t) (number (cdr row) #f #t))))
-                                 (list (substring line start i) (car row)
-                                       (cond ((not col) 1) (racket? (+ 1 (car col)))
-                                             (else (max 1 (car col)))))))))
+                                 (source-location i (car row)
+                                   (cond ((not col) 1) (racket? (+ 1 (car col)))
+                                         (else (max 1 (car col))))
+                                   (cdr (or col row)))))))
                  ((#\() (or (msvc i) (loop (+ i 1))))
                  (else (loop (+ i 1))))))
         ;; Chez reader and expander errors end in "at line N, char M of PATH".
@@ -277,6 +295,7 @@
     (define columns 'scalar)
     (define log '#())
     (define locations '#())
+    (define diagnostics #f)
     (define cursor -1)
     (define status "No build output")
     (define chunk #f)
@@ -347,6 +366,7 @@
         (set! cursor -1)
         (set! log '#())
         (set! locations '#())
+        (set! diagnostics #f)
         (set! used 0)
         (set! end 0)
         (set! truncated? #f)
@@ -358,12 +378,13 @@
         (bytevector-copy! output 0 bytes head end)
         (set! log (lines bytes truncated?))
         (set! locations
-          (build-log-locations description log (lambda (line) (location line columns))))
+          (build-log-locations description log (lambda (line) (location line columns 'diagnostic))))
         (set! cursor (min cursor (- (vector-length log) 1)))))
-    (define (finish result)
+    (define (finish result stopped?)
       (set! active #f)
       (when reader (publish! #f))
       (snapshot!)
+      (unless stopped? (set! diagnostics (index-build-marks root started locations)))
       (set! reader #f)
       (set! output #f)
       (set! chunk #f)
@@ -373,7 +394,7 @@
       (and active
            (let loop ((budget 8))
              (let ((n (job-read id chunk (bytevector-length chunk))))
-               (cond ((negative? n) (finish (format "~a exited ~a" active (- -1 n))))
+               (cond ((negative? n) (finish (format "~a exited ~a" active (- -1 n)) #f))
                      ((zero? n) #f)
                      (else
                       (when reader
@@ -400,11 +421,12 @@
         ((running?) active)
         ((root) root)
         ((id) id)
+        ((diagnostics) diagnostics)
         ((label)
          (format "~a  ~a  ~a  ~a" id
                  (if active (format "~a ~a" active (or progress "running")) status)
                  description root))
-        ((stop) (if active (begin (cancel id) (finish "Job stopped")) status))
+        ((stop) (if active (begin (cancel id) (finish "Job stopped" #t)) status))
         ((output)
          (when active (snapshot!))
          (if (zero? (vector-length log)) status

@@ -400,9 +400,13 @@ Surface::paint (cairo_t *cr, const desktop::Panes<Surface> &panes) const
       bool here = tabs && active && i == *active;
       if (here) fill (cr, gutter (), y, w - gutter (), std::min (bottom - y, row_height), ink, .045);
       if (numbers && numbers != 3)
-        draw (std::to_string (desktop::line_label (numbers, row.line, current_line)),
-              0, y + (row_height - 15) / 2, gutter () - 9,
-              here ? accent : colors[4], true);
+        {
+          auto color = row.diagnostic ? colors[row.diagnostic == 2 ? 6 : 8] : here ? accent : colors[4];
+          if (row.diagnostic && y + 4 < bottom)
+            fill (cr, 2, y + 2, 3, std::min (bottom - y, row_height) - 4, color);
+          draw (std::to_string (desktop::line_label (numbers, row.line, current_line)),
+                0, y + (row_height - 15) / 2, gutter () - 9, color, true);
+        }
       bool more = row.width + left () - offset > w || row.end () < row.line_end;
       int hint = y + (row_height - 15) / 2;
       if (offset && row.width) draw ("‹", left () - 11, hint, 11, accent);

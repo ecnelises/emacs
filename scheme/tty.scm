@@ -318,6 +318,7 @@
     (define style (setting (lambda () (pane-gutter-style mode home (positive? previous)))))
     (define issue (and data (syntax-issue data)))
     (define warning (and issue (vector-ref (view 'line-at (car issue)) 0)))
+    (define issues (and (memv style '(1 2)) (project 'build-marks slot)))
     (define-values (overlays ranges)
       (display-ranges (workspace 'id slot) (view 'stamp slot) (view 'scope)))
     (define marks (project 'debug-spans slot overlays))
@@ -420,7 +421,10 @@
                        (let ((num (number->string
                                     (if (and (= style 2) (not (= row line)))
                                         (abs (- row line)) (+ row 1)))))
-                         (display (if (eqv? warning row) "\x1b;[31m!" "\x1b;[2m "))
+                         (display
+                           (case (if (eqv? warning row) 2 (and issues (hashtable-ref issues row #f)))
+                             ((2) "\x1b;[31m!") ((1) "\x1b;[33m?")
+                             (else "\x1b;[2m ")))
                          (display (make-string (- gutter 2 (string-length num)) #\space))
                          (display num)
                          (display " ") (reset-ink))))

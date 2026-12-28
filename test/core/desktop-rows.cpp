@@ -109,14 +109,14 @@ main ()
   add (1, 12, "汉字", 2);
   check (*visible[1].layout == 2 && visible[1].from == 11);
   batch.begin ();
-  add (1, 13, "汉字", 2, 7);
+  add (1, 13, "汉字", 2, (2 << 18) | 7);
   add (7, 79, "style", 5);
   add (8, 90, "new", 3);
   add (9, 101, "new", 3);
   batch.publish (visible);
   check (layouts == 7 && visible.size () == 4);
   check (*visible[0].layout == 2 && visible[0].from == 13 && visible[0].line_end == 23 && visible[0].folded);
-  check (visible[0].marks == 3);
+  check (visible[0].marks == 3 && visible[0].diagnostic == 2 && visible[0].indent == 0);
   check (*visible[1].layout == 5 && *visible[2].layout == 6 && *visible[3].layout == 7);
 
   batch.begin ();
@@ -124,6 +124,7 @@ main ()
   add (1, 10, "汉字", 2);
   batch.publish (visible);
   check (layouts == 8 && *visible[1].layout == 2 && !visible[1].folded && !visible[1].marks);
+  check (!visible[1].diagnostic);
   // A font or palette change must invalidate even an exact match.
   batch.invalidate ();
   batch.begin ();
@@ -131,9 +132,10 @@ main ()
   batch.publish (visible);
   check (layouts == 9 && *visible[0].layout == 9);
   batch.begin ();
-  add (1, 10, "汉字", 2, (4 << 4) | 6);
+  add (1, 10, "汉字", 2, (1 << 18) | (4 << 4) | 6);
   batch.publish (visible);
   check (layouts == 10 && visible[0].indent == 4 && visible[0].marks == 3);
+  check (visible[0].diagnostic == 1);
   batch.begin ();
   batch.publish (visible);
   check (visible.empty ());

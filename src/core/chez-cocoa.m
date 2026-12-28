@@ -311,6 +311,7 @@ rulers_visible (NSScrollView *scroll, BOOL numbers)
 @interface CFLineRuler : NSRulerView
 @property NSUInteger anchor, row, diagnostic;
 @property NSUInteger numberStyle, currentLine, digits;
+@property (copy) NSDictionary<NSNumber *, NSNumber *> *buildLines;
 @property NSFont *labelFont, *currentFont;
 @property NSColor *numberColor;
 @property CFMetalCanvas *canvas;
@@ -398,7 +399,9 @@ rulers_visible (NSScrollView *scroll, BOOL numbers)
   NSPoint p = [self convertPoint:NSMakePoint (0, NSMinY (r) + v.textContainerOrigin.y) fromView:v];
   BOOL current = line == self.currentLine;
   NSString *text = [NSString stringWithFormat:@"%lu", (unsigned long)[self numberForLine:line]];
-  NSColor *color = problem ? host.syntaxColors[6] : current ? v.insertionPointColor : self.numberColor;
+  NSInteger level = self.buildLines[@(line)].integerValue;
+  NSColor *color = problem || level == 2 ? host.syntaxColors[6] : level == 1 ? host.syntaxColors[4]
+                     : current ? v.insertionPointColor : self.numberColor;
   if (self.packet)
     {
       NSFont *font = current ? self.currentFont : self.labelFont;
@@ -1810,6 +1813,22 @@ cf_gui_table_guides (int pane, const char *first, const char *second)
           if (!scroll.hasHorizontalRuler) scroll.hasHorizontalRuler = YES;
         }
       rulers_visible (scroll, vertical.numberStyle != 0);
+    }
+}
+
+void
+cf_gui_build_lines (int pane, const uint32_t *data, int count)
+{
+  @autoreleasepool
+    {
+      NSScrollView *scroll = host.panes[@(pane)];
+      CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;
+      if (![ruler isKindOfClass:CFLineRuler.class]) return;
+      NSMutableDictionary *rows = [NSMutableDictionary dictionaryWithCapacity:count];
+      for (int i = 0; i < count; ++i)
+        rows[@(data[2 * i] + 1)] = @(data[2 * i + 1]);
+      ruler.buildLines = rows;
+      ruler.needsDisplay = YES;
     }
 }
 

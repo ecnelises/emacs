@@ -458,6 +458,7 @@ struct RowSource
   bool folded;
   unsigned marks = 0;
   unsigned indent = 0; // Virtual spaces, excluded from source offsets.
+  unsigned diagnostic = 0; // 1 warning, 2 error. No effect on glyph layout.
   std::string utf8, faces;
   size_t previous = std::string::npos;
   bool reused () const { return previous != std::string::npos; }
@@ -483,7 +484,8 @@ public:
     row.line_end = end;
     row.folded = flags & 1;
     row.marks = (flags >> 1) & 7;
-    row.indent = flags >> 4;
+    row.indent = (flags >> 4) & 0x3fff;
+    row.diagnostic = (flags >> 18) & 3;
     auto ranges = bytes (faces, count * 3 * sizeof (uint32_t));
     if (valid)
       {
@@ -513,6 +515,7 @@ public:
           old.line_end = row.line_end;
           old.folded = row.folded;
           old.marks = row.marks;
+          old.diagnostic = row.diagnostic;
           row = std::move (old);
         }
     rows.swap (next);

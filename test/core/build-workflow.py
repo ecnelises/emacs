@@ -2,6 +2,7 @@
 """Compiler columns after multi-byte source, through a live editor and build job."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
@@ -77,10 +78,32 @@ def directory_jobs(root):
     assert shadow.read_text() == "unchanged\n123456\n"
 
 
+def marker_jobs(root):
+    code = "int i;\nint j;\nint k;\n"
+    error, warning = b"\x1b[31m!", b"\x1b[33m?"
+    with editor(root / "lines.cpp", code,
+                "(import (cf extensions)) (mode-default! 'cpp 'display-line-numbers 'relative)") as (send, check):
+        command = (b"echo 'lines.cpp:2:3: error: problem'; "
+                   b"echo 'lines.cpp:3: warning: careful'; exit 1")
+        frame = send(b"\x18pc" + command + b"\r", b"compile exited 1")
+        assert error + b"1 " in frame and warning + b"2 " in frame, frame[-1200:]
+        frame = send(b"x", b"1:2")
+        assert error not in frame and warning not in frame, frame[-800:]
+        plain = re.sub(rb"\x1b\[[0-9;]*m", b"", frame)
+        assert b" 1 int j;" in plain and b" 2 int k;" in plain, plain[-800:]
+        frame = send(undo, b"1:1")
+        assert error + b"1 " in frame and warning + b"2 " in frame, frame[-800:]
+        frame = send(b"\x18pctrue\r", b"compile exited 0")
+        assert error not in frame and warning not in frame, frame[-800:]
+        plain = re.sub(rb"\x1b\[[0-9;]*m", b"", frame)
+        assert b" 1 int j;" in plain and b" 2 int k;" in plain, plain[-800:]
+
+
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
     (root / ".chez-project").touch()
     directory_jobs(root)
+    marker_jobs(root)
     # The same line from tools reporting four different column conventions.
     for unit, column in (("auto", 4), ("utf-8", 9), ("utf-16", 5), ("display", 13)):
         exercise(root, "a.cpp", "a\n\t你😀missing\n",

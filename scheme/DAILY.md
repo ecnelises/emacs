@@ -2204,6 +2204,15 @@ last launch or selection in the focused project. `C-x p K` stops its
 only running job immediately or prompts for the one to stop when there
 are several. Exiting cancels all active jobs. SSH jobs are separate.
 
+With line numbers enabled, the selected local build also marks the
+affected lines when it finishes. A red number indicates an error and
+an amber number indicates a warning. The terminal adds `!` and `?`.
+These marks use the same retained log as Next Error. They recognize
+English error and warning prefixes, including MSVC diagnostic codes.
+Starting a new job clears the previous marks in its project. Select an
+older log with `C-x p B` to see its marks again. Unsaved changes and
+narrowing hide the marks. Existing line number settings still apply.
+
 The editor merges standard output and error.
 Open Output for a snapshot, select a line to jump and reopen to refresh.
 The newest 256 KiB, up to 1,000 lines and 1,024 characters per line, are

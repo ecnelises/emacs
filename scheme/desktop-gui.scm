@@ -323,7 +323,9 @@
                                         (project 'diagnostic-spans slot) syntax? window (project 'semantics slot)
                                         highlights parens)))
              (outline (and (eq? (major) 'org) (org-layout-for slot)))
-             (next (list (id) (view 'stamp slot) (view 'scope) top height slice spans folds active? whitespace outline)))
+             (issues (and (memv numbers '(1 2)) (project 'build-marks slot)))
+             (next (list (id) (view 'stamp slot) (view 'scope) top height slice spans folds
+                         active? whitespace outline issues)))
         (unless (equal? (pane-state-frame s) next)
           (begin-rows)
           (do ((v top (+ v 1))) ((>= v stop))
@@ -348,7 +350,9 @@
                    (faces (row-faces spans from to)))
               (when (zero? (set-row i from b preview (bytevector-length preview)
                                     faces (div (bytevector-length faces) 12)
-                                    (+ (* 16 (min 8192 pad)) (* marks 2) (if folded? 1 0))))
+                                    ;; Fold, whitespace, 14 bits of virtual indent, diagnostic.
+                                    (+ (* 16 (min 8192 pad)) (* marks 2) (if folded? 1 0)
+                                       (if issues (bitwise-arithmetic-shift-left (hashtable-ref issues i 0) 18) 0))))
                 (error 'gui "Cannot lay out this line"))))
           (end-rows top total)
           (pane-state-frame-set! s next)))

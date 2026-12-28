@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- See errors and warnings from the selected local build beside line
+  numbers. Changing the source hides the old diagnostics.
+
 - Follow Make and Ninja directory changes in local build logs. Jump to
   relative compiler locations from separate CMake build directories.
 
