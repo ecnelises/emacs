@@ -203,7 +203,9 @@ with TemporaryDirectory() as tmp:
                 raise AssertionError("Git child survived cancellation")
         target.unlink()
         (second / ".git").mkdir()  # Empty marker, no repository here.
-        with editor(other, "second project") as (send, check):
+        # Keep the staged section visible below untracked files, including
+        # shell history created under the fixture HOME on macOS.
+        with editor(other, "second project", size=(40, 132)) as (send, check):
             send(mx("magit-status"), b"Git repository")
             send(bytes(first) + b"/\r", b"*Magit*")
             send(b"q", b"Cancelled")

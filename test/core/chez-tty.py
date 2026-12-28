@@ -1423,8 +1423,18 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(b"Stop job")
         tty.send(b"compile\r")
         tty.expect(b"Job stopped")
-        tty.send(proj + b"O")
-        tty.expect(b"test-alive")
+        # Output is a snapshot. The other shell may still be starting
+        # when cancellation returns, so reopen only while its log is empty.
+        deadline = time.monotonic() + 3
+        while True:
+            tty.send(proj + b"O")
+            try:
+                tty.expect(b"test-alive", .1)
+                break
+            except AssertionError:
+                if time.monotonic() >= deadline or b"test running on disk" not in tty.pending:
+                    raise
+                tty.expect(b"test running on disk")
         tty.send(b"\x07" + proj + b"K")
         tty.expect(b"Job stopped")
         tty.send(proj + b"chead -c 300000 /dev/zero; echo; echo tail-message\r")
