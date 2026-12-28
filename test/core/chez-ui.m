@@ -885,11 +885,33 @@ captureRow (NSWindow *w, NSString *title)
     && !row.hidden && !NSIsEmptyRect (row.visibleRect) ? row : nil;
 }
 
+// An offscreen AppKit drawing includes the scroll view, header and
+// surrounding panes. Keep it separate from the direct Metal readback.
+static void
+captureLayout (NSWindow *window, NSString *name)
+{
+  NSString *dir = NSProcessInfo.processInfo.environment[@"CHEZ_TEST_SNAPSHOT_DIR"];
+  NSView *content = window.contentView;
+  if (!dir.length || !content || NSIsEmptyRect (content.bounds)) return;
+  NSBitmapImageRep *rep = [content bitmapImageRepForCachingDisplayInRect:content.bounds];
+  [content cacheDisplayInRect:content.bounds toBitmapImageRep:rep];
+  NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  NSError *error = nil;
+  if (![png writeToFile:[dir stringByAppendingPathComponent:name] options:NSDataWritingWithoutOverwriting error:&error])
+    {
+      NSLog (@"Could not save %@ in %@ (%@)", name, dir, error);
+      exit (10);
+    }
+}
+
 // Exercise both a new capture pane and a reused pane initially scrolled
 // far down the file. Drive the mouse and keyboard paths in both renderers.
 static void
 checkCaptureUI (void)
 {
+  BOOL metal = !getenv ("EMACS_COCOA_METAL");
+  NSString *stem = [NSString stringWithFormat:@"org-capture-%s-%s-",
+                             metal ? "metal" : "appkit", getenv ("CF_UI_CAPTURE")];
   [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
     static int step, attempts;
     static NSRange original;
@@ -902,10 +924,18 @@ checkCaptureUI (void)
     for (NSWindow *candidate in NSApp.windows)
       if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
     NSTextView *bar = find (w.contentView, @"ChezModeLine");
-    if (++attempts > 65) { NSLog (@"Capture timeout at %d: %@", step, bar.string); exit (2); }
-    if (step != 2 && ![w.firstResponder isKindOfClass:NSTextView.class]) return;
-    NSTextView *v = (NSTextView *)w.firstResponder;
-    BOOL metal = !getenv ("EMACS_COCOA_METAL");
+    NSTextView *v = [w.firstResponder isKindOfClass:NSTextView.class] ? (NSTextView *)w.firstResponder : nil;
+    if (++attempts > 65)
+      {
+        NSLog (@"%@timeout at step %d, responder %@, field %d, text length %lu, selection %@, "
+               @"visible %@, header %d, menu %d, status %@", stem, step, w.firstResponder.class,
+               v.isFieldEditor, (unsigned long)v.string.length, v ? NSStringFromRange (v.selectedRange) : @"none",
+               v ? NSStringFromRect (v.visibleRect) : @"none", v.enclosingScrollView.hasHorizontalRuler,
+               find (w.contentView, @"ChezMinibufferView") != nil, bar.string);
+        captureLayout (w, [stem stringByAppendingString:@"timeout.png"]);
+        exit (2);
+      }
+    if (step != 2 && !v) return;
     if (step != 1 && step != 2 && (v.isFieldEditor || (metal && !ready (v)))) return;
     switch (step)
       {
@@ -968,6 +998,8 @@ checkCaptureUI (void)
               NSColor *ink = attribute (v, @"TODO", NSForegroundColorAttributeName) ?: v.textColor;
               if (metal && !hasInk (v, @"TODO", ink)) return;
             }
+          if (metal) capture (v, [stem stringByAppendingString:@"body.png"]);
+          captureLayout (w, [stem stringByAppendingString:@"layout.png"]);
           [v setMarkedText:@"zhong" selectedRange:NSMakeRange (5, 0) replacementRange:v.selectedRange];
           REQUIRE (v.hasMarkedText);
           [v insertText:@"中文😀" replacementRange:NSMakeRange (NSNotFound, 0)];

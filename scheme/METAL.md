@@ -153,6 +153,13 @@ save and return. The split tests check that the source receives the new
 text without moving its point. Metal runs also read the caret and any
 TODO glyphs from the rendered frame.
 
+With `CHEZ_TEST_SNAPSHOT_DIR` set, the check saves separate
+`org-capture-*-layout.png` drawings of the fixture window contents,
+including the header and surrounding panes. These are offscreen AppKit
+drawings. Use the Metal `*-body.png` readbacks to inspect actual caret
+pixels. A timeout logs focus, selection and viewport details and saves
+the current layout as `*-timeout.png` if the window exists.
+
 ## Timing one key and its first changed frame
 
 On macOS run `cmake --build --preset daily --target check-emacs-input`
