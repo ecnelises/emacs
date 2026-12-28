@@ -50,7 +50,7 @@ variables need new Scheme code.
 The old vendored packages are unnecessary on this path. Git, `gh`,
 formatters, language servers and the optional feed helper remain separate
 programs for the operations that use them. Gnus network transports, TRAMP,
-bulk Wdired edits, Racket XP annotations and full external package
+Racket XP annotations and full external package
 interfaces remain outside these workflows. The former ERT files still
 belong to the old host. Run `core.profile`, `core.motion`, `core.palette`,
 `core.actions` and `core.coding` for the integrated behavior.

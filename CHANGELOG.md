@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Keep process sessions separate when two extensions use the same
+  name. Failed reloads preserve outstanding requests.
+
 - Select a separate OpenSSH client configuration in `init.scm` with
   `editor-ssh-config!`. Windows clients accept POSIX helper paths.
 - Reuse recent project file matches on backspace and reduce the cost

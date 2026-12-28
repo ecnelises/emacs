@@ -883,6 +883,13 @@ overlays and page renderers and cancels its pending jobs. For keys and
 settings shared by multiple extensions the next live binding becomes visible.
 A later manual assignment survives unloading.
 
+Two extensions can use the same process session name in the same
+buffer. Each owns its own worker. A successful reload retires the old
+worker and its pending replies on the next poll. If loading fails,
+the previous version can still receive its replies. Profiles need no
+changes. If two commands in `init.scm` should share a worker, register
+them in the same `define-extension!` body.
+
 ## Local Scheme packages
 
 Try `M-x list-packages` and press Return on **review** or **todo-notes**

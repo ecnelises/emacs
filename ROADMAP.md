@@ -17,6 +17,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Local builds and tests can run in parallel in one project. The mode
   line shows progress. Use `C-x p B` to select a live or recent log.
 - **Files and Git.** Dired can create, copy, move and trash local files.
+  Wdired records a recovery plan for interrupted renames. Reopen a
+  local draft with `M-x recover-file` or save it with `recover-file-as`.
   Magit status groups changes and opens patches from the file list.
   Term buffers share the pane layout with source files.
 - **Remote development.** [SSH projects](scheme/REMOTE.md) support
@@ -24,7 +26,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   matching helper. Single-file SSH access remains available separately.
 - **Customization.** [Chez Scheme](scheme/EXTENSIONS.md) drives commands,
   modes and profiles. See [Workbench](scheme/WORKBENCH.md) for migration
-  from Elisp. Extensions can work with snapshots and transactions.
+  from Elisp. Use `M-x list-packages` to load bundled packages and
+  inspect missing dependencies. Extensions own their process sessions.
 
 ## Next priorities
 
@@ -35,7 +38,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Test interrupted writes over a delayed connection. |
 | 2 | Keep large projects responsive | Measure cold enumeration, filtering, backspace and cancellation separately. Compare the top matches and input latency with 100,000 paths. |
 | 2 | Improve build and review workflows | Check diagnostics from separate build directories. Retest partial staging after an external edit. |
-| 2 | Make extensions easy to maintain | Reload a package with pending work. Check cleanup, failed reload recovery and isolation between projects. |
+| 2 | Make extensions easy to maintain | Check that keys, annotations and result pages stay with the right project after a reload. |
 
 ## Longer term
 
