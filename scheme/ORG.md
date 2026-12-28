@@ -1289,6 +1289,12 @@ and the separator before the next heading stay outside the restriction.
 `M->` goes to the end of the captured text, even in an initially empty
 `plain` template. `C-x n w` widens this view.
 
+A `plain` template containing only `%?` opens with a caret on an empty
+line. For a file target, `plain`, `item` and `checkitem` now append at
+the end of the file. Use `:prepend #t` to insert at the beginning.
+To capture before the children of a heading, target that heading
+with `file+headline` in `init.scm`.
+
 If the destination already shows one subtree, capture still resolves
 headings against the whole file. Finishing or aborting keeps the
 destination's restriction. An explicit jump to a stored entry outside

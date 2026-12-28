@@ -331,13 +331,16 @@
     (define entry? (eq? kind 'entry))
     (define table? (eq? kind 'table-line))
     (define (insert-at level start end missing)
-      (let ((stop (before-children start end)))
-        (if table?
-            (let-values (((i add) (table-position start (if (zero? level) end stop))))
-              (values i level (string-append missing add)))
-            (values (cond ((and entry? (not prepend?)) end)
-                          ((and (not entry?) prepend?) (after-header start end))
-                          (else stop)) level missing))))
+      ;; A file target covers the whole file. Only a heading limits
+      ;; plain text and list items to the section before its children.
+      (define (section-end) (before-children start end))
+      (if table?
+          (let-values (((i add) (table-position start (if (zero? level) end (section-end)))))
+            (values i level (string-append missing add)))
+          (values (cond (entry? (if prepend? (section-end) end))
+                        ((zero? level) (if prepend? start end))
+                        (prepend? (after-header start end))
+                        (else (section-end))) level missing)))
     (define (matching-index marker)
       (let ((p (if (string? marker)
                    (with-regexp-first marker

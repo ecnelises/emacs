@@ -116,6 +116,9 @@ with TemporaryDirectory() as tmp:
           ("i" "Between" entry (file+headline current "Inbox") "* TODO %?")
           ("b" "Before" entry current "* TODO %?" :prepend #t)
           ("p" "Plain" plain (file+headline current "Inbox") "%?")
+          ("z" "Empty" plain current "%?")
+          ("l" "List" item current "%?")
+          ("d" "First" plain current "%?" :prepend #t)
           ("u" "Full" entry current "* TODO %?" :unnarrowed #t)
           ("s" "Unsaved" entry current "* TODO %?" :no-save #t)
           ("j" "Jump" entry current "* TODO %?" :jump-to-captured #t)
@@ -124,6 +127,18 @@ with TemporaryDirectory() as tmp:
     with editor(path, source, views) as (send, check):
         send(narrow + b"\x0e" + capture + b"bBefore" + finish, b"Capture finished")
         check(b"!" + top + b"=", "* TODO Before\n" + source.replace("* Work\n正文", "=* Work\n!正文"))
+    # File targets include all headings. A bare %? shows only a caret.
+    catalog = "#+TITLE: List\n\n* One\nBody\n** Child\n* End\nText\n"
+    for key, expected in [(b"z", catalog + "写😀!\n"), (b"l", catalog + "- 写😀!\n"),
+                          (b"d", "写😀!\n" + catalog)]:
+        with editor(path, catalog, views, size=(30, 100)) as (send, check):
+            screen = send(capture + key, b"Editing capture")
+            assert b"CAPTURE-tasks.org" in screen and b"Narrow" in screen
+            send(abort, b"Capture aborted")
+            assert path.read_text() == catalog
+            send(capture + key, b"Editing capture")
+            send("写😀".encode() + b"\x1b>!" + finish, b"Capture finished")
+            assert path.read_text() == expected, path.read_text()
     # The final newline protects the following heading. For a bare %?
     # the accessible interval is initially empty and grows as we type.
     for key, prefix in [(b"i", "** TODO "), (b"p", "")]:
@@ -428,20 +443,24 @@ with TemporaryDirectory() as tmp:
        (org-capture-templates
          (list (list "i" "Between" 'entry (list 'file+headline file "Inbox") "* TODO %?")
                (list "p" "Plain" 'plain (list 'file+headline file "Inbox") "%?")
+               (list "z" "Empty" 'plain (list 'file file) "%?")
+               (list "l" "List" 'item (list 'file file) "%?")
+               (list "d" "First" 'plain (list 'file file) "%?" :prepend t)
                (list "t" "Task" 'entry (list 'file file) "* TODO %?")))
        (org-adapt-indentation nil)
        (org-blank-before-new-entry '((heading . nil)))
        (org-capture-bookmark nil))
   (unwind-protect
-      (dolist (key '("i" "p" "t"))
+      (dolist (key '("i" "p" "t" "z" "l" "d"))
         (org-capture nil key)
         (unless (and (= 2 (count-windows)) (buffer-base-buffer) (buffer-narrowed-p) org-capture-mode)
           (error "Missing indirect capture view"))
-        (princ (format "%d[%s]\n" (- (point) (point-min))
+        (princ (format "%d:%d[%s]\n" (1- (point-min)) (- (point) (point-min))
                        (buffer-substring-no-properties (point-min) (point-max))))
         (org-capture-kill))
     (delete-file file)))"""
-        assert upstream(root, "", active) == "8[** TODO ]\n0[]\n7[* TODO \n]\n"
+        assert upstream(root, "", active) == (
+            "17:8[** TODO ]\n17:0[]\n25:7[* TODO \n]\n25:0[]\n25:2[- ]\n0:0[]\n")
         reference = r"""(require 'org-capture)
 (let* ((file (make-temp-file "capture" nil ".org" "* Work\n* Inbox\n* Other\n"))
        (org-capture-templates
