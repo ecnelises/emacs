@@ -1,4 +1,4 @@
-# Emacs 31 fork development
+# Rev Emacs development archive
 
 > **Historical engineering notes.** The Elisp application described below
 > was retired after `ebf0fa2e4ea`. See [README](README.org) for active builds,
@@ -6,24 +6,11 @@
 > [Workbench](scheme/WORKBENCH.md) for personal package migration.
 
 
-The [README](README.org) gives the shortest path to a running editor.
-This guide covers the build stages, [extension changes](#extension-migration)
-and [remaining work](#remaining-stages) on `qcf/evolution-31`.
+For current work on `rev`, see the [roadmap](ROADMAP.md).
+The commands, presets and measurements below refer to the historical
+checkout. See [INSTALL](INSTALL) for current build instructions.
 
-## Current editor
-
-The `daily` preset builds `emacs` with an embedded Chez heap and the
-C++ text core. `terminal` and `cocoa` also use this entry point.
-The [daily guide](tools/chez/DAILY.md) covers the new shortcuts, project
-terminal, file safety, `init.ss` and running existing Lisp configurations.
-See [measurements](tools/chez/EDITING-NOTES.md) for the embedded path.
-
-The sections below describe the optional Lisp host and historical work
-on shared engine components. Select `elisp-terminal` or `elisp-cocoa`
-to reproduce commands involving dumps, service libraries or ERT. The
-aggregate target for that editor is `emacs-elisp`. Reconfigure in a new
-build directory when switching editors. Historical timings retain the
-conditions of the original runs.
+## Earlier editor
 
 ### Interactive editing defaults
 
@@ -9859,7 +9846,7 @@ remains unmeasured.
 
 ## Remaining stages
 
-[ROADMAP.md](ROADMAP.md) tracks Goals 0–6, the current validation
-matrix and the next acceptance tests. See also the
+[ROADMAP.md](ROADMAP.md) tracks current priorities. For the original
+plan, see `git show c1a8b01:ROADMAP.md`, the
 [remaining storage work](BUFFER.md#next-boundaries) and
 [extension migration](#extension-migration).

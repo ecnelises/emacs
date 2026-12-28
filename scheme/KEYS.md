@@ -217,7 +217,8 @@ In a prompt `C-g` cancels just that prompt.
   expands a local directory. `/` jumps to a match, `l` limits the listing
   and `L` clears that filter. Use `s` to sort and `(` to see permissions.
   Use `m`/`u` to mark/unmark files, `*` to mark all visible files, `t`
-  to invert marks, `U` to clear. `C` copies and `R` moves. `C-x C-q` edits
+  to invert marks, `U` to clear. In local directories, `N` creates a file,
+  `C` copies, `R` moves and `D` trashes the selection. `C-x C-q` edits
   names, `M` changes permissions, `Z` handles gzip. Use `d` then `x` to
   trash files, `z` to undo a rename batch or trash. `q` shows the previous
   buffer. `?` lists
@@ -311,8 +312,11 @@ In a prompt `C-g` cancels just that prompt.
 | `C-x p d` / `C-x p D` / `C-x p v` | Find directory / Dired at root / Git status |
 | `C-x p g` / `C-x p r` / `M-s r` | Project regexp / query replace / literal search |
 | `C-x p o` / `C-x p s` | M-x at root / project shell |
+| `C-x p S` | Open an [SSH project](REMOTE.md) |
 | `C-x p !` / `C-x p &` / `M-!` | Run at project root / background project job / run in buffer directory |
 | `C-x p c` / `C-x p t` | Compile / test a local or native remote project |
+| `C-x p B` | List running builds across projects |
+| `C-c C-k` / `C-c C-t` / `C-c C-f` | In C and C++ buffers, compile / test / preview formatting |
 | `C-x p O` / `C-x p K` / `C-x p l` | Build output / stop job / source diagnostics |
 | `M-g n` / `M-g p` or `C-x p n` / `C-x p P` | Next / previous build or test diagnostic |
 | `C-x p R` | Verify or reload a remote file, with confirmation for unsaved changes |

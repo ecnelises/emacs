@@ -1,138 +1,72 @@
-# Rev Emacs 长期演进：一个模型，多个写入者
+# Rev Emacs 长期设计
 
-基线 `qcf/evolution-31`（`80f26064be2`，2026-12-24）。本文是方向性设计，不描述已交付能力；
-已交付行为以 [ROADMAP](../ROADMAP.md)、[DAILY](DAILY.md)、[EXTENSIONS](EXTENSIONS.md) 为准，
-近期执行项见 [AGENT-PLAN](AGENT-PLAN.md)。
+Rev Emacs 是独立维护的 GNU Emacs 分支。它已经可以用于日常写作和开发。
+下一步希望让人在本地编辑、扩展在后台运行、工具在远端修改同一份代码时，
+每次修改都能追溯、审阅和撤销。
 
-## 现状判断
+[路线图](../ROADMAP.md) 列出近期优先级，[验收计划](AGENT-PLAN.md) 记录测试场景。
+当前用法见 [日常编辑](DAILY.md) 和 [扩展指南](EXTENSIONS.md)。
 
-C 语言 Elisp 宿主已删除。当前编辑器 = C++23 持久化文本内核（`src/core`，rope 快照、
-markers、regions、PCRE2、diff、vt、Metal）+ 嵌入式 Chez 策略层（`scheme/cf`，约 235 个库）。
-“基于 Scheme、不考虑兼容的 Emacs”在结构上已经成立。缺的不是功能数量，而是统一模型：
+## 已经具备的基础
 
-| 已有零件 | 位置 |
-| --- | --- |
-| 不可变视图 + 修订号，旧修订回复判为过期 | `cf/peer.scm` |
-| 异步命令按修订和选区校验后发布 | EXTENSIONS“Asynchronous extension commands” |
-| 位置跨修订换算 | `cf_text_relocate` |
-| 预检、回滚、合并撤销的事务 | Chez buffer transactions、LSP rename 审阅 |
-| 基准版本 + 差异 + 摘要校验的远端保存 | REMOTE.md ER3 |
-
-这些机制各自为政。目标是把它们收敛为唯一的编辑语义。
-
-## 核心原则
-
-1. **文档是带版本的值，写入是基于某修订的事务。** 人、Scheme 命令、后台任务、远端、agent
-   都只是写入者。事务携带基准修订；能经 relocate 无冲突重放就重放，否则进入审阅。
-2. **一切可见内容都是 buffer。** 目录、终端、帮助、补全结果、审阅页都应该是拥有名字、
-   point、mark、局部键位和撤销语义的 buffer，而不是覆盖在当前文档上的“页面”。
-   这是 Emacs 的身份，比任何按键兼容都重要（见“近期”一节的 Dired 与终端）。
-3. **数据结构、并行、协议分帧和平台集成放 native；策略全部放 Scheme。**
-4. **UI 线程永不等待用户代码或网络。**
-
-## 扩展接口
-
-现状有两层：隐式当前 buffer 的 `insert!`、`region-string`，和符号分发的
-`(ctx 'view 'read from to)`。后者无类型、难以文档化。
-
-- 引入记录类型：`document`、`view`（不可变快照）、`selection`、`transaction`、`scope`。
-  当前 buffer 用 `parameterize` 表达。
-- `define-interactive` 的处理函数接收显式 view 与 transaction；`ctx` 符号分发保留一个过渡版本后删除。
-- 不实现 advice。提供显式扩展点和命令拦截器（before/after/around，带作用域归属）。
-- 通用文本属性以 native 区间（decorations）实现，随 splice 迁移，不做 Elisp 式字符串属性。
-
-迁移影响：`(ctx 'view 'read a b)` → `(view-read v a b)`；`(ctx 'view 'visible)` →
-`(view-string v)`；直接 `submit` 改为 `(transaction-commit! tx)`。每一步都会在
-EXTENSIONS.md 给出对照表。
-
-## Chez 独有能力
-
-代码中目前没有 `make-engine`、线程，`call/cc` 只用于提前返回；EXTENSIONS.md 明言长循环会卡 UI。
-
-| 能力 | 用途 |
-| --- | --- |
-| Engines（时间片） | 每个命令、钩子、`M-:` 求值有预算；超时挂起，`C-g` 可打断 |
-| 单次 continuation | 把回调式异步改写成直线 `await`，用于 LSP、远端、agent |
-| `environment` | 只导入白名单库的沙箱求值，给 agent 和不可信片段用 |
-| 作用域（custodian） | 键位、钩子、定时器、进程、overlay 归属一个 scope，卸载即关闭；解决重载残留 |
-| 宏 | 模式、键位表、高亮规则、Org 结构的声明式 DSL |
-
-第一步最小闭环：交互命令和钩子跑在 engine 中，预算 50 ms，超时后挂到 idle 继续，并在
-mode line 显示；`C-g` 终止 engine 并回滚未提交事务。
-
-## Native 待补
-
-| 能力 | 现状 | 方向 |
+| 领域 | 当前实现 | 接下来要验证的问题 |
 | --- | --- | --- |
-| 增量解析 | Tree-sitter 可选，>512 KiB 回退 | 工作线程对快照增量解析，Scheme 只取查询结果 |
-| 模糊匹配、文件索引 | Orderless 为 Scheme | SIMD 打分、gitignore 遍历、FSEvents 监听 |
-| JSON | `cf/json.scm` | LSP 大响应原生解析 |
-| 虚拟文本 | 有显示区间 | 场景图原生 inlay、ghost text、内嵌图片和控件 |
-| 并发合并 | relocate + diff | 编辑集合跨修订 rebase |
-| 持久历史 | 草稿式恢复 | 编辑日志落盘，撤销树和来源跨重启 |
-| 进程沙箱 | `yes` 确认 | macOS sandbox profile 启动 agent/不可信构建 |
-| 远端分帧 | 单请求、16 MiB | 多路复用，按需分页视图 |
+| 文档 | C++23 文本内核提供持久化快照、修订号、位置换算和差异计算 | 同一文件在操作中被外部重写时，哪些编辑还可以安全应用 |
+| 界面 | Cocoa、Win32、GTK 和终端共享 Scheme 命令。Dired、term、帮助和审阅页都有自己的 buffer | 窄窗、分屏、缩放和输入法切换时，焦点和光标是否稳定 |
+| 扩展 | Chez Scheme 提供求值预算、扩展作用域、带类型的视图和事务 | 扩展重载或取消时，已经排队的回调能否可靠退出 |
+| 项目 | 个人配置按目录和模式设置变量，构建任务按项目根目录区分 | 同一项目的多个构建目录如何区分、切换和独立取消 |
+| 协作 | MCP、编辑器 RPC 和补丁审阅支持按修订检查编辑提案 | 人和工具同时修改时，怎样只要求用户审阅有冲突的部分 |
+| 远端 | SSH helper 提供远端文件、搜索、构建和语言服务，另有轻量终端客户端 | 网络中断后，未保存内容与远端新修订如何对账 |
 
-## Agent
+## 设计原则
 
-1. **编辑器作为 MCP 服务端**：按修订读快照、搜索、符号、诊断、跑测试、提交多文件补丁集。
-   可选支持 Agent Client Protocol，让外部 agent 在编辑器 UI 内运行。
-2. **agent 在工作区分支上写**：补丁 → hunk 级审阅 buffer → 原子多文件提交、一步撤销 → 冲突用 relocate 重放。
-3. **提交 Scheme 程序而非文本补丁**：如 `(rename-symbol ...)`，在受限 environment 中事务式执行，失败回滚。
-4. **来源追踪**：每个区间记录写入者，用于审阅、blame、回滚。
-5. **能力令牌**：可读写路径、可否起进程、可否联网，取代零散确认。
+1. 每次写入带上基准修订。后台结果发布前重新检查文件身份、修订和选区。
+   允许用户查看变化，保留回退路径。
+2. 目录、终端和审阅页沿用普通 buffer 的切换、分屏、搜索和复制操作。
+   各模式明确区分可编辑内容和进程产生的输出。
+3. 在 Scheme 层定义编辑命令和工作流。文本存储、平台集成和性能敏感的
+   数据处理由原生层承担。用实际测量决定是否移动计算边界。
+4. 给耗时操作提供取消和恢复路径。网络等待、扩展执行和大项目搜索应当
+   能独立观察，避免阻塞键盘输入。
 
-## RPC
+## 下一步设计
 
-现有四套协议：LSP/DAP Content-Length 流（`cf/rpc.scm`）、emacsclient 兼容 server（禁止求值，保留）、
-peer、远端 ER3。收敛为一套带版本、能力协商的编辑器协议：消息 = 方法 + 修订守卫 + 参数；
-外部 JSON，Scheme 间 fasl；传输为 Unix socket、SSH、WebSocket。emacsclient、helper、MCP
-均为薄翻译层。下一步是无界面内核，Cocoa、TTY、未来的 Linux/Web 前端都是客户端。
+### 多个写入者共享一份文档
 
-## Remote
+先覆盖一个具体场景。用户继续编辑时，clangd 返回跨文件重命名，
+另一个工具也提交了补丁。先按文件和修订预检，再区分可独立应用和存在
+重叠的改动。在现有 `*Proposal*` 中展示有冲突的片段和来源。提交前再次
+检查修订。任何文件失败都应保留已选片段，成功后能够一次撤销。
 
-- 短期：helper 自动部署与签名校验；通道多路复用；远端未保存内容本地加密草稿；远端多文件重命名。
-- 中期：helper 升级为远端工作区服务（远端跑完整 Chez 内核）；本地输入即时生效，按修订同步，断网可编辑、重连对账。
-- 长期：一个内核挂多个前端；agent 跑在离代码最近的远端，与人共用协议。
+继续使用 `define-editor-command`、`view` 和 `transaction`。现有
+`define-interactive` 命令可以逐步迁移。详细示例见
+[Scheme 扩展指南](EXTENSIONS.md)。优先复用 `define-extension!` 管理资源，
+用实际的超时、重载和取消测试明确作用域边界。
 
-## 不做清单
+### 项目、工具与信任
 
-- 不逐包复刻 GNU 生态。日常编辑按键对齐 GNU `-Q`；工作流按本模型重新设计。
-- 不引入 Elisp 运行时、advice、动态作用域变量。
-- 不为兼容保留“页面覆盖文档”的显示方式。
+项目变量由个人 `init.scm` 中的 `project-default!` 声明。保留按目录和模式
+生效的设置。将来若支持仓库随附的配置，先定义可校验的数据格式和预览，
+区分缩进等显示选项与启动程序、设置环境或联网的权限。
+迁移 `.dir-locals.el` 可参照[项目配置示例](DAILY.md#project-settings-for-c-c-and-other-modes)。
 
-## 推进顺序
+当前每个根目录有一个活动任务。考虑引入独立任务标识，把项目、构建目录、
+命令和启动时间放入任务列表。状态栏优先展示当前项目，其他任务显示数量。
+先验证日志、诊断、取消和重试都能定位同一个任务，再开放同根目录并行运行。
 
-### 阶段 0 现状（2026-12-24）
+### 远端与协议
 
-- **全部可见视图已 buffer 化（`ChezPage` 覆盖层已彻底移除）**：
-  - Dired（`cf/dired.scm`，含原地内联 Wdired）、交互式终端（`cf/term.scm`）、`*Help*`（`cf/extensions.scm`）、
-    `*Proposal*`（`cf/proposal.scm`）、`*Workbench*` / `*Magit*` / `*Org Agenda*` 及所有 `*Special*` 页面（`cf/pages.scm`）
-    全部为真正的只读 buffer（`special` / `dired` / `term` / `diff` major mode）；`src/core/chez-page.h` 已删除。
-    `C-s`、`C-x 2`、`C-x b`、`M-w` 在所有视图中原生可用。
-- **终端已支持 buffer 模式**（`M-x term` / `ansi-term` / `vterm`）：`cf/term.scm` + `chez-terminal.cpp`
-  按 ID 管理的 PTY，`term` major mode，char mode 直接转发按键（保留 `C-x`/`C-c`/`M-x`），
-  `C-c C-j` 切只读 line mode（支持 `C-s` 搜索、`M-w` 复制），`C-c C-k` 切回 char mode，
-  `C-u M-x term` 同目录多开，非焦点 `replace-output-slot` 实时更新。
-  旧全屏终端（`C-x p s` / `⌘4`）暂保留。已把 ANSI 颜色与粗体/下划线/反显属性同步到 decorations。
+[SSH 工作区](REMOTE.md) 通过配套的 `emacs-remote` 操作远端文件。
+单文件 `ssh://`、工作区 `ssh+native://` 和连接远端编辑器进程的
+`--attach` 各有不同的部署要求。Windows 目前不提供 attach 客户端。
 
-终端 buffer 化计划（类似 eat/vterm）：
+先验证跨平台路径、慢连接下的取消和断线重连。下一步评估按需读取大文件、
+多个请求共用连接、用户选择是否保存本地草稿。若支持离线编辑，重连时应
+同时保留基准、草稿和远端当前版本，避免自动覆盖任何一方。
 
-1. native：按 id 的 API（`send`、`resize`、`scroll`），`cf_term_pump` 返回变更的 id；新增
-   `cf_term_text(id)` 导出历史 + 屏幕 UTF-8 文本和光标行列，以及按行的颜色区间。
-2. Scheme：`term` major mode 的 auxiliary buffer，request 为会话记录；输出经一个可在非焦点 buffer
-   上发布的 `replace-output` 更新（需要 workspace 级接口，现在只支持焦点 buffer）。颜色用 decorations。
-3. 前端：焦点为 term buffer 时，普通按键编码发往 PTY（char mode），`C-c` 前缀、`C-x`、`M-x` 留给
-   编辑器；`C-c C-j` 切到只读浏览（line/copy mode）。pane 尺寸变化时 resize PTY。
-4. 验收：`C-x 2` 上方文件、下方 shell，`C-x o` 切换；两个终端同时可见；`C-s` 搜索历史；vim/htop
-   全屏程序在 pane 内正常；现有全屏终端保留到新路径稳定。
+### 性能与交付
 
-### 后续阶段
-| 阶段 | 内容 | 验收 |
-| --- | --- | --- |
-| 0 | Dired、终端成为真正 buffer | 可 `C-x b` 切换、多实例并存、窗口分屏各自独立 |
-| 1 | engine 预算（已完成 `(cf budget)`） | `(let loop () (loop))` 经 `M-:` 或交互命令超时终止并回滚，不冻结 UI |
-| 2 | 作用域（`define-extension!`）+ 类型化接口（`(cf model)`） | 已完成：D 项扩展启停/重载 100 次无残留、失败回滚；`document`/`view`/`selection`/`transaction` + `define-editor-command` |
-| 3 | MCP 服务端 + 交互式多文件 hunk 审阅 | 已完成：`revemacs --mcp`（stdio JSON-RPC 读/搜/符号/修订守卫多文件编辑/一步撤销/沙箱 Scheme 求值）+ `*Proposal*`（`M-x review-proposal-file`、`review-proposal!`，逐 hunk `SPC` 切换、`C-c C-c` 原子提交一步撤销） |
-| 4 | 统一协议 + 无界面内核 | 已完成：`rev-emacs/1` JSON-RPC 2.0（本地 Unix socket，与 emacsclient 共存，`--rpc` / `--rpc-stdio` 瘦客户端、`buffer/save`、`proposal/open`）+ `revemacs --attach` 协议驱动 TTY 瘦客户端（编辑/保存/撤销/外部修改自动刷新/`C-x C-c` 仅断开客户端） |
-| 5 | 远端工作区服务与预测编辑 | 已完成：`revemacs --attach --transport=CMD`（SSH/管道传输）、150 ms RTT 下 <100 ms 预测性本地回显、256 色语法高亮、`C-s`/`C-r` 搜索、客户端分屏（`C-x 2`/`1`/`o`）、`C-x n`/`C-x k`、受限远端 `M-x` 及 `session/subscribe` → `session/changed` 多路异步推送（idle 零轮询） |
+分别衡量项目文件枚举、候选过滤和窗口绘制。优先解决能在真实工程复现的
+停顿，再评估后台索引、增量解析和原生打分。对照 [Metal](METAL.md) 和
+[远端基准](REMOTE-BENCH.md) 的环境，注明哪些结果来自模拟测试。
+扩展 API 变更应给出可运行的 Scheme 示例和迁移说明。

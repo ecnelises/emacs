@@ -1,5 +1,19 @@
 # Rev Emacs
 
+## Unreleased
+
+- Toggle leading stars and body indentation in Org. Keep the cursor
+  visible and the text area steady when switching to a terminal buffer.
+- Create, copy, move and trash files in local Dired with aligned size
+  columns. Review patches from the grouped Magit status buffer.
+- Narrow project file matches incrementally. Open SSH projects with
+  `C-x p S` and list running local builds with `C-x p B`.
+- Highlight C++ preprocessor directives and configure indentation,
+  clangd, build and test commands by directory. Existing profiles
+  still work. For directory-local settings, see the
+  [Scheme examples](scheme/DAILY.md#project-settings-for-c-c-and-other-modes).
+  Add `build` to a custom `mode-line-format` to see job progress.
+
 ## 0.1.0
 
 - Give Rev Emacs its own version, independent of the GNU Emacs 31 development tree.

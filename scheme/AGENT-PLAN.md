@@ -1,20 +1,29 @@
-# Rev Emacs 日常体验与重型工作流计划
+# Rev Emacs 日常工作流验收计划
 
-基线为 2026-12-23 的 `qcf/evolution-31`，提交 `a0224010603` 已包含 org-capture 标尺修复和 UI 测试。接手先查 `git status`、`git diff`、`AGENTS.md`。从独立 worktree 开工时先确认是否包含修复，保留原工作区。每份报告标注实测 SHA、工作区差异及构建参数。
+以默认分支 `rev` 为准。日常功能和优先级见 [路线图](../ROADMAP.md)，
+架构方向见 [长期设计](VISION.md)。这里记录可以重复执行的验收场景。
+下列项目需要逐平台核对，不能用某一个平台的结果代替其他平台的验证。
 
-目标是让 macOS 上的中文写作、Org 和代码开发在重负载下仍然流畅。以 GNU Emacs 干净配置作为编辑行为参照，另用明确列出包、版本和配置的 GNU 环境作为工作流参照。第三方包名仅说明期望体验。继续用 Chez Scheme 写扩展，保留 Cocoa 和终端共用的编辑语义。无需引入 Elisp 运行时。
+先记录提交、工作区差异、系统、前端、构建参数和最小复现步骤。
+用临时资料、临时仓库和获准使用的测试主机进行写入测试。
+复现后补回归用例，说明用户影响、验证结果、尚未覆盖的情况及配置迁移。
 
-## 分派方式
+## 本轮优先验收
 
-每个 agent 领取一个编号。先提交可复现的差距清单，再实施该编号的第一个小闭环。每项写明现有入口、最小输入、实际和期望结果、严重度、测试及未验证项。已满足就加缺失的回归用例或标为完成。把有意保留的差异单列，避免按命令名数量打分。
-
-首批并行 A、B、C、D。A 负责公共测量代码，B 负责 Cocoa 和 Metal，C 负责编辑语义，D 先做独立扩展示例。A 与 B 先约定输入和帧编号接口，由单人合入共享文件。后续 E–H 先做调查，按依赖逐个合入。共享的 gui.scm、registry.scm、profile.scm 和 UI 测试由集成人协调。每项独立提交，报告复现命令、前后数据、回退办法和 Scheme 配置迁移。只用临时资料和临时仓库做写入测试。
+| 场景 | 操作 | 预期结果 |
+| --- | --- | --- |
+| Org | 切换 `org-hide-leading-stars-mode` 和 `org-indent-mode`，编辑嵌套标题和正文 | 显示缩进不写入文件，折叠和点击定位正确 |
+| 终端 | 从有行号的源码切到 `M-x term`，再分屏、缩放、切换焦点 | 正文左边缘稳定，输入时光标跟随 PTY，复制模式能选取历史 |
+| Dired | 混合长短文件大小，创建、复制、移动、删除、恢复，目标含中文和空格 | 日期和名称对齐，重名不误覆盖，回收文件可恢复 |
+| SSH | 用 `C-x p S` 打开 Linux 项目，跳定义、编译、断开、在另一端改文件、重连 | Windows 客户端保留远端路径，未保存内容可找回，冲突需明确解决 |
+| 构建 | 不同项目分别运行 Ninja、CMake 和普通 Make，打开 `C-x p B` 并终止其中一个 | 有计数时显示进度，无计数时显示运行状态，各项目日志互不干扰 |
+| Magit | 打开含暂存、未暂存和未跟踪文件的状态页，查看补丁后从外部修改同一文件 | 分组和摘要一致，刷新后按新内容审阅，过期操作不能覆盖新改动 |
 
 ## P0 先保住现有手感
 
 ### A　为什么快，何时开始卡
 
-入口为 [Metal](METAL.md)、[终端基准](EXTENSIONS.md#local-performance-record)、scheme/gui.scm、src/core/chez-cocoa.m 和 chez-metal.m。ROADMAP.md 后半段的旧宿主 profiler 不能直接当作当前可用能力。
+入口为 [Metal](METAL.md)、[终端基准](EXTENSIONS.md#local-performance-record)、scheme/gui.scm、src/core/chez-cocoa.m 和 chez-metal.m。按当前前端选择测量点，单列 Cocoa、GTK、Win32 和终端结果。
 
 1. 用 Release 固定机器、电源、刷新率、缩放、字体、窗口面积和可见行数。先核对实际 renderer 和解析器。Rev 的 `-Q` 加载内置 profile。另建最小 profile，列出启用的钩子、服务、定时器和实际命中次数。GNU 的 `-Q` 单独列组。
 2. 先在同一 Rev 上逐项切换。最小配置 → 内置配置 → 逐项开启语法、Org 装饰、补全、LSP 诊断、Git 刷新 → 全开。再从全开逐项关闭。比较装载但空闲、每次输入执行、后台结果密集返回。用同一批文件和可回放的服务响应。独立做 Metal 与 AppKit 交叉实验。
@@ -35,7 +44,7 @@ TextKit 负责排版和输入，Metal 默认绘制。先用同一文档切换 `M
 
 ### C　编辑行为与数据可靠性
 
-复用本机 [12 月 21 日差异记录](file:///Users/qcf/.codex/visualizations/2026/12/21/01a298d7-a467-7683-a1c2-ef5015c31a6a/Rev-Emacs-verification/differences.md) 和同目录 replay/。历史 1857 次含重复，54 次差异仅作线索。将去重的最小输入固化到仓库测试，避免 CI 依赖个人路径。资料不可用时从下列操作生成新夹具。
+用仓库内的测试夹具复现最小输入，区分平台键位差异和编辑错误。
 
 1. 首批复测 C/C++ 缩进、配对、数字分隔符、单词边界、Org 子树折叠和 RET。比较正文、point、mark、隐藏范围、活动窗口和一次撤销后的状态。分别记录模式默认值和真实编辑错误。
 2. 再测连续 kill/yank-pop、区域替换、前缀参数、宏中断、递归 minibuffer、isearch 退出、窗口历史、indirect buffer、narrow/widen。覆盖 TTY 和 Cocoa，键盘编码差异单列。
@@ -45,21 +54,26 @@ TextKit 负责排版和输入，Metal 默认绘制。先用同一文档切换 `M
 
 ### D　Scheme 扩展能否独立交付
 
-阅读 [扩展接口](EXTENSIONS.md)。已有命令、键位、局部变量、hooks、faces、overlays、异步命令和在线求值。通用文本属性、advice、递归编辑仍有差距。
-
-首项用公开 API 写一个独立扩展，提供次要模式、局部键位、异步标注、可点击结果页和帮助。启停及重载 100 次，检查残留键位、回调、进程、内存和过期结果。按具体阻塞点补资源归属、卸载与重载失败回退。随后设计本地包清单、依赖版本、按需加载和离线复现。用第二个独立包验证接口。对常见 use-package 配置给出 init.scm 示例，注明不支持的语义。暂缓公共包仓库。
+[扩展接口](EXTENSIONS.md) 已提供 `define-extension!`、事务、求值预算和按需加载。
+用两个独立包验证键位、异步标注、进程和结果页的归属。启停和重载 100 次，
+在一次加载中主动触发错误。核对旧版本能否继续使用、未完成的回调能否及时取消，
+以及另一个包是否不受影响。记录离线安装所需的依赖和最小配置。
 
 ### E　补全、搜索和动作
 
-对照 Vertico、Orderless、Consult、Embark、Corfu、Cape、YASnippet。先复用 cf/minibuffer、orderless、consult、completion 和 lsp-*。当前 LSP 补全主要插入标识符后缀。
-
-首项统一两个来源的候选，支持替换区间、注释、文档、异步取消和一次撤销。随后补候选动作、可逆预览、导出结果、snippet 占位符。验证中文组合输入、UTF-16 范围、慢响应覆盖、空结果和 2 万候选。服务端返回的命令不自动执行。依赖 D 的资源清理接口。
+`project-find-file` 已对连续收窄的查询复用候选集。用十万条路径分别测量首次枚举、
+逐字输入、退格、改写中间字符、切换过滤条件和取消。每次与全量匹配结果核对顺序。
+分别记录 CPU 时间、内存和用户实际等待时间。另测中文组合输入、UTF-16 替换范围、
+旧 LSP 回复、空结果和 snippet 占位符的一次撤销。
 
 ### F　代码开发和大型项目
 
 对照 major modes、Tree-sitter、Eglot、Flymake、Xref、project.el、编译与调试。现有解析器可选，src/core/chez-syntax.cpp 对超过 512 KiB 的输入回退。先验证实际加载的 grammar，比较阈值上下的高亮、缩进和单键成本。
 
-首项用真实 C++ 项目跑打开、输入、定义、引用、诊断、重命名预览、编译、跳错和撤销。再用 Ruby、Swift、Scheme 复测。检查多 buffer 解析缓存、服务重启、旧诊断、跨文件修改冲突。按 A 的数据决定是否做增量解析和可见区更新，避免直接放宽限制。
+为两个真实 C++ 项目用 `project-default!` 配置不同的缩进、构建目录和 clangd 参数。
+分别在有无 C++ grammar 时检查 `#ifndef`、`#define` 和 `#endif`。重复执行 `eglot-ensure`，
+在请求进行中切换项目，核对诊断、重命名预览、格式化、编译跳错和撤销。
+确认同根目录的一项构建结束后可以再次启动，另一个项目的构建持续运行。
 
 ## P2 按实际使用频率推进
 
@@ -73,12 +87,26 @@ TextKit 负责排版和输入，Metal 默认绘制。先用同一文档切换 `M
 
 ## 集成检查
 
-从仓库根目录执行，GUI 目标需要 macOS 图形会话。需要截图时给每次运行指定全新空目录。
+按 [INSTALL](../INSTALL) 配置依赖。在仓库根目录选择对应平台的预设。
+
+```powershell
+# Windows x64 Developer PowerShell
+cmake --preset windows
+cmake --build --preset windows
+ctest --preset windows --output-on-failure
+```
+
+macOS 和 Linux 使用以下命令。
 
 ```sh
 cmake --preset daily
 cmake --build --preset daily
 ctest --preset daily --output-on-failure
+```
+
+以下附加检查需要 macOS 图形会话。真实 SSH 测试要求见 [远程开发](REMOTE.md)。
+
+```sh
 cmake --build --preset daily --target check-chez-metal
 cmake --build --preset daily --target check-emacs-ui
 cmake --build --preset daily --target check-emacs-gui
