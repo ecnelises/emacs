@@ -2,7 +2,7 @@
 ;; Linear literal search over Unicode scalar positions. A match may span
 ;; several pages. Search and replace consume non-overlapping matches.
 (library (cf literal)
-  (export literal-scanner literal-matcher)
+  (export literal-scanner literal-matcher literal-finder)
   (import (chezscheme) (only (cf editor) editor-query))
 
   (define (compile-pattern pattern fold?)
@@ -19,27 +19,29 @@
         (string-set! needle i (char-foldcase (string-ref needle i)))))
     (do ((i 1 (+ i 1))) ((= i n))
       (vector-set! table i (advance (vector-ref table (- i 1)) (string-ref needle i))))
-    ;; With a visitor the result is the length of the prefix to carry
-    ;; forward. A predicate can return on the first hit without a call/cc
-    ;; for every term of every completion candidate.
     (lambda (s start stop offset carry visit)
+      ;; A scanner carries a partial match across pages. Without a
+      ;; visitor return the start of the first hit, or #f on exhaustion.
       (let loop ((i start) (k carry))
-        (if (>= i stop) k
+        (if (>= i stop) (and visit k)
             (let* ((ch (string-ref s i))
                    (next (advance k (if fold? (char-foldcase ch) ch))))
               (cond ((< next n) (loop (+ i 1) next))
-                    ((not visit) n)
+                    ((not visit) (- (+ i 1) n))
                     (else
                      (let ((end (+ offset i 1))) (visit (- end n) end))
                      (loop (+ i 1) 0))))))))
 
-  (define (literal-matcher pattern)
+  (define (literal-finder pattern)
     (let ((scan (compile-pattern pattern #f)) (n (string-length pattern)))
-      (define (match? s start)
-        (and (>= (- (string-length s) start) n) (= (scan s start (string-length s) 0 0 #f) n)))
+      (lambda (s start)
+        (and (>= (- (string-length s) start) n) (scan s start (string-length s) 0 0 #f)))))
+
+  (define (literal-matcher pattern)
+    (let ((find (literal-finder pattern)))
       (case-lambda
-        ((s) (match? s 0))
-        ((s start) (match? s start)))))
+        ((s) (and (find s 0) #t))
+        ((s start) (and (find s start) #t)))))
 
   (define (literal-scanner pattern . options)
     (let ((scan (compile-pattern pattern (and (pair? options) (car options)))))

@@ -1398,9 +1398,12 @@ Press `/` to search actions, open documents, projects and recent files
 together. From a document use `M-x workbench-search` directly. For
 example, search for `action project file` and press Return in a project.
 In the next picker try `ctlgscm !test` for a path like `src/catalog.scm`.
-Each positive term
-can match a subsequence. An exact basename ranks ahead of a basename
-prefix, a path fragment and a scattered match. Exclusions stay literal.
+An exact path comes first. Each positive term favors an exact filename,
+then a filename prefix, a path prefix and a contiguous fragment. For
+fragments the start of a word ranks higher. Scattered letters also
+match, with smaller gaps preferred. Try `src net` to bring files like
+`src/net.cpp` ahead of `src/internet.cpp`. Term order does not matter.
+Exclusions stay literal. Existing profiles need no changes.
 The picker scans up to 250,000 project paths with a soft three-second
 budget after Git enumeration. You can scroll through all matches.
 Partial listings are labelled. Reopening the picker reads the tree again.

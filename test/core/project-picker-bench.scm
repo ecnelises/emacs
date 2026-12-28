@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Manual CPU/allocation probe. Run with --script, the Scheme library
 ;; directory and optionally a real project root, then --enumerate-only
-;; to stop before filtering. No timing assertions.
+;; to stop before filtering. Pass --common instead of a directory for
+;; an input matching 90% of a synthetic project. No timing assertions.
 (import (chezscheme))
 (load-shared-object #f)
 (define root (cadr (command-line)))
@@ -25,19 +26,23 @@
     (lambda (path slot name) (set! rows (cons (cons name path) rows)))
     (lambda () (error 'bench "Incomplete project")) void)
   (reverse rows))
+(define common? (equal? (cddr (command-line)) '("--common")))
 (define rows
-  (if (pair? (cddr (command-line)))
+  (if (and (not common?) (pair? (cddr (command-line))))
       (let ((directory (caddr (command-line))))
         (collect)
         (measure 'enumeration (lambda () (enumerate directory))))
       (map (lambda (n)
-             (cons (format "src/module_~a/~a.cpp" n (if (zero? (modulo n 40)) "network" "buffer")) n))
+             (cons (format "~a_~a/~a.cpp" (if (and common? (>= n 90000)) "lib/plugin" "src/module")
+                           n (if (zero? (modulo n 40)) "network" "buffer")) n))
            (iota 100000))))
 (when (and (pair? (cddr (command-line))) (equal? (cdddr (command-line)) '("--enumerate-only")))
   (printf "~a files\n" (length rows))
   (exit 0))
-(define forward '("n" "ne" "net" "netw" "netwo" "networ" "network"))
-(define backward '("networ" "netwo" "netw" "net" "ne" "n" ""))
+(define word (if common? "src/modu" "network"))
+(define (prefix-at i) (substring word 0 i))
+(define forward (map prefix-at (cdr (iota (+ (string-length word) 1)))))
+(define backward (map prefix-at (reverse (iota (string-length word)))))
 (define (round!)
   (collect)
   (let ((pick (measure 'prepare (lambda () (path-filter rows)))))
@@ -51,7 +56,10 @@
     (measure 'initial (lambda () (run '(""))))
     (let* ((hits (measure 'typing (lambda () (run forward))))
            (back (measure 'backspace (lambda () (run backward)))))
-      (unless (equal? (cdr (reverse hits)) (list-head back 6)) (error 'bench "Unexpected result count")))
+      (unless (equal? (cdr (reverse hits)) (list-head back (- (length hits) 1)))
+        (error 'bench "Unexpected result count" hits back))
+      (when (and common? (not (for-all (lambda (n) (= n 90000)) hits)))
+        (error 'bench "Wrong common-prefix count" hits)))
     (measure 'replace (lambda () (run '("src" "src !net" "src !buf" "buff" "bufer" "buffer"))))))
-(printf "~a paths, seven characters each way\n" (length rows))
+(printf "~a paths, type ~a and backspace\n" (length rows) word)
 (do ((i 0 (+ i 1))) ((= i 5)) (round!))

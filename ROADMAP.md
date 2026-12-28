@@ -13,8 +13,9 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Browse XML elements in Imenu. The optional [nxml-tools](scheme/DAILY.md#xml-elements)
   package wraps selections, renames paired tags and expands selections
   from attribute values to enclosing elements.
-- **Project work.** The project picker merges sorted Git paths,
-  narrows earlier results and restores recent matches on backspace.
+- **Project work.** The project picker merges sorted Git paths, favors
+  filename and word starts, narrows earlier results and restores recent
+  matches on backspace.
   Type ahead or press `C-g` while local project files are being read.
   Win32 and GTK request labels as rows become visible and show the
   match count without limiting how far you can scroll.
@@ -62,7 +63,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Protect edits during failures | [Save checks](scheme/AGENT-PLAN.md) cover interrupted replacement, competing writers, file limits and full Linux volumes. Check quota exhaustion on native Windows and macOS. |
 | 1 | Keep panes stable | Win32 and GTK tests cover switching tabs and panes during composition. Check native candidate placement and mouse selection with zoom, line numbers, Org and term on each desktop. |
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
-| 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check ranking and input latency when common prefixes match most files. |
+| 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Reduce time to the first usable results while preserving traversal order and cancellation. |
 | 2 | Improve build and review workflows | Check diagnostics from multiple build tools running under parallel Make. Review conflicts involving renames across worktrees. |
 
 ## Longer term

@@ -28,26 +28,39 @@
       (do ((i 0 (+ i 1))) ((= i (string-length label)) label)
         (when (eq? 'Cc (char-general-category (string-ref label i))) (string-set! label i #\space)))))
 
-  ;; After an exact path, prefer an exact basename, a basename prefix and a
-  ;; contiguous path fragment, in that order. Fall back to an ordered
-  ;; subsequence per term. Exclusions are always literal.
+  ;; Rank contiguous hits before scattered ones. Among literal path
+  ;; fragments, the start of a component beats an interior match. For
+  ;; subsequences, walk back from the first end to discount any earlier
+  ;; loose start. Stop after six skips, since larger gaps share a bucket.
   (define (path-term w)
-    (let ((n (string-length w)) (test (compile-word w)))
-      (if (and (> n 1) (char=? (string-ref w 0) #\!))
-          (lambda (s base) (and (test s) 0))
+    (define n (string-length w))
+    (define (literal-rank s i)
+      (cond ((zero? i) 3)
+            ((memv (string-ref s (- i 1)) '(#\/ #\- #\_ #\. #\space)) 4)
+            (else 5)))
+    (define (gap-rank s end)
+      (let loop ((i (- end 1)) (k (- n 1)) (gaps 0))
+        (cond ((> gaps 6) 8)
+              ((negative? k) (if (<= gaps 2) 6 7))
+              ((char=? (string-ref s i) (string-ref w k)) (loop (- i 1) (- k 1) gaps))
+              (else (loop (- i 1) k (+ gaps 1))))))
+    (if (and (> n 1) (char=? (string-ref w 0) #\!))
+        (let ((test (compile-word w))) (lambda (s base) (and (test s) 0)))
+        (let ((literal (literal-finder w)))
           (lambda (s base)
             (cond ((and (<= (+ base n) (string-length s))
                         (let prefix ((i 0))
                           (or (= i n) (and (char=? (string-ref w i) (string-ref s (+ base i)))
                                            (prefix (+ 1 i))))))
-                   (if (= (+ base n) (string-length s)) 0 1))
-                  ;; A failed subsequence cannot have a literal match.
-                  ;; A contiguous first hit is already optimal. Only a
-                  ;; gapped hit needs the full literal search for a later,
-                  ;; higher-ranked occurrence (for example a/ab).
+                   (if (= (+ base n) (string-length s)) 1 2))
                   (else
                    (let loop ((i 0) (k 0) (first 0))
-                     (cond ((= k n) (if (or (= (- i first) n) (test s (+ first 1))) 2 3))
+                     (cond ((= k n)
+                            (cond ((= (- i first) n) (literal-rank s first))
+                                  ;; A later contiguous match outranks a gapped first hit.
+                                  ((literal s (+ first 1)) => (lambda (at) (literal-rank s at)))
+                                  ((<= (- i first n) 2) 6)
+                                  (else (gap-rank s i))))
                            ((> (- n k) (- (string-length s) i)) #f)
                            ((char=? (string-ref s i) (string-ref w k))
                             (loop (+ i 1) (+ k 1) (if (zero? k) i first)))
@@ -97,12 +110,13 @@
     ;; Bound both the query count and total cached row count. Empty and
     ;; very selective queries must not leave an unbounded string history.
     (define (remember! result)
-      (define (keep rest left space)
+      (define (keep rest left space previous)
         (if (or (null? rest) (zero? left)) '()
-            (let ((size (vector-length (path-result-labels (car rest)))))
+            (let* ((labels (path-result-labels (car rest)))
+                   (size (if (eq? labels previous) 0 (vector-length labels))))
               (if (> size space) '()
-                  (cons (car rest) (keep (cdr rest) (- left 1) (- space size)))))))
-      (set! recent (keep (cons result recent) 8 (* n 2)))
+                  (cons (car rest) (keep (cdr rest) (- left 1) (- space size) labels))))))
+      (set! recent (keep (cons result recent) 8 (* n 2) #f))
       result)
     (define (candidates q)
       (fold-left
@@ -118,39 +132,64 @@
       (define tests (map path-term words))
       ;; Extending an exclusion can reintroduce previously hidden files.
       (define narrow? (not (exists (lambda (w) (char=? #\! (string-ref w 0))) words)))
-      (define subset (candidates q))
+      ;; Ranks and indices describe the last computed query in traversal
+      ;; order. Cache hits leave both untouched. Extending a single plain
+      ;; word cannot promote a non-prefix to a basename or path prefix.
+      (define k (- (string-length q) 1))
+      (define prior
+        (and (pair? recent) (> k 0) narrow? (pair? words) (null? (cdr words))
+             (string=? q (car words))
+             (string=? (substring q 0 k) (path-result-query (car recent)))
+             (car recent)))
+      (define last (and prior (string-ref q k)))
+      (define subset (if prior (path-result-indices prior) (candidates q)))
       (define limit (if subset (vector-length subset) n))
-      (define offsets (make-vector 5 0))
+      (define buckets (if (and (pair? tests) (pair? (cdr tests))) 81 9))
+      (define offsets (make-vector buckets 0))
       (define survivors 0)
-      (define (score row)
+      (define stable? prior)
+      (define (score row old)
         (let ((s (vector-ref row 0)) (base (vector-ref row 1)))
-          (cond ((null? tests) 0)
-                ((string=? s q) 0)
+          (cond ((and (eqv? old 2) (char=? last (string-ref s (+ base k))))
+                 (if (= (+ base k 1) (string-length s)) (if (zero? base) 0 1) 2))
+                ((and (eqv? old 3) (char=? last (string-ref s k)))
+                 (if (= (+ k 1) (string-length s)) 0 3))
+                ((or (null? tests) (string=? s q)) 0)
+                ((null? (cdr tests))
+                 (let ((rank ((car tests) s base))) (and rank (max rank 1))))
                 (else
-                 (let loop ((rest tests) (rank 0))
-                   (if (null? rest) (+ rank 1)
-                       (let ((k ((car rest) s base)))
-                         (and k (loop (cdr rest) (max rank k))))))))))
+                 ;; Break a tie on the weakest term by the strongest.
+                 ;; A shared directory should not bury a filename hit.
+                 (let loop ((rest tests) (worst 0) (best 8))
+                   (if (null? rest) (if (zero? worst) 1 (+ (* worst 9) best))
+                       (let ((rank ((car rest) s base)))
+                         (and rank (loop (cdr rest) (max worst rank)
+                                         (if (zero? rank) best (min best rank)))))))))))
       (do ((i 0 (+ i 1))) ((= i limit))
+        ;; Read the previous score before compacting survivors in place.
         (let* ((j (if subset (vector-ref subset i) i))
-               (rank (score (vector-ref entries j))))
+               (old (and prior (bytevector-u8-ref ranks i)))
+               (rank (score (vector-ref entries j) old)))
+          (unless (eqv? rank old) (set! stable? #f))
           (when rank
             (vector-set! indices survivors j)
             (bytevector-u8-set! ranks survivors rank)
             (vector-set! offsets rank (+ 1 (vector-ref offsets rank)))
             (set! survivors (+ 1 survivors)))))
-      (let ((labels (make-vector survivors)) (targets (make-vector survivors))
-            (ids (and narrow? (< survivors n) (make-vector survivors))))
-        (do ((i 1 (+ i 1))) ((= i 5))
-          (vector-set! offsets i (+ (vector-ref offsets i) (vector-ref offsets (- i 1)))))
-        (do ((i (- survivors 1) (- i 1))) ((negative? i))
-          (let* ((id (vector-ref indices i)) (row (vector-ref entries id))
-                 (rank (bytevector-u8-ref ranks i)) (j (- (vector-ref offsets rank) 1)))
-            (when ids (vector-set! ids i id))
-            (vector-set! offsets rank j)
-            (vector-set! labels j (vector-ref row 2))
-            (vector-set! targets j (vector-ref row 3))))
-        (remember! (make-path-result q ids labels targets))))
+      (if stable?
+          (remember! (make-path-result q subset (path-result-labels prior) (path-result-targets prior)))
+          (let ((labels (make-vector survivors)) (targets (make-vector survivors))
+                (ids (and narrow? (< survivors n) (make-vector survivors))))
+            (do ((i 1 (+ i 1))) ((= i buckets))
+              (vector-set! offsets i (+ (vector-ref offsets i) (vector-ref offsets (- i 1)))))
+            (do ((i (- survivors 1) (- i 1))) ((negative? i))
+              (let* ((id (vector-ref indices i)) (row (vector-ref entries id))
+                     (rank (bytevector-u8-ref ranks i)) (j (- (vector-ref offsets rank) 1)))
+                (when ids (vector-set! ids i id))
+                (vector-set! offsets rank j)
+                (vector-set! labels j (vector-ref row 2))
+                (vector-set! targets j (vector-ref row 3))))
+            (remember! (make-path-result q ids labels targets)))))
     (lambda (query)
       (let* ((q (path-query query))
              (result (or (and (string=? q "") (force initial))

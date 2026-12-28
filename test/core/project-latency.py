@@ -2,6 +2,8 @@
 """Manual terminal latency probe, with a file inside a large Git worktree.
 
 Run with --embedded, the editor, its Scheme directory and the file.
+An optional final ASCII argument types a common prefix one character at
+a time, then deletes it. Wait for each result before sending another key.
 The PTY uses a temporary home and opens the supplied file without saving.
 """
 from pathlib import Path
@@ -15,8 +17,24 @@ from editor_pty import cancel, editor
 start = Path(sys.argv[4]).resolve(strict=True)
 if not start.is_file():
     raise ValueError("Expected a file inside a test project")
+query = sys.argv[5] if len(sys.argv) > 5 else "s"
+if not query or not query.isascii() or not query.isprintable() or len(query) > 64:
+    raise ValueError("Use a nonempty printable ASCII prefix of at most 64 characters")
 find = b"\x18pf"
 elapsed = {"list": [], "cancel": [], "filter": [], "backspace": []}
+per_key = {"filter": [], "backspace": []}
+
+
+def type_prefix(backward=False):
+    name = "backspace" if backward else "filter"
+    begin = perf_counter()
+    for i in (reversed(range(len(query))) if backward else range(len(query))):
+        key = b"\x7f" if backward else query[i].encode()
+        expected = query[:i] if backward else query[:i + 1]
+        t = perf_counter()
+        send(key, b"Filter: " + expected.encode(), 10)
+        per_key[name].append(round((perf_counter() - t) * 1000, 2))
+    elapsed[name].append(round((perf_counter() - begin) * 1000, 2))
 
 
 def measure(name, keys, marker):
@@ -32,8 +50,8 @@ with TemporaryDirectory() as tmp:
             data = measure("list", find, b"Filter: ")
             if b"Files 1/" not in data:
                 raise AssertionError(data[-400:])
-            measure("filter", b"s", b"Filter: s")
-            measure("backspace", b"\x7f", b"Filter: ")
+            type_prefix()
+            type_prefix(backward=True)
             send(cancel, b"Cancelled")
             send(find, b"Reading project files")
             # Alternate the Git query and the subsequent path checks.
@@ -44,3 +62,6 @@ with TemporaryDirectory() as tmp:
                 raise AssertionError("Scan already complete. Try a larger project.")
 for name, samples in elapsed.items():
     print(name, "ms", samples, "median", median(samples), "max", max(samples))
+for name, samples in per_key.items():
+    print(name, len(samples), "keys, ms each, median", median(samples),
+          "p95", sorted(samples)[(len(samples) * 95 - 1) // 100], "max", max(samples))

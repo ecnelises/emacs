@@ -86,6 +86,36 @@
 (let ((search (path-filter '(("x/abxba" . gap) ("x/aaba.c" . later) ("aba.c" . prefix)))))
   (let-values (((labels targets n) (search "aba")))
     (check '#(prefix later gap) targets)))
+;; Preserve traversal order within a quality bucket. Compact matches
+;; beat large gaps, but neither can outrank a contiguous component.
+(let ((search (path-filter '(("a/long-folder/b" . loose) ("foo/cab.cc" . interior)
+                             ("notes/a----b.cc" . spaced) ("pkg/a-b" . tight)
+                             ("z/use_ab.cc" . boundary) ("x/ab/c" . directory)
+                             ("ab/main.cc" . root) ("x/ab.cpp" . prefix)
+                             ("z/ab" . basename) ("ab" . exact)))))
+  (let-values (((labels targets n) (search "ab")))
+    (check '#(exact basename prefix root boundary directory interior tight spaced loose) targets)))
+(let ((search (path-filter '(("src/old-net.cc" . fragment) ("src/net.c" . prefix)
+                             ("src/net" . exact) ("lib/net" . elsewhere)))))
+  (for-each
+    (lambda (query)
+      (let-values (((labels targets n) (search query)))
+        (check '#(exact prefix fragment) targets)))
+    '("src net" "net src" "src net !lib")))
+(let* ((rows (append '(("scripts/second" . old-prefix) ("src/sc" . basename)
+                       ("src/src" . both) ("src" . exact) ("src/script.c" . script)
+                       ("src/苹果.cc" . chinese) ("a/ßfile.cc" . expanded))
+                     (map (lambda (i) (cons (format "src/module_~a/test.c" i) i)) (iota 450))))
+       (cached (path-filter rows)))
+  (define (result f q) (call-with-values (lambda () (f q)) list))
+  (for-each (lambda (q) (check (result (path-filter rows) q) (result cached q)))
+            '("s" "sr" "src" "src/" "src/m" "src/mo" "src/mod" "src/modu"
+              "src/modul" "src/mo" "src/mod" "src/mo" "src/map" "src/m" "src"
+              "src/苹" "src/苹果" "sr" "src/ !test" "src/ !tests" "s" "ss" "ssf"
+              "sc" "scr" "scri" "script" "scripts" "scripts/" "z" "zz" "zzz" ""))
+  (let* ((a (result cached "src/m")) (b (result cached "src/mo")))
+    (check #t (eq? (car a) (car b)))
+    (check #t (eq? (cadr a) (cadr b)))))
 (let ((one (make-progress-reader)) (two (make-progress-reader)))
   (define (send read s)
     (let ((b (string->utf8 s))) (read b (bytevector-length b))))
