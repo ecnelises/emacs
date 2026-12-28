@@ -32,7 +32,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | --- | --- | --- |
 | 1 | Protect edits during failures | Interrupt a save, a batch rename and a remote write. Reopen the files and verify the saved and recoverable versions. |
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
-| 1 | Exercise SSH across systems | Edit a Linux project from Windows and macOS. Follow a clangd definition, jump to a compiler error, then reconnect after a conflicting change. |
+| 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Test interrupted writes over a delayed connection. |
 | 2 | Keep large projects responsive | Measure cold enumeration, filtering, backspace and cancellation separately. Compare the top matches and input latency with 100,000 paths. |
 | 2 | Improve build and review workflows | Check diagnostics from separate build directories. Retest partial staging after an external edit. |
 | 2 | Make extensions easy to maintain | Reload a package with pending work. Check cleanup, failed reload recovery and isolation between projects. |

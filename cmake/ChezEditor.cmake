@@ -454,11 +454,15 @@ if(BUILD_TESTING AND UNIX)
       endfunction()
       chez_remote_workflow(remote-editor remote)
       chez_remote_workflow(remote-code remote-code)
-      if(APPLE)
+      if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         # Explicit opt-in. This starts a single local OpenSSH session.
         add_custom_target(check-emacs-openssh
           COMMAND "${CHEZ_TEST_PYTHON}" "${PROJECT_SOURCE_DIR}/test/core/openssh-workflow.py"
             --embedded "$<TARGET_FILE:emacs>" "${chez_share}" "$<TARGET_FILE:emacs-remote>"
+          DEPENDS emacs emacs-remote USES_TERMINAL VERBATIM)
+        add_custom_target(check-emacs-openssh-project
+          COMMAND "${CHEZ_TEST_PYTHON}" "${PROJECT_SOURCE_DIR}/test/core/openssh-workflow.py"
+            --project "$<TARGET_FILE:emacs>" "${chez_share}" "$<TARGET_FILE:emacs-remote>"
           DEPENDS emacs emacs-remote USES_TERMINAL VERBATIM)
       endif()
     endif()

@@ -8,7 +8,7 @@
           editor-display! automatic-completion! automatic-completion? focus-mode? display-options set-display-option!
           focus-unit! focus-unit install-theme! theme-writer
           editor-formatter! editor-runner! editor-server! editor-debug-adapter!
-          editor-remote-server! editor-remote-helper! editor-tool editor-file-mode!
+          editor-remote-server! editor-remote-helper! editor-ssh-config! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
           editor-mode! editor-interpreter! registered-modes mode-for-file mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme) (cf scope) (cf budget) (cf timing))
@@ -166,10 +166,16 @@
   (define (editor-runner! mode action . argv)
     (unless (memq action '(run test repl)) (error 'editor-runner! "Expected run, test or repl" action))
     (tool! action mode argv))
+  ;; The SSH client reads a local, trusted file. The helper runs on
+  ;; the remote POSIX host even when the editor runs on Windows.
+  (define (editor-ssh-config! path)
+    (unless (and (string? path) (path-absolute? path))
+      (error 'editor-ssh-config! "Expected an absolute local OpenSSH configuration path"))
+    (tool! 'remote 'ssh-config (list path)))
   ;; OpenSSH passes its command through a remote shell. Accept only
   ;; a literal absolute path here, never options or a command line.
   (define (editor-remote-helper! path)
-    (unless (and (string? path) (path-absolute? path)
+    (unless (and (string? path) (> (string-length path) 1) (char=? (string-ref path 0) #\/)
                  (for-all (lambda (c) (or (char<=? #\a c #\z) (char<=? #\A c #\Z)
                                           (char<=? #\0 c #\9) (memv c '(#\/ #\. #\- #\_ #\+))))
                           (string->list path)))

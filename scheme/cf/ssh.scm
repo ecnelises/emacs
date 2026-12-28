@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf ssh)
   (export ssh-project-uri ssh-parent-uri ssh-request ssh-endpoint ssh-command ssh-quote)
-  (import (chezscheme) (cf files) (only (cf source) find-string))
+  (import (chezscheme) (cf files) (only (cf source) find-string) (only (cf hooks) editor-tool))
 
   (define (ssh-endpoint uri)
     (define start (if (native-ssh-path? uri) 13 6))
@@ -44,9 +44,13 @@
         (string-for-each (lambda (c) (if (char=? c #\') (display "'\\''") (write-char c))) s)
         (display "'"))))
   (define (ssh-command host program)
-    (list "ssh" "-T" "-oBatchMode=yes" "-oStrictHostKeyChecking=yes"
-          "-oClearAllForwardings=yes" "-oForwardAgent=no" "-oConnectTimeout=8"
-          "--" host program))
+    (define config (editor-tool 'remote 'ssh-config))
+    (when (and config (not (file-regular? (car config))))
+      (error 'ssh "Missing OpenSSH configuration. Check editor-ssh-config!" (car config)))
+    (append '("ssh" "-T" "-oBatchMode=yes" "-oStrictHostKeyChecking=yes"
+              "-oClearAllForwardings=yes" "-oForwardAgent=no" "-oConnectTimeout=8")
+            (if config (cons "-F" config) '())
+            (list "--" host program)))
   (define (count s) (bytevector-length (string->utf8 s)))
   ;; The only remote command is the bundled helper. Neither the path nor
   ;; the two documents go through a shell or appear in the argument list.

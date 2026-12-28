@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Select a separate OpenSSH client configuration in `init.scm` with
+  `editor-ssh-config!`. Windows clients accept POSIX helper paths.
 - Reuse recent project file matches on backspace and reduce the cost
   of preparing large file lists. Matching and ranking stay the same.
 - Run several local builds and tests in one project. Use `C-x p B` to

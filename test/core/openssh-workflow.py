@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Opt-in macOS test using the actual OpenSSH client, server and ER3 helper."""
+"""Opt-in desktop test using the actual OpenSSH client, server and ER3 helper."""
+import json
 import os
+import pwd
 from pathlib import Path
+import shutil
 import shlex
 import socket
 import subprocess
@@ -14,7 +17,7 @@ import time
 TARGET = "测试 file.txt"
 
 
-def proxy():
+def proxy(sshd):
     # macOS session setup needs a peer address. Only give sshd the
     # connected socket, after closing the transient loopback listener.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
@@ -31,7 +34,7 @@ def proxy():
         client.shutdown(socket.SHUT_WR)
 
     with client, peer, subprocess.Popen(
-        ["/usr/sbin/sshd", "-i", "-e", "-f", "server.conf"], stdin=peer, stdout=peer
+        [sshd, "-i", "-e", "-f", "server.conf"], stdin=peer, stdout=peer
     ) as server:
         peer.close()
         threading.Thread(target=upload, daemon=True).start()
@@ -52,16 +55,28 @@ def proxy():
         server.wait(timeout=3)
 
 
-def workflow(root):
-    from editor_pty import editor, save, undo
+def client_path(path, windows):
+    if not windows:
+        return str(path)
+    return subprocess.check_output(["wslpath", "-m", str(path)], text=True).strip()
 
-    helper = Path(sys.argv[4]).resolve(strict=True)
+
+def fixture(root, local, forced):
+    windows = root != local
     # Use a private directory under the current user's home. OpenSSH
     # checks the parent directories of AuthorizedKeysFile as well.
-    for name in ("host", "client"):
-        subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519",
-                        "-f", root / name, "-N", ""], check=True)
-    (root / "known").write_text("fixture " + (root / "host.pub").read_text())
+    subprocess.run(["/usr/bin/ssh-keygen", "-q", "-t", "ed25519",
+                    "-f", root / "host", "-N", ""], check=True)
+    # Let the native client create its key with the required Windows
+    # permissions. Only the public part crosses the filesystem boundary.
+    keygen = shutil.which("ssh-keygen.exe") if windows else "/usr/bin/ssh-keygen"
+    if not keygen:
+        raise SystemExit("Windows OpenSSH must be on the WSL interoperability PATH")
+    subprocess.run([keygen, "-q", "-t", "ed25519", "-f", client_path(local / "client", windows),
+                    "-N", ""], cwd=local, check=True)
+    if windows:
+        shutil.copyfile(local / "client.pub", root / "client.pub")
+    (local / "known").write_text("fixture " + (root / "host.pub").read_text())
     (root / "server.conf").write_text(f"""HostKey "{root}/host"
 AuthorizedKeysFile "{root}/client.pub"
 AuthenticationMethods publickey
@@ -71,26 +86,48 @@ PermitRootLogin no
 PermitUserRC no
 DisableForwarding yes
 PermitTTY no
-ForceCommand {shlex.quote(str(helper))} --workspace
+ForceCommand {shlex.join(map(str, forced))}
 """)
-    command = shlex.join([sys.executable, str(Path(__file__).resolve()), "--proxy"])
-    (root / "client.conf").write_text(f"""Host fixture
+    sshd = Path(os.environ.get("REV_TEST_SSHD", "/usr/sbin/sshd")).resolve(strict=True)
+    proxy_args = [sys.executable, str(Path(__file__).resolve()), "--proxy", str(sshd)]
+    if windows:
+        # Only the client runs on Windows. The private server and project
+        # stay on the Linux filesystem. No edits to either user's SSH files.
+        command = subprocess.list2cmdline(
+            ["wsl.exe", "-d", os.environ["WSL_DISTRO_NAME"], "--cd", str(root),
+             "--exec", *proxy_args])
+    else:
+        command = shlex.join(proxy_args) + " 2>server.log"
+    config = local / "client fixture.conf"
+    config.write_text(f"""Host fixture
+    User {pwd.getpwuid(os.getuid()).pw_name}
     IdentitiesOnly yes
     IdentityAgent none
-    IdentityFile "{root}/client"
-    UserKnownHostsFile "{root}/known"
-    GlobalKnownHostsFile /dev/null
-    ProxyCommand {command} 2>server.log
+    IdentityFile "{client_path(local / 'client', windows)}"
+    UserKnownHostsFile "{client_path(local / 'known', windows)}"
+    GlobalKnownHostsFile none
+    ProxyCommand {command}
 """)
-    wrapper = root / "ssh"
-    wrapper.write_text('#!/bin/sh\nexec /usr/bin/ssh -F client.conf "$@" 2>client.log\n')
-    wrapper.chmod(0o700)
+    return f"(editor-ssh-config! {json.dumps(client_path(config, windows), ensure_ascii=False)})"
+
+
+def workflow(root):
+    from editor_pty import editor, save, undo
+
+    helper = Path(sys.argv[4]).resolve(strict=True)
+    profile = fixture(root, root, [helper, "--workspace"])
     target = root / TARGET
     original = "original 😀\n" + "正文\n" * 5000
     target.write_bytes(original.encode())
-    with editor(root / "local.txt", "", PATH=f"{root}:/usr/bin:/bin") as (send, _):
-        send(b"\x18\x06ssh+native://fixture" + str(target).encode() + b"\r",
-             b"Opened native SSH file", 10)
+    with editor(root / "local.txt", "", profile) as (send, _):
+        try:
+            send(b"\x18\x06ssh+native://fixture" + str(target).encode() + b"\r",
+                 b"Opened native SSH file", 10)
+        except AssertionError:
+            path = root / "server.log"
+            if path.exists():
+                print(path.read_text(errors="replace")[-1024:], file=sys.stderr)
+            raise
         send("首".encode() + save, b"Saved SSH file")
         assert target.read_bytes() == ("首" + original).encode()
         send(undo + save, b"Saved SSH file")
@@ -141,11 +178,67 @@ ForceCommand {shlex.quote(str(helper))} --workspace
     print("Local OpenSSH, paged read, guarded saves, lost replies, undo, conflict and reconnect passed")
 
 
+def project_command(project, helper, clangd):
+    # Use only the fixture's executables and directory. Do not evaluate
+    # shell text received from the SSH client.
+    args = shlex.split(os.environ["SSH_ORIGINAL_COMMAND"])
+    if args in (["emacs-remote", "--workspace"], ["emacs-remote", "--job"]):
+        os.execv(helper, [helper, args[1]])
+    if (len(args) == 9 and args[:3] == ["unset", "CDPATH;", "cd"] and
+            args[3].rstrip("/") == project and
+            args[4:] == ["&&", "exec", "clangd", "--background-index=false", "--enable-config=false"]):
+        os.chdir(project)
+        os.execv(clangd, [clangd, *args[7:]])
+    raise SystemExit("Unexpected project command")
+
+
+def project_workflow(root, local):
+    windows = root != local
+    editor, share, helper = [Path(p).resolve(strict=True) for p in sys.argv[2:5]]
+    clangd = shutil.which("clangd")
+    if not clangd or not shutil.which("c++"):
+        raise SystemExit("The project test needs clangd and c++ on the Linux or macOS host")
+    project = root / "项目 with spaces"
+    project.mkdir(mode=0o700)
+    main = '#include "answer.hpp"\nint main() { return answer; }\n'
+    (project / "main.cpp").write_text(main)
+    (project / "answer.hpp").write_text("constexpr int answer = 42;\n")
+    (project / "broken.cpp").write_text("int broken = ;\n")
+    forced = [sys.executable, Path(__file__).resolve(), "--project-command", project, helper, clangd]
+    settings = fixture(root, local, forced)
+    profile = local / "init.scm"
+    profile.write_text((share / "init.scm").read_text() + "\n" + settings + """
+(editor-remote-server! 'cpp "clangd" "--background-index=false" "--enable-config=false")
+""")
+    script = local / "check.scm"
+    shutil.copyfile(Path(__file__).with_name("openssh-project.scm"), script)
+    try:
+        subprocess.run([editor, "--script", client_path(script, windows), client_path(share, windows),
+                        client_path(profile, windows), str(project)], check=True, cwd=local, timeout=120)
+    except subprocess.SubprocessError:
+        log = root / "server.log"
+        if log.exists():
+            print(log.read_text(errors="replace")[-1024:], file=sys.stderr)
+        raise
+    assert (project / "main.cpp").read_text() == main
+    assert (project / "answer.hpp").read_text() == "// 中文 😀\nconstexpr int answer = 42;\n"
+    assert (project / "broken.cpp").read_text() == "int changed;\n"
+
+
 if __name__ == "__main__":
     if os.geteuid() == 0:
         raise SystemExit("Run the OpenSSH test as an ordinary user")
-    if sys.argv[1:] == ["--proxy"]:
-        proxy()
+    if sys.argv[1] == "--proxy":
+        proxy(sys.argv[2])
+    elif sys.argv[1] == "--project-command":
+        project_command(*sys.argv[2:])
     else:
-        with TemporaryDirectory(prefix="chez-ssh-", dir=Path.home() / "Library/Caches") as temp:
-            workflow(Path(temp))
+        parent = Path.home() / "Library/Caches" if sys.platform == "darwin" else Path.home()
+        with TemporaryDirectory(prefix=".rev-ssh-", dir=parent) as temp:
+            if sys.argv[1] == "--wsl-client":
+                with TemporaryDirectory(prefix="ssh-", dir=Path(sys.argv[2]).resolve().parent) as local:
+                    project_workflow(Path(temp), Path(local))
+            elif sys.argv[1] == "--project":
+                project_workflow(Path(temp), Path(temp))
+            else:
+                workflow(Path(temp))

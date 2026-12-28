@@ -25,7 +25,7 @@ capability during the handshake.
 
 Build from the same revision on a macOS or Linux host with CMake,
 Ninja and a C++23 compiler. Saving requires `getentropy`. This target
-does not require Chez. The local regression run used macOS.
+does not require Chez. The helper uses POSIX paths on all clients.
 
 ```sh
 cmake --preset core
@@ -45,6 +45,22 @@ reload with `C-c , R`.
 (import (cf hooks))
 (editor-remote-helper! "/opt/editor/bin/emacs-remote")
 ```
+
+Existing profiles use your normal OpenSSH configuration. To keep
+editor hosts in a separate **trusted local file**, add the following
+to `init.scm`. This passes the path as one `ssh -F` argument for file
+access, jobs, terminals and language servers. On Windows, use a local
+path such as `C:/Users/me/.ssh/rev.conf`. Paths inside the remote
+project and the helper setting still start with `/`.
+
+```scheme
+(import (cf hooks))
+(editor-ssh-config! (path-build (path-build (getenv "HOME") ".ssh") "rev.conf"))
+```
+
+Disconnect existing sessions and reload the profile after switching
+configurations. OpenSSH options such as `ProxyCommand` can run local
+programs. Keep this file under your control.
 
 This is a single helper setting across hosts. The editor never uploads
 or installs binaries automatically. For the normal file and job protocols
@@ -259,6 +275,36 @@ completion during delayed replies, directory and literal search, Git,
 job confirmation, interruption, terminal resumption, diagnostic navigation,
 project replacement and,
 where available, a real C++ compiler fix/rebuild and clangd navigation.
+
+### Real OpenSSH checks
+
+On Linux or macOS, run as an ordinary user with `ssh`, `ssh-keygen`
+and `sshd` installed. Set `REV_TEST_SSHD` to an absolute server path
+if it is outside `/usr/sbin`. These opt-in tests create temporary keys,
+a private project and a connected loopback socket. They leave your SSH
+configuration alone. The first test drops an acknowledgement after a
+save. The second uses `clangd` and `c++` for navigation and conflicting
+edits across a reconnect.
+
+```sh
+cmake --build --preset daily --target check-emacs-openssh
+cmake --build --preset daily --target check-emacs-openssh-project
+```
+
+To test the native Windows client against a Linux helper, run the
+following in WSL with interoperability enabled and Windows OpenSSH on
+PATH. Set `win` to the mounted Windows build directory. Run this from
+the Linux source tree with the `daily` helper already built.
+
+```sh
+win=/mnt/c/src/revemacs/out/windows
+python3 test/core/openssh-workflow.py --wsl-client \
+  "$win/revemacs.exe" "$win/share/chez-emacs" out/daily/emacs-remote
+```
+
+The fixture runs the editor's project commands and Windows OpenSSH.
+This verifies the transport and editing state on one machine. It
+does not measure network latency or exercise graphical input.
 
 The [save benchmark](REMOTE-BENCH.md) also times 20 diagnostic jumps
 between two open, small source files. A macOS arm64 Release run on
