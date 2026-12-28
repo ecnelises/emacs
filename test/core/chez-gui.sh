@@ -34,7 +34,7 @@ fi
 printf '😀x你中\n😀x你中' | cmp - "$dir/one.scm"
 printf 'test\ntest\ntest' | cmp - "$dir/two.new.scm"
 printf external | cmp - "$dir/two"
-printf '* DONE 计划🌟 [1/1]\n- [X] 中文 😀 [X]\n' | cmp - "$dir/two.org"
+printf '* DONE 计划🌟 [1/1]\n- [X] 中文 😀 [X]\n* TODO 输入示例\n' | cmp - "$dir/two.org"
 for draft in "$dir"/state/*/*.draft; do
     test ! -e "$draft"
 done

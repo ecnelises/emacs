@@ -1089,13 +1089,19 @@ cf_gui_test (const char *scratch)
             key (w, @"c", 8, NSEventModifierFlagControl);
             key (w, @"c", 8, NSEventModifierFlagControl); break;
           case 188:
-            CHECK (w.documentEdited && [v.string containsString:@"* TODO 输入示例"]);
+            // Finishing capture saves a clean target. Make a separate
+            // edit to exercise cancellation and discard on quit.
+            CHECK (!w.documentEdited && [v.string containsString:@"* TODO 输入示例"]);
+            [v insertText:@"unsaved" replacementRange:v.selectedRange];
+            break;
+          case 189:
+            CHECK (w.documentEdited && [v.string containsString:@"unsaved"]);
             key (w, @"x", 7, NSEventModifierFlagControl);
             key (w, @"q", 12, cmd); break;
-          case 189:
-            CHECK (prompts == 12 && w.documentEdited && [v.string containsString:@"* TODO 输入示例"]);
-            key (w, @"q", 12, cmd); break;
           case 190:
+            CHECK (prompts == 12 && w.documentEdited && [v.string containsString:@"unsaved"]);
+            key (w, @"q", 12, cmd); break;
+          case 191:
             NSLog (@"Confirmed quit returned to the editor");
             exit (18);
           }
