@@ -25,6 +25,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Wdired records a recovery plan for interrupted renames. Reopen a
   local draft with `M-x recover-file` or save it with `recover-file-as`.
   Press `h` on a modified file in Magit status to review and stage hunks.
+  Review both paths of a staged rename and resolve conflicts in a
+  linked worktree without touching the primary checkout's index.
   Term buffers share the pane layout with source files.
 - **Remote development.** [SSH projects](scheme/REMOTE.md) support
   browsing, editing, search, builds and language servers through a
@@ -45,7 +47,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
 | 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check native picker latency and ranking when common prefixes match most files. |
-| 2 | Improve build and review workflows | Exercise mixed Ninja and recursive Make output with truncated logs. Review conflicts and renames in linked worktrees. |
+| 2 | Improve build and review workflows | Exercise mixed Ninja and recursive Make output with truncated logs. Check modify/delete conflicts and a branch rename during review. |
 | 2 | Make extensions easy to maintain | Check that keys, annotations and result pages stay with the right project after a reload. |
 
 ## Longer term

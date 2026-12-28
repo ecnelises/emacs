@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Review a rename with both paths from Magit status or the Git picker.
+  Conflict rows now identify the sides and stay out of staged counts.
+
 - Visit nested Windows files in linked Git worktrees. Switching
   branches now checks unsaved and narrowed buffers opened by relative
   path as well.

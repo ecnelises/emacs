@@ -1416,6 +1416,11 @@ even if both Git status letters stayed the same. Refresh with `g` and
 inspect the new diff after an external change. The `C-c g` picker uses
 the same checks. They do not lock out other Git processes.
 
+On a staged rename, `d` compares both names and `u` unstages both
+paths together. The linked worktree keeps its own index. Unmerged
+entries describe which side changed or deleted the file and count
+only as conflicts until resolved. No profile changes are required.
+
 Press `h` on a modified file to review individual hunks directly from
 status. Choose the unstaged row to stage hunks with `s`, or the staged
 row to undo staging with `u`. Use `n` and `p` to move. If two nearby

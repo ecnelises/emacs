@@ -13,7 +13,16 @@
       ((#\M) "modified") ((#\A) "added") ((#\D) "deleted") ((#\U) "unmerged")
       ((#\R) "renamed") ((#\C) "copied") ((#\T) "type change") (else "changed")))
 
-  (define-record-type change (fields path index tree old))
+  (define-record-type change (fields path index tree old conflict))
+  (define (unmerged? item) (and (change-conflict item) #t))
+  ;; In an unmerged row XY describes the two sides of the merge,
+  ;; not the usual pair of index and worktree changes.
+  (define (conflict-description x y)
+    (cond ((eqv? x #\U)
+           (case y ((#\A) "added by them") ((#\D) "deleted by them") (else "both modified")))
+          ((eqv? y #\U) (if (eqv? x #\D) "deleted by us" "added by us"))
+          ((eqv? x y) (case x ((#\A) "both added") ((#\D) "both deleted") (else #f)))
+          (else #f)))
   ;; Only the status renderer can turn its own row into a patch request.
   ;; Never hand a read-only page arbitrary auxiliary buffer operations.
   (define-record-type status-patch (fields renderer root file index?))
@@ -45,13 +54,16 @@
             (let* ((x (string-ref row 0)) (y (string-ref row 1))
                    (path (substring row 3 (string-length row)))
                    (old (and (or (memv x '(#\R #\C)) (memv y '(#\R #\C))) (record)))
-                   (flags (if (char=? x #\?) "untracked"
-                              (string-append
-                                (if (char=? x #\space) "" (string-append "index " (description x)))
-                                (if (char=? y #\space) "" (string-append " worktree " (description y))))))
+                   (conflict (conflict-description x y))
+                   (flags (cond (conflict (string-append "conflict, " conflict))
+                                ((char=? x #\?) "untracked")
+                                (else
+                                 (string-append
+                                   (if (char=? x #\space) "" (string-append "index " (description x)))
+                                   (if (char=? y #\space) "" (string-append " worktree " (description y)))))))
                    (label (string-append (substring row 0 2) "  " path
                                          (if old (string-append "  from " old) "") "  " flags)))
-              (loop (cons (cons label (make-change path x y old)) rows) (+ count 1)))))))
+              (loop (cons (cons label (make-change path x y old conflict)) rows) (+ count 1)))))))
 
   (define (hunk-line s)
     (and (prefix? "@@ -" s)
@@ -87,9 +99,14 @@
                 (else (loop (+ i 1) (+ line 1) (+ i 1))))
           (loop (+ i 1) line start))))
 
-  (define (unmerged? item)
-    (let ((x (change-index item)) (y (change-tree item)))
-      (or (eqv? x #\U) (eqv? y #\U) (and (eqv? x y) (memv x '(#\A #\D))))))
+  (define (change-diff root item staged?)
+    ;; A single destination path would make a staged rename look like
+    ;; a newly added file. Ask Git about exactly the two reviewed paths.
+    (if (and staged? (eqv? #\R (change-index item)))
+        (git-string root (list "diff" "--cached" "--find-renames" "--no-ext-diff" "--no-textconv"
+                               "--no-color" "--ignore-submodules=all" "--"
+                               (change-old item) (change-path item)))
+        (git-query root (if staged? 2 1) (change-path item))))
   (define (check-resolved! path width)
     (let ((port (open-string-input-port (or (load-source path) (error 'git "Save the resolution first")))))
       (let loop ()
@@ -99,9 +116,9 @@
               (error 'git "Resolve remaining conflict markers before staging"))
             (loop))))))
   (define (can-stage? item)
-    (memv (change-tree item) '(#\? #\A #\M #\T #\D)))
+    (and (not (unmerged? item)) (memv (change-tree item) '(#\? #\A #\M #\T #\D))))
   (define (can-unstage? item)
-    (memv (change-index item) '(#\A #\M #\T #\D #\R #\C)))
+    (and (not (unmerged? item)) (memv (change-index item) '(#\A #\M #\T #\D #\R #\C))))
 
   ;; A porcelain row can remain " M" or "MM" through any number of
   ;; rewrites. Remember the disk file that was offered, plus the staged
@@ -145,8 +162,8 @@
   (define (git-status dir pick open jump . session)
     (define root (or (git-root dir) (error 'git "No Git repository here")))
     (define ctx (and (pair? session) (car session)))
-    (define (diff file staged?)
-      (let* ((s (git-query root (if staged? 2 1) file))
+    (define (diff item staged?)
+      (let* ((file (change-path item)) (s (change-diff root item staged?))
              (title (if staged? "Index diff" "Worktree diff"))
              (rows (diff-rows s))
              (path (and (not staged?) (guard (c (else #f)) (checked-path root file))))
@@ -172,7 +189,7 @@
                        (if (memv (change-index item) '(#\space #\?)) '() '(("Index diff" . index)))
                        (if (and ctx (unmerged? item) (ctx 'available? "git-mark-resolved"))
                            '(("Mark conflict resolved" . resolve)) '())
-                       (if (and ctx (can-stage? item) (not (unmerged? item)) (ctx 'available? "git-stage"))
+                       (if (and ctx (can-stage? item) (ctx 'available? "git-stage"))
                            '(("Stage file" . stage)) '())
                        (if (and ctx (can-unstage? item) (ctx 'available? "git-unstage"))
                            '(("Unstage file" . unstage)) '())
@@ -186,8 +203,8 @@
               (let ((action (pick "Git actions" (orderless-filter actions))))
                 (case action
                   ((open) (open (checked-path root name)))
-                  ((tree) (diff name #f))
-                  ((index) (diff name #t))
+                  ((tree) (diff item #f))
+                  ((index) (diff item #t))
                   ((stage-hunk unstage-hunk) (git-show-patch ctx root name (eq? action 'unstage-hunk)))
                   ((refresh) (refresh))
                   (else (git-write ctx action (cons review item))))))))))
@@ -336,24 +353,28 @@
                                   (code ((if index? change-index change-tree) item)))
                              (page-link (format "  ~a   ~a" (if (unmerged? item) #\! code) name)
                                "magit-status-visit-file"
-                               (cond ((unmerged? item) "conflict") ((change-old item)
-                                      (string-append "from " (change-old item)))
+                               (cond ((unmerged? item) (change-conflict item))
+                                     ((change-old item) (string-append "from " (change-old item)))
                                      ((eqv? code #\?) "new") (else (description code)))
                                (string-append (if index? "+" "-") name))))
                          entries)))))
+      (define (count-rows pred)
+        (fold-left (lambda (n r) (if (pred (cdr r)) (+ n 1) n)) 0 rows))
+      (define (quantity n label)
+        (format "~a ~a~a" n label (if (= n 1) "" "s")))
       (set! displayed (capture-review root status rows))
       (append (list (page-heading (format "Head   ~a" branch))
                     (page-text (format "  ~a" root))
                     (page-text (if (null? rows) "  Working tree clean"
-                                   (format "  ~a changed paths    ~a staged    ~a conflicts"
-                                     (length rows)
-                                     (length (filter (lambda (r) (can-unstage? (cdr r))) rows))
-                                     (length (filter (lambda (r) (unmerged? (cdr r))) rows))))))
+                                   (format "  ~a    ~a staged    ~a"
+                                     (quantity (length rows) "changed path")
+                                     (count-rows can-unstage?)
+                                     (quantity (count-rows unmerged?) "conflict")))))
               (section "Unmerged" unmerged? #f)
               (section "Untracked files" (lambda (x) (eqv? (change-tree x) #\?)) #f)
               (section "Unstaged changes"
                 (lambda (x) (and (not (unmerged? x)) (not (memv (change-tree x) '(#\? #\space))))) #f)
-              (section "Staged changes" (lambda (x) (and (not (unmerged? x)) (can-unstage? x))) #t)
+              (section "Staged changes" can-unstage? #t)
               (recent)))
     (define (show-revision ctx)
       (let ((id (ctx 'page-value)) (root (git-here ctx)))
@@ -409,7 +430,7 @@
                 (error 'magit "Choose a modified file for hunk review"))
               (make-status-patch render root file index?))
              ((diff)
-              (let ((lines (diff-rows (git-query root (if index? 2 1) file))))
+              (let ((lines (diff-rows (change-diff root item index?))))
                 (when (null? lines) (error 'magit "No diff for this file"))
                 (ctx 'pick (if index? "Index diff" "Worktree diff") (orderless-filter lines))
                 "Magit status"))

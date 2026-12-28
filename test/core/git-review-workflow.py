@@ -120,7 +120,9 @@ with TemporaryDirectory(prefix="rev-git-review-") as tmp:
     resolve = mx("git-mark-resolved")
     with editor(path, conflict, **isolated) as (send, check):
         send(resolve, b"Resolve remaining conflict markers")
-        send(b"\x18g", b"Unmerged")
+        send(b"\x18g", b"0 staged    2 conflicts")
+        send(b"", b"both modified")
+        send(b"", b"deleted by them")
         send(b"s", b"Resolve remaining conflict markers")
         send(b"q", b"Cancelled")
         assert git("ls-files", "-u", "-z") == unmerged
@@ -157,3 +159,76 @@ with TemporaryDirectory(prefix="rev-git-review-") as tmp:
     with editor(root / "example.note", wide, **isolated) as (send, check):
         check(mx("smerge-keep-upper"), example)
     print("Custom merge markers, diff3 sides, attribute and unmerged index races, modify/delete passed")
+
+    # A linked checkout has a gitfile plus its own index and operation
+    # state. Keep a different staged change in the main checkout.
+    main = root = home / "primary"
+    root.mkdir()
+    git("init", "-q", "-b", "main")
+    git("config", "core.hooksPath", os.devnull)
+    git("config", "user.name", "Tester")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "core.quotepath", "false")
+    git("config", "status.renames", "true")
+    old = "nested/旧 [1].txt"
+    new = "nested/新 [2].txt"
+    text = "".join(f"int line_{i};\n" for i in range(20))
+    (main / "nested").mkdir()
+    (main / old).write_text(text)
+    (main / "tracked").write_text("base\n")
+    git("add", "--", ".")
+    git("commit", "-qm", "base")
+    linked = home / "linked tree"
+    git("worktree", "add", "-q", "-b", "topic", str(linked))
+    (main / "tracked").write_text("from main\n")
+    git("commit", "-qam", "main")
+    (main / "staged").write_text("unrelated\n")
+    git("add", "--", "staged")
+    primary = git("diff", "--cached")
+    root = linked
+    path = linked / "tracked"
+    path.write_text("from topic\n")
+    git("commit", "-qam", "topic")
+    git("mv", "--", old, new)
+    with editor(path, "from topic\n", **isolated) as (send, check):
+        send(b"\x03grenamed\rindex diff\r", ("rename from " + old).encode())
+        send(b"\x07", b"Cancelled")
+        send(b"\x18g", b"1 changed path    1 staged    0 conflicts")
+        send(b"", b"Staged changes")
+        send(b"", ("from " + old).encode())
+        send(b"d", ("rename from " + old).encode())
+        send(b"", ("rename to " + new).encode())
+        send(b"", b"Index diff")
+        send(b"\x07", b"Cancelled")
+        send(b"u", b"Type yes")
+        (linked / new).write_text(text + "changed\n")
+        git("add", "--", new)
+        assert git("status", "--porcelain").startswith(b"R  ")
+        send(b"yes\r", b"Git state changed")
+        assert git("show", ":" + new) == (text + "changed\n").encode()
+        send(b"gdchanged", b"+changed")
+        send(b"\x07", b"Cancelled")
+        send(b"uyes\r", b"Unstaged file")
+        assert not git("diff", "--cached")
+        assert git("show", ":" + old) == text.encode()
+        assert (linked / new).read_text() == text + "changed\n"
+        send(b"q", b"Cancelled")
+    git("add", "-A")
+    git("commit", "-qm", "rename")
+    try:
+        git("merge", "--no-edit", "main")
+        raise AssertionError("expected merge conflict")
+    except subprocess.CalledProcessError as error:
+        assert error.returncode == 1
+    with editor(path, path.read_text(), **isolated) as (send, check):
+        send(b"\x18g", b"1 changed path    0 staged    1 conflict")
+        send(b"", b"both modified")
+        send(b"s", b"Resolve remaining conflict markers")
+        send(b"q", b"Cancelled")
+        check(mx("smerge-keep-lower"), "from main\n")
+        send(b"\x18gsyes\r", b"Staged resolution")
+        assert not git("ls-files", "-u")
+        assert git("show", ":tracked") == b"from main\n"
+        assert git("-C", str(main), "diff", "--cached") == primary
+        send(b"q", b"Cancelled")
+    print("Linked worktree rename diff, stale unstage, conflict review and isolated index passed")
