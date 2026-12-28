@@ -21,6 +21,7 @@
           eval-budget eval-budget!
           define-extension! unload-extension! loaded-extensions on-unload!
           register-package! registered-packages loaded-packages load-package! reload-package! unload-package!
+          register-bundled-package! bundled-packages package-problems
           review-proposal!
           define-editor-command define-snippet! define-completion-source! completion-candidate completion-source-names
           document? document-id document-name document-path document-mode

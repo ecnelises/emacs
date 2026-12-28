@@ -239,7 +239,7 @@ if(BUILD_TESTING)
   add_test(NAME core.term-job COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/term-job.scm" "${chez_share}" "$<TARGET_FILE:emacs>")
   set_tests_properties(core.term-job PROPERTIES TIMEOUT 30)
-  foreach(probe mode-editing eldoc flymake project-tools)
+  foreach(probe mode-editing eldoc flymake project-tools local-packages)
     add_test(NAME core.${probe} COMMAND "$<TARGET_FILE:emacs>" --script
       "${PROJECT_SOURCE_DIR}/test/core/${probe}.scm" "${chez_share}")
     set_tests_properties(core.${probe} PROPERTIES TIMEOUT 30)

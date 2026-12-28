@@ -130,10 +130,18 @@
 
   (define (load-editor-profile root . activate)
     (let ((path (or (getenv "CHEZ_EDITOR_PROFILE") (personal-profile) (path-build root "init.scm"))))
-      (install-profile! path activate)))
+      (install-profile! root path activate)))
 
-  (define (install-profile! path activate)
-    (apply install-file-hooks! (lambda () (read-editor-profile path)) activate))
+  (define (install-profile! root path activate)
+    (apply install-file-hooks!
+      (lambda ()
+        ;; A personal profile and a package can both change command-line.
+        ;; Resolve shipped code relative to the running editor instead.
+        (runtime-set! 'bundle-root
+          (string->immutable-string
+            (parameterize ((current-directory (if (equal? root "") "." root))) (current-directory))))
+        (read-editor-profile path))
+      activate))
 
   ;; Only interactive auto-discovery can fall back. Explicit profiles, batch
   ;; and hot reload must report failures to the caller.
@@ -142,10 +150,10 @@
       (if (not path)
         (values (load-editor-profile root) #f)
         (guard (c (else
-                   (values (install-profile! (path-build root "init.scm") '())
+                   (values (install-profile! root (path-build root "init.scm") '())
                            (string-append (path-last path) " failed. Using defaults. "
                                           (if (message-condition? c) (condition-message c) "")))))
-          (values (install-profile! path '()) #f)))))
+          (values (install-profile! root path '()) #f)))))
 
   (define (read-editor-profile path)
     (define (arg? a)

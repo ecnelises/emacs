@@ -7,14 +7,16 @@ and `user-lisp/workbench`. The command implementations live in [cf/](cf/).
 Use `C-c W` for the dashboard, `M-x` to find a command, `C-c , R` to
 reload the profile and `-Q` at startup to load the bundled profile.
 
-Try [review.scm](review.scm) with M-x load-file to add an Unsaved
-button and a navigable buffer list. The [extension guide](EXTENSIONS.md)
+Use `M-x list-packages` and press Return on [review](review.scm) to add
+an Unsaved button and a navigable buffer list. The
+[extension guide](EXTENSIONS.md#local-scheme-packages)
 covers local maps, live evaluation and Help.
 
 ## Moving a personal configuration
 
-This fork can edit `.el` files as text. It has no Elisp evaluator, autoloads,
-package manager or ERT runner. `early-init.el`, `init.el` and `custom.el`
+This fork can edit `.el` files as text. It uses Chez Scheme for local
+packages and autoloads. It has no Elisp evaluator or ERT runner.
+`early-init.el`, `init.el` and `custom.el`
 are outside its startup path. The archived host is available at
 `ebf0fa2e4ea`. Leave its configuration intact when using both editors.
 The new profile can run with an empty `user-lisp` directory.

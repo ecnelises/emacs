@@ -1,7 +1,25 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Optional local package. M-x todo-notes or enable todo-notes-mode for
-;; C-c j. Feed the accessible text to a local awk process without a shell.
-(import (chezscheme) (cf extensions))
+;; C-c j. Keep the package usable without a Unix toolchain on PATH.
+(import (chezscheme) (cf extensions)
+        (only (cf development) resolve-program)
+        (only (cf buffer-regexp) for-each-regexp-match))
+
+;; Produce the same one-based lines as the asynchronous scanner, even
+;; for repeated tags on one line or a narrowed document.
+(define (note-lines view)
+  (let ((out (open-output-string)) (previous #f) (count 0))
+    (call/1cc
+      (lambda (stop)
+        (for-each-regexp-match "TODO:\\|FIXME:" (view-string view) 0
+          (lambda (a b)
+            (let ((line (vector-ref (view-line-at view a) 0)))
+              (unless (eqv? line previous)
+                (set! previous line)
+                (fprintf out "~a\n" (+ 1 line))
+                (set! count (+ 1 count))
+                (when (= count 300) (stop #t))))))))
+    (get-output-string out)))
 
 ;; awk returns a line number. Locate the tag in Scheme so an awk using
 ;; byte columns never misplaces a note following non-ASCII text.
@@ -71,7 +89,9 @@
     (ctx 'jump (page-location-slot ctx loc) (page-location-point loc))
     "Visited note"))
 
-(define-interactive (todo-notes ctx) "Find TODO: and FIXME: lines with awk and highlight them"
-  (run-process! '("awk" "n < 300 && /TODO:|FIXME:/ {++n; print NR}")
-    (view-string (current-view))
-    notes-report))
+(define-interactive (todo-notes ctx) "Find TODO: and FIXME: lines and highlight them"
+  (let ((awk (resolve-program "awk")))
+    (if awk
+        (run-process! (list awk "n < 300 && /TODO:|FIXME:/ {++n; print NR}")
+          (view-string (current-view)) notes-report)
+        (notes-report ctx (note-lines (current-view))))))

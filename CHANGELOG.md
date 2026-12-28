@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Load bundled review and TODO commands from `M-x list-packages`.
+  Diagnose missing local sources and dependencies before loading them.
+  Code notes also work on machines without `awk`.
 - Resize the Windows picker and navigate with Ctrl+N and Ctrl+P.
   Large result lists now load text on demand. Windows and GTK keep
   the current results when moving the selection.

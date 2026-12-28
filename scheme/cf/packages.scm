@@ -3,9 +3,10 @@
 ;; can be loaded. Dependencies refer to exact versions in that manifest.
 (library (cf packages)
   (export register-package! registered-packages loaded-packages package-registered? package-command-owner
+          register-bundled-package! bundled-packages package-problems
           load-package! reload-package! unload-package! package-commands)
   (import (chezscheme) (cf runtime) (cf budget) (cf interactive) (cf special)
-          (only (cf files) absolute-path load-source)
+          (only (cf files) absolute-path load-source ssh-path?)
           (only (cf command-reader) choose-name)
           (only (cf scope) binding-owner))
 
@@ -30,6 +31,13 @@
     (and (list? row) (= 2 (length row)) (package-identifier? (car row)) (version? (cadr row))))
   (define (unique? xs)
     (or (null? xs) (and (not (memq (car xs) (cdr xs))) (unique? (cdr xs)))))
+  (define (source-path path)
+    (when (or (ssh-path? path) (memv #\nul (string->list path)))
+      (error 'package "Expected a local source path"))
+    ;; The checkout might not exist yet on a new machine. Anchor relative
+    ;; paths now so changing the working directory cannot redirect a load.
+    (let ((p (if (path-absolute? path) path (path-build (current-directory) path))))
+      (if (file-directory? (path-parent p)) (absolute-path p) p)))
   (define (register-stub! package command)
     (let* ((name (symbol->string command))
            (doc (format "Load ~a ~a and run ~a" (package-name package) (package-version package) name)))
@@ -60,7 +68,7 @@
        (when (or (package-registered? name) (memq name (loaded-scopes)))
          (error 'package (format "Name already registered: ~a" name)))
        (let ((p (make-package name (string->immutable-string version)
-                    (string->immutable-string (absolute-path path))
+                    (string->immutable-string (source-path path))
                     (map (lambda (r) (list (car r) (string->immutable-string (cadr r)))) needs)
                     (list-copy commands))))
          (with-runtime
@@ -68,6 +76,29 @@
              (for-each (lambda (command) (register-stub! p command)) commands)
              (runtime-set! 'packages (append (packages) (list p)))
              name))))))
+
+  ;; Keep the allowlist independent of the working directory. In particular,
+  ;; opening a project must never make its files show up as bundled packages.
+  (define catalog
+    '((review "1" "review.scm" (review-unsaved) "Review unsaved buffers")
+      (todo-notes "1" "todo-notes.scm" (todo-notes todo-notes-mode) "Browse TODO and FIXME notes")))
+  (define (bundled-packages) (map car catalog))
+  (define (register-bundled-package! name)
+    (let ((entry (or (assq name catalog) (error 'package "Unknown bundled package" name)))
+          (root (runtime-ref 'bundle-root)))
+      (unless (string? root) (error 'package "No editor resource directory"))
+      (register-package! name (cadr entry) (path-build root (caddr entry)) '() (cadddr entry))))
+  (define (offered)
+    (filter (lambda (entry)
+              (and (not (package-registered? (car entry)))
+                   (not (memq (car entry) (loaded-scopes)))
+                   (not (exists (lambda (c) (registered-command (symbol->string c))) (cadddr entry)))))
+            catalog))
+  (define (load-bundled! name)
+    (with-runtime
+      (lambda ()
+        (register-bundled-package! name)
+        (load-package! name))))
 
   ;; Resolve the whole graph before evaluating any source. Shared dependencies
   ;; load once, in declaration order. A failed load rolls back the entire graph.
@@ -88,6 +119,23 @@
         (set! ordered (cons package ordered))))
     (visit (lookup name) '())
     (reverse ordered))
+  (define (missing-source p)
+    (format "Missing package source ~a (~a)" (package-path p) (package-name p)))
+  ;; Diagnose every registered root independently, without evaluating code
+  ;; or retiring a working generation. Include transitive requirements.
+  (define (package-problems)
+    (filter values
+      (map (lambda (p)
+             (guard (c (else (cons (package-name p)
+                                  (if (message-condition? c) (condition-message c)
+                                      "Cannot check package source"))))
+               (for-each
+                 (lambda (q)
+                   (unless (file-regular? (package-path q))
+                     (error 'package (missing-source q))))
+                 (load-order (package-name p)))
+               #f))
+           (packages))))
   ;; Copying the full mutable Chez environment per load keeps import
   ;; bindings alive even after collecting the old environment. Share only
   ;; immutable imports and compile each package as a fresh lexical body.
@@ -99,15 +147,13 @@
           (if (eof-object? form)
               (cons* 'let '() (reverse (cons #t forms)))
               (loop (cons form forms)))))))
-  (define (install! p)
-    (let* ((path (package-path p))
-           (source (or (load-source path) (error 'package (format "Missing package source ~a" path))))
-           (env (force package-environment)))
+  (define (install! p body)
+    (let ((path (package-path p)) (env (force package-environment)))
       (with-scope (package-name p)
         (lambda ()
           (parameterize ((interaction-environment env) (command-line (list path))
                          (exit-handler (lambda args (error 'package "Cannot exit from a package"))))
-            (eval (package-body source) env))
+            (eval body env))
           (for-each
             (lambda (command)
               (unless (eq? (current-scope) (binding-owner 'commands #f (symbol->string command)))
@@ -119,12 +165,18 @@
       (lambda ()
         (run-with-budget
           (lambda ()
-            (for-each
-              (lambda (p)
-                (when (or (and reload? (eq? name (package-name p)))
-                          (not (memq (package-name p) (loaded-scopes))))
-                  (install! p)))
-              (load-order name))
+            ;; Read the entire pending set before any dependency can run.
+            ;; Registry rollback cannot undo a package's external effects.
+            (let* ((pending (filter
+                              (lambda (p)
+                                (or (and reload? (eq? name (package-name p)))
+                                    (not (memq (package-name p) (loaded-scopes)))))
+                              (load-order name)))
+                   (bodies (map (lambda (p)
+                                  (package-body (or (load-source (package-path p))
+                                                    (error 'package (missing-source p)))))
+                                pending)))
+              (for-each install! pending bodies))
             name)))))
   (define (load-package! name) (activate! name #f))
   (define (reload-package! name) (activate! name #t))
@@ -150,19 +202,32 @@
             (string-append label "  " name))))))
   (define (package-rows view)
     (define loaded (loaded-scopes))
+    (define problems (package-problems))
+    (define available (offered))
     (define (row p)
       (let* ((name (package-name p)) (version (package-version p))
-             (status (if (memq name loaded) "loaded" "available"))
+             (issue (assq name problems))
+             (status (cond ((memq name loaded) (if issue "loaded (check source)" "loaded"))
+                           (issue "blocked") (else "available")))
              (needs (package-dependencies p)) (commands (package-exports p)))
         (page-link (format "~a  ~a  ~a" name version status) "load-package"
-          (string-append (if (null? needs) "" (format "needs ~s  " needs))
+          (string-append (if issue (string-append (cdr issue) "  ") "")
+                         (if (null? needs) "" (format "needs ~s  " needs))
                          (if (null? commands) "" (format "~s  " commands))
-                         (package-path p))
+                         (if issue "" (package-path p)))
           (symbol->string name))))
-    (cons (page-heading "Local Scheme packages")
-          (if (null? (packages)) (list (page-text "No packages registered")) (map row (packages)))))
+    (append (list (page-heading "Local Scheme packages"))
+            (if (null? (packages)) (list (page-text "No packages registered")) (map row (packages)))
+            (if (null? available) '()
+                (cons (page-heading "Bundled with Rev Emacs")
+                      (map (lambda (entry)
+                             (page-link (symbol->string (car entry)) "load-bundled-package"
+                                        (list-ref entry 4) (symbol->string (car entry))))
+                           available)))))
   (define (package-commands)
     (list
+      (package-action "load-bundled-package" "Load bundled package" load-bundled!
+                      (lambda () (map car (offered))))
       (package-action "load-package" "Load package" load-package! registered-packages)
       (package-action "reload-package" "Reload package" reload-package! loaded-packages)
       (package-action "unload-package" "Unload package" unload-package! loaded-packages)
@@ -170,4 +235,4 @@
         (lambda (ctx)
           (show-page! ctx "*Packages*" package-rows
             '((#\l . "load-package") (#\r . "reload-package") (#\u . "unload-package"))
-            "RET or l load   r reload   u unload   g refresh   q return"))))))
+            "RET load   r reload   u unload   g refresh   q return"))))))

@@ -885,31 +885,35 @@ A later manual assignment survives unloading.
 
 ## Local Scheme packages
 
-Copy [review.scm](review.scm) and [todo-notes.scm](todo-notes.scm) from
-`Contents/Resources` next to your personal `init.scm`. Use the following
-declarations after `(editor-defaults!)`. Remove any direct `load` of the
-same files first. Reload with `C-c , R`.
+Try `M-x list-packages` and press Return on **review** or **todo-notes**
+to load it for this session. You can also use `M-x load-bundled-package`.
+Both use the running editor's resources. No download or manual copying
+is needed. A package with a name or command already in use is omitted
+from the bundled choices.
+
+To keep the commands available after restart, put these registrations
+after `(editor-defaults!)` in `init.scm` and reload with `C-c , R`.
 
 ~~~scheme
 (import (cf extensions))
-(define package-dir (path-parent (car (command-line))))
-(register-package! 'review "1" (path-build package-dir "review.scm")
-                   '() '(review-unsaved))
-(register-package! 'notes "1" (path-build package-dir "todo-notes.scm")
-                   '() '(todo-notes todo-notes-mode))
+(register-bundled-package! 'review)
+(register-bundled-package! 'todo-notes)
 (global-set-key! "C-c U" 'review-unsaved)
 ~~~
 
 `C-c U` loads the review command on first use. `M-x todo-notes-mode`
-enables `C-c j` locally. It sends the accessible text to local `awk`,
-marks the first 300 lines containing `TODO:` or `FIXME:` and opens
+enables `C-c j` locally. It scans the accessible text with local `awk`
+when available, otherwise with the editor's built-in regexp engine.
+It marks the first 300 lines containing `TODO:` or `FIXME:` and opens
 `*Code Notes*`. Press Return or `v` to visit a hit. In the buffer,
 `C-c M-n` and `C-c M-p` visit the next or preceding intact tag from
 that scan. They use the `todo-notes-tag` character property on the
 first tag per matching line, so editing before a note moves its target.
 Run `C-c j` again to discover new tags or refresh the results page.
-Neither example is enabled by default. If you copied an earlier
-`todo-notes.scm`, replace that copy to get the navigation commands.
+Neither example is enabled by default. Existing personal copies and
+`register-package!` declarations keep working. To follow bundled updates,
+replace earlier declarations or direct loads of these files with the
+registrations above. Keep using `register-package!` for modified copies.
 
 | Elisp configuration | Scheme in this fork |
 | --- | --- |
@@ -945,6 +949,16 @@ or `l`, reload with `r` and unload with `u`. Use `g` to refresh and `q` to
 return. You can also run `load-package`, `reload-package` or `unload-package`
 from `M-x`, or call the Scheme versions with a trailing `!` and a package
 symbol. Inspect `(registered-packages)` and `(loaded-packages)` in the evaluator.
+
+If a checkout is missing, the rest of the profile can still load.
+The package page flags blocked entries and explains which source,
+dependency or version to fix. Restore the files or correct the profile,
+then refresh with `g` or reload the profile as appropriate.
+`(package-problems)` returns an association list of package names and
+diagnostic strings without evaluating any package. It checks file presence
+and dependency declarations. A reload also reads the pending sources
+before evaluating any of them. A loaded package stays usable if its
+source disappears.
 
 Only the declaring package can define its autoload commands. A command
 already in use cannot be reserved. Missing or mismatched dependencies,
