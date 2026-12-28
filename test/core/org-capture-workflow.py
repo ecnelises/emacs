@@ -116,6 +116,10 @@ with TemporaryDirectory() as tmp:
           ("i" "Between" entry (file+headline current "Inbox") "* TODO %?")
           ("b" "Before" entry current "* TODO %?" :prepend #t)
           ("p" "Plain" plain (file+headline current "Inbox") "%?")
+          ("h" "Body" entry (file+headline current "Inbox") "* Title\n%?")
+          ("w" "Text" plain (file+headline current "Inbox") "Text\n%?")
+          ("r" "Review" entry (file+headline current "Inbox") "* Fixed")
+          ("e" "End" entry current "* Note\n%?")
           ("z" "Empty" plain current "%?")
           ("l" "List" item current "%?")
           ("d" "First" plain current "%?" :prepend #t)
@@ -139,9 +143,15 @@ with TemporaryDirectory() as tmp:
             send(capture + key, b"Editing capture")
             send("写😀".encode() + b"\x1b>!" + finish, b"Capture finished")
             assert path.read_text() == expected, path.read_text()
+    with editor(path, hidden, views) as (send, check):
+        check(capture + b"r" + b"\x06"*3 + b"New " + finish,
+              hidden.replace("* PRIVATE NEXT", "** New Fixed\n* PRIVATE NEXT"))
+    with editor(path, "* One\r\n", views) as (send, check):
+        send(capture + b"e" + "正文😀".encode() + finish, b"Capture finished")
+        assert path.read_bytes() == "* One\r\n* Note\r\n正文😀\r\n".encode()
     # The final newline protects the following heading. For a bare %?
     # the accessible interval is initially empty and grows as we type.
-    for key, prefix in [(b"i", "** TODO "), (b"p", "")]:
+    for key, prefix in [(b"i", "** TODO "), (b"p", ""), (b"h", "** Title\n"), (b"w", "Text\n")]:
         with editor(path, hidden, views) as (send, check):
             screen = send(capture + key, b"Editing capture")
             assert b"Narrow" in screen and b"PRIVATE" not in screen
@@ -457,6 +467,9 @@ with TemporaryDirectory() as tmp:
        (org-capture-templates
          (list (list "i" "Between" 'entry (list 'file+headline file "Inbox") "* TODO %?")
                (list "p" "Plain" 'plain (list 'file+headline file "Inbox") "%?")
+               (list "h" "Body" 'entry (list 'file+headline file "Inbox") "* Title\n%?")
+               (list "w" "Text" 'plain (list 'file+headline file "Inbox") "Text\n%?")
+               (list "r" "Review" 'entry (list 'file+headline file "Inbox") "* Fixed")
                (list "z" "Empty" 'plain (list 'file file) "%?")
                (list "l" "List" 'item (list 'file file) "%?")
                (list "d" "First" 'plain (list 'file file) "%?" :prepend t)
@@ -465,7 +478,7 @@ with TemporaryDirectory() as tmp:
        (org-blank-before-new-entry '((heading . nil)))
        (org-capture-bookmark nil))
   (unwind-protect
-      (dolist (key '("i" "p" "t" "z" "l" "d"))
+      (dolist (key '("i" "p" "t" "z" "l" "d" "h" "w" "r"))
         (org-capture nil key)
         (unless (and (= 2 (count-windows)) (buffer-base-buffer) (buffer-narrowed-p) org-capture-mode)
           (error "Missing indirect capture view"))
@@ -474,7 +487,8 @@ with TemporaryDirectory() as tmp:
         (org-capture-kill))
     (delete-file file)))"""
         assert upstream(root, "", active) == (
-            "17:8[** TODO ]\n17:0[]\n25:7[* TODO \n]\n25:0[]\n25:2[- ]\n0:0[]\n")
+            "17:8[** TODO ]\n17:0[]\n25:7[* TODO \n]\n25:0[]\n25:2[- ]\n0:0[]\n"
+            "17:9[** Title\n]\n17:5[Text\n]\n17:0[** Fixed]\n")
         reference = r"""(require 'org-capture)
 (let* ((file (make-temp-file "capture" nil ".org" "* Work\n* Inbox\n* Other\n"))
        (org-capture-templates

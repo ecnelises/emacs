@@ -65,6 +65,8 @@ cat >>"$dir/.ui.scm" <<'SCM'
     (set-default! 'org-capture-split-window #f))
   (when (equal? (getenv "CF_UI_CAPTURE") "empty")
     (set-default! 'org-capture-templates '(("p" "Plain" plain default "%?"))))
+  (when (equal? (getenv "CF_UI_CAPTURE") "body")
+    (set-default! 'org-capture-templates '(("p" "Plain" plain default "Text\n%?"))))
   (set-default! 'org-default-notes-file (string-append (getenv "HOME") "/capture.org"))
   (set-default! 'org-table-header-line-p #t)
   (set-default! 'org-use-speed-commands #t))
@@ -108,11 +110,15 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
   fi
   for backend in metal appkit; do
     if [ "$backend" = appkit ]; then export EMACS_COCOA_METAL=appkit; fi
-    for layout in split current empty; do
+    for layout in split current empty body; do
       make_capture_target
       HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_CAPTURE="$layout" "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/capture.org"
-      expected='* TODO 中文😀'
-      if [ "$layout" = empty ]; then expected='中文😀'; fi
+      case "$layout" in
+        empty) expected='中文😀' ;;
+        body) expected='中文😀'
+              test "$(tail -n 2 "$dir/capture.org" | head -n 1)" = Text ;;
+        *) expected='* TODO 中文😀' ;;
+      esac
       tail -n 1 "$dir/capture.org" | grep -Fx "$expected"
     done
     unset EMACS_COCOA_METAL

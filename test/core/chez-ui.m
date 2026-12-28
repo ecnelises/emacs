@@ -910,16 +910,21 @@ static void
 checkCaptureUI (void)
 {
   BOOL metal = !getenv ("EMACS_COCOA_METAL");
-  NSString *stem = [NSString stringWithFormat:@"org-capture-%s-%s-",
-                             metal ? "metal" : "appkit", getenv ("CF_UI_CAPTURE")];
+  NSString *layout = NSProcessInfo.processInfo.environment[@"CF_UI_CAPTURE"];
+  NSString *stem = [NSString stringWithFormat:@"org-capture-%s-%@-", metal ? "metal" : "appkit", layout];
+  BOOL split = ![layout isEqual:@"current"];
+  BOOL body = [layout isEqual:@"body"], plain = body || [layout isEqual:@"empty"];
+  NSString *prefix = plain ? (body ? @"Text\n" : @"") : @"* TODO ";
+  // A plain capture keeps the last separator outside its restriction.
+  NSString *start = plain ? prefix : [prefix stringByAppendingString:@"\n"];
+  NSString *suffix = [@"\n" stringByAppendingFormat:@"%@\n", prefix];
+  NSString *typed = [prefix stringByAppendingString:@"中文😀"];
+  NSString *stored = [typed stringByAppendingString:@"\n"];
+  NSString *draft = plain ? typed : stored;
   [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
     static int step, attempts;
     static NSRange original;
     static NSTextView *source;
-    BOOL empty = !strcmp (getenv ("CF_UI_CAPTURE"), "empty");
-    BOOL split = empty || !strcmp (getenv ("CF_UI_CAPTURE"), "split");
-    NSString *stored = empty ? @"中文😀\n" : @"* TODO 中文😀\n";
-    NSString *draft = empty ? @"中文😀" : stored;
     NSWindow *w = nil;
     for (NSWindow *candidate in NSApp.windows)
       if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
@@ -960,7 +965,7 @@ checkCaptureUI (void)
         break;
       case 2:
         {
-          NSButton *row = captureRow (w, empty ? @"[p] Plain" : @"[t] Task");
+          NSButton *row = captureRow (w, plain ? @"[p] Plain" : @"[t] Task");
           if (!row) return;
           if (split) [row performClick:nil];
           else key (w, @"t", 17, 0);
@@ -968,13 +973,13 @@ checkCaptureUI (void)
         break;
       case 3:
         {
-          if (![v.string isEqualToString:(empty ? @"" : @"* TODO \n")]) return;
+          if (![v.string isEqualToString:start]) return;
           REQUIRE (v.editable && !find (w.contentView, @"ChezMinibufferView"));
           REQUIRE ((v != source) == split);
           if (split)
             {
               REQUIRE (source.window == w && [source.string containsString:@"Heading 1499"]
-                       && [source.string hasSuffix:(empty ? @"\n\n" : @"* TODO \n")]);
+                       && [source.string hasSuffix:suffix]);
               NSRect upper = [source convertRect:source.visibleRect toView:nil];
               NSRect lower = [v convertRect:v.visibleRect toView:nil];
               REQUIRE (NSMidY (upper) > NSMidY (lower));
@@ -986,17 +991,18 @@ checkCaptureUI (void)
           NSRulerView *guide = scroll.horizontalRulerView;
           NSString *header = [[guide valueForKey:@"lines"] componentsJoinedByString:@" "];
           REQUIRE ([header containsString:@"C-c C-c finish"] && [header containsString:@"C-c C-k abort"]);
-          REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (empty ? 0 : 7, 0)));
+          REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (prefix.length, 0)));
           NSRect caret = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
           NSRect local = [v convertRect:[w convertRectFromScreen:caret] fromView:nil];
           local.size.width = 2;
           REQUIRE (NSHeight (caret) > 0 && NSContainsRect (v.visibleRect, local));
           if (metal && !hasCaptureCaret (v, local)) return;
-          if (!empty)
+          if (prefix.length)
             {
-              REQUIRE (NSHeight (lineAt (v, @"TODO", NO)) > 0);
-              NSColor *ink = attribute (v, @"TODO", NSForegroundColorAttributeName) ?: v.textColor;
-              if (metal && !hasInk (v, @"TODO", ink)) return;
+              NSString *token = body ? @"Text" : @"TODO";
+              REQUIRE (NSHeight (lineAt (v, token, NO)) > 0);
+              NSColor *ink = attribute (v, token, NSForegroundColorAttributeName) ?: v.textColor;
+              if (metal && !hasInk (v, token, ink)) return;
             }
           if (metal) capture (v, [stem stringByAppendingString:@"body.png"]);
           captureLayout (w, [stem stringByAppendingString:@"layout.png"]);
@@ -1009,7 +1015,7 @@ checkCaptureUI (void)
         if (![v.string isEqualToString:draft] || v.hasMarkedText) return;
         if (split && ![source.string hasSuffix:stored]) return;
         if (split) REQUIRE (NSEqualRanges (source.selectedRange, original));
-        REQUIRE (v.selectedRange.location == v.string.length - (empty ? 0 : 1));
+        REQUIRE (v.selectedRange.location == typed.length);
         key (w, @"c", 8, NSEventModifierFlagControl);
         key (w, @"c", 8, NSEventModifierFlagControl);
         break;
@@ -1019,7 +1025,7 @@ checkCaptureUI (void)
         REQUIRE (![w.title hasPrefix:@"CAPTURE-"] && !v.enclosingScrollView.hasHorizontalRuler);
         REQUIRE (v == source && matchingPanes (w.contentView, draft) == 0);
         NSLog (@"%@ %@ capture, focused draft, marked text and return passed",
-               metal ? @"Metal" : @"AppKit", empty ? @"empty" : (split ? @"M-x and click" : @"C-c c t"));
+               metal ? @"Metal" : @"AppKit", layout);
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }

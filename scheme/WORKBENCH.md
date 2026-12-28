@@ -206,7 +206,10 @@ command of their own. The template expander never evaluates input.
 
 For editable templates, use keyed Scheme lists in the third argument
 to `org-commands` or set the variable in the profile. In this form
-`%?` places point. `%i` inserts the region, `%a` a file link, `%f` the
+`%?` places point, including on a new line in `"* Title\n%?"`.
+Without `%?`, editing now starts at the beginning of the captured
+text. To keep typing after a fixed title, append `%?` to it in
+`init.scm`. `%i` inserts the region, `%a` a file link, `%f` the
 file name, `%F` its path and `%n` the login name. `%^{Title|Default}`
 reads a field. Add more alternatives for a picker, for example
 `%^{Project|Blue|Green}`. Reuse the first text answer with `%\1`

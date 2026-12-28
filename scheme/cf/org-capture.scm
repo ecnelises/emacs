@@ -66,7 +66,7 @@
       (cond
         ((>= i n)
          (when title (check point "Missing %? in capture template"))
-         (let ((pos (or point (port-position out)))) (values (get-output-string out) pos)))
+         (values (get-output-string out) point))
         ((memv (string-ref template i) '(#\nul #\return)) (error 'org-capture "Use LF in capture templates"))
         ((not (char=? (string-ref template i) #\%))
          (write-char (string-ref template i) out) (loop (+ i 1)))
@@ -404,13 +404,17 @@
       (let* ((r (vector-ref rows i)) (line (row-body r)) (a (row-start r)))
         (when (and (eq? kind 'entry) (positive? (row-level r)))
           (display (stars level) out))
-        (when (<= a cursor (+ a (string-length line)))
+        (when (and cursor (<= a cursor (+ a (string-length line))))
           (set! point (+ (port-position out) (- cursor a))))
         (display line out)
         (when (and (= (+ i 1) n) (eq? kind 'table-line) (not (equal? prefix "")))
           (display " |" out))
-        (unless (and (positive? i) (= (+ i 1) n) (string=? line "")) (display eol out))))
-    (let ((pos (or point (port-position out)))) (values (get-output-string out) pos)))
+        ;; A final %? on its own line needs a real newline after it.
+        ;; Otherwise narrowing hides its insertion point along with the
+        ;; separator that protects the following heading.
+        (unless (and (positive? i) (= (+ i 1) n) (string=? line "") (not (eqv? cursor a)))
+          (display eol out))))
+    (values (get-output-string out) (or point 0)))
 
   (define (leading-eol before a eol)
     (if (or (zero? a) (char=? (string-ref before (- a 1)) #\newline)) "" eol))
@@ -494,7 +498,7 @@
                                   (find (lambda (k) (not (cdr k))) keywords)))
                     ((s cursor) (if state
                                     (values (string-append "* " (car state) (substring s 6 (string-length s)))
-                                            (+ cursor (- (string-length (car state)) 4)))
+                                            (and cursor (+ cursor (- (string-length (car state)) 4))))
                                     (values s cursor)))
                     ((gap) (lambda (name)
                              (apply string-append (make-list (option entry name (option entry ':empty-lines 0)) eol))))

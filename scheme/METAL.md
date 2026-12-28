@@ -145,13 +145,14 @@ exercise the editing workflow with the default and reference backends.
 
 To run just the capture check on macOS, use
 `CHEZ_UI_ONLY_CAPTURE=1 cmake --build --preset daily --target check-emacs-ui`.
-It scrolls to the last of 1,500 headings and tests three cases on each
-backend. `M-x org-capture` followed by clicking Task or an empty Plain
-template opens a focused pane below the source. `C-c c t` exercises the
-single-pane option. All check the narrowed view, header, marked text,
-save and return. The split tests check that the source receives the new
-text without moving its point. Metal runs also read the caret and any
-TODO glyphs from the rendered frame.
+It scrolls to the last of 1,500 headings and tests four cases on each
+backend. `M-x org-capture` followed by clicking a template opens a pane
+below the source. The split cases cover a Task, a blank Plain capture
+and one with the caret on a new line after a label. They check that
+the source receives the new text without moving its point. `C-c c t`
+exercises the single-pane option. All check the narrowed view, header,
+marked text, save and return. Metal runs also read the caret and any
+template glyphs from the rendered frame.
 
 With `CHEZ_TEST_SNAPSHOT_DIR` set, the check saves separate
 `org-capture-*-layout.png` drawings of the fixture window contents,
