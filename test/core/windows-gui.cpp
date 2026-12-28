@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 
 namespace {
 using namespace rev::win;
@@ -114,8 +113,21 @@ command (HWND window, int menu, const wchar_t *label)
 std::string
 contents (const std::filesystem::path &file)
 {
-  std::ifstream in (file, std::ios::binary);
-  return {std::istreambuf_iterator<char> (in), {}};
+  // We poll while the editor saves. An ifstream can briefly deny the
+  // delete sharing required by ReplaceFileW and break the very save
+  // this check is waiting for.
+  constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  Handle in (CreateFileW (file.c_str (), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr));
+  if (!in) return {};
+  std::string bytes;
+  char block[4096];
+  DWORD got;
+  while (ReadFile (in.value, block, sizeof block, &got, nullptr))
+    {
+      if (!got) return bytes;
+      bytes.append (block, got);
+    }
+  return {};
 }
 
 // A copy of this probe is first on the fixture's PATH as git.exe.
@@ -488,10 +500,11 @@ wmain (int argc, wchar_t **argv)
   PostMessageW (editor, WM_SYSCHAR, L'f', 0);
   PostMessageW (editor, WM_CHAR, L'!', 0);
   if (!command (editor, 0, L"&Save\t")
-      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ!"; })
-      || !command (editor, 1, L"&Undo") || !command (editor, 0, L"&Save\t")
-      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; }))
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ!"; }))
     return failed ("Meta-f did not move forward to the end of the word");
+  if (!command (editor, 1, L"&Undo") || !command (editor, 0, L"&Save\t")
+      || !child.wait ([&] { return contents (file) == "中文!😀initial\r\nZ"; }))
+    return failed ("Undo or save failed after Meta-f");
   PostMessageW (editor, WM_SYSCHAR, L':', 0);
   if (!child.wait ([&] { dialog = child.find (L"#32770", L"Eval Scheme"); return dialog; })
       || !PostMessageW (dialog, WM_COMMAND, IDCANCEL, 0) || !child.wait ([&] { return !IsWindow (dialog); }))
