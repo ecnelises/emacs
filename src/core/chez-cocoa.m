@@ -699,7 +699,13 @@ void cf_gui_reveal_caret (int pane, int enteringCapture)
       [scroll layoutSubtreeIfNeeded];
       NSRange caret = NSMakeRange (view.activeEnd, 0);
       if (enteringCapture)
-        [view.layoutManager ensureLayoutForCharacterRange:[view.string lineRangeForRange:caret]];
+        {
+          // A plain %? template has only TextKit's extra line fragment.
+          if (!view.string.length)
+            [view.layoutManager ensureLayoutForTextContainer:view.textContainer];
+          else
+            [view.layoutManager ensureLayoutForCharacterRange:[view.string lineRangeForRange:caret]];
+        }
       [view scrollRangeToVisible:caret];
       view.needsDisplay = YES;
     }

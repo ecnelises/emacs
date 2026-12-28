@@ -876,13 +876,13 @@ checkLanguageUI (void)
 // Wait for the menu before selecting a template. A queued sequence of
 // shortcuts can succeed while leaving no visible place to type.
 static NSButton *
-captureTaskRow (NSWindow *w)
+captureRow (NSWindow *w, NSString *title)
 {
   NSView *menu = find (w.contentView, @"ChezMinibufferView");
   if (!menu || ![[menu valueForKey:@"keyMenu"] boolValue]) return nil;
-  NSButton *task = find (menu, @"ChezCandidate");
-  return [task.attributedTitle.string isEqualToString:@"[t] Task"]
-    && !task.hidden && !NSIsEmptyRect (task.visibleRect) ? task : nil;
+  NSButton *row = find (menu, @"ChezCandidate");
+  return [row.attributedTitle.string isEqualToString:title]
+    && !row.hidden && !NSIsEmptyRect (row.visibleRect) ? row : nil;
 }
 
 // Exercise both a new capture pane and a reused pane initially scrolled
@@ -894,7 +894,10 @@ checkCaptureUI (void)
     static int step, attempts;
     static NSRange original;
     static NSTextView *source;
-    BOOL split = !strcmp (getenv ("CF_UI_CAPTURE"), "split");
+    BOOL empty = !strcmp (getenv ("CF_UI_CAPTURE"), "empty");
+    BOOL split = empty || !strcmp (getenv ("CF_UI_CAPTURE"), "split");
+    NSString *stored = empty ? @"中文😀\n" : @"* TODO 中文😀\n";
+    NSString *draft = empty ? @"中文😀" : stored;
     NSWindow *w = nil;
     for (NSWindow *candidate in NSApp.windows)
       if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
@@ -927,55 +930,64 @@ checkCaptureUI (void)
         break;
       case 2:
         {
-          NSButton *task = captureTaskRow (w);
-          if (!task) return;
-          if (split) [task performClick:nil];
+          NSButton *row = captureRow (w, empty ? @"[p] Plain" : @"[t] Task");
+          if (!row) return;
+          if (split) [row performClick:nil];
           else key (w, @"t", 17, 0);
         }
         break;
       case 3:
         {
-          if (![v.string isEqualToString:@"* TODO \n"]) return;
+          if (![v.string isEqualToString:(empty ? @"" : @"* TODO \n")]) return;
           REQUIRE (v.editable && !find (w.contentView, @"ChezMinibufferView"));
           REQUIRE ((v != source) == split);
           if (split)
             {
               REQUIRE (source.window == w && [source.string containsString:@"Heading 1499"]
-                       && [source.string hasSuffix:@"* TODO \n"]);
+                       && [source.string hasSuffix:(empty ? @"\n\n" : @"* TODO \n")]);
               NSRect upper = [source convertRect:source.visibleRect toView:nil];
               NSRect lower = [v convertRect:v.visibleRect toView:nil];
               REQUIRE (NSMidY (upper) > NSMidY (lower));
             }
           REQUIRE ([w.title hasPrefix:@"CAPTURE-"] && [bar.string containsString:@"Narrow"]);
           REQUIRE (![bar.string containsString:@"invalid text or selection"]);
-          REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (7, 0)));
+          NSScrollView *scroll = v.enclosingScrollView;
+          REQUIRE (scroll.hasHorizontalRuler && scroll.rulersVisible);
+          NSRulerView *guide = scroll.horizontalRulerView;
+          NSString *header = [[guide valueForKey:@"lines"] componentsJoinedByString:@" "];
+          REQUIRE ([header containsString:@"C-c C-c finish"] && [header containsString:@"C-c C-k abort"]);
+          REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (empty ? 0 : 7, 0)));
           NSRect caret = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
           NSRect local = [v convertRect:[w convertRectFromScreen:caret] fromView:nil];
           local.size.width = 2;
           REQUIRE (NSHeight (caret) > 0 && NSContainsRect (v.visibleRect, local));
-          REQUIRE (NSHeight (lineAt (v, @"TODO", NO)) > 0);
-          NSColor *ink = attribute (v, @"TODO", NSForegroundColorAttributeName) ?: v.textColor;
-          if (metal && (!hasCaptureCaret (v, local) || !hasInk (v, @"TODO", ink))) return;
+          if (metal && !hasCaptureCaret (v, local)) return;
+          if (!empty)
+            {
+              REQUIRE (NSHeight (lineAt (v, @"TODO", NO)) > 0);
+              NSColor *ink = attribute (v, @"TODO", NSForegroundColorAttributeName) ?: v.textColor;
+              if (metal && !hasInk (v, @"TODO", ink)) return;
+            }
           [v setMarkedText:@"zhong" selectedRange:NSMakeRange (5, 0) replacementRange:v.selectedRange];
           REQUIRE (v.hasMarkedText);
           [v insertText:@"中文😀" replacementRange:NSMakeRange (NSNotFound, 0)];
         }
         break;
       case 4:
-        if (![v.string isEqualToString:@"* TODO 中文😀\n"] || v.hasMarkedText) return;
-        if (split && ![source.string hasSuffix:@"* TODO 中文😀\n"]) return;
+        if (![v.string isEqualToString:draft] || v.hasMarkedText) return;
+        if (split && ![source.string hasSuffix:stored]) return;
         if (split) REQUIRE (NSEqualRanges (source.selectedRange, original));
-        REQUIRE (v.selectedRange.location == v.string.length - 1);
+        REQUIRE (v.selectedRange.location == v.string.length - (empty ? 0 : 1));
         key (w, @"c", 8, NSEventModifierFlagControl);
         key (w, @"c", 8, NSEventModifierFlagControl);
         break;
       default:
         if (![v.string containsString:@"Heading 1499"] || w.documentEdited) return;
-        REQUIRE ([v.string hasSuffix:@"* TODO 中文😀\n"] && NSEqualRanges (v.selectedRange, original));
+        REQUIRE ([v.string hasSuffix:stored] && NSEqualRanges (v.selectedRange, original));
         REQUIRE (![w.title hasPrefix:@"CAPTURE-"] && !v.enclosingScrollView.hasHorizontalRuler);
-        REQUIRE (v == source && matchingPanes (w.contentView, @"* TODO 中文😀\n") == 0);
+        REQUIRE (v == source && matchingPanes (w.contentView, draft) == 0);
         NSLog (@"%@ %@ capture, focused draft, marked text and return passed",
-               metal ? @"Metal" : @"AppKit", split ? @"M-x and click" : @"C-c c t");
+               metal ? @"Metal" : @"AppKit", empty ? @"empty" : (split ? @"M-x and click" : @"C-c c t"));
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }
@@ -999,7 +1011,7 @@ checkOrgEditingUI (void)
       if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
     if (step == 50)
       {
-        if (!captureTaskRow (w)) return;
+        if (!captureRow (w, @"[t] Task")) return;
         key (w, @"t", 17, 0);
         step++;
         return;
