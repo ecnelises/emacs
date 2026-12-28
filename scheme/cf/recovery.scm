@@ -57,18 +57,33 @@
                "new")
            ".draft")))
 
+  (define (drafts dir)
+    (define (draft? name)
+      (let ((n (string-length name)))
+        (and (>= n 6) (string=? ".draft" (substring name (- n 6) n)))))
+    (if dir
+        (map (lambda (name) (string-append dir "/" name))
+             (filter draft? (directory-list dir)))
+        '()))
+  (define (read-draft path)
+    (unless (and (not (file-symbolic-link? path)) (file-regular? path))
+      (error 'recovery "Expected a regular draft" path))
+    (or (load-text path) (error 'recovery "Missing draft" path)))
   (define (pending dir expected recover?)
-    (when dir
-      (for-each
-        (lambda (name)
-          (let ((n (string-length name)) (path (string-append dir "/" name)))
-            (when (and (>= n 6) (string=? ".draft" (substring name (- n 6) n)))
-              (unless (equal? expected path)
-                (error 'recovery "Disk version changed. Move draft aside and compare" path))
-              (unless recover?
-                (error 'recovery "Unsaved draft. Restart with --recover before file paths" path)))))
-        (directory-list dir)))
-    (and expected (load-text expected)))
+    (let ((files (drafts dir)))
+      (and (pair? files)
+           (begin
+             (unless (equal? files (list expected))
+               (error 'recovery "Disk version changed. Use M-x recover-file-as to compare" (car files)))
+             (unless recover?
+               (error 'recovery "Unsaved draft. Use M-x recover-file or restart with --recover" expected))
+             (read-draft expected)))))
+
+  (define (remove-draft! path text)
+    (when (file-exists? path #f)
+      (unless (equal? (read-draft path) text)
+        (error 'recovery "Draft changed externally. Move it aside before cleanup" path))
+      (delete-file path)))
 
   ;; Keep only one small data record per path. Do not read Scheme forms
   ;; from the state directory. The draft basename includes the disk hash.
@@ -204,7 +219,9 @@
         i))
     (define (open! raw view expected . codec)
       (let* ((path (expand-path raw)) (key (key-of path)) (old (find-key key))
+             (restore? (eq? expected 'recover))
              (encoding (if (pair? codec) (car codec) "UTF-8")))
+        (when (and restore? old) (error 'recovery "File is already open"))
         (when (and old (pair? codec) (not (equal? encoding (document-coding (doc old)))))
           (error 'coding "Already open. Use revert-buffer-with-coding-system"))
         (or old
@@ -212,8 +229,9 @@
               (acquire key path
                 (lambda (handle dir)
                   (let* ((base (load-coded path encoding)) (name (draft-name dir base))
-                         (draft (pending dir name (and (not view) recover?))))
-                    (when (and expected (not (and base (or (eq? expected 'existing)
+                         (draft (pending dir name (or restore? (and (not view) recover?)))))
+                    (when (and restore? (not draft)) (error 'recovery "No unsaved draft" path))
+                    (when (and expected (not restore?) (not (and base (or (eq? expected 'existing)
                                                            (equal? expected (content-id base))))))
                       (error 'project "Result changed on disk. Search again"))
                     (let* ((d (make-document (gensym) (unique-label (path-last path) #f)
@@ -221,7 +239,7 @@
                            (i (append! d view)))
                       ;; A project/agenda request carries offsets against
                       ;; the exact disk revision. Do not reformat that visit.
-                      (when (and view (eq? (mode-name (buffer-edit-mode (document-id d) path)) 'org))
+                      (when (and view (not restore?) (eq? (mode-name (buffer-edit-mode (document-id d) path)) 'org))
                         (initialize-org-display! (document-id d) view i (or base "")
                                                  (or (not expected) (eq? expected 'existing))))
                       i))))))))
@@ -257,11 +275,7 @@
                      (append! d view (cdr mode)))))))))
     (define (clear! d)
       (when (document-draft d)
-        (let ((path (document-name d)))
-          (when (file-exists? path)
-            (unless (equal? (load-text path) (document-draft d))
-              (error 'recovery "Draft changed externally. Move it aside before cleanup" path))
-            (delete-file path)))
+        (remove-draft! (document-name d) (document-draft d))
         (document-draft-set! d #f))
       (document-written-set! d (document-saved d)))
     (define (attach text switch view)
@@ -401,6 +415,26 @@
               (let ((result (use)))
                 (when handle (unlock handle))
                 result)))))
+      ;; Recovery never writes over either version. Keep the original
+      ;; locked until the new UTF-8 file is published and verified.
+      (define (recover-as! raw destination)
+        (let* ((path (expand-path raw)) (key (key-of path)) (target (expand-path destination)))
+          (when (find-key key) (error 'recovery "File is already open"))
+          (when (equal? key (key-of target)) (error 'recovery "Choose a different path"))
+          (acquire key path
+            (lambda (handle dir)
+              (let ((files (drafts dir)))
+                (when (null? files) (error 'recovery "No unsaved draft" path))
+                (unless (null? (cdr files)) (error 'recovery "Multiple drafts. Inspect directory" dir))
+                (let* ((file (car files)) (s (read-draft file)))
+                  (with-closed-path target
+                    (lambda ()
+                      (save-text target #f s)
+                      (unless (equal? s (load-text target))
+                        (error 'recovery "Could not verify the copy. Draft kept"))
+                      (remove-draft! file s))))
+                (when handle (unlock handle)))))
+          target))
       (define (with-output raw prepare)
         (let ((path (expand-path raw)))
           (with-closed-path path
@@ -421,10 +455,20 @@
             (lambda ()
               (and (buffer-value 'delete-trailing-whitespace-mode)
                    (if (buffer-value 'delete-trailing-lines) 'lines 'spaces))))))
+      ;; A rejected save may precede the first idle tick. Immediately
+      ;; preserve edits without hiding the reason the write failed.
+      (define (try-save thunk)
+        (guard (failure
+                 (else
+                   (when root (guard (ignored (else (void))) (checkpoint-all)))
+                   (raise failure)))
+          (thunk)))
+      (define (schedule-save slots destination submit! publish!)
+        (try-save (lambda () (save-plan slots destination submit! publish!))))
       ;; The target can change while a formatter is working. Check the
       ;; complete batch, including unformatted documents, immediately
       ;; before committing. Never hold a Save As lock across an idle turn.
-      (define (schedule-save slots destination submit! publish!)
+      (define (save-plan slots destination submit! publish!)
         (define (spec i)
           (let ((path (document-path (doc i))))
             (save-formatter (or destination path)
@@ -464,9 +508,11 @@
                        (submit! "Format on save" (path-parent (car tool)) (cdr tool) input
                                 4000 8388608 #f
                          (lambda (output)
-                           (when (and (positive? (string-length input)) (string=? output ""))
-                             (error 'format "Incomplete formatter output"))
-                           (loop (cdr rest) (cons (cons i output) outputs))))))))))))
+                           (try-save
+                             (lambda ()
+                               (when (and (positive? (string-length input)) (string=? output ""))
+                                 (error 'format "Incomplete formatter output"))
+                               (loop (cdr rest) (cons (cons i output) outputs))))))))))))))
       ;; Compute all results and run all before-save hooks before changing
       ;; a buffer. Publish one undo frame even with Save All.
       (define (prepare! slots destination outputs)
@@ -597,19 +643,27 @@
             indices)
           (when failure
             (error 'recovery (format "Draft write failed for buffer ~a" (+ 1 failure))))))
+      (define (restore-draft! i)
+        (let ((s (document-draft (doc i))))
+          (when s
+            (switch i)
+            (view 'restore s)
+            (document-written-set! (doc i) (view 'stamp i)))))
+      (define (recover! path encoding)
+        (let* ((previous (view 'slot)) (i (open! path view 'recover encoding)) (d (doc i)))
+          (dynamic-wind void
+            (lambda ()
+              (restore-draft! i)
+              (when (eq? (mode-name (buffer-edit-mode (document-id d) (document-path d))) 'org)
+                (initialize-org-display! (document-id d) view i (document-draft d) #f)))
+            (lambda () (switch previous)))
+          i))
       (for-each
         (lambda (i)
           (switch i)
           (view 'seek (initial-point (doc i)) #f))
         indices)
-      (for-each
-        (lambda (i)
-          (let ((s (document-draft (doc i))))
-            (when s
-              (switch i)
-              (view 'restore s)
-              (document-written-set! (doc i) (view 'stamp i)))))
-        indices)
+      (for-each restore-draft! indices)
       (for-each
         (lambda (i)
           (let* ((d (doc i)) (id (document-id d)))
@@ -759,6 +813,8 @@
              (open! path view 'existing)))
           ((open) (open! (car args) view (and (pair? (cdr args)) (cadr args))))
           ((open-coded) (open! (car args) view #f (coding-name (cadr args))))
+          ((recover-file) (recover! (car args) (coding-name (cadr args))))
+          ((recover-file-as) (apply recover-as! args))
           ((coding) (document-output (doc (view 'base-buffer (car args)))))
           ((disk-coding) (document-coding (doc (car args))))
           ((disk-text)
@@ -871,14 +927,16 @@
                                                                    (document-path (doc i)))) 'org)))))
                                   indices)))
              ;; Reject known conflicts and hook failures before any write.
-             (for-each
-               (lambda (i)
-                 (let ((d (doc i)))
-                   (when (ssh-path? (document-path d)) (error 'save "Save SSH buffers individually first"))
-                   (when (document-untitled? d) (error 'save "Save untitled buffers first"))
-                   (unless (equal? (document-original d) (load-coded (document-path d) (document-coding d)))
-                     (error 'save "File changed on disk. No files saved"))))
-               changed)
+              (try-save
+                (lambda ()
+                  (for-each
+                    (lambda (i)
+                      (let ((d (doc i)))
+                        (when (ssh-path? (document-path d)) (error 'save "Save SSH buffers individually first"))
+                        (when (document-untitled? d) (error 'save "Save untitled buffers first"))
+                        (unless (equal? (document-original d) (load-coded (document-path d) (document-coding d)))
+                          (error 'save "File changed on disk. No files saved"))))
+                    changed)))
              (schedule-save changed #f (car args)
                (lambda (results)
                  (prepare! changed #f results)

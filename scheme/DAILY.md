@@ -531,7 +531,8 @@ in every tab. Win32 and GTK also record adjusted divider proportions.
 files. `desktop-remove` forgets the saved layout. `desktop-save-mode`
 enables saving on exit. To restore automatically when starting with no
 files, enable it in your profile. The desktop contains no document text
-or undo history. Recover unsaved edits separately with `--recover`.
+or undo history. Recover unsaved edits separately with `M-x recover-file`
+or `--recover`.
 
 There is no fixed buffer count. Available memory, file handles and
 draft locks still constrain a session. Split commands allow 128 visible
@@ -2627,22 +2628,32 @@ unacceptable. Each path gets a private directory and an advisory lock.
 Another standalone session using the same state root and path will refuse
 to open it. Empty directories can remain after exit.
 
-After a crash, start either host with the same paths. A pending draft
-stops startup and prints its location. To load pending drafts as unsaved
-edits, use the following command or substitute gui for tty.
+After a crash, use `M-x recover-file` in a running editor and choose
+the original local path, even for a file that has never been saved.
+With `C-u`, choose the original disk encoding first. The command adds
+one undo step and leaves your recovered edits unsaved for review.
+Existing profiles need no changes.
+
+To recover several files at startup, use the following command or
+substitute gui for tty. Starting normally with a pending draft stops
+and prints its location.
 
 ```sh
 scheme/run tty --recover notes.txt second.txt
 ```
 
-Recovery adds one undo step per recovered buffer. Save recovered changes after review.
-A changed disk version blocks restoration. Move the reported .draft file
-to a separate path and open it alongside the disk file to compare.
+If the disk version changed, use `M-x recover-file-as`. Choose the
+original path and a new local filename. Rev Emacs moves the draft into
+the new UTF-8 file, verifies the copy before removing the draft and
+opens the result. Open the original alongside it to compare. The
+command refuses open or existing destinations. If several drafts
+exist for one path, inspect them separately in the reported directory.
 Saving, returning to the saved revision at a checkpoint, or explicitly
 discarding edits clears corresponding drafts.
 
 Checks run on idle events at least 400 ms apart, or after about three
-seconds of continuous input. Only changed revisions are serialized.
+seconds of continuous input. A rejected local save also triggers an
+immediate checkpoint attempt. Only changed revisions are serialized.
 Writes are synchronous and per file. Large drafts can pause input.
 An interruption can lose recent edits or leave a partial set of drafts
 and temporary siblings. Prompts and ongoing IME composition can

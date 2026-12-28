@@ -244,6 +244,10 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/test/core/${probe}.scm" "${chez_share}")
     set_tests_properties(core.${probe} PROPERTIES TIMEOUT 30)
   endforeach()
+  add_test(NAME core.recover-file COMMAND "${CMAKE_COMMAND}"
+    "-DEDITOR=$<TARGET_FILE:emacs>" "-DSHARE=${chez_share}"
+    -P "${PROJECT_SOURCE_DIR}/test/core/recover-file.cmake")
+  set_tests_properties(core.recover-file PROPERTIES TIMEOUT 60)
 endif()
 
 if(BUILD_TESTING AND WIN32)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Recover unsaved local drafts with `M-x recover-file`. Use
+  `recover-file-as` to compare with a newer disk version.
 - Load bundled review and TODO commands from `M-x list-packages`.
   Diagnose missing local sources and dependencies before loading them.
   Code notes also work on machines without `awk`.
