@@ -52,7 +52,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 
 | Priority | Work | How to check it |
 | --- | --- | --- |
-| 1 | Protect edits during failures | Interrupt a save, a batch rename and a remote write. Reopen the files and verify the saved and recoverable versions. |
+| 1 | Protect edits during failures | [Save interruption checks](scheme/AGENT-PLAN.md) cover restarts before staging and after replacement. Extend them to full disks and competing writers. |
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
 | 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check ranking and input latency when common prefixes match most files. |

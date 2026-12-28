@@ -69,21 +69,37 @@
     (unless (and (not (file-symbolic-link? path)) (file-regular? path))
       (error 'recovery "Expected a regular draft" path))
     (or (load-text path) (error 'recovery "Missing draft" path)))
-  (define (pending dir expected recover?)
+  (define (pending dir expected recover? . published?)
     (let ((files (drafts dir)))
-      (and (pair? files)
-           (begin
-             (unless (equal? files (list expected))
-               (error 'recovery "Disk version changed. Use M-x recover-file-as to compare" (car files)))
-             (unless recover?
-               (error 'recovery "Unsaved draft. Use M-x recover-file or restart with --recover" expected))
-             (read-draft expected)))))
+      (cond ((null? files) #f)
+            ((and (pair? published?) (null? (cdr files))
+                  (not (equal? (car files) expected)) ((car published?) (car files))) #f)
+            ((not (equal? files (list expected)))
+             (error 'recovery "Disk version changed. Use M-x recover-file-as to compare" (car files)))
+            ((not recover?)
+             (error 'recovery "Unsaved draft. Use M-x recover-file or restart with --recover" expected))
+            (else (read-draft expected)))))
 
   (define (remove-draft! path text)
     (when (file-exists? path #f)
       (unless (equal? (read-draft path) text)
         (error 'recovery "Draft changed externally. Move it aside before cleanup" path))
       (delete-file path)))
+
+  ;; A process can stop after the rename but before draft cleanup. Only
+  ;; retire a single editor draft when its text matches both the loaded
+  ;; buffer and a second read of the file under the path lock.
+  (define (already-saved? file path base encoding)
+    (let ((name (path-last file)))
+      (and base
+           (or (string=? name "new.draft")
+               (and (= (string-length name) 70)
+                    (for-all (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f)))
+                             (string->list (substring name 0 64)))))
+           (equal? base (read-draft file))
+           (file-version path)
+           (equal? base (load-coded path encoding))
+           (begin (remove-draft! file base) #t))))
 
   ;; Keep only one small data record per path. Do not read Scheme forms
   ;; from the state directory. The draft basename includes the disk hash.
@@ -229,7 +245,8 @@
               (acquire key path
                 (lambda (handle dir)
                   (let* ((base (load-coded path encoding)) (name (draft-name dir base))
-                         (draft (pending dir name (or restore? (and (not view) recover?)))))
+                         (draft (pending dir name (or restore? (and (not view) recover?))
+                                  (lambda (file) (already-saved? file path base encoding)))))
                     (when (and restore? (not draft)) (error 'recovery "No unsaved draft" path))
                     (when (and expected (not restore?) (not (and base (or (eq? expected 'existing)
                                                            (equal? expected (content-id base))))))
@@ -555,8 +572,13 @@
                             (clean? (cons (list i (vector (format-edit old source)) edits) plans))
                             (else (cons (cons i (vector (format-edit old next))) plans)))
                       (and (null? (cdr slots)) next))))))
+      ;; A single document can still be saved if the state directory
+      ;; is full. A multi-file move requires every draft before staging.
+      (define (protect-single! i s)
+        (when root (guard (failure (else (void))) (checkpoint i s))))
       (define (save! i s)
         (let* ((d (doc i)) (name (draft-name (document-dir d) s)))
+          (protect-single! i s)
           (save-coded (document-path d) (document-original d) (document-coding d)
                       s (document-output d) (editor-option? 'executable-scripts))
           (finish-save! i s name)))
@@ -595,7 +617,9 @@
           ((staged-publish plan))
           (set! committed (cons plan committed)))
         (guard (c (else (failed! c)))
-          (when (and (pair? slots) (pair? (cdr slots))) (for-each checkpoint slots))
+          (cond ((null? slots) (void))
+                ((null? (cdr slots)) (protect-single! (car slots) #f))
+                (else (for-each checkpoint slots)))
           (with-staged-saves
             (lambda (prepare)
               (let-values (((first last)
@@ -632,6 +656,7 @@
                          (next (make-document (document-id old) (unique-label (path-last path) i)
                                               path key handle dir #f #f s
                                               (draft-name dir s) #f stamp stamp (document-output old))))
+                    (protect-single! i s)
                     (save-coded path #f "UTF-8" s (document-output old) (editor-option? 'executable-scripts))
                     (vector-set! docs i next))))))
           ;; Ownership has transferred. A cleanup or notification failure
@@ -644,12 +669,12 @@
             (lambda () (when (document-handle old) (unlock (document-handle old)))))
           (history 'record path)
           (saved! (doc i) path (document-original (doc i)))))
-      (define (checkpoint i)
+      (define (checkpoint i . prepared)
         (let ((stamp (view 'stamp i)) (d (doc i)))
           (unless (or (not (document-dir d)) (= stamp (document-written d)))
             (if (= stamp (document-saved d))
                 (clear! d)
-                (let ((s (text i)))
+                (let ((s (or (and (pair? prepared) (car prepared)) (text i))))
                   (save-text (document-name d) (document-draft d) s)
                   (document-draft-set! d s)
                   (document-written-set! d stamp))))))

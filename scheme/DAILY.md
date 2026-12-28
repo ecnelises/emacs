@@ -2799,13 +2799,22 @@ exist for one path, inspect them separately in the reported directory.
 Saving, returning to the saved revision at a checkpoint, or explicitly
 discarding edits clears corresponding drafts.
 
-Checks run on idle events at least 400 ms apart, or after about three
-seconds of continuous input. A rejected local save also triggers an
-immediate checkpoint attempt. Only changed revisions are serialized.
-Writes are synchronous and per file. Large drafts can pause input.
-An interruption can lose recent edits or leave a partial set of drafts
-and temporary siblings. Prompts and ongoing IME composition can
-delay checkpoints. Undo history, selection and layout are not persisted.
+Idle checks run at least 400 ms apart, or after about three seconds of
+continuous input. Save and Save As also try to checkpoint the latest
+changed revision before writing. A full state directory does not
+prevent saving a single file. Save All requires every draft in a
+multi-file batch when recovery is enabled. A rejected save triggers
+another immediate checkpoint attempt. Existing profiles need no changes.
+
+After an interrupted replacement, a single draft for the old disk
+revision can already match the saved file. Rev Emacs checks the full
+text against a second disk read before clearing that redundant copy.
+Different content still requires explicit recovery. Draft writes are
+synchronous and can pause input for large files. An interruption can
+lose recent edits or leave a partial set of drafts and temporary
+siblings. Prompts and ongoing IME composition can delay checkpoints.
+Use a desktop to preserve the layout. Drafts contain neither selections
+nor undo history.
 The PTY test kills subprocesses and checks recovery, including an empty
 replacement, a new file, competing opens and external changes.
 
