@@ -1,6 +1,6 @@
 #+OPTIONS: toc:nil num:nil
 
-[[file:etc/images/icons/hicolor/128x128/apps/revemacs.png]]
+[[file:nextstep/Cocoa/RevEmacs.png]]
 
 * Rev Emacs
 
