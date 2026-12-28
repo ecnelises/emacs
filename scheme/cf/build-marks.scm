@@ -23,7 +23,8 @@
     (define files (make-hashtable equal-hash equal?))
     (vector-for-each
       (lambda (loc)
-        (when (and loc (pair? (cdddr loc)))
+        ;; An unlabelled line from parallel submakes has no safe gutter.
+        (when (and loc (string? (car loc)) (pair? (cdddr loc)))
           (let ((path (key root (car loc))) (row (- (cadr loc) 1)) (level (cadddr loc)))
             (when path
               (let ((rows (or (hashtable-ref files path #f)

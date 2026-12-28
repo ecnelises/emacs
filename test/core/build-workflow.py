@@ -78,6 +78,47 @@ def directory_jobs(root):
     assert shadow.read_text() == "unchanged\n123456\n"
 
 
+def parallel_make(root):
+    make = shutil.which("make", path="/usr/bin:/bin")
+    if not make or b"GNU Make" not in subprocess.run(
+            [make, "--version"], capture_output=True).stdout:
+        return
+    # Both recursive jobs must have entered before either diagnostic.
+    # No sleep-based assumption about which one prints its header first.
+    left, right = root / "left", root / "right"
+    left.mkdir()
+    right.mkdir()
+    (root / "parallel.mk").write_text(
+        ".PHONY: all left right\nall: left right\nleft right:\n\t@$(MAKE) -C $@\n")
+    wait = ("i=0; while [ ! -f {} ]; do i=$$((i + 1)); "
+            "[ $$i -lt 250 ] || exit 2; sleep .02; done")
+    (left / "Makefile").write_text(
+        "all:\n\t@" + wait.format("../right/ready") + "\n"
+        "\t@echo 'unique.c:2:3: error: unique'\n"
+        "\t@echo 'shared.c:2:3: error: ambiguous'\n\t@touch finished\n")
+    (right / "Makefile").write_text(
+        "all:\n\t@touch ready\n\t@" + wait.format("../left/finished") + "\n")
+    code = "one\n  missing\n"
+    (left / "unique.c").write_text(code)
+    (left / "shared.c").write_text("untouched\n  other\n")
+    (right / "shared.c").write_text(code)
+    (root / "shared.c").write_text("root\n  untouched\n")
+    with editor(root / "test.c", "", LC_ALL="C") as (send, check):
+        send(b"\x18pcmake -j2 -w -f parallel.mk\r", b"compile exited 0", 15)
+        send(b"\x18pn", b"unique.c:2:3: error: unique")
+        send(b"\x1b:(point)\r", b"=> 6")
+        send(b"\x18pn", b"Source file (parallel Make)")
+        send(b"\x07", b"Cancelled")
+        # The log remembers the diagnostic row, even after cancellation.
+        send(b"\x18pO\r", b"Source file (parallel Make)")
+        send(b"right\r", b"shared.c:2:3: error: ambiguous")
+        check(b"!", code.replace("missing", "!missing"), right / "shared.c")
+        assert (left / "shared.c").read_text() == "untouched\n  other\n"
+        assert (root / "shared.c").read_text() == "root\n  untouched\n"
+        send(b"\x18pP", b"unique.c:2:3: error: unique")
+    print("Interleaved GNU Make diagnostics, disambiguation and reverse navigation passed")
+
+
 def marker_jobs(root):
     code = "int i;\nint j;\nint k;\n"
     error, warning = b"\x1b[31m!", b"\x1b[33m?"
@@ -103,6 +144,7 @@ with TemporaryDirectory() as tmp:
     root = Path(tmp)
     (root / ".chez-project").touch()
     directory_jobs(root)
+    parallel_make(root)
     marker_jobs(root)
     # The same line from tools reporting four different column conventions.
     for unit, column in (("auto", 4), ("utf-8", 9), ("utf-16", 5), ("display", 13)):

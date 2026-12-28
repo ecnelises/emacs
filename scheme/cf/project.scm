@@ -3,6 +3,7 @@
   (export make-project)
   (import (chezscheme) (cf build) (cf build-jobs) (cf build-marks) (cf hooks) (cf source) (cf syntax) (cf language) (cf completion) (cf lsp-completion) (cf lsp-edit) (cf lsp-hierarchy) (cf lsp-position) (cf lsp-protocol)
           (only (cf ocaml) ocaml-module-prefix)
+          (only (cf build-paths) build-path-options)
           (only (cf runtime) buffer-value buffer-indent-width) (cf json) (cf recovery) (cf files) (cf literal)
           (cf navigator) (cf tasks) (cf ssh) (cf remote) (only (cf tools) tool-text) (cf git) (cf orderless)
           (cf regexp) (cf project-index) (cf project-replace) (cf server) (cf debugger)
@@ -32,11 +33,30 @@
     (define (remember-position! old)
       (set! history (cons old history))
       (when (> (length history) 64) (set-cdr! (list-tail history 63) '())))
+    (define (local-source root name)
+      (let ((path (if (path-absolute? name) name (path-build root name))))
+        (and (file-regular? path) (not (file-symbolic-link? path))
+             (let ((full (absolute-path path)))
+               (and (prefix? (directory-prefix root) full) full)))))
+    (define (select-source root name)
+      (if (string? name) name
+          (let* ((prefix (directory-prefix root))
+                 (paths (fold-left
+                          (lambda (files option)
+                            (let ((file (guard (e (else #f)) (local-source root option))))
+                              (if (and file (not (member file files))) (cons file files) files)))
+                          '() (build-path-options name))))
+            (cond ((null? paths) (error 'build "No matching source inside the build root"))
+                  ((null? (cdr paths)) (car paths))
+                  (else
+                   (pick "Source file (parallel Make)"
+                     (path-filter
+                       (map (lambda (p)
+                              (cons (slash-path (substring p (string-length prefix) (string-length p))) p))
+                            (list-sort string<? paths)))))))))
     (define (visit-output root started name row col . units)
-      (define path (if (path-absolute? name) name (path-build root name)))
-      (unless (and (file-regular? path) (not (file-symbolic-link? path))
-                   (prefix? (directory-prefix root) (absolute-path path)))
-        (error 'build "Expected a regular file inside the build root"))
+      (define path (local-source root (select-source root name)))
+      (unless path (error 'build "Expected a regular file inside the build root"))
       (when (time>? (file-modification-time path) started)
         (error 'build "Source changed after launch. Run again"))
       ;; A timestamp alone can miss a quick rewrite on a coarse clock.

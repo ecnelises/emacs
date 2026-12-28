@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- If a relative diagnostic could come from several parallel Make jobs,
+  select the matching source before jumping to the reported line.
+
 - Review an SSH snapshot in Ediff with `C-x p =`. Quitting a comparison
   now restores point and selection in unchanged panes.
 

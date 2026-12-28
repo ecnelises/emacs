@@ -9,6 +9,7 @@
 (library-directories (cons root (library-directories)))
 (when (file-regular? (path-build root "editor.fasl")) (load (path-build root "editor.fasl")))
 (import (cf build) (cf build-jobs) (cf build-paths) (only (cf tools) milliseconds tool-wait!)
+        (only (cf build-marks) index-build-marks)
         (only (cf source) find-string) (only (cf files) save-text native-path))
 (define dir (path-build (current-directory) (format "build jobs 测试 ~a" (get-process-id))))
 (define child (path-build dir "build.scm"))
@@ -40,6 +41,31 @@
                   (string-append child ":2:3: error")))
 (check (list #f (here "foo.c"))
        (locations "tool" "xmake: Entering directory 'out'" "foo.c:2:3: error"))
+;; A make[1] can exit before a sibling that entered later. Keep the
+;; directory options on older rows when that happens.
+(let* ((log (locations "make -j2"
+              "make: Entering directory 'out'"
+              "make[1]: Entering directory 'a'"
+              "make[1]: Entering directory 'b'"
+              "foo.c:2:3: error"
+              (string-append child ":2:3: error")
+              "make[1]: Leaving directory 'a'"
+              "foo.c:2:3: error"
+              "make[2]: Entering directory 'sub'"
+              "foo.c:2:3: error"
+              "make[2]: Leaving directory 'sub'"
+              "make[1]: Leaving directory 'b'"
+              "foo.c:2:3: error")))
+  (check (map native-path '("out/a/foo.c" "out/b/foo.c"))
+         (build-path-options (car (list-ref log 3))))
+  (check #f (index-build-marks dir #f (vector (append (list-ref log 3) '(2)))))
+  (check (list child 2 3) (list-ref log 4))
+  (check (here "out/b/foo.c") (list-ref log 6))
+  (check (here "out/b/sub/foo.c") (list-ref log 8))
+  (check (here "out/foo.c") (list-ref log 11)))
+(check (list #f #f (here "same/foo.c"))
+       (locations "gmake" "gmake[1]: Entering directory 'same'"
+                  "gmake[1]: Entering directory 'same'" "foo.c:2:3: error"))
 (define (pick label search)
   (set! title label)
   (let-values (((labels jobs count) (search query)))

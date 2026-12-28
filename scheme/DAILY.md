@@ -2268,6 +2268,14 @@ line. Absolute paths still work. A jump must lead to an unchanged file
 inside the project. For custom shell scripts or presets that change
 directory silently, emit absolute paths. Existing profiles need no changes.
 
+When recursive Make jobs at the same depth overlap, a relative
+diagnostic can have several possible source directories. The editor
+retains those directories with the log entry. `M-g n`, `M-g p` and
+`C-x p O` open a unique matching file directly. When more than one file
+matches, filter by path and press Return or `C-g` to cancel. Ambiguous
+rows have no source gutter mark. Absolute paths or GNU Make's
+`--output-sync=recurse` avoid this ambiguity.
+
 Positions start at one. Direct clang, clang++, Swift, Dune and
 OCaml compiler invocations use UTF-8 byte columns.
 Simple prefixes like `xcrun` and `ccache` work too. Racket and raco count

@@ -18,6 +18,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Use `C-c l G` for [local range formatting](scheme/DAILY.md#format-selected-c-and-c-lines).
   Local builds and tests can run in parallel in one project. The mode
   line shows progress. Use `C-x p B` to select a live or recent log.
+  Interleaved Make output prompts for a source when several files match.
   Error navigation follows Make, Ninja and CMake build directories.
   The selected log marks errors and warnings beside source line numbers.
 - **Files and Git.** Dired can create, copy, move and trash local files.
@@ -44,7 +45,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
 | 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check native picker latency and ranking when common prefixes match most files. |
-| 2 | Improve build and review workflows | Check diagnostics from interleaved parallel submakes. Review conflicts and renames in linked worktrees. |
+| 2 | Improve build and review workflows | Exercise mixed Ninja and recursive Make output with truncated logs. Review conflicts and renames in linked worktrees. |
 | 2 | Make extensions easy to maintain | Check that keys, annotations and result pages stay with the right project after a reload. |
 
 ## Longer term

@@ -2,7 +2,7 @@
 ;; Infer working directories for local build diagnostics. Neither a
 ;; command nor a line of output is evaluated or used to change directory.
 (library (cf build-paths)
-  (export build-log-locations)
+  (export build-log-locations build-path-options)
   (import (chezscheme) (cf paths) (only (cf source) find-string))
 
   (define (join dir name)
@@ -77,7 +77,7 @@
                             (or (not sub)
                                 (and (char=? #\] (string-ref name (- sep 1)))
                                      (< (+ sub 2) sep)
-                                     (for-all char-numeric?
+                                     (for-all (lambda (c) (char<=? #\0 c #\9))
                                        (string->list (substring name (+ sub 1) (- sep 1))))))))
                 (ninja? (member (tool name) '("ninja" "ninja-build")))
                 (start (+ sep 2))
@@ -90,28 +90,76 @@
                                (trim (- n 1)) (- n 1)))))
                   (and (< (+ a 1) b) (memv (string-ref line a) '(#\' #\x60))
                        (char=? #\' (string-ref line b))
-                       (cons (cond (ninja? 'ninja) (leave? 'leave) (else 'enter))
+                       (list (cond (ninja? 'ninja) (leave? 'leave) (else 'enter))
+                             (if sub (string->number (substring name (+ sub 1) (- sep 1))) 0)
                              (native-path (substring line (+ a 1) b)))))))))
+
+  ;; Recursive Make prefixes directory messages with a depth, not a
+  ;; process id. Two children at the same depth can print diagnostics
+  ;; concurrently and leave in either order. Keep all possible leaves.
+  (define-record-type invocation (fields depth name parent roots (mutable dirs)))
+  (define-record-type alternatives (fields name dirs))
+  (define (unique items)
+    (let ((seen (make-hashtable equal-hash equal?)))
+      (filter (lambda (x)
+                (and (not (hashtable-contains? seen x))
+                     (begin (hashtable-set! seen x #t) #t))) items)))
+  (define (build-path-options path)
+    (if (string? path) (list path)
+        (list-sort string<?
+          (unique (filter string?
+                    (map (lambda (d) (join d (alternatives-name path))) (alternatives-dirs path)))))))
 
   (define (build-log-locations command log parse)
     (define base (command-directory command))
-    (define stack '())
-    (define (current) (if (null? stack) base (cdar stack)))
-    ;; The chooser can jump backwards or straight to an arbitrary row.
-    ;; Record each location in log order before navigation begins.
+    (define active '())
+    (define dirs (list base))
+    (define overflow? #f)
+    (define (leaves)
+      (let ((parents (make-eq-hashtable)))
+        (for-each (lambda (job) (hashtable-set! parents (invocation-parent job) #t)) active)
+        (remp (lambda (job) (hashtable-contains? parents job)) active)))
+    (define (under roots dir)
+      (if (path-absolute? dir) (list dir)
+          (unique (map (lambda (d) (join d dir)) roots))))
+    (define (update! event)
+      (let ((depth (cadr event)) (dir (caddr event)))
+        (case (car event)
+          ((enter)
+           (let* ((parents (filter (lambda (job) (= (+ 1 (invocation-depth job)) depth)) active))
+                  (parent (and (pair? parents) (null? (cdr parents)) (car parents)))
+                  (roots (under (if (null? parents) (list (and (positive? depth) base))
+                                    (apply append (map invocation-roots parents))) dir)))
+             (set! active (cons (make-invocation depth dir parent roots roots) active))))
+          ((leave)
+           (let ((match (find (lambda (job) (and (= depth (invocation-depth job))
+                                                (equal? dir (invocation-name job)))) active)))
+             (when match (set! active (remq match active)))))
+          ((ninja)
+           (if (null? active) (set! base dir)
+               (let ((jobs (leaves)))
+                 (for-each
+                   (lambda (job)
+                     (let* ((roots (invocation-roots job)) (paths (under roots dir)))
+                       (invocation-dirs-set! job (if (null? (cdr jobs)) paths (append roots paths)))))
+                   jobs)))))
+        (set! dirs (if (null? active) (list base)
+                       (unique (apply append (map invocation-dirs (leaves))))))
+        ;; Bound incomplete or malformed logs. Absolute diagnostics are
+        ;; independent of the directory history and still work.
+        (when (or (> (length active) 256) (> (length dirs) 256))
+          (set! overflow? #t) (set! dirs '(invalid)))))
+    ;; Keep the immutable directory choices with each row. Never stat a
+    ;; path from the log until the user actually requests a jump.
     (let ((locations (make-vector (vector-length log) #f)))
       (do ((i 0 (+ i 1))) ((= i (vector-length log)) locations)
         (let* ((line (vector-ref log i)) (event (directory-event line)))
-          (cond (event
-                 (let ((dir (cdr event)))
-                   (case (car event)
-                     ((enter) (set! stack (cons (cons dir (join (and (pair? stack) (current)) dir)) stack)))
-                     ((leave) (let ((match (assoc dir stack)))
-                                (when match (set! stack (remq match stack)))))
-                     ((ninja) (if (null? stack) (set! base dir)
-                                  (set-cdr! (car stack) (join (caar stack) dir)))))))
+          (cond (event (unless overflow? (update! event)))
                 ((parse line)
                  => (lambda (loc)
-                      (let ((file (join (current) (car loc))))
-                        (when (string? file)
+                      (let* ((name (native-path (car loc)))
+                             (file (cond ((path-absolute? name) name)
+                                         ((null? (cdr dirs)) (join (car dirs) name))
+                                         (else (make-alternatives name dirs)))))
+                        (unless (eq? file 'invalid)
                           (vector-set! locations i (cons file (cdr loc)))))))))))))
