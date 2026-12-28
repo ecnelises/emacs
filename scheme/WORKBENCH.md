@@ -650,7 +650,9 @@ tracking state. The summary counts changed paths, staged files and
 conflicts. Select a file and use `s`, `u`, `d` or `RET` to stage, unstage,
 inspect the diff or visit the file. The five most recent commits appear
 after the change sections. Use `RET` or `d` on a commit to search its patch.
-Press `g` to refresh the snapshot.
+Press `g` to refresh the snapshot. Use `h` on a modified file to
+review individual hunks. In the patch, `C` switches between one and
+three lines of context. Use `s` or `u` to stage or unstage one hunk.
 
 `C-c ; e` lists context actions. `copy-file` copies saved bytes,
 `rename-file` moves a closed, owned, single-link file on the same

@@ -192,6 +192,8 @@ Use `M-x which-function` to see the current name or
 | Toggle project tree, choose entry | C-c ; B / C-c ; j | C-; B / C-; j |
 | Reveal the current file in the sidebar | C-c ; l | C-; l |
 | Magit status or dispatch | C-x g / C-x M-g | C-x g / C-x M-g |
+| Review hunks from Magit status | h | h |
+| Stage / unstage a hunk, toggle context | s / u / C | s / u / C |
 | Projectile files, buffers, projects | C-c p f / b / p | C-c p f / b / p |
 | Open Workbench | C-c W or C-c ; w | ⌘⇧W or C-; w |
 | [Complete a filename or directory](DAILY.md#opening-files-and-directories) | C-x C-f | C-x C-f or ⌘O |

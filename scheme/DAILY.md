@@ -1359,6 +1359,15 @@ even if both Git status letters stayed the same. Refresh with `g` and
 inspect the new diff after an external change. The `C-c g` picker uses
 the same checks. They do not lock out other Git processes.
 
+Press `h` on a modified file to review individual hunks directly from
+status. Choose the unstaged row to stage hunks with `s`, or the staged
+row to undo staging with `u`. Use `n` and `p` to move. If two nearby
+edits appear together, `C` asks Git to reduce the context from three
+lines to one. Press `C` again to restore it. Adjacent changes can still
+share a hunk. Press `q` or apply the last hunk to refresh status.
+Existing profiles need no changes. The new commands are
+`magit-status-hunks` and `git-diff-toggle-context`.
+
 `C-x M-g` (`magit-dispatch`) offers log, blame, branch, merge, stash,
 fetch, pull and push commands. Use `magit-stage-hunk` or
 `magit-unstage-hunk` in a file to start a hunk review. These Scheme

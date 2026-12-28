@@ -19,7 +19,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 - **Files and Git.** Dired can create, copy, move and trash local files.
   Wdired records a recovery plan for interrupted renames. Reopen a
   local draft with `M-x recover-file` or save it with `recover-file-as`.
-  Magit status groups changes and opens patches from the file list.
+  Press `h` on a modified file in Magit status to review and stage hunks.
   Term buffers share the pane layout with source files.
 - **Remote development.** [SSH projects](scheme/REMOTE.md) support
   browsing, editing, search, builds and language servers through a
@@ -37,7 +37,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Test interrupted writes over a delayed connection. |
 | 2 | Keep large projects responsive | Measure cold enumeration, filtering, backspace and cancellation separately. Compare the top matches and input latency with 100,000 paths. |
-| 2 | Improve build and review workflows | Check diagnostics from separate build directories. Retest partial staging after an external edit. |
+| 2 | Improve build and review workflows | Check diagnostics from separate build directories. Review conflicts and renames in linked worktrees. |
 | 2 | Make extensions easy to maintain | Check that keys, annotations and result pages stay with the right project after a reload. |
 
 ## Longer term

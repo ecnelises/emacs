@@ -2,7 +2,8 @@
 ;; Workbench Git actions. Git owns repository semantics. The
 ;; editor owns matching, selection, disk checks and jump history.
 (library (cf git)
-  (export magit-commands git-status git-root git-write git-next)
+  (export magit-commands git-status git-root git-write git-next
+          status-patch? open-status-patch!)
   (import (chezscheme) (cf special) (cf interactive) (cf files) (cf recovery) (cf navigator)
           (cf git-query) (cf orderless) (cf git-repo) (cf git-patch) (only (cf source) find-string)
           (only (cf changes) conflict-marker-width conflict-marker-size?))
@@ -13,6 +14,15 @@
       ((#\R) "renamed") ((#\C) "copied") ((#\T) "type change") (else "changed")))
 
   (define-record-type change (fields path index tree old))
+  ;; Only the status renderer can turn its own row into a patch request.
+  ;; Never hand a read-only page arbitrary auxiliary buffer operations.
+  (define-record-type status-patch (fields renderer root file index?))
+  (define (open-status-patch! ctx req renderer)
+    (unless (eq? renderer (status-patch-renderer req))
+      (error 'magit "Select a file in Magit status"))
+    (parameterize ((auxiliary-directory (status-patch-root req)))
+      (git-show-patch ctx (status-patch-root req) (status-patch-file req)
+                      (status-patch-index? req) 'status)))
   (define (status-rows s)
     ;; In porcelain v1 -z the destination is first. The next record is
     ;; the old path of a copy or rename. Never split names on whitespace.
@@ -300,7 +310,7 @@
     (define displayed #f)
     (define keys
       '((#\s . "magit-stage") (#\u . "magit-unstage") (#\d . "magit-diff-dwim")
-        (#\c . "magit-commit") (#\v . "magit-status-visit-file")))
+        (#\h . "magit-status-hunks") (#\c . "magit-commit") (#\v . "magit-status-visit-file")))
     (define (render view)
       (define root (git-here view))
       (define status (git-query root 0 ""))
@@ -362,7 +372,7 @@
                      (ctx 'read-directory "Git repository"))))
         (parameterize ((project-override dir))
           (show-page! ctx "*Magit*" render keys
-            "s stage   u unstage   d diff   c commit   RET visit/show   g refresh   q return"))))
+            "s stage  u unstage  h hunks  d diff  c commit  RET visit/show  g refresh  q return"))))
     (define (act ctx op)
       (define key (ctx 'page-value))
       (define root (git-here ctx))
@@ -393,6 +403,11 @@
            (unless item (error 'magit "Refresh Git status"))
            (case op
              ((visit) (ctx 'open-path (checked-path root file)))
+             ((hunks)
+              (unless (and (not (unmerged? item))
+                           (eqv? ((if index? change-index change-tree) item) #\M))
+                (error 'magit "Choose a modified file for hunk review"))
+              (make-status-patch render root file index?))
              ((diff)
               (let ((lines (diff-rows (git-query root (if index? 2 1) file))))
                 (when (null? lines) (error 'magit "No diff for this file"))
@@ -429,6 +444,7 @@
             (action "magit-unstage" "Unstage an index change." 'unstage)
             (action "magit-commit" "Review and commit staged changes." 'commit)
             (action "magit-status-visit-file" "Open the selected file." 'visit)
+            (action "magit-status-hunks" "Review individual hunks of the selected file." 'hunks)
             (action "magit-diff-dwim" "Inspect the selected change." 'diff))
       (map (lambda (pair)
              (session-command (car pair) (string-append "Run " (cdr pair) ".") '#()

@@ -6,6 +6,7 @@
   (export make-pages)
   (import (chezscheme) (cf cells) (cf hooks) (cf files) (cf navigator) (cf orderless) (cf minibuffer) (cf terminal-buffers)
           (cf kmacro) (cf workbench-history) (cf interactive) (cf special) (cf dired)
+          (only (cf git) status-patch? open-status-patch!)
           (only (cf runtime) runtime-ref runtime-set! with-buffer set-local! current-scope scope-binding! registered-command) (cf org-agenda-edit) (only (cf org-agenda-export) write-agenda!) (only (cf org-date-picker) open-calendar!) (only (cf recovery) content-id))
 
   (define (short path)
@@ -574,6 +575,9 @@
                            (lambda (ctx)
                              ((session-action-proc (cdr entry)) (restricted ctx #t)))) count))))
         (cond ((agenda-control? answer) (agenda-control! answer))
+              ((status-patch? answer)
+               (invoke (session-command "magit-status-hunks" "" '#()
+                         (lambda (ctx) (open-status-patch! ctx answer (and s (special-render s))))) 1))
               ((agenda-visit? answer) (record-agenda! (lambda () (agenda-action! answer))))
               ((agenda-batch? answer)
                (let* ((s (current-special))

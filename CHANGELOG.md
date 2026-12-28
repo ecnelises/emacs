@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Press `h` on a modified file in Magit status to stage or unstage a
+  hunk. Toggle context with `C` to separate nearby edits.
+
 - Preserve the line number margin when zooming a terminal buffer.
   Windows and GTK honor `display-line-numbers-width`. In a terminal,
   the shell now sees the space left by the sidebar and line numbers.

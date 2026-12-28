@@ -47,6 +47,38 @@ with TemporaryDirectory(prefix="rev-git-") as tmp:
     def index():
         return git("show", ":" + path.name).decode()
 
+    # Review a different file directly from a status row. Let Git split
+    # nearby edits and ensure that shrinking context keeps all guards.
+    close = original.replace("Line 6\n", "Nearby\n")
+    nearby = close.replace("Line 1\n", "Before 😄\n")
+    path.write_text(nearby)
+    with editor(other, "untouched\n", **isolated) as (send, check):
+        send(b"\x18g", b"Unstaged changes")
+        send(b"h", b"Worktree diff   1 hunk ")
+        send(b"C", b"Worktree diff   2 hunks")
+        send(b"n", b"Hunk 2/2")
+        send(b"s", b"Type yes")
+        path.write_text("external\n" + nearby)
+        send(b"yes\r", b"Git state changed")
+        assert index() == original
+        path.write_text(nearby)
+        send(b"g", b"Worktree diff   2 hunks")
+        send(b"nsyes\r", b"Staged hunk")
+        assert index() == close and path.read_text() == nearby
+        send(b"q", b"Diff closed")
+        send(b"h", b"Worktree diff   1 hunk ")
+        send(b"syes\r", b"Staged hunk")
+        assert index() == nearby
+        send(b"h", b"Index diff   1 hunk ")
+        send(b"C", b"Index diff   2 hunks")
+        send(b"uyes\r", b"Unstaged hunk")
+        assert index() == close
+        send(b"uyes\r", b"Unstaged hunk")
+        assert index() == original and git("diff", "--cached") == b""
+        send(b"q", b"Cancelled")
+        check(b"", "untouched\n", other)
+    print("Magit status hunk review, context changes, stale file and return to status passed")
+
     with editor(path, changed, **isolated) as (send, check):
         send(vc + b"=", b"Worktree diff   2 hunks")
         send(b"n", b"Hunk 2/2")
@@ -55,7 +87,7 @@ with TemporaryDirectory(prefix="rev-git-") as tmp:
         send(b"syes\r", b"Staged hunk")
         assert index() == after and path.read_text() == changed
         send(b"q", b"Diff closed")
-        send(mx("git-stage-hunk"), b"Worktree diff   1 hunks")
+        send(mx("git-stage-hunk"), b"Worktree diff   1 hunk ")
         send(b"syes\r", b"Staged hunk")
         assert index() == changed
         send(mx("git-diff-staged"), b"Index diff   2 hunks")
