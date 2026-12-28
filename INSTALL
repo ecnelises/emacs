@@ -4,18 +4,89 @@ Inc.
 See the end of the file for license conditions.
 
 
-For this branch, follow README and scheme/DAILY.md.  The editor needs a
+For an introduction see README.org and scheme/DAILY.md.  The editor needs a
 matching Chez kernel and boot files at build time.  No Lisp bootstrap,
 Autotools configure step or existing Emacs executable is used.
+The previous GNU build guide is available in revision ebf0fa2e4ea.
+
+macOS and Linux
+---------------
+
+Use CMake 3.25+, Ninja, C/C++23 and a matching Chez installation.
+The daily preset looks for out/local/chezscheme/10.4.1/bin/chez or a
+Chez on PATH (chez, chezscheme or a source install named scheme).
+Set -DEMACS_CHEZ_EXECUTABLE=/path/to/chez and, for
+split installations, -DEMACS_CHEZ_MACHINE=/path/to/machine with
+scheme.h, libkernel.a, liblz4.a, libz.a, petite.boot and chez.boot
+(or scheme.boot). If the installation omits the Chez LICENSE and NOTICE,
+set -DEMACS_CHEZ_NOTICES=/path/to/chez-source before packaging.
+For an uninstalled Unix source build, point EMACS_CHEZ_EXECUTABLE at
+the matching <workarea>/bin/<machine>/scheme. The daily preset also
+finds the boot, zlib and lz4 directories in that workarea and builds
+the precompiled Scheme library used at startup.
 
     cmake --preset daily
     cmake --build --preset daily
     ctest --preset daily
     cmake --install out/daily --prefix "$HOME/.local/chez-editor"
+    out/daily/revemacs notes.txt
+    out/daily/revemacs -nw notes.txt
 
-Keep bin and share together.  Run bin/revemacs -nw for the terminal or
-bin/revemacs --gui for Cocoa.  For macOS packaging, build package-emacs.
-The previous GNU build guide is available in revision ebf0fa2e4ea.
+On Linux and other non-Apple Unix systems, install pkg-config and the
+GTK 3.24 development files before configuring to include the GTK window.
+The editor opens in the terminal when built without GTK or when GTK
+cannot connect to a display. Use --gui to require a window, or configure with
+-DEMACS_CHEZ_GTK=OFF for a build without the GTK runtime dependency.
+Use the daily preset in place of the former terminal and cocoa presets.
+Run cmake --build --preset daily --target package to make a relocatable
+Unix archive. Keep bin and share together. On a desktop, add the install
+prefix's bin to PATH and its share to XDG_DATA_DIRS to find the launcher.
+
+On macOS with Python 3 and the Chez distribution notices, the daily
+build also creates "out/daily/Rev Emacs.app" and out/daily/RevEmacs.zip.
+In a fresh checkout, make builds the same daily editor.
+
+Windows
+-------
+
+The Windows preset builds the native x64 editor on Windows 10
+version 1809 or later. Use an x64 Visual Studio developer shell with
+CMake 3.25+ and Ninja. Build Chez Scheme 10.4.1 from the release source
+archive with `build.bat ta6nt /only /exe /MD /keepvs`. Build and install
+the static 8-bit PCRE2 library with Unicode enabled using the same MSVC
+toolchain. Point CMAKE_PREFIX_PATH at the PCRE2 install directory.
+With the Chez source tree in out/deps/csv10.4.1 and PCRE2 installed
+in out/deps/pcre2-install, cmake --preset windows finds both locally.
+For other locations pass the paths explicitly.
+
+When upgrading an existing Ninja build with a localized MSVC toolchain,
+use cmake --build --preset windows --clean-first once to repopulate
+any missing header dependencies.
+
+    cmake --preset windows -DEMACS_CHEZ_EXECUTABLE=C:/chez/ta6nt/bin/ta6nt/scheme.exe -DCMAKE_PREFIX_PATH=C:/pcre2-install
+    cmake --build --preset windows
+    ctest --preset windows
+    out/windows/revemacs.exe notes.txt
+    out/windows/revemacs.exe -nw notes.txt
+    cmake --install out/windows --prefix out/windows-install
+    cmake --build --preset windows --target package
+
+Keep the installed bin and share directories together. The executable
+uses the Microsoft Visual C++ runtime. Open revemacs.exe from Explorer
+or a shell for the Win32 editor window. Update shortcuts that used
+revemacs-gui.exe to point directly to revemacs.exe. Add -nw to terminal
+shortcuts and shell aliases. --gui still explicitly requests a window.
+On Windows 11 24H2 and Windows Server 2025 or later, double-clicking
+the editor opens the window without creating a console. Older systems
+may briefly show a console before the editor releases it. With -nw the
+editor uses the current terminal or opens one if launched from a shortcut.
+
+The package target creates a portable ZIP in out/windows. Extract it
+into a fresh folder when upgrading from a two-launcher build.
+Batch and script modes also use revemacs.exe. Editor sockets, daemon
+mode, emacsclient and attach are unavailable on Windows.
+Windows regular expression searches use PCRE2,
+including project searches.
 
 This file is part of GNU Emacs.
 

@@ -1,0 +1,77 @@
+#+OPTIONS: toc:nil num:nil
+
+[[file:etc/images/icons/hicolor/128x128/apps/revemacs.png]]
+
+* Rev Emacs
+
+Rev Emacs is a fork of GNU Emacs for people who want to customize their
+editor in Scheme. It runs on macOS, Linux and Windows, with the same
+commands and personal settings in a desktop window or a terminal.
+
+You can keep an Org outline, a project shell and a source file in
+neighboring panes. Jump from a build error to the line that failed,
+review a patch in Magit, or evaluate a new command without restarting
+the editor.
+
+* Get started
+
+Run =revemacs= to open a window. Add =-nw= to edit in the current terminal.
+
+#+begin_src sh
+revemacs notes.org
+revemacs -nw notes.org
+#+end_src
+
+Building from source? Follow the [[file:INSTALL][installation guide]]. Use the =daily=
+preset on macOS and Linux, or =windows= on Windows.
+
+* Your first session
+
+Press =C-c W= to open Workbench. It brings together recent files,
+open buffers and projects. Press =M-x= to find a command by name.
+
+| To do this                  | Press     |
+|-----------------------------+-----------|
+| Open a file                 | =C-x C-f= |
+| Save changes                | =C-x C-s= |
+| Switch buffers              | =C-x b=   |
+| Find a file in the project  | =C-x p f= |
+| Browse a directory in Dired | =C-x d=   |
+| Review Git changes          | =C-x g=   |
+| Show today's Org agenda     | =C-c A=   |
+| Cancel the current command  | =C-g=     |
+| Quit the editor             | =C-x C-c= |
+
+=C-= means Ctrl. For =M-x=, press Alt+x or press Esc and then x.
+Use =C-h k= followed by a key to see what it does.
+
+* Make it yours
+
+Rev Emacs uses Chez Scheme for commands and extensions. It leaves
+=init.el= untouched and cannot run Elisp packages. To get started, copy
+[[file:scheme/init.scm][the bundled profile]] to =~/.config/revemacs/init.scm=.
+On Windows the usual location is =%USERPROFILE%/.config/revemacs/init.scm=.
+
+Try a change before saving it. Open an Org file, press =M-:= and
+evaluate this expression to align body text with headings.
+
+#+begin_src scheme
+(set-local! 'org-startup-indented #t)
+#+end_src
+
+See the [[file:scheme/WORKBENCH.md][migration guide]] for moving from Elisp and the
+[[file:scheme/EXTENSIONS.md][Scheme extension guide]] for writing your own commands.
+
+* Explore
+
+- [[file:scheme/KEYS.md][Keyboard shortcuts]] and [[file:scheme/DAILY.md][everyday editing]]
+- [[file:scheme/ORG.md][Org outlines, tasks and notes]]
+- [[file:scheme/REMOTE.md][Remote projects over SSH]]
+- [[file:CHANGELOG.md][Release notes]] and [[file:ROADMAP.md][roadmap]]
+
+* License
+
+Rev Emacs is free software under the [[file:COPYING][GNU GPL, version 3 or later]].
+It comes without warranty.
+
+Copyright (C) 2001–2026 Free Software Foundation, Inc.

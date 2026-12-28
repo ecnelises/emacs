@@ -1,7 +1,7 @@
 	     Building and Installing Emacs from the Repository
 
-Follow INSTALL and README from the checkout.  Use the daily, terminal
-or cocoa presets for an editor and core for portable tests.  The full
+Follow INSTALL and README.org from the checkout.  Use the daily preset
+on macOS and Linux, windows on Windows, or core for portable tests.  The full
 build inputs and relocation checks are documented in scheme/DAILY.md.
 
 Copyright (C) 2002-2026 Free Software Foundation, Inc.

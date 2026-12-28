@@ -1,7 +1,7 @@
 # Buffer storage migration
 
 > **Historical engineering notes.** The Elisp application described below
-> was retired after `ebf0fa2e4ea`. See [README](README) for active builds,
+> was retired after `ebf0fa2e4ea`. See [README](README.org) for active builds,
 > [Scheme editing](scheme/DAILY.md) for extension APIs and
 > [Workbench](scheme/WORKBENCH.md) for personal package migration.
 
