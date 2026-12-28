@@ -232,3 +232,55 @@ with TemporaryDirectory(prefix="rev-git-review-") as tmp:
         assert git("-C", str(main), "diff", "--cached") == primary
         send(b"q", b"Cancelled")
     print("Linked worktree rename diff, stale unstage, conflict review and isolated index passed")
+
+    # An absent path resolves a modify/delete conflict only after a
+    # separate confirmation. Recreating it must invalidate that review.
+    for deleted_by_us in (False, True):
+        root = home / ("deleted-here" if deleted_by_us else "deleted-there")
+        root.mkdir()
+        git("init", "-q", "-b", "main")
+        git("config", "core.hooksPath", os.devnull)
+        git("config", "user.name", "Tester")
+        git("config", "user.email", "test@example.invalid")
+        anchor = root / "keep.c"
+        victim = root / "old 文本.txt"
+        anchor.write_text("unchanged\n")
+        victim.write_text("base\n")
+        git("add", "--", anchor.name, victim.name)
+        git("commit", "-qm", "base")
+        git("switch", "-qc", "topic")
+        if deleted_by_us:
+            victim.write_text("topic\n")
+        else:
+            victim.unlink()
+        git("commit", "-qam", "topic side")
+        git("switch", "-q", "main")
+        if deleted_by_us:
+            victim.unlink()
+        else:
+            victim.write_text("main\n")
+        git("commit", "-qam", "main side")
+        try:
+            git("merge", "--no-edit", "topic")
+            raise AssertionError("expected modify/delete conflict")
+        except subprocess.CalledProcessError as error:
+            assert error.returncode == 1
+        before = git("ls-files", "-u", "-z")
+        assert before.count(b"\0") == 2
+        victim.unlink()
+        with editor(anchor, "unchanged\n", **isolated) as (send, check):
+            send(b"\x18g", b"deleted by us" if deleted_by_us else b"deleted by them")
+            send(b"s", b"Resolve by staging deletion")
+            send(b"no\r", b"Cancelled")
+            assert git("ls-files", "-u", "-z") == before
+            send(b"s", b"Resolve by staging deletion")
+            victim.write_text("returned\n")
+            send(b"yes\r", b"File changed")
+            assert victim.read_text() == "returned\n" and git("ls-files", "-u", "-z") == before
+            victim.unlink()
+            send(b"gsyes\r", b"Staged resolution")
+            assert not victim.exists() and not git("ls-files", "-u")
+            assert not git("ls-files", "--", victim.name)
+            assert git("show", ":" + anchor.name) == b"unchanged\n"
+            send(b"q", b"Cancelled")
+    print("Modify/delete resolution on both sides, cancellation and reappearing files passed")

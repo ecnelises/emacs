@@ -33,6 +33,9 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Press `h` on a modified file in Magit status to review and stage hunks.
   Review both paths of a staged rename and resolve conflicts in a
   linked worktree without touching the primary checkout's index.
+  Hunk review rechecks the branch and commit. Magit can stage a
+  resolved file or confirm an existing deletion in a modify/delete
+  conflict.
   Term buffers share the pane layout with source files.
   Save named layouts with `M-x desktop-save-as` and return to one with
   `desktop-switch` without closing other buffers.
@@ -57,7 +60,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 | 1 | Keep panes stable | Switch between source, Org and term with line numbers, zoom and splits. Check cursor position, IME composition and mouse selection on each desktop. |
 | 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
 | 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Check ranking and input latency when common prefixes match most files. |
-| 2 | Improve build and review workflows | Check modify/delete conflicts and a branch rename during review. |
+| 2 | Improve build and review workflows | Check diagnostics from multiple build tools running under parallel Make. Review conflicts involving renames across worktrees. |
 
 ## Longer term
 

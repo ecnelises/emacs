@@ -3,7 +3,7 @@
 ;; only in binary Git output with a caller-supplied record schema.
 (library (cf git-repo)
   (export git-root git-run git-argv git-string git-fields git-lines git-check! git-here git-file
-          git-object? git-head index-state git-metadata repo-path checked-path git-marker-size)
+          git-object? git-head git-checkout-state index-state git-metadata repo-path checked-path git-marker-size)
   (import (chezscheme) (cf files) (cf tools) (only (cf source) find-string)
           (only (cf development) windows-host?)
           (only (cf git-query) git-program git-root?))
@@ -119,6 +119,11 @@
     (let ((s (git-lines root '("rev-parse" "--verify" "HEAD"))))
       (unless (and (pair? s) (git-object? (car s))) (error 'git "Missing Git revision"))
       (car s)))
+  ;; Moving a branch, renaming it, or detaching at the same commit
+  ;; can leave the raw index and the entire displayed diff unchanged.
+  (define (git-checkout-state root)
+    (let ((head (git-lines root '("rev-parse" "--revs-only" "HEAD" "--symbolic-full-name" "HEAD"))))
+      (if (null? head) (cons #f (git-lines root '("branch" "--show-current"))) head)))
   (define (git-metadata root names)
     (define paths
       (git-lines root (cons "rev-parse" (apply append (map (lambda (s) (list "--git-path" s)) names)))))

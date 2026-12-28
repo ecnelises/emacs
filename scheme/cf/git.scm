@@ -125,7 +125,7 @@
   ;; object IDs. A cached diff alone has no blob IDs for unmerged paths.
   (define-record-type review (fields root status rows index stamps))
   (define (index-snapshot root rows)
-    (cons (index-state root)
+    (list (index-state root) (git-checkout-state root)
           (and (exists (lambda (row) (unmerged? (cdr row))) rows)
                (git-run root '("ls-files" "--unmerged" "-z" "--") #t))))
   (define (capture-review root status rows)
@@ -272,25 +272,30 @@
       (let* ((item (if (pair? selected) (cdar selected)
                        (ctx 'pick (if stage? "Stage file" "Unstage file") (orderless-filter candidates))))
              (name (change-path item)) (path (repo-path root name))
-             (width (and (eq? op 'resolve) (git-marker-size root name)))
              (rename? (and (not stage?) (eqv? (change-index item) #\R)))
              (paths (if rename? (list name (change-old item)) (list name)))
-             (before (begin (check-scope! rows paths) (and stage? (regular-file-stamp path)))))
+             (before (begin (check-scope! rows paths) (and stage? (regular-file-stamp path))))
+             (deletion? (and (eq? op 'resolve) (not before)
+                             (or (eqv? (change-index item) #\D) (eqv? (change-tree item) #\D))))
+             (width (and (eq? op 'resolve) (not deletion?) (git-marker-size root name))))
         (when stage?
           (unless (equal? before (hashtable-ref (review-stamps review) item 'invalid))
             (error 'git "File changed. Refresh Git status"))
           (check-buffer-path! ctx path #f before)
-          ;; In UD and DU the letters describe the two sides of the
-          ;; merge. A saved resolution can exist even for a deleted side.
-          (if width (check-resolved! (checked-path root name) width)
-              (unless (eq? (not before) (eqv? (change-tree item) #\D))
-                (error 'git "File changed. Refresh Git status"))))
+          ;; UD and DU describe the two sides. Only stage deletion if
+          ;; the path was already absent when the user reviewed it.
+          (cond (deletion? (void))
+                (width (check-resolved! (checked-path root name) width))
+                ((not (eq? (not before) (eqv? (change-tree item) #\D)))
+                 (error 'git "File changed. Refresh Git status"))))
         (unless (ctx 'confirm
                   (format "~a~a ~s?"
                           (if (and (can-stage? item) (can-unstage? item))
                               "Drop the distinct index version? " "")
-                          (case op ((resolve) "Mark resolved and stage") ((stage) "Stage disk version of")
-                                (else "Unstage"))
+                          (case op
+                            ((resolve) (if deletion? "Resolve by staging deletion of" "Mark resolved and stage"))
+                            ((stage) "Stage disk version of")
+                            (else "Unstage"))
                           (if rename? paths name)))
           (error 'git "Cancelled"))
         (values (append (if stage? '("add" "--") '("reset" "-q" "--")) paths)

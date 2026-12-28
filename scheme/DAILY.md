@@ -1448,6 +1448,8 @@ row to undo staging with `u`. Use `n` and `p` to move. If two nearby
 edits appear together, `C` asks Git to reduce the context from three
 lines to one. Press `C` again to restore it. Adjacent changes can still
 share a hunk. Press `q` or apply the last hunk to refresh status.
+If the branch is renamed, HEAD moves or the checkout becomes detached
+during review, press `g` to review the new state before staging.
 Existing profiles need no changes. The new commands are
 `magit-status-hunks` and `git-diff-toggle-context`.
 
@@ -1531,8 +1533,11 @@ or `s` on its **Unmerged** row in `C-x g`. Git attributes can specify
 `conflict-marker-size`, including short markers or longer ones around
 literal examples. Check the saved file before confirming. The editor
 refuses remaining markers, changed attributes or a changed unmerged
-index. For a modify/delete conflict you can stage a saved resolution.
-Use Git directly if you intend to remove the path.
+index. To keep a file in a modify/delete conflict, save the resolution
+and stage it. To accept deletion, remove the file from the working
+tree first, then refresh status with `g` and press `s` on its unmerged
+row. The prompt explicitly asks to stage a deletion. If the file
+reappears before confirmation, refresh and check its contents again.
 Use Git in a terminal to abort a merge or to finish complex operations.
 
 Network operations are explicit. `git-fetch` fetches branches from a

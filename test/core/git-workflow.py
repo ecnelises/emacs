@@ -55,6 +55,14 @@ with TemporaryDirectory(prefix="rev-git-") as tmp:
     with editor(other, "untouched\n", **isolated) as (send, check):
         send(b"\x18g", b"Unstaged changes")
         send(b"h", b"Worktree diff   1 hunk ")
+        # Renaming a branch changes neither diff, HEAD commit, file nor
+        # index bytes. It still changes the context of a staging decision.
+        send(b"s", b"Type yes")
+        git("branch", "-m", "renamed")
+        send(b"yes\r", b"Git state changed")
+        assert index() == original
+        git("branch", "-m", "main")
+        send(b"g", b"Worktree diff   1 hunk ")
         send(b"C", b"Worktree diff   2 hunks")
         send(b"n", b"Hunk 2/2")
         send(b"s", b"Type yes")
@@ -71,6 +79,12 @@ with TemporaryDirectory(prefix="rev-git-") as tmp:
         assert index() == nearby
         send(b"h", b"Index diff   1 hunk ")
         send(b"C", b"Index diff   2 hunks")
+        send(b"u", b"Type yes")
+        git("switch", "--detach", "-q")
+        send(b"yes\r", b"Git state changed")
+        assert index() == nearby
+        git("switch", "-q", "main")
+        send(b"g", b"Index diff   2 hunks")
         send(b"uyes\r", b"Unstaged hunk")
         assert index() == close
         send(b"uyes\r", b"Unstaged hunk")
