@@ -367,6 +367,20 @@ with TemporaryDirectory() as tmp:
     goto = mx+b"org-capture-goto-target\r"
     string = mx+b"org-capture-string\r"
     refile = b"\x03\x17"
+    # An explicit target visit widens the destination. A jump back to a
+    # stored note preserves narrowing if the note is already accessible.
+    with editor(path, initial, settings) as (send, check):
+        send(capture + b"iKeep" + finish, b"Capture finished")
+        send(narrow, b"Buffer narrowed")
+        send(last, b"Last capture")
+        check(b"!" + top + b"=", "* Work\n=* Inbox\n!** Keep\n* Other\n")
+    with editor(path, initial, settings) as (send, check):
+        send(narrow + capture + b"s", b"Capture finished")
+        send(b"\x15\x15" + capture, b"Last capture")
+        check(b"!" + top + b"=", "=" + initial + "!* \n")
+    with editor(path, initial, settings) as (send, check):
+        send(narrow + goto + b"m", b"Capture target")
+        check(b"!" + top + b"=", "=* Work\n!** Today\n* Inbox\n* Other\n")
     with editor(path, initial, settings) as (send, check):
         check(string+"中文 %U".encode()+b"\ri!"+finish,
               "* Work\n* Inbox\n** 中文 %U!\n* Other\n")
@@ -475,10 +489,17 @@ with TemporaryDirectory() as tmp:
         (org-capture-string "中文" "i")
         (org-capture-goto-last-stored)
         (princ (format "%d\n%s" (1- (point)) (buffer-string)))
+        (org-narrow-to-subtree)
+        (org-capture-goto-last-stored)
+        (unless (buffer-narrowed-p) (error "Unexpected widening"))
         (org-capture-goto-target "i")
+        (when (buffer-narrowed-p) (error "Target still narrowed"))
         (princ (format "%d\n" (1- (point))))
         (org-capture-string "Fast" "s")
+        (goto-char (point-min))
+        (org-narrow-to-subtree)
         (org-capture-goto-last-stored)
+        (when (buffer-narrowed-p) (error "Last capture still hidden"))
         (princ (format "%d\n%s" (1- (point)) (buffer-string))))
     (delete-file file)))"""
         assert upstream(root, "", reference) == f"15\n{entry}7\n29\n{stored}"

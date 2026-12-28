@@ -1297,8 +1297,9 @@ with `file+headline` in `init.scm`.
 
 If the destination already shows one subtree, capture still resolves
 headings against the whole file. Finishing or aborting keeps the
-destination's restriction. An explicit jump to a stored entry outside
-that restriction widens the destination.
+destination's restriction. `C-u C-c c` visits a template target in the
+full file. `C-u C-u C-c c` and `C-u C-c C-c` widen the destination only
+if the stored entry is outside the current restriction.
 
 Reloading `init.scm` with `C-c , R` keeps the active draft and its keys.
 If you clone this view with `C-x 4 c`, both copies share edits. Return to
