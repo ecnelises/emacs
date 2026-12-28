@@ -2410,6 +2410,11 @@ selection. In Org, Ctrl+Return and Ctrl+Shift+Return insert a heading
 or a TODO after the subtree. Windows keeps Right Alt available for
 AltGr. Desktop shortcuts depend on the active keyboard layout.
 
+Finish an input method composition before clicking another tab or
+pane. Pending text stays out of the document and undo history. A
+numeric argument such as `C-u 3` repeats ordinary typing and leaves
+an input method commit as a single edit. No profile change is needed.
+
 Use `C-x 2` to split below or `C-x 3` to split right. Select a pane
 with the mouse or `C-x o`. Each pane remembers its own point and
 scroll position, even with the same file open in both panes. The

@@ -105,6 +105,20 @@ struct Window : Input
       }
   }
 
+  // All tabs and panes share one input context. Drop the old preedit
+  // before moving point. An IME may send END synchronously on cancel.
+  void end_composition (bool cancel)
+  {
+    high = 0;
+    if (!std::exchange (composing, false)) return;
+    if (canvas.focused) canvas.focused->set_composition (hwnd, {}, 0);
+    if (cancel)
+      {
+        ImeContext context (hwnd);
+        if (context.value) ImmNotifyIME (context.value, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+      }
+  }
+
   void composition (HIMC context, LPARAM flags)
   {
     if (!canvas.focused) return;
@@ -123,25 +137,24 @@ struct Window : Input
         if (!result.empty ()) events.push_back ({insert, utf8 (result), 0, 1});
         surface.set_composition (hwnd, {}, 0);
       }
-    if (flags & (GCS_COMPSTR | GCS_CURSORPOS))
+    if (composing && (flags & (GCS_COMPSTR | GCS_CURSORPOS)))
       {
         auto cursor = ImmGetCompositionStringW (context, GCS_CURSORPOS, nullptr, 0);
         surface.set_composition (hwnd, get (GCS_COMPSTR), UINT32 (std::max (0L, cursor)));
         place_ime ();
       }
-    else if (!flags) surface.set_composition (hwnd, {}, 0);
   }
 
-  void character (wchar_t typed, unsigned repeat)
+  void character (wchar_t typed, unsigned repeat, bool committed = false)
   {
     if (typed >= 0xd800 && typed <= 0xdbff) { high = typed; return; }
     wchar_t chars[] = {std::exchange (high, 0), typed};
     if (typed < 32 || typed == 127) return;
     if (typed >= 0xdc00 && typed <= 0xdfff)
       {
-        if (chars[0]) events.push_back ({insert, utf8 ({chars, 2}), 0, 0, repeat});
+        if (chars[0]) events.push_back ({insert, utf8 ({chars, 2}), 0, committed, repeat});
       }
-    else events.push_back ({insert, utf8 ({chars + 1, 1}), 0, 0, repeat});
+    else events.push_back ({insert, utf8 ({chars + 1, 1}), 0, committed, repeat});
   }
 
   void mouse (LPARAM lp, int flags, bool drag = false)
@@ -345,10 +358,12 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
   switch (msg)
     {
     case WM_CLOSE:
+      end_composition (true);
       events.push_back ({quit});
       return 0;
     case WM_DROPFILES:
       {
+        end_composition (true);
         auto drop = reinterpret_cast<HDROP> (wp);
         struct Finish { HDROP h; ~Finish () { DragFinish (h); } } finish {drop};
         auto count = DragQueryFileW (drop, 0xffffffff, nullptr, 0);
@@ -403,7 +418,7 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
       InvalidateRect (hwnd, nullptr, FALSE);
       return 0;
     case WM_KILLFOCUS:
-      high = 0;
+      end_composition (true);
       DestroyCaret ();
       InvalidateRect (hwnd, nullptr, FALSE);
       return 0;
@@ -412,6 +427,7 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
       prepare_buffers ();
       return 0;
     case WM_COMMAND:
+      if (LOWORD (wp) < view_larger || LOWORD (wp) > view_theme) end_composition (true);
       menu (LOWORD (wp));
       return 0;
     case WM_SETCURSOR:
@@ -435,10 +451,11 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
       break;
     case WM_LBUTTONDOWN:
       SetFocus (hwnd);
+      end_composition (true);
       if (canvas.tabs.click (int (canvas.logical (GET_X_LPARAM (lp))), int (canvas.logical (GET_Y_LPARAM (lp))),
                              int (canvas.dimensions (hwnd).width), *this)) return 0;
-      if (!composing && canvas.welcome.click (canvas.logical (GET_X_LPARAM (lp)),
-                                             canvas.logical (GET_Y_LPARAM (lp)), *this)) return 0;
+      if (canvas.welcome.click (canvas.logical (GET_X_LPARAM (lp)),
+                               canvas.logical (GET_Y_LPARAM (lp)), *this)) return 0;
       dragging = true;
       SetCapture (hwnd);
       if (canvas.start_drag (canvas.logical (GET_X_LPARAM (lp)), canvas.logical (GET_Y_LPARAM (lp)), *this))
@@ -446,6 +463,7 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
       mouse (lp, (wp & MK_SHIFT) != 0);
       return 0;
     case WM_LBUTTONDBLCLK:
+      end_composition (true);
       if (canvas.divider_at (canvas.logical (GET_X_LPARAM (lp)), canvas.logical (GET_Y_LPARAM (lp))).id)
         return 0;
       mouse (lp, 2);
@@ -586,23 +604,24 @@ Window::message (UINT msg, WPARAM wp, LPARAM lp)
     case WM_IME_SETCONTEXT:
       return DefWindowProcW (hwnd, msg, wp, lp & ~ISC_SHOWUICOMPOSITIONWINDOW);
     case WM_IME_STARTCOMPOSITION:
+      high = 0;
       composing = true;
       place_ime ();
       return 0;
     case WM_IME_COMPOSITION:
       {
+        if (!lp) { end_composition (false); return 0; }
         ImeContext context (hwnd);
         if (!context.value) break;
         composition (context.value, lp);
         return 0;
       }
     case WM_IME_ENDCOMPOSITION:
-      composing = false;
-      if (canvas.focused) canvas.focused->set_composition (hwnd, {}, 0);
+      end_composition (false);
       return 0;
     case WM_IME_CHAR:
     case WM_CHAR:
-      character (wchar_t (wp), repeat);
+      character (wchar_t (wp), repeat, msg == WM_IME_CHAR);
       return 0;
     case WM_UNICHAR:
       if (wp == UNICODE_NOCHAR) return TRUE;

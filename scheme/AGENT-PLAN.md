@@ -51,7 +51,10 @@ Linux 用 40 ms 和 80 ms 两档延迟另测请求未送达、写入后回复丢
 
 `core.windows-gutters` 和 `core.gtk-gutters` 比较两个分屏缩放前后的原生列数。
 `core.term-buffer` 用 `stty size` 核对侧栏、分屏和行号留白后的实际列数，
-再返回源码检查鼠标落点。输入法候选窗的位置仍需在实机验证。
+再返回源码检查鼠标落点。`core.windows-window` 用窗口消息测试预编辑期间
+切换标签、点击另一分屏、失焦，以及提交 UTF-16 代理对和单步撤销。
+`core.gtk-gui` 用 GTK 的 Unicode 输入在预编辑时切换视图，再检查
+`C-u 3` 后确认一次“中”只写入一个字。输入法候选窗的位置仍需在实机验证。
 
 TextKit 负责排版和输入，Metal 默认绘制。先用同一文档切换 `M-x metal-mode`，用 `M-x renderer-status` 核对实际路径。对照 [现有 GPU 测试](METAL.md) 和 test/core/chez-ui.m。
 

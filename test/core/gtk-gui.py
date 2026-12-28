@@ -230,6 +230,7 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 wait(lambda: path.name in xdo("getwindowname", main), "previous buffer by prefix")
                 click(260)
                 wait(lambda: "*scratch*" in xdo("getwindowname", main), "click the second tab")
+                keys("ctrl+shift+u", "4", "e", "2")
                 click(60)
                 wait(lambda: path.name in xdo("getwindowname", main), "click the file tab")
                 keys("question")
@@ -255,8 +256,13 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 contents("中文!😀initial\r\nZ")
                 keys("ctrl+x", "o", "ctrl+shift+n")
                 wait(lambda: "*scratch*" in xdo("getwindowname", main), "new buffer on the right")
+                keys("ctrl+shift+u", "4", "e", "2")
                 click(100, 98)
                 wait(lambda: path.name in xdo("getwindowname", main), "select the left pane")
+                keys("ctrl+End", "exclam", "ctrl+s")
+                contents("中文!😀initial\r\nZ!")
+                keys("ctrl+z", "ctrl+s")
+                contents("中文!😀initial\r\nZ")
                 drag_border(493, 150, -40, 0)
                 click(400, 100)
                 wait(lambda: "*scratch*" in xdo("getwindowname", main), "move the vertical divider")
@@ -304,9 +310,13 @@ with tempfile.TemporaryDirectory(prefix="Rev GTK ") as directory:
                 contents("中文!😀initial\r\ny")
                 keys("ctrl+z", "ctrl+s")
                 contents("中文!😀initial\r\nZ")
-                # The GTK input method must see the Unicode start chord,
-                # keep the preedit transient, and commit exactly one edit.
-                keys("ctrl+End", "ctrl+shift+u", "4", "e", "2", "d", "Return", "ctrl+s")
+                # An editor argument must not multiply a committed Unicode
+                # character. The preedit itself stays outside undo history.
+                keys("ctrl+End", "ctrl+u", "3", "ctrl+shift+u", "4", "e", "2", "d", "Return", "ctrl+s")
+                contents("中文!😀initial\r\nZ中")
+                keys("ctrl+z", "ctrl+s")
+                contents("中文!😀initial\r\nZ")
+                keys("ctrl+shift+z", "ctrl+s")
                 contents("中文!😀initial\r\nZ中")
                 # Kill the first line and its CRLF as one entry. Move Z
                 # with an Emacs mark, copy 中 with Meta and cut it again.

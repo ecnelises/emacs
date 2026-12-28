@@ -18,6 +18,7 @@ struct Window : Input
   Panes<rev::gtk::Surface> panes;
   std::string caption;
   bool adjusting = false, dragging = false, preediting = false;
+  bool preedit_key = false;
   int pointer_kind = -1;
   size_t top = 0;
   guint timer = 0, interval = 0;
@@ -102,7 +103,14 @@ gboolean
 keyboard (GtkWidget *, GdkEventKey *event, Window *w)
 {
   if (event->type == GDK_KEY_RELEASE || w->preediting)
-    return gtk_im_context_filter_keypress (w->ime, event);
+    {
+      // GtkIMContextSimple can end preedit before emitting the commit
+      // for this very key. Keep the result out of ordinary key bindings.
+      bool prior = std::exchange (w->preedit_key, w->preediting);
+      auto handled = gtk_im_context_filter_keypress (w->ime, event);
+      w->preedit_key = prior;
+      return handled;
+    }
   guint code = event->keyval;
   bool ctrl = event->state & GDK_CONTROL_MASK, shift = event->state & GDK_SHIFT_MASK;
   bool alt = event->state & GDK_MOD1_MASK;
@@ -357,7 +365,8 @@ connect_input (Window *w)
     if (w->panes.focused) w->panes.focused->compose ("", 0);
   }), w);
   g_signal_connect (w->ime, "commit", G_CALLBACK (+[] (GtkIMContext *, const char *text, Window *w) {
-    if (text && *text) w->events.push_back ({insert, text, 0, w->preediting || g_utf8_strlen (text, -1) > 1});
+    if (text && *text)
+      w->events.push_back ({insert, text, 0, w->preediting || w->preedit_key || g_utf8_strlen (text, -1) > 1});
   }), w);
 }
 }

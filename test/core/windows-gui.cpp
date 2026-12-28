@@ -261,6 +261,12 @@ wmain (int argc, wchar_t **argv)
     return failed ("The Windows GUI did not open the Unicode file");
   if (!GetClassLongPtrW (editor, GCLP_HICON))
     return failed ("The editor did not load its application icon");
+  auto click = [&] (int x, int y = 15) {
+    auto dpi = GetDpiForWindow (editor);
+    LPARAM pos = MAKELPARAM (MulDiv (x, dpi, 96), MulDiv (y, dpi, 96));
+    return PostMessageW (editor, WM_LBUTTONDOWN, MK_LBUTTON, pos)
+      && PostMessageW (editor, WM_LBUTTONUP, 0, pos);
+  };
   if (std::wstring_view (argv[3]) == L"--window")
     {
       auto submenu = GetSubMenu (GetMenu (editor), 2);
@@ -282,11 +288,48 @@ wmain (int argc, wchar_t **argv)
           || GetMenuItemCount (submenu) != 2 || checked (0) || !checked (1)
           || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L".txt *"); })
           || !command (editor, 0, L"&Save\t")
-          || !child.wait ([&] { return contents (file) == "Ainitial\r\n"; })
-          || !command (editor, 0, L"&Close buffer")
+          || !child.wait ([&] { return contents (file) == "Ainitial\r\n"; }))
+        return failed ("Reopening Buffers lost the modified state, selection or slot");
+
+      // All tabs and panes share one HWND. Move away without an
+      // END message. The next Home must reach the new view.
+      auto switch_during_preedit = [&] (int x, int y) {
+        return PostMessageW (editor, WM_IME_STARTCOMPOSITION, 0, 0) && click (x, y)
+          && child.wait ([&] { return child.find (L"RevEmacs.Editor", file.filename ().c_str ()); });
+      };
+      auto scratch = [&] {
+        return command (editor, 2, L"*scratch*")
+          && child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); });
+      };
+      auto save = [&] (const char *expected) {
+        return command (editor, 0, L"&Save\t")
+          && child.wait ([&] { return contents (file) == expected; });
+      };
+      if (!scratch () || !switch_during_preedit (60, 15)
+          || !PostMessageW (editor, WM_KEYDOWN, VK_HOME, 1)
+          || !PostMessageW (editor, WM_CHAR, L'!', 1) || !save ("!Ainitial\r\n"))
+        return failed ("A preedit in the old tab swallowed navigation in the new one");
+      if (!command (editor, 3, L"Split ri&ght") || !command (editor, 3, L"&Next pane")
+          || !scratch () || !switch_during_preedit (200, 68)
+          || !PostMessageW (editor, WM_KEYDOWN, VK_HOME, 1)
+          || !PostMessageW (editor, WM_IME_CHAR, L'文', 1) || !save ("文!Ainitial\r\n"))
+        return failed ("A preedit in the other pane survived the click");
+      if (!command (editor, 3, L"&Keep only this pane")
+          || !PostMessageW (editor, WM_IME_STARTCOMPOSITION, 0, 0)
+          || !PostMessageW (editor, WM_KILLFOCUS, 0, 0)
+          || !PostMessageW (editor, WM_SETFOCUS, 0, 0)
+          || !PostMessageW (editor, WM_KEYDOWN, VK_HOME, 1)
+          || !PostMessageW (editor, WM_CHAR, L'?', 1) || !save ("?文!Ainitial\r\n"))
+        return failed ("Focus loss left the IME blocking navigation");
+      if (!PostMessageW (editor, WM_SYSCHAR, L'3', 1)) return failed ("No numeric argument");
+      for (wchar_t c : std::wstring_view (L"😀")) PostMessageW (editor, WM_IME_CHAR, c, 1);
+      if (!save ("?😀文!Ainitial\r\n") || !command (editor, 1, L"&Undo")
+          || !save ("?文!Ainitial\r\n"))
+        return failed ("An IME commit was repeated by an editor argument or merged with typing");
+      if (!command (editor, 0, L"&Close buffer")
           || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); })
           || !menu_item (editor, 2, L"*scratch*") || GetMenuItemCount (submenu) != 1 || !checked (0))
-        return failed ("Reopening Buffers lost the modified state, selection or slot");
+        return failed ("Buffers retained a closed file or used the wrong selection");
       DWORD code;
       if (!PostMessageW (editor, WM_CLOSE, 0, 0)
           || WaitForSingleObject (child.process.value, 5000) != WAIT_OBJECT_0
@@ -457,12 +500,6 @@ wmain (int argc, wchar_t **argv)
   if (!command (editor, 0, L"&New buffer")
       || !child.wait ([&] { return child.find (L"RevEmacs.Editor", L"*scratch*"); }))
     return failed ("The Windows GUI did not create a second buffer");
-  auto click = [&] (int x, int y = 15) {
-    auto dpi = GetDpiForWindow (editor);
-    LPARAM pos = MAKELPARAM (MulDiv (x, dpi, 96), MulDiv (y, dpi, 96));
-    return PostMessageW (editor, WM_LBUTTONDOWN, MK_LBUTTON, pos)
-      && PostMessageW (editor, WM_LBUTTONUP, 0, pos);
-  };
   auto drag_border = [&] (bool vertical) {
     RECT box {};
     if (!GetClientRect (editor, &box)) return false;
