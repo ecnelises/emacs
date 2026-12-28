@@ -143,6 +143,13 @@ the sidebar, line numbers, Workbench and emoji font selection. Set
 Only the fixture enables the direct readback switch. The last two targets
 exercise the editing workflow with the default and reference backends.
 
+To run just the capture check on macOS, use
+`CHEZ_UI_ONLY_CAPTURE=1 cmake --build --preset daily --target check-emacs-ui`.
+It scrolls to the last of 1,500 headings, opens `M-x org-capture`, clicks
+Task and checks the editable narrowed view, marked text, save and return
+with both backends. The Metal run also reads the TODO glyphs and caret
+from the rendered frame.
+
 ## Timing one key and its first changed frame
 
 On macOS run `cmake --build --preset daily --target check-emacs-input`

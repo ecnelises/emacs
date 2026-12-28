@@ -73,7 +73,7 @@ cat >>"$dir/.ui.scm" <<'SCM'
           (error 'test "Reject the fourth typed character"))))))
 ((foreign-procedure "cf_ui_test" () void))
 SCM
-if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then
+if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}" ]; then
   printf '😀 squareLocal sq' > "$dir/input.c"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/input.c"
   printf '😀 squareLocal sqaaabz' | cmp - "$dir/input.c"
@@ -94,18 +94,23 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then
   if [ -n "${CHEZ_UI_ONLY_EDIT:-}" ]; then exit 0; fi
 fi
 if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
-  printf '* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n' > "$dir/lists.org"
-  awk 'BEGIN {print "#+STARTUP: show2levels"; for(i=0;i<1500;i++) print "* Heading " i "\nBody text in this section."}' >"$dir/capture.org"
-  HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
-  for backend in metal appkit; do
+  make_capture_target () {
     awk 'BEGIN {print "#+STARTUP: show2levels"; for(i=0;i<1500;i++) print "* Heading " i "\nBody text in this section."}' >"$dir/capture.org"
+  }
+  if [ -z "${CHEZ_UI_ONLY_CAPTURE:-}" ]; then
+    printf '* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n' > "$dir/lists.org"
+    make_capture_target
+    HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+  fi
+  for backend in metal appkit; do
+    make_capture_target
     if [ "$backend" = appkit ]; then export EMACS_COCOA_METAL=appkit; fi
     HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_CAPTURE=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/capture.org"
     tail -n 1 "$dir/capture.org" | grep -Fx '* TODO 中文😀'
     unset EMACS_COCOA_METAL
   done
   rm -f "$dir/capture.org"
-  if [ -n "${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then exit 0; fi
+  if [ -n "${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}" ]; then exit 0; fi
   "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"
   echo "Default GPU text, Org first draw and folding, M-x, named buffers, file minibuffer and Dired passed"
 fi

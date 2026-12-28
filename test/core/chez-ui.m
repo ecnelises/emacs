@@ -897,7 +897,7 @@ checkCaptureUI (void)
       if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
     NSTextView *bar = find (w.contentView, @"ChezModeLine");
     if (++attempts > 65) { NSLog (@"Capture timeout at %d: %@", step, bar.string); exit (2); }
-    if (![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    if (step != 2 && ![w.firstResponder isKindOfClass:NSTextView.class]) return;
     NSTextView *v = (NSTextView *)w.firstResponder;
     BOOL metal = !getenv ("EMACS_COCOA_METAL");
     if (step != 1 && step != 2 && (v.isFieldEditor || (metal && !ready (v)))) return;
@@ -932,7 +932,9 @@ checkCaptureUI (void)
           NSRect local = [v convertRect:[w convertRectFromScreen:caret] fromView:nil];
           local.size.width = 2;
           REQUIRE (NSHeight (caret) > 0 && NSContainsRect (v.visibleRect, local));
-          if (metal && !hasCaptureCaret (v, local)) return;
+          REQUIRE (NSHeight (lineAt (v, @"TODO", NO)) > 0);
+          NSColor *ink = attribute (v, @"TODO", NSForegroundColorAttributeName) ?: v.textColor;
+          if (metal && (!hasCaptureCaret (v, local) || !hasInk (v, @"TODO", ink))) return;
           [v setMarkedText:@"zhong" selectedRange:NSMakeRange (5, 0) replacementRange:v.selectedRange];
           REQUIRE (v.hasMarkedText);
           [v insertText:@"中文😀" replacementRange:NSMakeRange (NSNotFound, 0)];

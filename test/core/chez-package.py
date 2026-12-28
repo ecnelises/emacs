@@ -130,7 +130,7 @@ with TemporaryDirectory(prefix="Chez standalone ") as tmp:
     if embedded:
         for name in ("extensions", "scopes", "packages", "completion", "consult", "dabbrev", "kmacro",
                      "structure", "special", "navigation", "display", "org", "org-lifecycle",
-                     "buffers", "editing"):
+                     "org-capture", "buffers", "editing"):
             run([sys.executable, root / f"test/core/{name}-workflow.py", *tty],
                 cwd=home, env=env, check=True)
     run([sys.executable, root / "test/core/chez-tty.py", *tty],
