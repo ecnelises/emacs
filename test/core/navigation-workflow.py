@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Drive the Workbench → minibuffer → Dired → file round trip in a PTY."""
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 
 from editor_pty import cancel, editor, scheme
@@ -124,6 +125,8 @@ with TemporaryDirectory() as tmp:
     a.chmod(0o700)
     b.write_bytes(b"second")
     skipped.write_bytes(b"unchanged")
+    with (folder / "big.dat").open("wb") as large:
+        large.truncate(12345678)
     link = folder / "linked"
     link.symlink_to(a)
     into = b"copies\r"
@@ -131,7 +134,14 @@ with TemporaryDirectory() as tmp:
     with editor(source, "origin", CHEZ_EDITOR_STATE=str(root / "state")) as (send, check):
         listing = send(dired + b"batch\r", b"Dired   ~/batch")
         assert b"linked@" in listing and b"2B   " in listing and b"a.bin" in listing
-        send(b"(", b"-rwx------  2 B")
+        details = send(b"(", b"linked@")
+        assert re.search(rb"-rwx------ +2 B ", details), details
+        # Permissions stay flush left. A longer size must not move the
+        # first filename cell. Prefixes of these regular rows are ASCII.
+        names = [b"a.bin", b.name.encode(), b"big.dat"]
+        assert all(name in details for name in names), details
+        columns = [len(details.split(name)[0].rsplit(b"\x1b[2K", 1)[-1]) for name in names]
+        assert len(set(columns)) == 1, columns
         send(b"soldest\r", b"Dired   ~/batch")
         send(b"ssmallest\r", b"Dired   ~/batch")
         send(b"/linked\r\r", b"Symbolic link")
