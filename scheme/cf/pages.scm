@@ -569,10 +569,11 @@
          ;; The picker returns to this live agenda by buffer ID.
          (invoke (session-command "org-agenda-goto-calendar" "" '#()
                    (lambda (ctx) (open-calendar! ctx data 'agenda))) 1))
-        ((capture clock-goto)
-         (leave-on-success
-           (lambda () (invoke (require-action
-                                (if (eq? (agenda-control-action req) 'capture) "org-capture" "org-clock-goto")) 1))))
+        ;; Like a calendar, the capture draft must be able to return to
+        ;; the agenda buffer and its selection on finish or abort.
+        ((capture) (invoke (require-action "org-capture") 1))
+        ((clock-goto)
+         (leave-on-success (lambda () (invoke (require-action "org-clock-goto") 1))))
         (else (error 'org-agenda "Unknown agenda request"))))
     (define (run-action! entry count)
       (unless (session-action? (cdr entry))

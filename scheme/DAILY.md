@@ -1765,7 +1765,9 @@ and parent checkboxes do not roll up child counts. List markers include
 `-`, `+`, indented `*`, `2)` and `a.`. The scanner skips source blocks,
 dynamic blocks, property drawers and logbooks. Headings follow the
 file's TODO keywords, defaulting to TODO, DONE and no keyword.
-Captures stay unsaved until you save the destination buffer.
+Use `C-c c t` to edit a task in a narrowed indirect buffer.
+[Finish the capture](ORG.md#capture-and-refile) with `C-c C-c` to save
+a previously clean target and return. Abort with `C-c C-k`.
 
 `C-c $` now uses the [Org archive location](ORG.md#archiving). The
 monthly command `C-c C-x $` confirms a copy to `archive.org` beside

@@ -181,6 +181,7 @@
                      (seek! (cadr args) (caddr args))
                      (geometry 'scroll-peer id slot (workspace 'id slot) (cadr args) (caddr args))))))
             ((capture-windows) (project 'window 'window-register))
+            ((capture-return) (project 'window 'return-register))
             ((capture-comparison) (project 'window 'comparison-register))
             ((comparison)
              (let ((targets (car args)) (j (focused)))

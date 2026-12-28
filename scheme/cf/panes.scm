@@ -495,6 +495,17 @@
          (let* ((ids (ids)) (rest (cdr (memv (focus) ids))))
            (publish! (tree) (car (if (pair? rest) rest ids)))) "Other pane")
         ((focus) (publish! (tree) (car args)))
+        ;; Transient editors return to the original tab only if it and
+        ;; at least one source buffer survived. A completed edit must not
+        ;; fail or overwrite another tab after the source was closed.
+        ((return-register)
+         (let ((saved (frame)) (window owner) (origin (tab)))
+           (lambda ()
+             (let* ((tabs (pane-frame-tabs window)) (rest (memq origin tabs)))
+               (when (and rest (memq window frames) (live-layout? saved))
+                 (pane-frame-index-set! window (- (length tabs) (length rest)))
+                 (select-frame! (pane-frame-id window))
+                 (restore! saved))))))
         ((window-register comparison-register)
          (let ((saved (frame)) (owner-id (pane-frame-id owner))
                (selections (if (eq? op 'comparison-register) (map comparison-selection (all)) '())))

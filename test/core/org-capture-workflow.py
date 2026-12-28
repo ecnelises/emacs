@@ -15,6 +15,85 @@ with TemporaryDirectory() as tmp:
     root = Path(tmp)
     path = root / "tasks.org"
     now = date.today()
+    # Normal capture edits a narrowed, live indirect view. New context
+    # (including parents and padding) never appears in its accessible text.
+    hidden = "* PRIVATE PREVIOUS\n* Inbox\n* PRIVATE NEXT\n"
+    with editor(path, hidden) as (send, check):
+        screen = send(capture + b"t", b"Editing capture")
+        assert b"TODO" in screen and b"PRIVATE" not in screen, screen[-900:]
+        send(b"\x1b<!" + abort, b"Discard")
+        send(b"yes\r", b"Capture aborted")
+        check(b"x", "x" + hidden)
+
+    with editor(path, hidden) as (send, check):
+        send(capture + b"t", b"Editing capture")
+        # The unsaved text is already visible in the base, which has
+        # independent point, normal Org bindings and no restriction.
+        draft = "实时中😀".encode()
+        screen = send(draft + mx + b"switch-to-buffer-base\r" + capture + b"t",
+                      b"Finish this capture")
+        assert draft in screen.split(b"PRIVATE NEXT")[-1] and b"PRIVATE NEXT" in screen
+        assert path.read_text() == hidden
+        send(b"\x18bCAPTURE-tasks.org\r!" + finish, b"Capture finished")
+        assert path.read_text() == hidden + "* TODO 实时中😀!\n"
+        check(b"x", "x" + hidden + "* TODO 实时中😀!\n")
+
+    # A widened or explicitly unrestricted view still shares the same
+    # base. Default captures expose neither generated parents nor gaps.
+    views = r'''
+      (import (cf extensions))
+      (set-default! 'org-capture-templates
+        '(("a" "Add" entry (file+olp current "Inbox" "New") "* %?"
+           :empty-lines-before 1 :empty-lines-after 1)
+          ("u" "Full" entry current "* TODO %?" :unnarrowed #t)
+          ("s" "Unsaved" entry current "* TODO %?" :no-save #t)
+          ("j" "Jump" entry current "* TODO %?" :jump-to-captured #t)
+          ("f" "Fast" entry (file "~/fast.org") "* Task" :immediate-finish #t)))
+    '''
+    with editor(path, hidden, views) as (send, check):
+        screen = send(capture + b"a", b"Editing capture")
+        assert b"CAPTURE-tasks.org" in screen and b"Narrow" in screen
+        assert b"PRIVATE" not in screen and b"** New" not in screen
+        # M-< addresses the start of the entry. Move to the end of the
+        # first line and commit without any explicit save.
+        send(top + b"\x05" + "中文😀".encode() + finish, b"Capture finished")
+        entry = hidden.replace("* PRIVATE NEXT", "** New\n\n*** 中文😀\n\n* PRIVATE NEXT")
+        assert path.read_text() == entry, path.read_text()
+        send(capture + b"a", b"Editing capture")
+        full = send(b"\x18nw", b"Widened")
+        assert b"PRIVATE" in full, full[-600:]
+        send(abort, b"Capture aborted")
+        check(b"x", "x" + entry)
+    with editor(path, hidden, views) as (send, check):
+        send(capture + b"u", b"Editing capture")
+        send(top + b"X" + abort, b"Buffer changed outside capture")
+        send(finish, b"Capture released")
+        check(b"", "X" + hidden + "* TODO \n")
+    with editor(path, hidden, views) as (send, check):
+        send(capture + b"sLater" + finish, b"unsaved changes")
+        assert path.read_text() == hidden
+        check(b"", hidden + "* TODO Later\n")
+        send(capture + b"jJump" + finish, b"Capture finished")
+        check(b"!", hidden + "* TODO Later\n!* TODO Jump\n")
+    with editor(path, hidden, views) as (send, check):
+        send(b"X" + capture + b"jDraft" + finish, b"unsaved changes")
+        assert path.read_text() == hidden
+        check(b"", "X" + hidden + "* TODO Draft\n")
+        send(top + capture + b"f", b"Capture finished")
+        assert (root / "fast.org").read_text() == "* Task\n"
+        check(b"!", "!X" + hidden + "* TODO Draft\n")
+    with editor(path, hidden) as (send, check):
+        send(capture + b"t", b"Editing capture")
+        path.write_text("Changed elsewhere\n")
+        send(b"Local" + finish, b"File changed on disk")
+        send(abort, b"Discard")
+        send(b"yes\r", b"Capture aborted")
+        assert path.read_text() == "Changed elsewhere\n"
+    with editor(path, hidden) as (send, check):
+        send(b"\x18\x11" + capture + b"t", b"read-only (C-x C-q")
+        check(b"\x18\x11X", "X" + hidden)
+    print("Narrowed capture, Unicode, gaps, widening, saving, conflicts and return passed")
+
     with editor(path, "* TODO existing\n") as (send, check):
         send(b"\x03at", b"Open tasks")
         send(capture, b"[t]Task")
@@ -23,6 +102,15 @@ with TemporaryDirectory() as tmp:
         send(b"t", b"C-c C-c finish")
         send(abort, b"Capture aborted")
         assert path.read_text() == "* TODO existing\n"
+        # The Agenda's own k command must keep the page alive too.
+        send(b"kt", b"Editing capture")
+        restored = send(abort, b"Capture aborted")
+        assert b"*Org Agenda*" in restored
+        send(b"ktOn agenda" + finish, b"Capture finished")
+        assert (root / "inbox.org").read_text() == "* TODO On agenda\n"
+        check(b"q!", "!* TODO existing\n")
+        (root / "inbox.org").unlink()
+
     with editor(path, "* Existing") as (send, check):
         send(capture, b"[t]Task")
         send(b"t", b"C-c C-c finish")
@@ -49,6 +137,14 @@ with TemporaryDirectory() as tmp:
         send(capture + b"e", b"When (today")
         check(b"2026-03-04 16:15\rMeet" + finish,
               "#+TODO: WAITING NEXT | DONE\n* WAITING Read\n* Meet\n<2026-03-04 Wed 16:15>\n")
+    # Closing the only origin while capturing must leave a successful
+    # write selected, rather than failing a stale window restoration.
+    with editor(root / "closed.txt", "untouched") as (send, check):
+        send(capture + b"t", b"Editing capture")
+        send(b"\x18bclosed.txt\r\x18k", b"Buffer closed")
+        send(b"Closed" + finish, b"Capture finished")
+        assert (root / "inbox.org").read_text() == "* TODO Closed\n"
+        (root / "inbox.org").unlink()
     inbox = root / "inbox.org"
     with editor(root / "notes.txt", "hello %U") as (send, check):
         send(capture + b"t", b"C-c C-c finish")
@@ -71,9 +167,12 @@ with TemporaryDirectory() as tmp:
     with editor(root / "source.txt", "a%U", extra) as (send, check):
         send(b"\x00\x05" + mx + b"org-capture\rb", b"Author [Unknown]")
         sent = f"* Shelf\r\n** Books\r\n*** TODO Unknown Read\r\na%U\r\nsource.txt {now.year} 100%\r\n"
-        check(b"\rRead" + finish, sent + "** Other\r\n", reading)
+        send(b"\rRead" + finish, b"Capture finished")
+        assert reading.read_bytes() == (sent + "** Other\r\n").encode()
+        # The source and its active region are restored. C-c c copies
+        # the selection in the terminal, so use M-x for this second note.
         items = sent.replace("*** TODO", "- [ ] Collect\r\n*** TODO") + "** Other\r\n"
-        check(capture + b"iCollect" + finish, items, reading)
+        check(mx + b"org-capture\riCollect\x15" + finish, items, reading)
         check(capture + b"nidea\r", items + "* idea\r\n", reading)
         check(undo, items, reading)
     groups = r'''
@@ -215,7 +314,7 @@ with TemporaryDirectory() as tmp:
         check(capture+b"wLink"+finish, "* External\n:PROPERTIES:\n:ID: xyz\n:END:\n** ID Link\n", peer)
         assert path.read_text() == initial
     with editor(path, initial, settings) as (send, check):
-        send(capture+b"iText"+top+b"X"+abort, b"Buffer changed outside capture")
+        send(capture+b"iText\x18nw"+top+b"X"+abort, b"Buffer changed outside capture")
         send(mx+b"org-capture-finalize\r", b"Capture released")
         check(b"", "X* Work\n* Inbox\n** Text\n* Other\n")
 

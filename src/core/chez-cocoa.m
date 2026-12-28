@@ -678,15 +678,29 @@ cf_gui_vertical (int pane, size_t index, int delta, double goal, unsigned char *
     }
 }
 
-void cf_gui_reveal_caret (int pane)
+void cf_gui_reveal_caret (int pane, int enteringCapture)
 {
   @autoreleasepool
     {
       NSScrollView *scroll = host.panes[@(pane)];
       CFCodeView *view = (CFCodeView *)scroll.documentView;
       if (!view || view.hasMarkedText) return;
+      if (enteringCapture && view == host.view && !mini && !host.terminal && view.editable)
+        {
+          // Choosing a template can replace the buffer without changing
+          // the pane tree. In that case cf_gui_layout never runs, and a
+          // field editor left by M-x must not keep the next keystroke.
+          if (view.window.firstResponder != view)
+            [view.window makeFirstResponder:view];
+          // A reused clip view may still be scrolled far into the source.
+          // Start the fresh capture at the top, then reveal %? below.
+          [view scrollPoint:NSZeroPoint];
+        }
       [scroll layoutSubtreeIfNeeded];
-      [view scrollRangeToVisible:NSMakeRange (view.activeEnd, 0)];
+      NSRange caret = NSMakeRange (view.activeEnd, 0);
+      if (enteringCapture)
+        [view.layoutManager ensureLayoutForCharacterRange:[view.string lineRangeForRange:caret]];
+      [view scrollRangeToVisible:caret];
       view.needsDisplay = YES;
     }
 }

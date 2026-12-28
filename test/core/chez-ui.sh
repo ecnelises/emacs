@@ -6,7 +6,7 @@ dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
 unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT CF_UI_SOURCE CF_UI_SEQUENCE CF_UI_COLORS
-unset CF_UI_ORG_COLORS CF_UI_LONG
+unset CF_UI_ORG_COLORS CF_UI_LONG CF_UI_CAPTURE
 if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
@@ -59,7 +59,7 @@ cat >>"$dir/.ui.scm" <<'SCM'
         (and (>= p 3) (< p (view-size v)) (string=? (view-read v (- p 3) (+ p 1)) "@du尾")
              (list (completion-candidate (- p 3) (+ p 1) "@日期😀" "Date" "local")))))))
 (set-default! 'org-agenda-files '())
-(when (getenv "CF_UI_ORG_EDIT")
+(when (or (getenv "CF_UI_ORG_EDIT") (getenv "CF_UI_CAPTURE"))
   (editor-theme! 'solarized-light #f)
   (set-default! 'org-default-notes-file (string-append (getenv "HOME") "/capture.org"))
   (set-default! 'org-table-header-line-p #t)
@@ -97,6 +97,13 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
   printf '* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n' > "$dir/lists.org"
   awk 'BEGIN {print "#+STARTUP: show2levels"; for(i=0;i<1500;i++) print "* Heading " i "\nBody text in this section."}' >"$dir/capture.org"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+  for backend in metal appkit; do
+    awk 'BEGIN {print "#+STARTUP: show2levels"; for(i=0;i<1500;i++) print "* Heading " i "\nBody text in this section."}' >"$dir/capture.org"
+    if [ "$backend" = appkit ]; then export EMACS_COCOA_METAL=appkit; fi
+    HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_CAPTURE=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/capture.org"
+    tail -n 1 "$dir/capture.org" | grep -Fx '* TODO 中文😀'
+    unset EMACS_COCOA_METAL
+  done
   rm -f "$dir/capture.org"
   if [ -n "${CHEZ_UI_ONLY_ORG_EDIT:-}" ]; then exit 0; fi
   "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/daily.org"

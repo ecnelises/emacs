@@ -1270,16 +1270,28 @@ Use `t` for Task, `s` for Today, `d` for Deadline, `e` for Event, `n` for
 Note, `j` for Journal or `l` for Link. For an event, enter a date and time
 such as `+2 16:15` or just a time for today. Task templates use the first
 active keyword if the file has no TODO keyword.
-Edit at point. The header keeps the capture keys visible as you type.
-`C-c C-c` finishes and `C-c C-k` aborts. With a terminal
-selection use `C-c a c` or `M-x org-capture`. `M-x org-capture-string`
-prompts for initial text to use for `%i`. With `org-capture-mode` active,
-`C-c C-w` refiles the captured entry, including its descendants. A
-cancelled picker keeps the draft. If you edited the draft, confirm
-before discarding it. Abort refuses to remove changes outside the
-capture. Use `org-capture-finalize` to release that guard
-after reviewing the file. Outside capture, `C-c C-k` cancels a log
-note or shows the current branches with archived subtrees folded.
+After you choose a template, type in the `CAPTURE-…` buffer. For example,
+`C-c c t` opens just `* TODO ` with point after the space. This indirect
+buffer shares the destination's text and has its own point and narrowing.
+The capture header stays visible as you type. Generated parent headings
+and blank lines are outside the restriction. `C-x n w` widens this view.
+
+- `C-c C-c` finishes and restores the original windows. The editor saves
+  a previously clean local file. If it already had unsaved changes or
+  the template uses `:no-save #t`, save it yourself with `C-x C-s`.
+  A rejected write keeps the draft available. Use `C-u C-c C-c` to
+  stay at the stored entry.
+- `C-c C-k` aborts and returns to the original windows. Confirm before
+  discarding an edited draft. If text outside the insertion changed,
+  review it and undo the outside edit to retry, or use
+  `org-capture-finalize` to keep all changes without saving them.
+- `C-c C-w` refiles the captured entry and its descendants. Cancelling
+  the picker keeps the draft. Save refiled buffers with `C-x s`.
+
+With a terminal selection use `C-c a c` or `M-x org-capture`.
+`M-x org-capture-string` prompts for initial text to use for `%i`.
+Outside capture, `C-c C-k` cancels a log note or shows the current
+branches with archived subtrees folded.
 
 | Prefix | Capture action |
 | --- | --- |
@@ -1298,8 +1310,9 @@ enter its title. In a quick title buffer, use RET or `C-c C-c` to insert
 the whole task as one undoable edit, `C-c C-k` to discard the title, or
 `C-c C-w` to choose a new parent. Cancelling that picker leaves the
 expanded draft open for editing. The today shortcut uses a fixed scheduled
-task template. By default capture uses the current Org
-buffer or `~/inbox.org` from other modes. Save with `C-x C-s`.
+task template. Quick titles still need `C-x C-s` after insertion.
+By default capture uses the current Org buffer or `~/inbox.org` from
+other modes.
 
 To move a task out of your inbox, place point in its subtree, press
 `C-c C-w` (`org-refile`), and select a heading in the current buffer by
@@ -1515,7 +1528,7 @@ with that release loaded under `-Q`. They check each line start with
 | Previews | Inline displays reveal the active line. Custom preview handlers, multiline TeX and arbitrary math commands remain unsupported. |
 | Tables | Named remote references stay in the current document. Symbolic Calc, units, arbitrary Lisp, the external constants catalog and merged table.el cells remain unsupported. |
 | Tasks | Bulk prompts and clock-out use the minibuffer. Habit history is textual and does not include every color or scoring rule. Diary expressions, astronomy, holiday providers, sticky agenda buffers and arbitrary skip functions are unavailable. |
-| Capture | Scheme procedures supply dynamic targets and date hierarchies. Captures stay editable in their destination and require a separate save. |
+| Capture | Templates and date hierarchies can use Scheme procedures. Interactive capture requires a local, unrestricted Org destination. |
 | Citations | The basic exporter resolves local bibliography entries. Full CSL styles and multiline citation editing are unavailable. |
 | Integration | Rev has its own document snapshots, persistence and Scheme extensions. The Elisp element cache, persistence internals, Customize and package loader have no direct equivalent. |
 | Other modules | Nested export lists, complex links, backend templates, custom publishing functions and terminal-dependent Babel programs remain gaps. See [source blocks](WORKBENCH.md#org-source-blocks) for supported execution and extraction. |

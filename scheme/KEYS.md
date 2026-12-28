@@ -349,7 +349,8 @@ In a prompt `C-g` cancels just that prompt.
 | `C-c C-x C-i` / `C-c C-x C-o` / `C-c C-x C-j` | Start / stop / jump to a task clock |
 | `C-c c` / `C-c a c` / `M-x org-capture` | Capture with templates. Use `C-c a c` for a selection. |
 | `C-c o` / `C-c C-x t` | Quick TODO / capture a task for today. RET also accepts a quick title. |
-| `C-c C-c` / `C-c C-k` / `C-c C-w` during capture | Finish / abort / refile an entry |
+| `C-c C-c` / `C-c C-k` / `C-c C-w` during capture | Finish and return / abort / refile an entry |
+| `C-u C-c C-c` / `C-x n w` in a [capture](ORG.md#capture-and-refile) | Finish and jump to the entry / widen the current draft |
 | `TAB` / `S-TAB` | Cycle an Org subtree / the whole outline, or move between table fields |
 | M-RET / M-S-RET | Insert a heading or list item / a TODO or checkbox item |
 | C-RET / C-S-RET | Insert a sibling heading / TODO after the entire subtree in Cocoa |

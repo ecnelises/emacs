@@ -181,13 +181,17 @@ leaves the last working commands in place.
 | `M-s p` | Toggle context previews for lines, definitions and agenda entries. |
 
 With the bundled profile, `C-c c` or `M-x org-capture` offers Task, Today,
-Deadline, Event, Note, Journal and Link. Press the template letter, edit the
-entry and use `C-c C-c` to finish or `C-c C-k` to abort. Captures go to
-the current Org buffer or `~/inbox.org` from other modes. `C-c o` keeps
-quick TODO entry. In a terminal `C-c c` with a selection still copies it.
+Deadline, Event, Note, Journal and Link. Press the template letter and
+type in a [narrowed capture buffer](ORG.md#capture-and-refile).
+`C-c C-c` finishes and `C-c C-k` aborts. Both return to your original
+windows. Captures go to the current Org buffer or `~/inbox.org` from
+other modes. `C-c o` keeps quick TODO entry. In a terminal `C-c c` with
+a selection still copies it.
 Use `C-c a c` or `M-x org-capture` to include selected text in a template.
 
-Use `C-x C-s` to save changes. The archive command writes the destination
+Finishing an interactive capture saves a previously clean local file.
+Use `C-x C-s` for earlier unsaved changes or a quick title.
+The archive command writes the destination
 on confirmation and leaves the source edit unsaved. A relative archive
 path resolves beside the source file.
 
@@ -261,10 +265,24 @@ Use `:table-line-pos "II-1"` to insert before the second separator.
 Only trusted profile code can provide procedures. Capture fields from
 files and selected text are plain data.
 
-Supported options include `:prepend #t`, `:empty-lines 1`,
-`:empty-lines-before 1`, `:empty-lines-after 1` and `:immediate-finish #t`.
-Use `org-default-notes-file` to override the
-default destination.
+Use `org-default-notes-file` to override the default destination.
+`:prepend #t`, `:empty-lines 1`, `:empty-lines-before 1` and
+`:empty-lines-after 1` control placement and spacing.
+
+Existing keyed templates now narrow to the captured text, save a clean
+target and return you to the original windows. To keep the old full-file
+view, manual save and final location, add these options to a template
+in `init.scm`. Elisp's `t` becomes `#t`.
+
+```scheme
+(import (cf extensions))
+(set-default! 'org-capture-templates
+  '(("t" "Task" entry default "* TODO %?"
+     :unnarrowed #t :no-save #t :jump-to-captured #t)))
+```
+
+You can use these options independently. `:immediate-finish #t` finishes
+after expanding the template and any prompts, skipping interactive editing.
 
 The optional first boolean in `consult-commands` controls preview at
 startup and reload. It defaults to `#f`. Filter with space-separated

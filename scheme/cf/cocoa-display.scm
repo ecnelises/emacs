@@ -32,7 +32,7 @@
     (define org-view (foreign-procedure "cf_gui_org_layout" (int u8* iptr int) void))
     (define fold-view (foreign-procedure "cf_gui_folds" (int u8* int) void))
     (define table-guides (foreign-procedure "cf_gui_table_guides" (int string string) void))
-    (define reveal-caret (foreign-procedure "cf_gui_reveal_caret" (int) void))
+    (define reveal-caret (foreign-procedure "cf_gui_reveal_caret" (int int) void))
     (define input-state (foreign-procedure "cf_gui_input_state" (int int int int) void))
     (define set-marks (foreign-procedure "cf_gui_whitespace_marks" (int int) void))
     (define styles (foreign-procedure "cf_gui_styles" (int int u8* int iptr iptr iptr iptr) void))
@@ -152,7 +152,8 @@
       (define org? (eq? mode 'org))
       (define focused? (= id (panes 'focused)))
       (define terminal? (and (eq? mode 'term) (term-char-mode? (workspace 'auxiliary slot))))
-      (define emphasis (or terminal? (and org? (buffer-value 'org-capture-mode #f))))
+      (define capture? (and org? (buffer-value 'org-capture-mode #f)))
+      (define emphasis (or terminal? capture?))
       (define options (display-options))
       (define home (pages 'workbench))
       (define style (pane-gutter-style mode home (and old (snapshot-gutter? old))))
@@ -244,9 +245,10 @@
             (line-numbers id style (buffer-value 'display-line-numbers-width)
                           (+ 1 (vector-ref info 0)) (vector-ref info 1))))
       (unless (and old (eq? issues (snapshot-issues old))) (send-issues id issues))
-      ;; Reveal after header and gutter layout, once per entry or resize.
+      ;; The key chooser has released its field editor by this point.
+      ;; Hand focus back after installing the draft, its header and folds.
       (when (and emphasis focused? (or guides-changed? (not same-buffer?) (not (snapshot-emphasis old))))
-        (reveal-caret id))
+        (reveal-caret id (if (and capture? (not same-buffer?)) 1 0)))
       (hashtable-set! cache id
         (make-snapshot config rev folds headings inline active guides emphasis (positive? style) attributes window issues)))
 

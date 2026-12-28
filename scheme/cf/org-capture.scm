@@ -160,7 +160,8 @@
                           (case (car options)
                             ((:tree-type) (or (procedure? (cadr options)) (org-tree-levels (cadr options))))
                             ((:table-line-pos) (and (single? (cadr options)) (< (string-length (cadr options)) 16)))
-                            ((:immediate-finish :prepend :time-prompt) (boolean? (cadr options)))
+                            ((:immediate-finish :unnarrowed :no-save :jump-to-captured :prepend :time-prompt)
+                             (boolean? (cadr options)))
                             ((:empty-lines :empty-lines-before :empty-lines-after)
                              (and (fixnum? (cadr options)) (<= 0 (cadr options) 10)))
                             (else #f))) "Invalid Org capture option")
@@ -457,7 +458,7 @@
                    (items (org-scan missing)) (last (- (vector-length items) 2)))
               (ctx 'apply (vector (vector a a extra)) (+ a (string-length padding) (org-pos items last)) #f)))
         "Capture target"))
-    (define (insert ctx entry s cursor outline anywhere? builtin? editing?)
+    (define (insert ctx entry s cursor outline anywhere? builtin? options)
       (require-org ctx)
       (let*-values (((before) (ctx 'view 'visible)) ((rows) (org-scan before)) ((eol) (org-newline rows))
                     ((keywords) (org-task-keywords rows)) ((step) (org-level-step rows))
@@ -490,7 +491,8 @@
                     ((body point) (render (caddr entry) added s cursor eol))
                     ((addition) (string-append start body (gap ':empty-lines-after)))
                     ((at) (+ a (string-length start))))
-        (commit-capture! ctx drafts (caddr entry) before a addition at (+ at point) editing?)))
+        (commit-capture! ctx drafts (caddr entry) before a addition at (string-length body)
+                         (+ at point) options)))
 
     (define (configured) (buffer-value 'org-capture-templates (or templates standard)))
     (define (capture ctx templates mode initial)
@@ -518,15 +520,26 @@
             (expand-template pattern title source now ctx)))
         (let*-values (((s cursor) (if (eq? mode 'visit) (values #f #f) (expand)))
                       ((target outline anywhere?) (destination ctx path (if (eq? mode 'here) 'here (cadddr entry))
-                                                               now (option entry ':tree-type #f))))
+                                                               now (option entry ':tree-type #f)))
+                      ((restore) (and (not (memq mode '(visit store))) (ctx 'capture-return)))
+                      ((options) (and restore
+                                      (make-capture-view restore (option entry ':unnarrowed #f)
+                                        (option entry ':no-save #f) (option entry ':jump-to-captured #f)))))
           (define (publish here)
             (if (eq? mode 'visit) (visit here entry outline anywhere?)
-                (insert here entry s cursor outline anywhere? builtin?
-                        (not (or (eq? mode 'store) (option entry ':immediate-finish #f))))))
-          (if target
-              (ctx (if (fixnum? target) 'call-in-buffer 'call-in-file)
-                   target (session-command "org-capture" "Capture" '#() publish))
-              (publish ctx)))))
+                (insert here entry s cursor outline anywhere? builtin? options)))
+          (define (start!)
+            (guard (e (else (when restore (restore)) (raise e)))
+              (if target
+                  (ctx (if (fixnum? target) 'call-in-buffer 'call-in-file)
+                       target (session-command "org-capture" "Capture" '#() publish))
+                  (publish ctx))))
+          (let ((message (start!)))
+            ;; Do not hide a live draft if automatic saving fails.
+            (if (and options (option entry ':immediate-finish #f))
+                (parameterize ((current-prefix-argument #f))
+                  (ctx 'follow (lambda (here) (finish-capture! here drafts))))
+                message)))))
     (define (start ctx)
       (case (current-prefix-argument)
         ((16) (last-capture ctx))
@@ -555,7 +568,7 @@
       (session-command "org-capture-today" "Capture a new TODO scheduled for today."
                        '#("C-c C-x t")
                        (lambda (ctx) (capture ctx '(("Today" . "* TODO %?\nSCHEDULED: %t")) 'quick #f)))
-      (session-command "org-capture-finalize" "Finish this capture, leaving changes ready to save."
+      (session-command "org-capture-finalize" "Finish the capture and return to the original windows."
                        '#() finish)
       (session-command "org-capture-kill" "Discard this capture without touching other entries."
                        '#() abort)))
