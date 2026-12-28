@@ -502,11 +502,18 @@
        (show)
        (report ""))
       (else
+       ;; The splice belongs to the source view. Opening a capture can
+       ;; edit that view and focus a different, narrowed one in one step.
        (let*-values (((before) (revision))
+                     ((source)
+                      (lambda ()
+                        (let* ((id (car before))
+                               (i (if (eq? id (workspace 'id slot)) slot (workspace 'lookup id))))
+                          (and i (= (view 'scope i) (caddr before)) i))))
                      ((message start end replacement)
-                      (view 'with-splice (lambda () (perform action)))))
+                      (view 'with-splice (lambda () (perform action)) source)))
          (when (eq? message 'balance) (arrange! #t))
-         (show before start end replacement)
+         (if start (show before start end replacement) (show))
          (handle message)))))
   (define (handle message)
     (if (macro-request? message)

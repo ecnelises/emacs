@@ -687,10 +687,17 @@
                    (when before (error 'view "expired splice"))
                    (set! before (check (share d))))
                  (lambda ()
-                   (let* ((result ((car args))) (after (vector-ref (car current) focus)))
-                     (check (splice before after fields))
-                     (values result (field 0) (field 1)
-                             (read-range after (field 2) (field 3)))))
+                   ;; A command may switch panes, close a buffer or
+                   ;; renumber slots. Resolve the destination after it
+                   ;; runs. A missing view needs no incremental update.
+                   (let* ((result ((car args)))
+                          (i (if (pair? (cdr args)) ((cadr args)) focus))
+                          (after (and i (vector-ref (car current) i))))
+                     (if (not after) (values result #f #f #f)
+                         (begin
+                           (check (splice before after fields))
+                           (values result (field 0) (field 1)
+                                   (read-range after (field 2) (field 3)))))))
                  (lambda () (release before)))))
             ((seek)
              (let ((p (car args)) (m (cadr args)))

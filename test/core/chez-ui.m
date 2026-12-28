@@ -940,12 +940,14 @@ checkCaptureUI (void)
           REQUIRE ((v != source) == split);
           if (split)
             {
-              REQUIRE (source.window == w && [source.string hasSuffix:@"* TODO \n"]);
+              REQUIRE (source.window == w && [source.string containsString:@"Heading 1499"]
+                       && [source.string hasSuffix:@"* TODO \n"]);
               NSRect upper = [source convertRect:source.visibleRect toView:nil];
               NSRect lower = [v convertRect:v.visibleRect toView:nil];
               REQUIRE (NSMidY (upper) > NSMidY (lower));
             }
           REQUIRE ([w.title hasPrefix:@"CAPTURE-"] && [bar.string containsString:@"Narrow"]);
+          REQUIRE (![bar.string containsString:@"invalid text or selection"]);
           REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (7, 0)));
           NSRect caret = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
           NSRect local = [v convertRect:[w convertRectFromScreen:caret] fromView:nil];
