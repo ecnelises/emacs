@@ -679,13 +679,15 @@
             ((line-range) (line-info d (car args) #f))
             ((with-splice)
              ;; Never keep a pointer into history across arbitrary commands.
-             ;; Snapshot just the displayed buffer until the thunk returns.
-             (let ((before #f) (fields (make-bytevector 32)))
+             ;; The optional slot snapshots a peer of the current buffer.
+             (let ((source (if (and (pair? (cdr args)) (pair? (cddr args)))
+                               (vector-ref (car current) (caddr args)) d))
+                   (before #f) (fields (make-bytevector 32)))
                (define (field i) (bytevector-u64-native-ref fields (* 8 i)))
                (dynamic-wind
                  (lambda ()
                    (when before (error 'view "expired splice"))
-                   (set! before (check (share d))))
+                   (set! before (check (share source))))
                  (lambda ()
                    ;; A command may switch panes, close a buffer or
                    ;; renumber slots. Resolve the destination after it

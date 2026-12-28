@@ -963,6 +963,8 @@ checkCaptureUI (void)
         break;
       case 4:
         if (![v.string isEqualToString:@"* TODO 中文😀\n"] || v.hasMarkedText) return;
+        if (split && ![source.string hasSuffix:@"* TODO 中文😀\n"]) return;
+        if (split) REQUIRE (NSEqualRanges (source.selectedRange, original));
         REQUIRE (v.selectedRange.location == v.string.length - 1);
         key (w, @"c", 8, NSEventModifierFlagControl);
         key (w, @"c", 8, NSEventModifierFlagControl);

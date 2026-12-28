@@ -288,6 +288,14 @@
           '(capture 20 20 "* TODO \n"))
     (same (view 'visible) "* TODO \n")
     (same (view 'point 0) 15)
+    (view 'seek 7 #f)
+    (same (call-with-values
+            (lambda ()
+              (view 'with-splice
+                (lambda () (change (lambda () (run "insert-text" "中😀") 'typed) (lambda () 1)))
+                (lambda () 0) 0))
+            list)
+          '((typed 7 7 "中😀") 27 27 "中😀"))
     (same (change (lambda () (view 'close void) 'closed) (lambda () #f))
           '(closed #f #f #f))))
 (call-with-editor-view commands '#("first")

@@ -148,8 +148,10 @@ To run just the capture check on macOS, use
 It scrolls to the last of 1,500 headings and tests two routes on each
 backend. `M-x org-capture` followed by clicking Task opens a focused
 pane below the source. `C-c c t` exercises the single-pane option.
-Both check the narrowed view, marked text, save and return. Metal runs
-also read the TODO glyphs and caret from the rendered frame.
+Both check the narrowed view, marked text, save and return. The split
+test checks that the source receives the new text without moving its
+point. Metal runs also read the TODO glyphs and caret from the rendered
+frame.
 
 ## Timing one key and its first changed frame
 
