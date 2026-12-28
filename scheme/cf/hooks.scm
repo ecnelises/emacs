@@ -8,10 +8,11 @@
           editor-display! automatic-completion! automatic-completion? focus-mode? display-options set-display-option!
           focus-unit! focus-unit install-theme! theme-writer
           editor-formatter! editor-runner! editor-server! editor-debug-adapter!
+          editor-server-alternatives! editor-server-candidates
           editor-remote-server! editor-remote-helper! editor-ssh-config! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
           editor-mode! editor-interpreter! registered-modes mode-for-file mode-name mode-indent mode-comment current-edit-mode)
-  (import (chezscheme) (cf scope) (cf budget) (cf timing))
+  (import (chezscheme) (cf scope) (cf budget) (cf timing) (only (cf programs) make-program-finder))
 
   ;; Publish a complete profile only after loading and validation succeed.
   (define-record-type registry
@@ -144,14 +145,18 @@
       (vector-set! next i value)
       (registry-display-set! live next)))
 
-  (define (tool! kind mode argv)
+  (define (tool-arguments mode argv)
     (unless (and (symbol? mode) (pair? argv)
                  (for-all (lambda (s) (and (string? s) (not (memv #\nul (string->list s))))) argv)
                  (positive? (string-length (car argv))))
       (error 'tool "Expected mode, program and optional string arguments"))
+    (map string->immutable-string argv))
+  (define (register-tool! kind mode value)
     (when (staged)
       (registry-tools-set! (staged)
-        (cons (cons (cons kind mode) (map string->immutable-string argv)) (registry-tools (staged))))))
+        (cons (cons (cons kind mode) value) (registry-tools (staged))))))
+  (define (tool! kind mode argv)
+    (register-tool! kind mode (tool-arguments mode argv)))
   (define (editor-options! . flags)
     (unless (for-all (lambda (flag) (memq flag '(keep-selection start-workbench executable-scripts))) flags)
       (error 'editor-options! "Unknown editor option" flags))
@@ -182,6 +187,22 @@
       (error 'editor-remote-helper! "Expected a literal absolute path to emacs-remote"))
     (tool! 'remote 'helper (list path)))
   (define (editor-server! mode . argv) (tool! 'server mode argv))
+  ;; Resolve optional servers once per language and profile. Do not
+  ;; walk unrelated PATH entries on startup, reload or explicit overrides.
+  (define-record-type server-choices (fields names selected))
+  (define (editor-server-alternatives! mode first . rest)
+    (let ((find (make-program-finder))
+          (choices (map (lambda (args) (tool-arguments mode args)) (cons first rest))))
+      (register-tool! 'server mode
+        (make-server-choices (map car choices)
+          (delay
+            (exists (lambda (args)
+                      (let ((file (find (car args))))
+                        (and file (cons (string->immutable-string file) (cdr args)))))
+                    choices))))))
+  (define (editor-server-candidates mode)
+    (let ((entry (assoc (cons 'server mode) (registry-tools live))))
+      (and entry (server-choices? (cdr entry)) (server-choices-names (cdr entry)))))
   (define (editor-debug-adapter! mode . argv) (tool! 'debug-adapter mode argv))
   (define (editor-remote-server! mode . argv) (tool! 'remote-server mode argv))
   ;; Save-time execution must always be scoped to explicitly trusted roots.
@@ -215,8 +236,15 @@
   (define (project-commands)
     (map cdr (filter (lambda (row) (eq? (caar row) 'build)) (registry-tools live))))
   (define (editor-tool kind mode)
-    (let ((entry (assoc (cons kind mode) (registry-tools live))))
-      (and entry (cdr entry))))
+    (let ((key (cons kind mode)))
+      (let loop ((tools (registry-tools live)))
+        (cond ((null? tools) #f)
+              ((not (equal? key (caar tools))) (loop (cdr tools)))
+              ((server-choices? (cdar tools))
+               ;; As before, failing to find any optional server leaves
+               ;; an earlier rule (such as the pylsp default) in effect.
+               (or (force (server-choices-selected (cdar tools))) (loop (cdr tools))))
+              (else (cdar tools))))))
 
   (define (register! event callback arity)
     (unless (and (procedure? callback)

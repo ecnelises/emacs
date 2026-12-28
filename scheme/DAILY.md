@@ -1007,6 +1007,23 @@ It also checks for a grammar file without loading native code.
 Finding a program or grammar file does not verify its version or
 compatibility. Press `g` to recheck or `l` for local Scheme packages.
 
+Python, Ruby, Racket and Swift server discovery now happens on the
+first lookup for that language. It uses the PATH from profile setup.
+Reload with `C-c , R` after installing a new server. Existing
+`editor-server!` overrides after `(editor-defaults!)` still win,
+as do exact project settings. For an ordered list of alternatives
+like an Elisp `eglot-server-programs` entry, add this to `init.scm`
+after the defaults, with `(cf hooks)` imported.
+
+```scheme
+(editor-server-alternatives! 'python
+  '("pyright-langserver" "--stdio") '("pylsp"))
+```
+
+The first available program is kept until the next profile reload.
+If none is found, earlier rules still apply. To require a particular
+program, use `(editor-server! 'python "/path/to/pylsp")`.
+
 Import `(cf hooks)` and `(cf profile)` and call `(editor-defaults!)` for
 the [default rules](cf/profile.scm). A minimal C rule is
 

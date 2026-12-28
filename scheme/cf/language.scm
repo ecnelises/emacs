@@ -16,7 +16,7 @@
   ;; can shift when an unrelated document closes, so snapshots use IDs.
   (define (remote-path uri)
     (let-values (((host name) (ssh-endpoint uri))) name))
-  (define (make-sources workspace view remote-directory)
+  (define (make-sources workspace view remote-directory connected?)
     (define previous #f)
     (define groups (make-hashtable equal-hash equal?))
     (define fresh? #f)
@@ -24,9 +24,11 @@
       (unless (workspace 'untitled? i)
         (let* ((mode (mode-name (workspace 'mode i))) (raw (workspace 'path i))
                (remote (and (native-ssh-path? raw) (remote-directory (workspace 'id i)))))
-          ;; Skip unrelated modes before resolving paths and walking parents.
+          ;; Check declarations without forcing optional PATH searches.
+          ;; Only choose programs under a root with an active connection.
           (when (and (or remote (not (ssh-path? raw)))
-                     (or (editor-tool 'server mode)
+                     (or (editor-server-candidates mode)
+                         (editor-tool 'server mode)
                          (and remote (editor-tool 'remote-server mode))
                          (exists (lambda (rule)
                                    (and (eq? mode (cadar rule)) (eq? (caddar rule) 'eglot-server-program)))
@@ -34,12 +36,12 @@
             (let ((path (guard (c (else #f)) (if remote (remote-path raw) (absolute-path raw)))))
               (when path
                 (let*-values (((root recursive?) (if remote (values remote #t) (project-root (path-parent path))))
-                              ((key) (cons root (project-server-program root mode)))
+                              ((key) (and (connected? root) (cons root (project-server-program root mode))))
                               ((start n) (view 'bounds i))
                               ((files) (hashtable-ref groups key '())))
                   ;; Keep a server warm for temporarily narrowed documents
                   ;; without sending it a partial view.
-                  (when (cdr key)
+                  (when (and key (cdr key))
                     (hashtable-set! groups key
                       (if (and (zero? (view 'scope i)) (<= n 1048576)
                                (or remote (not (file-symbolic-link? path))))
@@ -335,7 +337,9 @@
   (define-record-type session (fields key channel peer token))
   (define (make-language-service workspace view text remote-directory)
     (define sessions '())
-    (define-values (invalidate! sources) (make-sources workspace view remote-directory))
+    (define (connected? root)
+      (exists (lambda (s) (equal? root (car (session-key s)))) sessions))
+    (define-values (invalidate! sources) (make-sources workspace view remote-directory connected?))
     (define delivering (make-parameter #f))
     (define (lookup key)
       (find (lambda (s) (equal? key (session-key s))) sessions))
@@ -400,10 +404,11 @@
       (case op
         ((connections) (map info sessions))
         ((ready-for?)
-         (let* ((dir (car args)) (program (project-server-program dir (cadr args)))
-                (key (cons dir program)) (peer (lookup key)))
-           (and peer (not ((session-peer peer) 'initializing?))
-                (begin (invalidate! #f) (assq (caddr args) (or (sources key) '()))))))
+         (and (connected? (car args))
+              (let* ((dir (car args)) (program (project-server-program dir (cadr args)))
+                     (key (cons dir program)) (peer (lookup key)))
+                (and peer (not ((session-peer peer) 'initializing?))
+                     (begin (invalidate! #f) (assq (caddr args) (or (sources key) '())))))))
         ((current-info)
          (let ((s (lookup (cons (car args) (project-server-program (car args) (cadr args))))))
            (unless s (error 'lsp "Connect to this project first"))

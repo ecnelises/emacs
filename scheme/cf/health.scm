@@ -8,7 +8,7 @@
           (only (cf git-query) git-program)
           (only (cf files) ssh-path? native-ssh-path?)
           (only (cf runtime) project-server-program project-setting)
-          (only (cf hooks) editor-tool)
+          (only (cf hooks) editor-tool editor-server-candidates)
           (only (cf development) resolve-program local-shell-argv)
           (only (cf syntax) syntax-grammar-status))
 
@@ -29,7 +29,11 @@
     (filter values
       (list (page-heading (format "Current buffer   ~a" mode))
             (page-text "Syntax" (syntax-grammar-status mode))
-            (cond ((not server) #f)
+            (cond ((not server)
+                   (let ((names (and (not remote?) (editor-server-candidates mode))))
+                     (and names
+                          (page-text "Eglot"
+                            (format "Missing ~{~a~^ or ~}  (editor-server!)" names)))))
                   (remote? (page-text "Eglot" (format "~a  (remote, not checked)" (car server))))
                   (else (local "Eglot" (car server)
                           (if (project-setting root mode 'eglot-server-program)

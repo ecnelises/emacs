@@ -260,6 +260,19 @@ with tempfile.TemporaryDirectory() as tmp:
     connect = lsp + b"s"
     hover = lsp + b"h"
     ready = b"ready  1 documents"
+    # A C server must not resolve an optional server for another
+    # project. Install it only after that first connection is ready.
+    earlier = profile.read_text()
+    profile.write_text(earlier + """
+(editor-server-alternatives! 'racket '("rev-late-racket" "-l" "racket-langserver"))
+""")
+    with editor(second / "main.c", program) as send:
+        send(connect, ready)
+        (racket.parent / "rev-late-racket").symlink_to(racket)
+        send(cycle + connect, b"rev-late-racket ready")
+        send(hover, f"first/racket {newest(first, 'racket')}".encode())
+    profile.write_text(earlier)
+
     with editor(first / "main.c", second / "main.c", program) as send:
         send(connect, ready)
         a = newest(first)

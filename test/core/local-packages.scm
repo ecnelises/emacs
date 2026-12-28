@@ -19,10 +19,11 @@
                                 (find (lambda (e) (equal? name (vector-ref (car e) 0))) commands)))) ctx))
 (define rows '())
 (define selected #f)
+(define current-mode 'cpp)
 (define current-path "demo.cpp")
 (define (page-ctx op . args)
   (case op
-    ((mode) 'cpp)
+    ((mode) current-mode)
     ((path) current-path)
     ((project-root) (current-directory))
     ((available?) #t)
@@ -55,6 +56,8 @@
 
 ;; A clean Windows installation has no awk. Force the same path on Unix.
 (putenv "PATH" "")
+;; Optional server choices capture the profile's PATH at registration.
+(set! commands (load-editor-profile root))
 (define (report-has? fragment)
   (and (exists (lambda (row) (find-string (page-row-label row) fragment 0)) rows) #t))
 (project-default! (current-directory) 'cpp 'eglot-server-program
@@ -71,6 +74,10 @@
 (check #t (report-has? "clangd  (remote, not checked)"))
 (check #f (report-has? "rev-test-no-clangd"))
 (set! current-path "demo.cpp")
+(set! current-mode 'ruby)
+(run "check-health" page-ctx)
+(check #t (report-has? "Missing ruby-lsp or solargraph"))
+(set! current-mode 'cpp)
 (register-bundled-package! 'todo-notes)
 (define notes "head\r\n😀 中文 TODO: one FIXME: ignored\r\nFIXME: two")
 (call-with-editor-view commands (vector notes)
