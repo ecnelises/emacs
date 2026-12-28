@@ -38,15 +38,15 @@ Surface::Row::at (size_t pos) const
 
 Surface::Surface (GtkWidget *widget) : area (widget), font (pango_font_description_new ())
 {
-  appearance ("Monospace", 16, 400, 1, 0, 0, nullptr);
+  appearance ("Monospace", 16, 400, 1, 1, 0, 0, nullptr);
 }
 
 void
-Surface::appearance (const char *family, int size, int weight, int lines, int cursor,
+Surface::appearance (const char *family, int size, int weight, int lines, int width_digits, int cursor,
                      int theme, const uint8_t *rgb)
 {
   staged.invalidate ();
-  if (lines == 3 && numbers != 3) reserved_gutter = gutter ();
+  digits = width_digits;
   numbers = lines;
   cursor_type = cursor;
   colors.set (theme, rgb);
@@ -69,8 +69,7 @@ Surface::appearance (const char *family, int size, int weight, int lines, int cu
 int
 Surface::gutter () const
 {
-  if (numbers == 3) return reserved_gutter;
-  return numbers ? std::max (48, 20 + cell * int (std::to_string (total).size ())) : 0;
+  return desktop::gutter_width (digits, cell);
 }
 
 unsigned
@@ -143,10 +142,9 @@ Surface::add_row (size_t line, size_t from, size_t end, std::string_view text,
 }
 
 void
-Surface::publish (size_t count)
+Surface::publish ()
 {
   staged.publish (rows);
-  total = rows.empty () ? count : std::max (count, rows.back ().line + 1);
   pan (0);
 }
 

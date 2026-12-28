@@ -783,9 +783,9 @@ try { editor->payload = editor->canvas.font_families (); return editor->payload.
 catch (...) { return ""; }
 
 int
-cf_desktop_appearance (const char *font, int size, int weight, int numbers,
+cf_desktop_pane_style (const char *font, int size, int weight, int numbers, int digits,
                        int cursor, int theme, const uint8_t *colors) noexcept
-try { return editor->canvas.current->appearance (wide (font).c_str (), size, weight, numbers, cursor, theme, colors); }
+try { return editor->canvas.current->appearance (wide (font).c_str (), size, weight, numbers, digits, cursor, theme, colors); }
 catch (...) { return 0; }
 
 void cf_desktop_begin_rows () { editor->canvas.current->begin_rows (); }
@@ -800,7 +800,7 @@ void
 cf_desktop_rows (size_t top, size_t total)
 {
   auto &canvas = editor->canvas;
-  canvas.current->publish_rows (total);
+  canvas.current->publish_rows ();
   if (canvas.current != canvas.focused) return;
   SCROLLINFO info {sizeof info, SIF_RANGE | SIF_PAGE | SIF_POS};
   info.nMax = int (std::min (total ? total - 1 : 0, size_t (INT_MAX - 1)));

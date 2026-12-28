@@ -2366,6 +2366,13 @@ mode, `C-c C-c` to send Ctrl-C, `C-c C-x` for Ctrl-X, `C-c C-d` for EOF,
 `C-c C-y` to paste, and `C-x k` to close the buffer and kill its process.
 The legacy full-screen terminal (`C-x p s` / `⌘4`) remains available.
 
+Switching from a numbered file to `M-x term` keeps a blank margin in
+that pane. Its width follows zoom and the last file's line number
+width. A pane without line numbers gives all its columns to the shell.
+Existing profiles need no changes. To reserve at least six digits,
+use `(set-default! 'display-line-numbers-width 6)` in `init.scm`.
+In a mode hook, use `set-local!` instead.
+
 `out/daily/revemacs -nw` starts the editor on a POSIX terminal.
 Give UTF-8 paths for any initial buffers, including new files.
 

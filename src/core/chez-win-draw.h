@@ -69,10 +69,9 @@ class EditorSurface
   float font_size = 0;
   float row_height = 24, offset_x = 0, space_width = 8;
   UINT32 ime_cursor = 0;
-  size_t total = 1, point = 0, current_line = 0;
+  size_t point = 0, current_line = 0;
   int64_t mark = -1;
-  int numbers = 1, cursor_type = 0;
-  float reserved_gutter = 0;
+  int numbers = 0, digits = 0, cursor_type = 0;
   bool modified = false;
   desktop::Palette colors;
 
@@ -98,13 +97,13 @@ public:
   desktop::Bounds box;
   desktop::Wheel wheel;
   explicit EditorSurface (Canvas &owner) : canvas (owner) {}
-  bool appearance (const wchar_t *family, int size, int weight, int line_numbers, int cursor,
+  bool appearance (const wchar_t *family, int size, int weight, int line_numbers, int width_digits, int cursor,
                    int theme, const uint8_t *rgb);
   unsigned viewport () const;
   void begin_rows ();
   void add_row (size_t line, size_t from, size_t end, std::string_view text,
                 const uint8_t *faces, size_t count, unsigned flags);
-  void publish_rows (size_t count);
+  void publish_rows ();
   void pan (float columns);
   void update (HWND window, size_t at, int64_t anchor, size_t line, bool reveal, bool dirty,
                std::wstring title, std::wstring location, std::wstring details, std::wstring status);

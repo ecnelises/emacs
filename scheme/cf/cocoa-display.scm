@@ -146,11 +146,7 @@
       (define emphasis (or terminal? (and org? (buffer-value 'org-capture-mode #f))))
       (define options (display-options))
       (define home (pages 'workbench))
-      ;; Keep the previous pane's ruler width while hiding its numbers.
-      ;; Resizing the PTY twice on entry can reflow the prompt.
-      (define style (cond (home 0)
-                          ((eq? mode 'term) (if (and old (snapshot-gutter? old)) 3 0))
-                          (else (gutter-style mode))))
+      (define style (pane-gutter-style mode home (and old (snapshot-gutter? old))))
       (define weight (buffer-value 'font-weight))
       (define han-weight (buffer-value 'han-font-weight))
       (define variable (buffer-value 'variable-pitch-font))

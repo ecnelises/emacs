@@ -101,11 +101,11 @@ Canvas::font_families () const
 }
 
 bool
-EditorSurface::appearance (const wchar_t *family, int size, int weight, int line_numbers, int cursor,
+EditorSurface::appearance (const wchar_t *family, int size, int weight, int line_numbers, int width_digits, int cursor,
                            int theme, const uint8_t *rgb)
 {
   staged.invalidate ();
-  if (line_numbers == 3 && numbers != 3) reserved_gutter = gutter ();
+  digits = width_digits;
   numbers = line_numbers;
   cursor_type = cursor;
   colors.set (theme, rgb);
@@ -268,10 +268,9 @@ EditorSurface::decorate (Row &row)
 }
 
 void
-EditorSurface::publish_rows (size_t count)
+EditorSurface::publish_rows ()
 {
   staged.publish (rows);
-  total = rows.empty () ? count : std::max (count, rows.back ().line + 1);
   pan (0);
 }
 
@@ -287,8 +286,7 @@ EditorSurface::pan (float columns)
 float
 EditorSurface::gutter () const
 {
-  if (numbers == 3) return reserved_gutter;
-  return numbers ? std::max (48.0f, 20 + space_width * std::to_wstring (total).size ()) : 0;
+  return desktop::gutter_width (digits, space_width);
 }
 
 std::optional<size_t>

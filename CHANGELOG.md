@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Preserve the line number margin when zooming a terminal buffer.
+  Windows and GTK honor `display-line-numbers-width`. In a terminal,
+  the shell now sees the space left by the sidebar and line numbers.
+
 - Keep process sessions separate when two extensions use the same
   name. Failed reloads preserve outstanding requests.
 

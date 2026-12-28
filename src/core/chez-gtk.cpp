@@ -468,9 +468,9 @@ cf_desktop_font_families ()
 }
 
 int
-cf_desktop_appearance (const char *font, int size, int weight, int numbers,
+cf_desktop_pane_style (const char *font, int size, int weight, int numbers, int digits,
                        int cursor, int theme, const uint8_t *colors) noexcept
-try { editor->panes.current->appearance (font, size, weight, numbers, cursor, theme, colors); return 1; }
+try { editor->panes.current->appearance (font, size, weight, numbers, digits, cursor, theme, colors); return 1; }
 catch (...) { return 0; }
 
 void cf_desktop_begin_rows () { editor->panes.current->begin_rows (); }
@@ -485,7 +485,7 @@ void
 cf_desktop_rows (size_t top, size_t total)
 {
   auto &panes = editor->panes;
-  panes.current->publish (total);
+  panes.current->publish ();
   if (panes.current != panes.focused) return;
   editor->top = top;
   editor->adjusting = true;

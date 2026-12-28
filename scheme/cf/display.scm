@@ -3,7 +3,7 @@
   (export font-families use-system-fonts! make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
           windowed-syntax? windowed-display? hi-lock-settings display-highlights make-paren-highlighter display-visible?
           display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty
-          whitespace-marks line-whitespace-marks)
+          whitespace-marks line-whitespace-marks pane-gutter-style gutter-digits)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose) (cf line-context)
           (only (cf orderless) orderless-filter orderless-exact-filter)
           (only (cf hi-lock) hi-lock-settings hi-lock-spans highlight-spans)
@@ -37,6 +37,18 @@
       ((code) (if (code-mode? mode) 1 0))
       ((relative) 2) ((#f) 0) (else 1)))
   (define (gutter? mode) (positive? (gutter-style mode)))
+  ;; A terminal inherits the pane's last ruler, without the labels.
+  ;; Keep its width in digits so a new font can measure it again.
+  (define (pane-gutter-style mode home previous?)
+    (cond (home 0)
+          ((eq? mode 'term) (if previous? 3 0))
+          (else (gutter-style mode))))
+  (define (gutter-digits style count previous)
+    (case style
+      ((0) 0)
+      ((3) previous)
+      (else (max (buffer-value 'display-line-numbers-width)
+                 (string-length (number->string count))))))
   ;; A window supplies local font names on demand. Terminal profiles
   ;; can still configure a desktop by name without opening a display.
   (define font-families

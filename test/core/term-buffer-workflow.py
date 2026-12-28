@@ -25,9 +25,25 @@ try:
 finally:
     termios.tcsetattr(0, termios.TCSANOW, old)
 """)
+    with editor(root / "main.py", "alpha\nbeta\n") as (send, check):
+        # 132 columns minus the terminal margin and a six-digit ruler.
+        send(b"\x1b:(begin (set-local! 'display-line-numbers-width 6) 'wide)\r", b"=> wide")
+        send(mx("term"), b"Term char mode")
+        send(b"stty size\r", b"18 123")
+        send(b"\x03;b", b" entries   C-c ; j")
+        send(b"stty size\r", b"18 91")
+        send(b"\x03;b", b"Sidebar closed")
+        send(b"\x183", b"C-x o other pane")
+        send(b"stty size\r", b"18 57")
+        send(b"\x181", b"One pane")
+        send(b"stty size\r", b"18 123")
+        send(b"\x18k", b"Buffer closed")
+        # Returning to source restores the labels and the hit coordinates.
+        check(b"\x1b[<0;11;1M\x1b[<0;11;1m!", "al!pha\nbeta\n")
     with editor(doc, "hello") as (send, check):
         # M-x term opens *term: <dir>* in 'term major mode (char mode by default).
         send(mx("term"), b"Term char mode")
+        send(b"stty size\r", b"18 131")
         send(b"printf 'buf-%s\\n' ok\r", b"buf-ok")
         send(b"python3 keys.py\r", b"keys-ready")
         # The child receives F1, Shift+F11 and Ctrl+F12 in char mode.

@@ -561,6 +561,14 @@ void each_span (const uint8_t *data, size_t count, size_t limit, F apply)
     }
 }
 
+// Recompute the reserved ruler on every font or DPI change. A terminal
+// has no labels of its own and uses the source pane's digit count.
+template<class Unit>
+Unit gutter_width (int digits, Unit cell)
+{
+  return digits > 0 ? std::max (Unit (48), Unit (20) + cell * digits) : Unit (0);
+}
+
 inline size_t line_label (int style, size_t line, size_t current)
 {
   return style == 2 && line != current ? std::max (line, current) - std::min (line, current) : line + 1;

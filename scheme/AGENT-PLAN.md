@@ -41,6 +41,10 @@ macOS 到 Linux 的场景另测。
 
 ### B　文本、输入法与滚动
 
+`core.windows-gutters` 和 `core.gtk-gutters` 比较两个分屏缩放前后的原生列数。
+`core.term-buffer` 用 `stty size` 核对侧栏、分屏和行号留白后的实际列数，
+再返回源码检查鼠标落点。输入法候选窗的位置仍需在实机验证。
+
 TextKit 负责排版和输入，Metal 默认绘制。先用同一文档切换 `M-x metal-mode`，用 `M-x renderer-status` 核对实际路径。对照 [现有 GPU 测试](METAL.md) 和 test/core/chez-ui.m。
 
 - 首项复现截图场景。空模板和 TODO 模板、窄窗两行提示、分屏、字号切换、行号开关、退出 capture。测标题实际高度、首行和光标可见性、点击命中。分别保留完整窗口和正文截图，Metal 正文读回看不到 AppKit 兄弟控件。

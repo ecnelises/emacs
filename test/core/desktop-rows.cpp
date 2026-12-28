@@ -20,6 +20,10 @@ int
 main ()
 {
   using rev::desktop::Marker;
+  using rev::desktop::gutter_width;
+  check (gutter_width (0, 12) == 0 && gutter_width (2, 8) == 48);
+  check (gutter_width (6, 8) == 68 && gutter_width (6, 12) == 92);
+  check (gutter_width (6, 9.25f) == 75.5f);
   std::vector<std::pair<size_t, Marker>> marks;
   auto visit = [&] (size_t k, Marker kind) { marks.emplace_back (k, kind); };
   rev::desktop::each_marker ("中 😀\tq\u00a0", 6, 7, visit);
