@@ -75,6 +75,8 @@
       ((0) (error 'save "file changed on disk"))
       ((-2) (error 'save "need a writable, owned regular file with one link"))
       ((-1) (error 'save "cannot write file"))
+      ((-3) (error 'save "No space left on disk or quota exhausted"))
+      ((-4) (error 'save "File size limit exceeded"))
       (else result)))
 
   ;; No file creation fallback here. A missing original during a batch

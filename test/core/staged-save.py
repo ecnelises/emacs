@@ -3,7 +3,10 @@
 from ctypes import CDLL, c_char_p, c_int, c_size_t
 import os
 from pathlib import Path
+import resource
+import signal
 from stat import S_IMODE
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -34,6 +37,18 @@ with TemporaryDirectory() as tmp:
     old, new = b"a\x00b", b"xyz"
     source.write_bytes(old)
     source.chmod(0o640)
+    # A short write followed by EFBIG must leave no partially written
+    # sibling or destination behind. Only this test process is limited.
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    previous = signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    try:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1024, limits[1]))
+        assert stage(source, old, b"x" * 65536) == -4
+        assert stage(other, b"", b"x" * 65536, 0) == -4
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, limits)
+        signal.signal(signal.SIGXFSZ, previous)
+    assert source.read_bytes() == old and list(root.iterdir()) == [source]
     assert stage(source, b"bad", new) == 0
     assert stage(source, b"", new, 0) == 0
     for _ in range(100):
@@ -46,8 +61,13 @@ with TemporaryDirectory() as tmp:
     left = stage(source, old, new)
     right = stage(other, b"", new, 0)
     assert source.read_bytes() == old and not other.exists()
-    source.write_bytes(b"ext")
-    other.write_bytes(b"created")
+    # A separate writer updates one destination and wins the race to
+    # create the other while the editor still owns both pending saves.
+    subprocess.run([sys.executable, "-c",
+                    "from pathlib import Path; import sys; "
+                    "Path(sys.argv[1]).write_bytes(b'ext'); "
+                    "Path(sys.argv[2]).write_bytes(b'created')",
+                    source, other], check=True, timeout=10)
     assert commit(left, old) == 0
     assert commit(right, b"") == 0
     assert source.read_bytes() == b"ext" and other.read_bytes() == b"created"

@@ -258,7 +258,7 @@ if(BUILD_TESTING)
       -P "${PROJECT_SOURCE_DIR}/test/core/git-worktree.cmake")
     set_tests_properties(core.git-worktree PROPERTIES TIMEOUT 60)
   endif()
-  foreach(probe recover-file save-interrupt rename-batch)
+  foreach(probe recover-file save-interrupt save-failures rename-batch)
     add_test(NAME core.${probe} COMMAND "${CMAKE_COMMAND}"
       "-DEDITOR=$<TARGET_FILE:emacs>" "-DSHARE=${chez_share}" "-DPROBE=${probe}"
       -P "${PROJECT_SOURCE_DIR}/test/core/recovery-processes.cmake")

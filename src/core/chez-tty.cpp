@@ -300,6 +300,12 @@ struct PreparedSave
   bool created = false, replace = false;
 
   explicit PreparedSave (const char *destination) : path (destination), name (path + ".chez-XXXXXX") {}
+  static int write_error ()
+  {
+    if (errno == ENOSPC || errno == EDQUOT) return -3;
+    return errno == EFBIG ? -4 : -1;
+  }
+
   ~PreparedSave ()
   {
     struct stat now {};
@@ -310,21 +316,21 @@ struct PreparedSave
   int prepare (int operation, const char *text, size_t len)
   {
     File tmp {mkstemp (name.data ())};
-    if (tmp.fd < 0) return -1;
+    if (tmp.fd < 0) return write_error ();
     if (fstat (tmp.fd, &staged))
       {
         unlink (name.c_str ());
         return -1;
       }
     created = true;
-    if (!send_all (tmp.fd, text, len)) return -1;
+    if (!send_all (tmp.fd, text, len)) return write_error ();
     // 0 creates a private file, 1 replaces a regular file, 2 creates
     // an owner-executable script. Never chmod a live path.
     if (operation == 0 || operation == 2)
       {
         struct stat now {};
         if (!lstat (path.c_str (), &now)) return 0;
-        if (errno != ENOENT || (operation == 2 && fchmod (tmp.fd, 0700))) return -1;
+        if (errno != ENOENT || (operation == 2 && fchmod (tmp.fd, 0700))) return write_error ();
       }
     else if (operation == 1)
       {
@@ -336,16 +342,16 @@ struct PreparedSave
           return -2;
         if (fchown (tmp.fd, before.st_uid, before.st_gid)
             || fchmod (tmp.fd, before.st_mode & 0777))
-          return -1;
+          return write_error ();
 #ifdef __APPLE__
-        if (fcopyfile (src.fd, tmp.fd, nullptr, COPYFILE_XATTR | COPYFILE_ACL)) return -1;
+        if (fcopyfile (src.fd, tmp.fd, nullptr, COPYFILE_XATTR | COPYFILE_ACL)) return write_error ();
 #elif defined __linux__
         // Never silently drop extended attributes, including POSIX ACLs.
         if (flistxattr (src.fd, nullptr, 0) != 0) return -2;
 #endif
       }
     else return -1;
-    if (fsync (tmp.fd) || fstat (tmp.fd, &staged)) return -1;
+    if (fsync (tmp.fd) || fstat (tmp.fd, &staged)) return write_error ();
     return 1;
   }
 
@@ -364,10 +370,10 @@ struct PreparedSave
     if (!replace)
       {
         if (!link (name.c_str (), path.c_str ())) return 1;
-        return errno == EEXIST ? 0 : -1;
+        return errno == EEXIST ? 0 : write_error ();
       }
     if (!current (old, old_len)) return 0;
-    if (rename (name.c_str (), path.c_str ())) return -1;
+    if (rename (name.c_str (), path.c_str ())) return write_error ();
     created = false;
     return 1;
   }

@@ -12,6 +12,9 @@ thread_local std::map<int, std::unique_ptr<PreparedSave>> pending_saves;
 thread_local int next_save_id = 1;
 }
 
+// Native save results are shared by both platforms and (cf files).
+// 0 means a changed file, -1 another I/O failure, -2 an unsuitable
+// target, -3 no disk space or quota, and -4 a file size limit.
 extern "C" int
 cf_file_save (const char *path, int operation, const char *old, size_t old_len,
               const char *text, size_t len) noexcept

@@ -495,7 +495,7 @@
       (define (try-save thunk)
         (guard (failure
                  (else
-                   (when root (guard (ignored (else (void))) (checkpoint-all)))
+                   (when root (checkpoint-all failure))
                    (raise failure)))
           (thunk)))
       (define (schedule-save slots destination submit! publish!)
@@ -678,14 +678,26 @@
                   (save-text (document-name d) (document-draft d) s)
                   (document-draft-set! d s)
                   (document-written-set! d stamp))))))
-      (define (checkpoint-all)
-        (let ((failure #f))
+      (define (checkpoint-all . failed-save)
+        ;; Keep trying the other buffers when one draft cannot be
+        ;; updated. Report both the original error and what is at risk.
+        (let ((failures '()) (cause #f))
           (for-each
             (lambda (i)
-              (guard (c (else (set! failure i))) (checkpoint i)))
+              (guard (c (else
+                         (unless cause (set! cause c))
+                         (set! failures (cons (format "~a (~a)" (+ i 1) (document-label (doc i)))
+                                              failures))))
+                (checkpoint i)))
             indices)
-          (when failure
-            (error 'recovery (format "Draft write failed for buffer ~a" (+ 1 failure))))))
+          (when cause
+            (let* ((problem (if (null? failed-save) cause (car failed-save)))
+                   (reason (if (message-condition? problem) (condition-message problem) "Write failed"))
+                   (names (reverse failures)))
+              (error 'recovery
+                (if (null? (cdr names))
+                    (format "~a. Draft write failed for buffer ~a. Keep it open." reason (car names))
+                    (format "~a. Draft write failed for buffers ~{~a~^, ~}. Keep them open." reason names)))))))
       (define (restore-draft! i)
         (let ((s (document-draft (doc i))))
           (when s

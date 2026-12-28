@@ -2858,6 +2858,13 @@ prevent saving a single file. Save All requires every draft in a
 multi-file batch when recovery is enabled. A rejected save triggers
 another immediate checkpoint attempt. Existing profiles need no changes.
 
+If the disk or quota fills, free space or use Save As to write a new
+file on another volume. A `Draft write failed` message lists the
+buffers whose latest changes may exist only in memory. Keep them open
+until you can save. The editor still attempts the other drafts. If
+someone else replaced a draft, set it aside before retrying. Save All
+reports how many files reached disk before it stopped.
+
 After an interrupted replacement, a single draft for the old disk
 revision can already match the saved file. Rev Emacs checks the full
 text against a second disk read before clearing that redundant copy.

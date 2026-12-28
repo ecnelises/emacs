@@ -147,6 +147,7 @@ struct Temporary
 {
   fs::path path;
   Handle file;
+  DWORD error = ERROR_GEN_FAILURE;
   explicit Temporary (const fs::path &destination)
   {
     UUID id;
@@ -159,7 +160,11 @@ struct Temporary
     path = destination.parent_path () / (std::wstring (L".chez-") + reinterpret_cast<wchar_t *> (name));
     file.reset (CreateFileW (path.c_str (), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                              FILE_ATTRIBUTE_NORMAL, nullptr));
-    if (!file) path.clear ();
+    if (!file)
+      {
+        error = GetLastError ();
+        path.clear ();
+      }
   }
   ~Temporary ()
   {
@@ -174,7 +179,9 @@ struct Temporary
   }
   int move_to (const fs::path &destination)
   {
-    int result = exclusive_result (MoveFileExW (path.c_str (), destination.c_str (), MOVEFILE_WRITE_THROUGH));
+    BOOL moved = MoveFileExW (path.c_str (), destination.c_str (), MOVEFILE_WRITE_THROUGH);
+    if (!moved) error = GetLastError ();
+    int result = exclusive_result (moved);
     if (result == 1) path.clear ();
     return result;
   }
@@ -482,9 +489,18 @@ struct PreparedSave
     if (ready && !temp.path.empty () && !stage_intact ()) temp.path.clear ();
   }
 
+  static int write_error (DWORD code)
+  {
+    if (code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL || code == ERROR_DISK_QUOTA_EXCEEDED)
+      return -3;
+    return code == ERROR_FILE_TOO_LARGE ? -4 : -1;
+  }
+
   int prepare (int operation, const char *text, size_t len)
   {
-    if (!temp.file || !rev::win::write_all (temp.file.value, text, len) || !temp.flush ()) return -1;
+    if (!temp.file) return write_error (temp.error);
+    if (!rev::win::write_all (temp.file.value, text, len) || !temp.flush ())
+      return write_error (GetLastError ());
     if (!staged.read (open_path (temp.path)) || staged.kind () != 1) return -1;
     ready = true;
     if (operation == 0 || operation == 2)
@@ -513,14 +529,19 @@ struct PreparedSave
   int publish (const char *old, size_t old_len)
   {
     if (!stage_intact ()) return 0;
-    if (!replace) return temp.move_to (path);
+    if (!replace)
+      {
+        int result = temp.move_to (path);
+        return result < 0 ? write_error (temp.error) : result;
+      }
     auto source = open_path (path, GENERIC_READ | FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_DELETE);
     FileInfo now;
     if (!now.read (source) || now.kind () != 1 || now.info.nNumberOfLinks != 1
         || now.stamp () != before.stamp () || before.size () != old_len
         || !same_bytes (source.value, old, old_len)) return 0;
     // ReplaceFile preserves the target's ACL and named streams.
-    if (!ReplaceFileW (path.c_str (), temp.path.c_str (), nullptr, 0, nullptr, nullptr)) return -1;
+    if (!ReplaceFileW (path.c_str (), temp.path.c_str (), nullptr, 0, nullptr, nullptr))
+      return write_error (GetLastError ());
     temp.path.clear ();
     return 1;
   }
