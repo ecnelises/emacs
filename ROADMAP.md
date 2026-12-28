@@ -27,7 +27,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 - **Customization.** [Chez Scheme](scheme/EXTENSIONS.md) drives commands,
   modes and profiles. See [Workbench](scheme/WORKBENCH.md) for migration
   from Elisp. Use `M-x list-packages` to load bundled packages and
-  inspect missing dependencies. Extensions own their process sessions.
+  inspect missing dependencies. `M-x check-health` reports tools
+  for the current project. Extensions own their process sessions.
 
 ## Next priorities
 

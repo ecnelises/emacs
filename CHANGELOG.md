@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Run `M-x check-health` in a project file to find missing local
+  programs, grammar modules and Scheme package dependencies.
+
 - Windows builds can load Tree-sitter grammars from a configured
   directory. `M-x describe-build` reports whether the runtime is linked.
 

@@ -15,6 +15,17 @@ def mx(name):
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
+    with editor(root / "health.cpp", "int x;\n", PATH="") as (send, check):
+        send(mx("list-packages"), b"Bundled with Rev Emacs")
+        send(b"h", b"Current buffer   cpp")
+        send(b"", b"Missing clangd")
+        send(b"", b"Missing ssh")
+        send(b"l", b"Bundled with Rev Emacs")
+        send(b"\r", b"Load bundled package  review")
+        send(b"h", b"1 registered   1 loaded")
+        send(b"q", b"Cancelled")
+        check(b"!", "!int x;\n")
+    (root / "health.cpp").unlink()
     folder = root / "src"
     folder.mkdir()
     (root / ".chez-project").touch()

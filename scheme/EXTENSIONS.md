@@ -892,6 +892,19 @@ them in the same `define-extension!` body.
 
 ## Local Scheme packages
 
+Use `M-x check-health` from the file you are working on. Press `l` to
+manage packages. In `*Packages*`, press `h` to check the environment
+again or `g` to refresh the list. The report checks registered sources,
+exact dependency versions and bundled files without evaluating them.
+It lists executable locations for the current mode and project. A
+configured remote server is shown without connecting to it.
+
+Your existing profile needs no changes. A missing Scheme source can be
+restored at the path named in `register-package!`. If a package is
+present but a command such as `magit-status` is absent, check whether
+the optional command groups in `init.scm` are enabled. For a missing
+formatter or server, see [tool configuration](DAILY.md#tool-configuration).
+
 Try `M-x list-packages` and press Return on **review** or **todo-notes**
 to load it for this session. You can also use `M-x load-bundled-package`.
 Both use the running editor's resources. No download or manual copying

@@ -933,6 +933,13 @@ is skipped. The editor never evaluates template code.
 
 ### Tool configuration
 
+Run `M-x check-health` in a project file to see the selected Eglot
+server, formatter and other configured tools. It respects the
+project's `eglot-server-program` and only displays the executable.
+It also checks for a grammar file without loading native code.
+Finding a program or grammar file does not verify its version or
+compatibility. Press `g` to recheck or `l` for local Scheme packages.
+
 Import `(cf hooks)` and `(cf profile)` and call `(editor-defaults!)` for
 the [default rules](cf/profile.scm). A minimal C rule is
 

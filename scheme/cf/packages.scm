@@ -3,7 +3,7 @@
 ;; can be loaded. Dependencies refer to exact versions in that manifest.
 (library (cf packages)
   (export register-package! registered-packages loaded-packages package-registered? package-command-owner
-          register-bundled-package! bundled-packages package-problems
+          register-bundled-package! bundled-packages package-problems bundled-problems
           load-package! reload-package! unload-package! package-commands)
   (import (chezscheme) (cf runtime) (cf budget) (cf interactive) (cf special)
           (only (cf files) absolute-path load-source ssh-path?)
@@ -99,6 +99,14 @@
       (lambda ()
         (register-bundled-package! name)
         (load-package! name))))
+  (define (bundled-problems)
+    (define root (runtime-ref 'bundle-root))
+    (filter values
+      (map (lambda (entry)
+             (let ((source (caddr entry)))
+               (and (not (and (string? root) (file-regular? (path-build root source))))
+                    (cons (car entry) (format "Missing bundled file ~a. Reinstall Rev Emacs" source)))))
+           (offered))))
 
   ;; Resolve the whole graph before evaluating any source. Shared dependencies
   ;; load once, in declaration order. A failed load rolls back the entire graph.
@@ -203,6 +211,7 @@
   (define (package-rows view)
     (define loaded (loaded-scopes))
     (define problems (package-problems))
+    (define missing (bundled-problems))
     (define available (offered))
     (define (row p)
       (let* ((name (package-name p)) (version (package-version p))
@@ -221,8 +230,11 @@
             (if (null? available) '()
                 (cons (page-heading "Bundled with Rev Emacs")
                       (map (lambda (entry)
-                             (page-link (symbol->string (car entry)) "load-bundled-package"
-                                        (list-ref entry 4) (symbol->string (car entry))))
+                              (let ((label (symbol->string (car entry))))
+                                (cond ((assq (car entry) missing) =>
+                                       (lambda (issue) (page-text label (cdr issue))))
+                                      (else (page-link label "load-bundled-package"
+                                                       (list-ref entry 4) label)))))
                            available)))))
   (define (package-commands)
     (list
@@ -233,6 +245,9 @@
       (package-action "unload-package" "Unload package" unload-package! loaded-packages)
       (session-command "list-packages" "Show registered local Scheme packages." '#()
         (lambda (ctx)
-          (show-page! ctx "*Packages*" package-rows
-            '((#\l . "load-package") (#\r . "reload-package") (#\u . "unload-package"))
-            "RET load   r reload   u unload   g refresh   q return"))))))
+          (let ((health? (ctx 'available? "check-health")))
+            (show-page! ctx "*Packages*" package-rows
+              (append '((#\l . "load-package") (#\r . "reload-package") (#\u . "unload-package"))
+                      (if health? '((#\h . "check-health")) '()))
+              (string-append "RET load   r reload   u unload   "
+                             (if health? "h health   " "") "g refresh   q return"))))))))
