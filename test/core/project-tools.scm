@@ -37,6 +37,26 @@
   (for-each (lambda (q) (check (result (path-filter rows) q) (result filter! q)))
             '("" "f" "fi" "file" "file !s" "file !srcx" "file" "." "./" "./src"
               "!" "!f" "!foo" "cafe" "cafe\x301;" "lib" "lib fi" "")))
+(let* ((rows (append '(("src/FOO" . first) ("SRC/foo" . second) ("src/foo" . third)
+                       ("lib/ß.C" . sharp) ("x/中文.cc" . chinese) ("lib/!s" . bang)
+                       ("a\tb" . tab) ("cafe\x301;/test" . accent))
+                     (map (lambda (i) (cons (format "src/~a/test.cpp" i) i)) (iota 300))))
+       (cached (path-filter rows)))
+  (define (result f q) (call-with-values (lambda () (f q)) list))
+  (for-each (lambda (q) (check (result (path-filter rows) q) (result cached q)))
+            '("" "s" "sr" "src/" "src/f" "src/fo" "src/foo" "src/fo" "src/f" "src/"
+              "src/ !test" "src/ !testx" "src/ !test" "s" "./s" "./src" "src 2" "src 22"
+              "src 2" "src !1" "src !12" "." "./" "中文" "中" "ß" "ss" "ss.c" "cafe"
+              "cafe\x301;" "café/test" "!" "!s" "lib/!s" "z" "zz" "z" "" "src/foo"))
+  (check '(first second third) (vector->list (cadr (result cached "src/foo"))))
+  (check '(tab) (vector->list (cadr (result cached "a b")))))
+(let ((search (path-filter '(("a/b" . gap) ("a/ab/file" . literal) ("lib/ab" . exact)
+                             ("ab.c" . prefix) ("ab" . path) ("a-b-b" . other)))))
+  (let-values (((labels targets n) (search "ab")))
+    (check '#(path exact prefix literal gap other) targets)))
+(let ((search (path-filter '(("x/abxba" . gap) ("x/aaba.c" . later) ("aba.c" . prefix)))))
+  (let-values (((labels targets n) (search "aba")))
+    (check '#(prefix later gap) targets)))
 (let ((one (make-progress-reader)) (two (make-progress-reader)))
   (define (send read s)
     (let ((b (string->utf8 s))) (read b (bytevector-length b))))

@@ -35,8 +35,11 @@
 
   (define (literal-matcher pattern)
     (let ((scan (compile-pattern pattern #f)) (n (string-length pattern)))
-      (lambda (s)
-        (and (>= (string-length s) n) (= (scan s 0 (string-length s) 0 0 #f) n)))))
+      (define (match? s start)
+        (and (>= (- (string-length s) start) n) (= (scan s start (string-length s) 0 0 #f) n)))
+      (case-lambda
+        ((s) (match? s 0))
+        ((s start) (match? s start)))))
 
   (define (literal-scanner pattern . options)
     (let ((scan (compile-pattern pattern (and (pair? options) (car options)))))

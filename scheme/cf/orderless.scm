@@ -41,44 +41,87 @@
                           (or (= i n) (and (char=? (string-ref w i) (string-ref s (+ base i)))
                                            (prefix (+ 1 i))))))
                    (if (= (+ base n) (string-length s)) 0 1))
-                  ((test s) 2)
+                  ;; A failed subsequence cannot have a literal match.
+                  ;; A contiguous first hit is already optimal. Only a
+                  ;; gapped hit needs the full literal search for a later,
+                  ;; higher-ranked occurrence (for example a/ab).
                   (else
-                   (let loop ((i 0) (k 0))
-                     (cond ((= k n) 3)
-                           ((= i (string-length s)) #f)
-                           (else (loop (+ i 1) (if (char=? (string-ref s i) (string-ref w k))
-                                                  (+ k 1) k)))))))))))
+                   (let loop ((i 0) (k 0) (first 0))
+                     (cond ((= k n) (if (or (= (- i first) n) (test s (+ first 1))) 2 3))
+                           ((> (- n k) (- (string-length s) i)) #f)
+                           ((char=? (string-ref s i) (string-ref w k))
+                            (loop (+ i 1) (+ k 1) (if (zero? k) i first)))
+                           (else (loop (+ i 1) k first))))))))))
 
   (define (path-query query)
     (let ((q (string-normalize-nfc (string-foldcase query))))
       (if (and (>= (string-length q) 2) (string=? (substring q 0 2) "./"))
           (substring q 2 (string-length q)) q)))
 
-  ;; Keep surviving row indices in traversal order, independent of score.
-  ;; Appending positive terms can only narrow this set. Backspacing,
-  ;; normalization changes and extended exclusions can reintroduce rows.
+  ;; Common source trees have many printable ASCII paths. Scan these
+  ;; once for basename and case, avoiding normalization and extra copies.
+  ;; Unicode case folding can change offsets, so find the basename after it.
+  (define (path-entry row)
+    (let* ((name (car row)) (n (string-length name)))
+      (let loop ((i 0) (base 0) (upper? #f))
+        (if (= i n)
+            (vector (if upper? (string-foldcase name) name) base
+                    (if (> n 260) (display-label name) name) (cdr row))
+            (let ((c (string-ref name i)))
+              (if (char<=? #\space c #\~)
+                  (loop (+ i 1) (if (char=? c #\/) (+ i 1) base)
+                        (or upper? (char<=? #\A c #\Z)))
+                  (let* ((s (string-normalize-nfc (string-foldcase name)))
+                         (start (let find ((k (string-length s)))
+                                  (if (or (zero? k) (char=? (string-ref s (- k 1)) #\/))
+                                      k (find (- k 1))))))
+                    (vector s start (display-label name) (cdr row)))))))))
+
+  ;; A picker owns a fixed set of paths. Its cached arrays are read-only
+  ;; and never shared with the next project scan. Matching must preserve
+  ;; traversal order even when a longer query changes the ranking.
+  (define-record-type path-result (fields query indices labels targets))
   (define (path-filter rows)
-    (define entries
-      (list->vector
-        (map (lambda (row)
-               (let* ((s (string-normalize-nfc (string-foldcase (car row))))
-                      (base (let loop ((i (string-length s)))
-                              (if (or (zero? i) (char=? (string-ref s (- i 1)) #\/))
-                                  i (loop (- i 1))))))
-                 (vector s base (display-label (car row)) (cdr row)))) rows)))
+    (define entries (list->vector (map path-entry rows)))
     (define n (vector-length entries))
     (define indices (make-vector n))
     (define ranks (make-bytevector n))
-    (define previous #f)
-    (define survivors 0)
-    (lambda (query)
-      (define q (path-query query))
+    (define recent '())
+    (define initial
+      (delay
+        (let ((labels (make-vector n)) (targets (make-vector n)))
+          (do ((i 0 (+ i 1))) ((= i n) (make-path-result "" #f labels targets))
+            (let ((row (vector-ref entries i)))
+              (vector-set! labels i (vector-ref row 2))
+              (vector-set! targets i (vector-ref row 3)))))))
+    ;; Bound both the query count and total cached row count. Empty and
+    ;; very selective queries must not leave an unbounded string history.
+    (define (remember! result)
+      (define (keep rest left space)
+        (if (or (null? rest) (zero? left)) '()
+            (let ((size (vector-length (path-result-labels (car rest)))))
+              (if (> size space) '()
+                  (cons (car rest) (keep (cdr rest) (- left 1) (- space size)))))))
+      (set! recent (keep (cons result recent) 8 (* n 2)))
+      result)
+    (define (candidates q)
+      (fold-left
+        (lambda (best saved)
+          (let* ((prior (path-result-query saved)) (length (string-length prior))
+                 (ids (path-result-indices saved)))
+            (if (and ids (or (not best) (< (vector-length ids) (vector-length best)))
+                     (< length (string-length q)) (string=? prior (substring q 0 length)))
+                ids best)))
+        #f recent))
+    (define (search q)
       (define words (components q))
       (define tests (map path-term words))
-      (define narrow? (and previous (<= (string-length previous) (string-length q))
-                           (string=? previous (substring q 0 (string-length previous)))))
-      (define limit (if narrow? survivors n))
+      ;; Extending an exclusion can reintroduce previously hidden files.
+      (define narrow? (not (exists (lambda (w) (char=? #\! (string-ref w 0))) words)))
+      (define subset (candidates q))
+      (define limit (if subset (vector-length subset) n))
       (define offsets (make-vector 5 0))
+      (define survivors 0)
       (define (score row)
         (let ((s (vector-ref row 0)) (base (vector-ref row 1)))
           (cond ((null? tests) 0)
@@ -88,27 +131,33 @@
                    (if (null? rest) (+ rank 1)
                        (let ((k ((car rest) s base)))
                          (and k (loop (cdr rest) (max rank k))))))))))
-      (set! previous #f)
-      (set! survivors 0)
       (do ((i 0 (+ i 1))) ((= i limit))
-        (let* ((j (if narrow? (vector-ref indices i) i))
+        (let* ((j (if subset (vector-ref subset i) i))
                (rank (score (vector-ref entries j))))
           (when rank
             (vector-set! indices survivors j)
             (bytevector-u8-set! ranks survivors rank)
             (vector-set! offsets rank (+ 1 (vector-ref offsets rank)))
             (set! survivors (+ 1 survivors)))))
-      (set! previous (and (not (exists (lambda (w) (char=? #\! (string-ref w 0))) words)) q))
-      (let ((labels (make-vector survivors)) (targets (make-vector survivors)))
+      (let ((labels (make-vector survivors)) (targets (make-vector survivors))
+            (ids (and narrow? (< survivors n) (make-vector survivors))))
         (do ((i 1 (+ i 1))) ((= i 5))
           (vector-set! offsets i (+ (vector-ref offsets i) (vector-ref offsets (- i 1)))))
         (do ((i (- survivors 1) (- i 1))) ((negative? i))
-          (let* ((row (vector-ref entries (vector-ref indices i)))
+          (let* ((id (vector-ref indices i)) (row (vector-ref entries id))
                  (rank (bytevector-u8-ref ranks i)) (j (- (vector-ref offsets rank) 1)))
+            (when ids (vector-set! ids i id))
             (vector-set! offsets rank j)
             (vector-set! labels j (vector-ref row 2))
             (vector-set! targets j (vector-ref row 3))))
-        (values labels targets survivors))))
+        (remember! (make-path-result q ids labels targets))))
+    (lambda (query)
+      (let* ((q (path-query query))
+             (result (or (and (string=? q "") (force initial))
+                         (find (lambda (r) (string=? q (path-result-query r))) recent)
+                         (search q)))
+             (labels (path-result-labels result)))
+        (values labels (path-result-targets result) (vector-length labels)))))
   (define orderless-filter
     (case-lambda
       ((rows) (orderless-filter rows car))
