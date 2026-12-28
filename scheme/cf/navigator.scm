@@ -3,6 +3,7 @@
 ;; project searches. The picker carries typed targets, never parsed labels.
 (library (cf navigator)
   (export project-root project-override walk-project prefix? project-file project-directory known-projects make-sidebar
+          call-with-project-scan
           sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-index sidebar-row-label sidebar-row-path
           regular-file-stamp check-buffer-path! directory-entries directory-info)
   (import (chezscheme) (cf orderless) (cf files) (cf recovery) (cf git-query))
@@ -57,8 +58,13 @@
   ;; instead of scanning every directory again (which can also return a
   ;; different Unicode normalization on macOS). Check parents once, from
   ;; the root down, so a tracked directory replaced by a link stays out.
-  (define (git-members root)
-    (and (git-root? root) (git-file-names (git-query root 3 ""))))
+  ;; Interactive pickers can accept input while Git and the directory
+  ;; walk run. Searches and replacements never consult the input queue.
+  (define call-with-project-scan
+    (make-parameter (lambda (title run) (run (lambda () #f)))))
+
+  (define (git-members root poll!)
+    (and (git-root? root) (git-file-names (git-query root 3 "" poll!) poll!)))
 
   ;; Every project operation visits live buffers first. A picker may
   ;; fall back to a visibly marked directory listing, but a failed query
@@ -67,10 +73,23 @@
     (define prefix (directory-prefix root))
     (define open (make-hashtable string-hash string=?))
     (define picker? (pair? fallback))
+    (define cancelled? #f)
+    (define next-poll 0)
+    (define count 0)
+    (define (poll!)
+      (when (and picker? (pair? (cdr fallback)) (>= (milliseconds) next-poll))
+        (set! next-poll (+ (milliseconds) 12))
+        (when ((cadr fallback))
+          (set! cancelled? #t)
+          (error 'project "Cancelled"))))
+    (define (step!)
+      (when (and picker? (zero? (fxand count 127))) (poll!))
+      (set! count (fx+ count 1))
+      (check!))
     (define members
       (and recursive?
-           (guard (e (picker? ((car fallback) e) #f))
-             (git-members root))))
+           (guard (e ((and picker? (not cancelled?)) ((car fallback) e) #f))
+             (git-members root poll!))))
     (define scratch (make-bytevector 24))
     (define dirs (make-hashtable string-hash string=?))
     (define (included? name)
@@ -97,7 +116,7 @@
       (let ((files (guard (c (else (skip!) '())) (directory-list d))))
         (for-each
           (lambda (name)
-            (check!)
+            (step!)
             (when (included? name)
               (let ((p (path-build d name)))
                 (case (info p scratch)
@@ -108,7 +127,7 @@
     (for-each
       (lambda (i)
         (unless (or (workspace 'untitled? i) (ssh-path? (workspace 'path i)))
-          (check!)
+          (step!)
           (let ((p (guard (c (else (skip!) #f)) (absolute-path (workspace 'path i)))))
             (when (and p (prefix? prefix p)
                        (if members (git-file-member? members (relative p)) (included? (path-last p)))
@@ -120,7 +139,7 @@
         (let ((opened? (positive? (hashtable-size open))))
           (vector-for-each
             (lambda (name)
-              (check!)
+              (step!)
               (unless (path-absolute? name)
                 (let ((p (string-append prefix (native-path name))))
                   (when (and (not (and opened? (hashtable-contains? open p)))
@@ -149,6 +168,10 @@
                       (loop (cdr rest) seen (cons dir dirs) n))))))))
 
   (define (project-file workspace pick root recursive?)
+    ((call-with-project-scan) "Reading project files"
+      (lambda (cancel?) (select-file workspace pick root recursive? cancel?))))
+
+  (define (select-file workspace pick root recursive? cancel?)
     (define rows '())
     (define n 0)
     (define partial? #f)
@@ -167,12 +190,16 @@
             (unless deadline (set! deadline (+ (milliseconds) 3000)))
             (when (or (>= n 250000) (>= (milliseconds) deadline))
               (set! partial? #t) (stop #f)))
-          (lambda (e) (set! fallback? (fallback-label e))))))
+          (lambda (e) (set! fallback? (fallback-label e))) cancel?)))
     (when (null? rows) (error 'project "No files available"))
     (pick (cond (fallback? (format "Files (~a)~a" fallback? (if partial? " (partial)" ""))) (partial? "Files (partial)") (else "Files"))
           (path-filter (reverse rows))))
 
   (define (project-directory workspace pick root)
+    ((call-with-project-scan) "Reading project directories"
+      (lambda (cancel?) (select-directory workspace pick root cancel?))))
+
+  (define (select-directory workspace pick root cancel?)
     (define rows (list (cons "./" root)))
     (define seen (make-hashtable string-hash string=?))
     (define fallback? #f)
@@ -188,7 +215,7 @@
         (unless deadline (set! deadline (+ (milliseconds) 3000)))
         (when (or (>= (milliseconds) deadline) (> (hashtable-size seen) 100000))
           (error 'project "Too many directories. Select a smaller project")))
-      (lambda (e) (set! fallback? (fallback-label e))))
+      (lambda (e) (set! fallback? (fallback-label e))) cancel?)
     (pick (if fallback? (format "Project directory (~a)" fallback?) "Project directory")
           (path-filter (reverse rows))))
 

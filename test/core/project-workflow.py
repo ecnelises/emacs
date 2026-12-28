@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import os
 import shutil
 import subprocess
+import time
 
 from editor_pty import editor, save, undo, cancel
 
@@ -171,6 +172,36 @@ with TemporaryDirectory() as tmp:
             send(project + b"fomit", b"Files 0/0")
             send(cancel + project + b"gignored\r", b"regexp  0")
             send(project + b"rignored\rbad\r", b"Replaced 0 in 0 files")
+        # Cancel a live, silent Git child before the five-second timeout.
+        # The next request should still see Git's ignore rules and all of
+        # the UTF-8 input typed before the first candidate list appears.
+        tools = root / "tools"
+        tools.mkdir()
+        probe = tools / "started"
+        git = tools / "git"
+        git.write_text('#!/bin/sh\nif [ -f "$PROBE" ]; then exec "$REAL_GIT" "$@"; fi\n'
+                       'echo $$ > "$PROBE"\nexec /bin/sleep 10\n')
+        git.chmod(0o755)
+        target = first / "你好.cpp"
+        target.write_text("unicode")
+        with editor(file, "text", PATH=str(tools), REAL_GIT=shutil.which("git"),
+                    PROBE=str(probe)) as (send, check):
+            send(project + b"f" + "预".encode(), b"Reading project files")
+            end = time.monotonic() + 2
+            while not (probe.exists() and probe.stat().st_size) and time.monotonic() < end:
+                time.sleep(.01)
+            pid = int(probe.read_text())
+            send("输入".encode() + cancel, b"Cancelled", 1.5)
+            send(project + b"fomit", b"Files 0/0")
+            send(cancel + project + b"f" + target.name.encode() + b"\r",
+                 b"Opened " + target.name.encode())
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                pass
+            else:
+                raise AssertionError("Git child survived cancellation")
+        target.unlink()
         (second / ".git").mkdir()  # Empty marker, no repository here.
         with editor(other, "second project") as (send, check):
             send(mx("magit-status"), b"Git repository")

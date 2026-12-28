@@ -11,7 +11,7 @@
 (import (cf inline) (cf org-inline) (cf org-table-guide) (cf org-layout) (cf mode-line) (cf runtime) (cf decorations) (cf pages) (cf minibuffer) (only (cf tools) clipboard-transfer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf cells) (cf daily) (cf peer) (cf editor))
 
 (import (cf terminal-buffers) (cf term) (only (cf proposal) open-proposal!) (only (cf org-speed) org-speed-entry) (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
-        (only (cf navigator) sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-index sidebar-row-label sidebar-row-path)
+        (only (cf navigator) call-with-project-scan sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-index sidebar-row-label sidebar-row-path)
         (only (cf coding) electric-key? electric-char?))
 (define-values (base-handlers startup-warning) (startup-editor-profile root))
 (define handlers base-handlers)
@@ -1177,6 +1177,14 @@
            ((24) (prefix-key "C-x"))
            (else (set! message "Unknown key")))))))
   (define running #t)
+  (call-with-project-scan
+    (lambda (title run)
+      (let ((show-at (+ (milliseconds) 60)) (shown? #f))
+        (run (lambda ()
+               (when (and (not shown?) (>= (milliseconds) show-at))
+                 (set! shown? #t)
+                 (draw (string-append title "   C-g cancel")))
+               (and (not unread) (tty-take-quit!) (begin (set! pending "") #t)))))))
   (dynamic-wind void
     (lambda ()
       (guard (c (else (set! message (if (message-condition? c) (condition-message c) "Startup failed"))))

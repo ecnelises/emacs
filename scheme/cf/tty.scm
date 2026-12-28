@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tty)
-  (export tty-reset! with-terminal tty-size tty-key tty-width make-tty-shell-reader tty-mouse!
+  (export tty-reset! with-terminal tty-size tty-key tty-take-quit! tty-width make-tty-shell-reader tty-mouse!
           mouse? mouse-action mouse-x mouse-y mouse-shift?)
   (import (chezscheme) (only (cf function-keys) terminal-function-key))
 
@@ -41,6 +41,25 @@
           (else (let ((x (bytevector-u8-ref data index)))
                   (set! index (+ index 1)) x))))
   (define (byte timeout) (read-byte-with receive timeout))
+
+  ;; Look for C-g after ordinary type-ahead, leaving all bytes (including
+  ;; split UTF-8 characters) in place until cancellation. Never look through an
+  ;; escape sequence, a bracketed paste or an already submitted query.
+  (define lookahead (make-bytevector (bytevector-length data)))
+  (define (tty-take-quit!)
+    (let* ((held (max 0 (- limit index))) (room (- (bytevector-length data) held))
+           (n (if (positive? room) (receive lookahead room 0) 0)))
+      (when (positive? n)
+        (when (positive? held) (bytevector-copy! data index data 0 held))
+        (bytevector-copy! lookahead 0 data held n)
+        (set! index 0)
+        (set! limit (+ held n)))
+      (let scan ((i index))
+        (and (< i limit)
+             (let ((b (bytevector-u8-ref data i)))
+               (cond ((= b 7) (set! index (+ i 1)) #t)
+                     ((or (>= b 32) (= b 8)) (scan (+ i 1)))
+                     (else #f)))))))
 
   ;; Intercept only Shift-PageUp/Down and the beginning of a paste.
   ;; Replay all other bytes, including fragmented cursor sequences.

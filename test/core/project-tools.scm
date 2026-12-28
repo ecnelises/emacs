@@ -22,6 +22,13 @@
   (check '#() (git-file-names ""))
   (check #f (git-file-member? '#() "x"))
   (check #t (rejects? (lambda () (git-file-names "a\x0;truncated")))))
+(let ((ticks 0))
+  (check "stop decoding"
+    (guard (e ((message-condition? e) (condition-message e)))
+      (git-file-names (make-string (* 128 1024) #\a)
+        (lambda ()
+          (set! ticks (+ ticks 1))
+          (when (= ticks 2) (error 'test "stop decoding")))))))
 
 (check "ssh+native://user@server/work/tree/" (ssh-project-uri "user@server/work/tree"))
 (check "ssh+native://host/" (ssh-parent-uri "ssh+native://host/a.cpp"))
@@ -157,6 +164,14 @@
     (project-file (lambda (op) 0)
       (lambda (title select)
         (let-values (((labels values total) (select "tiny"))) (vector-ref values 0))) dir #t))
+  (parameterize ((call-with-project-scan
+                   (lambda (label run) (run (lambda () #t)))))
+    (for-each
+      (lambda (proc)
+        (check "Cancelled"
+          (guard (e ((message-condition? e) (condition-message e))) (proc))))
+      (list (lambda () (project-file (lambda (op) 0) void dir #t))
+            (lambda () (project-directory (lambda (op) 0) void dir)))))
   (for-each (lambda (name) (delete-file (path name))) '("tiny" "large"))
   (delete-file (path-build (path "dest") "copy"))
   (delete-directory (path "dest"))

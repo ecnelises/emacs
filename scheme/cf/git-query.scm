@@ -25,9 +25,11 @@
   ;; ls-files usually returns one sorted run for untracked files and
   ;; another for the index. Detect the runs instead of relying on Git's
   ;; ordering. Merge in pairs to bound work even with many short runs.
-  (define (git-file-names text)
+  (define (git-file-names text . progress)
     (define length (string-length text))
+    (define poll! (if (null? progress) void (car progress)))
     (define (join runs)
+      (poll!)
       (if (null? (cdr runs)) (car runs)
           (let pairs ((rest runs) (next '()))
             (cond ((null? rest) (join next))
@@ -43,6 +45,7 @@
                 (deduplicate (cdr p)))))
         (list->vector names)))
     (let scan ((a 0) (b 0) (rows '()) (runs '()))
+      (when (fxzero? (fxand b 65535)) (poll!))
       (cond
         ((= b length)
          (unless (= a b) (error 'git "Incomplete Git file list"))
@@ -69,7 +72,8 @@
   (define receive (foreign-procedure "cf_git_poll" (u8* int) int))
   (define cancel (foreign-procedure "cf_git_cancel" () void))
 
-  (define (git-query root mode path)
+  (define (git-query root mode path . progress)
+    (define poll! (if (null? progress) void (car progress)))
     (define limit (case mode ((3) 16) ((0) 8) (else 2)))
     (define timeout (+ (milliseconds) (if (memv mode '(0 3)) 5000 2000)))
     (define chunk (make-bytevector 32768))
@@ -80,6 +84,7 @@
             (error 'git "Cannot start Git. Check Git on PATH")))
         (lambda ()
           (let loop ((total 0))
+            (poll!)
             (when (>= (milliseconds) timeout) (error 'git "Git query timed out"))
             (let ((n (receive chunk (bytevector-length chunk))))
               (cond ((= n -1)
