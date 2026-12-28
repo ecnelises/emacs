@@ -14,6 +14,12 @@ with TemporaryDirectory() as tmp:
     root=Path(tmp)
     path,other=root/"one.txt",root/"two.txt"
     other.write_text("second")
+    with editor(path, "keep same") as (send, check):
+        send(b"\x00\x06\x06" + mx("revert-buffer"), b"Disk contents verified")
+        path.write_text("keep new")
+        send(mx("revert-buffer"), b"Reverted one.txt")
+        send(b"\x18\x18", b"Mark is inactive")
+        check(b"!", "ke!ep new")
     with editor(path,"original") as (send,check):
         path.write_text("disk")
         send(mx("revert-buffer"), b"Reverted one.txt")

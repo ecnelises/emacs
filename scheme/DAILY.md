@@ -317,9 +317,14 @@ mark modified buffers with `*`. Use `S` to save or `D` to close the marked
 buffers. Use `d` and then `x` to close flagged buffers. A dirty close needs
 confirmation. `C-c w l` retains the simple document picker.
 
-`C-x C-v` replaces the visited file. `C-x x g` or `M-x revert-buffer` reloads a local
-file as an undoable edit. Use `M-x auto-revert-mode` for the current
-buffer or `M-x global-auto-revert-mode` to watch clean local files during
+`C-x C-v` replaces the visited file. `C-x x g` or `M-x revert-buffer` reloads a
+local file as an undoable edit. When the text changes, each pane keeps
+its point and drops its old selection. The buffer and its indirect views
+also drop saved marks and overlays. A failed reload or a check that finds
+identical text leaves them intact.
+
+Use `M-x auto-revert-mode` for the current buffer or
+`M-x global-auto-revert-mode` to watch clean local files during
 idle time. Dirty or narrowed buffers keep their contents. A conflicting
 save still checks the original bytes. To read an explicit encoding, use
 `C-x RET C-f` for a new visit or `C-x RET r` to reread the current file.

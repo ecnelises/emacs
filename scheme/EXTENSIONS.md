@@ -679,6 +679,9 @@ to an accessible text revision. They do not change the file, modified
 flag or undo stack. A splice before a range moves it. Editing through the
 range invalidates it. For batch edits the enclosing changed span counts
 as one splice. Undoing a text edit cannot recover invalidated decorations.
+After a local or remote reload replaces text, even overlays outside the
+changed part expire. Recompute positions against the new text before
+calling `overlay-put!` again. Existing key bindings continue to work.
 Up to 4,096 user overlays can be active. Successful profile reload clears
 them. A failed command discards staged changes. Org folds and language
 diagnostics use their own layers and do not appear in overlays-at-point.

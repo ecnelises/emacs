@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Drop stale selections and overlays when a local or remote reload
+  replaces text. Keep them when verification fails or nothing changed.
+
 - Run `M-x check-health` in a project file to find missing local
   programs, grammar modules and Scheme package dependencies.
 

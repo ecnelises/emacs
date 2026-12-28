@@ -5,7 +5,7 @@
           (cf uniquify)
           (only (cf whitespace) whitespace-edits whitespace-text)
           (only (cf display-state) initialize-org-display!)
-          (only (cf tools) milliseconds save-formatter format-edit format-point))
+          (only (cf tools) milliseconds save-formatter format-edit))
   (define file-key (foreign-procedure "cf_file_key" (string u8*) int))
   (define lock (foreign-procedure "cf_draft_lock" (string string) int))
   (define unlock (foreign-procedure "cf_draft_unlock" (int) void))
@@ -717,9 +717,8 @@
                               (not (equal? "yes" (prompt
                                 "Replace unsaved edits with remote text? Type yes"))))
                      (error 'ssh "Cancelled"))
-                   (let ((edit (format-edit local fresh)))
-                     (view 'apply "remote-revert-buffer" (vector edit)
-                           (format-point edit (view 'point slot)) #f))
+                   (view 'revert-remote "remote-revert-buffer"
+                         (list (cons slot (vector (format-edit local fresh)))))
                    (when (eq? (mode-name (buffer-edit-mode (document-id d) path)) 'org)
                      (initialize-org-display! (document-id d) view slot fresh #f)))
                  (document-original-set! d fresh)

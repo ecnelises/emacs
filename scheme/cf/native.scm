@@ -312,7 +312,7 @@
       ;; The normal transaction and hooks still run for every input event.
       (define typing #f)
       (define join-typing? (make-parameter #f))
-      (define reverting? (make-parameter #f))
+      (define revert-op (make-parameter #f))
       (define (writer-id index i)
         (let ((ids (hashtable-ref index i #f))) (and ids (car ids))))
       (define (type! d name a b s)
@@ -567,7 +567,7 @@
                     (set-marks! id d (append (cdr next) (list (car next))))
                     (car next))))))
             ((typing) (apply type! d args))
-            ((apply-many apply-peers format-many revert-many) (apply-batch! op args))
+            ((apply-many apply-peers format-many revert-many revert-remote) (apply-batch! op args))
             ((apply)
              (let ((name (car args)) (edits (cadr args)) (p (caddr args)) (m (cadddr args)))
                (invoke
@@ -700,6 +700,31 @@
         (unless (and (fixnum? slot) (<= 0 slot) (< slot count))
           (error 'native "invalid buffer slot" slot))
         (set! focus slot))
+      ;; A reload can replace the meaning of unchanged text as well.
+      ;; Retain each pane's point but discard its selection and any
+      ;; overlays and marks from the old file. Do this on the draft so
+      ;; failed disk verification rolls everything back together.
+      (define (reset-reverted! tx slots)
+        (for-each
+          (lambda (i)
+            (let ((d (draft-read tx i)))
+              (vector-set! (cdr (draft-frame tx)) i #f)
+              (for-each
+                (lambda (pane)
+                  (let ((p (peer-position d pane 0)))
+                    (when (and (>= p 0) (>= (peer-position d pane 1) 0)
+                               (not (= 1 (restore-peer d pane p -1))))
+                      (error 'revert "Cannot clear pane selection"))))
+                (hashtable-ref layout i '()))))
+          slots)
+        (when id-at
+          (let ((ids (map id-at slots)))
+            (for-each
+              (lambda (key)
+                (let ((rows (runtime-ref key)))
+                  (when (pair? rows)
+                    (runtime-set! key (remp (lambda (row) (memq (car row) ids)) rows)))))
+              '(mark-rings decorations)))))
       (define (track-ranges! next slots)
         (when (and id-at (or (pair? (runtime-ref 'decorations)) (pair? (runtime-ref 'mark-rings))
                              (pair? (runtime-ref 'tracked-points)) (pair? (runtime-ref 'text-properties))))
@@ -796,7 +821,7 @@
       ;; the peer vector in exactly the order of the supplied slots.
       (define (apply-batch! op args)
         (define name (car args))
-        (define format? (memq op '(format-many revert-many)))
+        (define format? (memq op '(format-many revert-many revert-remote)))
         (define seen (make-eqv-hashtable))
         ;; A formatter may be followed by cleanup in its output's
         ;; coordinates. Keep both steps in the same draft and undo frame.
@@ -827,10 +852,10 @@
           (unless (and (pair? plans)
                        (or format? (eq? op 'apply-peers) (hashtable-contains? seen focus)))
             (error 'native "Invalid document batch"))
-          (parameterize ((reverting? (eq? op 'revert-many)))
+          (parameterize ((revert-op (and (memq op '(revert-many revert-remote)) op)))
             (invoke-slots (cons (vector name "" '#() '#("review")) submit)
                           '() (and file-at (file-at (if format? (caar plans) focus)))
-                          (if (and (reverting?) (pair? (cddr args))) (caddr args) void)
+                          (if (and (revert-op) (pair? (cddr args))) (caddr args) void)
                           slots (and format? plans)))))
       (define (apply-result! tx state multi)
         (case (vector-length state)
@@ -877,7 +902,7 @@
                 (apply-result! tx state multi)
                 (when format-plans (format-selections! tx format-plans))
                 (when (and (pair? writers) (pair? indirect)) (synchronize! tx writers #f))
-                (unless (reverting?)
+                (unless (eq? (revert-op) 'revert-many)
                   (check-writable! tx writers)
                   (unless (null? indirect) (check-writable! tx (map owner writers))))
                 (when path
@@ -885,7 +910,9 @@
                                   (point (draft-read tx primary))))
                 (validate-bindings!)
                 (let ((changed (if (null? indirect) writers (changed-slots tx))))
-                  (when (pair? changed) (track-ranges! (car (draft-frame tx)) changed))
+                  (when (pair? changed)
+                    (when (revert-op) (reset-reverted! tx changed))
+                    (track-ranges! (car (draft-frame tx)) changed))
                   ;; The archive writer must succeed before deleting the original.
                   (precommit)
                   (when (pair? changed)
@@ -893,7 +920,7 @@
                         (for-each
                           (lambda (i) (join-edits! (vector-ref (car current) i) (draft-read tx i)))
                           changed)
-                        (history-record! history (and (not (reverting?)) (owner focus))
+                        (history-record! history (and (not (revert-op)) (owner focus))
                                          (map remember changed)))))
                 state)))))
       (dynamic-wind

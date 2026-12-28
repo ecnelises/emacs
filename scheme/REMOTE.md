@@ -167,7 +167,9 @@ The same command works in a Python-backed `ssh://` buffer.
 - If there are unsaved edits and the contents differ, type `yes` to
   replace them or `C-g` to keep them. Use Save As first for a durable
   local copy if needed. There is no automatic merge.
-- `C-x u` after a replacement restores the old text as a local edit.
+- Replacing the text clears selections, saved marks and overlays.
+  Verifying a save without replacing text keeps them intact.
+  `C-x u` after a replacement restores the old text as a local edit.
   A future save checks against the newly read remote version.
 - Switching buffers, typing or saving while fetching can invalidate the
   reply. Cancelled or stale replies leave the buffer and its base intact.
