@@ -188,6 +188,7 @@ Load **imenu-list** from `M-x list-packages` for a file outline.
 Run `M-x imenu-list`, then use `n` / `p` to move, `o` to show the source,
 Return to jump, `g` to refresh or `q` to close.
 See [custom indexes](EXTENSIONS.md#imenu-indexes) for profile settings.
+In XML, load **nxml-tools** to [wrap, rename and select elements](DAILY.md#xml-elements).
 Use `M-x which-function` to see the current name or
 [`M-x which-function-mode`](EXTENSIONS.md#which-function) to keep it visible.
 

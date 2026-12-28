@@ -951,9 +951,10 @@ present but a command such as `magit-status` is absent, check whether
 the optional command groups in `init.scm` are enabled. For a missing
 formatter or server, see [tool configuration](DAILY.md#tool-configuration).
 
-Try `M-x list-packages` and press Return on **review**, **todo-notes**
-or **imenu-list** to load a package for this session. You can also use
-`M-x load-bundled-package`. Both commands use the editor's resources.
+Try `M-x list-packages` and press Return on **review**, **todo-notes**,
+**imenu-list** or [**nxml-tools**](DAILY.md#xml-elements) to load a package
+for this session. You can also use `M-x load-bundled-package`. Both
+commands use the editor's resources.
 No download or manual copying is needed. A package with a name or
 command already in use is omitted from the bundled choices.
 

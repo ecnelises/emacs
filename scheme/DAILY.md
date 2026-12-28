@@ -708,6 +708,45 @@ provide editing rules and syntax support independently of external
 language servers and compilers. `lisp-interaction-mode` edits Lisp
 source. The extension and evaluation language is Chez Scheme.
 
+### XML elements
+
+In `nxml-mode`, use `M-g i` to jump to an element. The index shows
+nesting and ignores tag-like text inside comments, CDATA, processing
+instructions and declarations. Load **imenu-list** from `M-x list-packages`
+for an outline with source preview.
+
+Load **nxml-tools** on the same page for these commands.
+
+| Command | Action |
+| --- | --- |
+| `nxml-insert-element` | Insert a tag pair and place point inside it. |
+| `nxml-wrap-region` | Wrap selected text or complete siblings and keep the content selected. |
+| `nxml-rename-element` | Rename both tags of the enclosing element, or the name of an empty element. |
+| `nxml-finish-element` | Insert a closing tag for the innermost open element. |
+| `nxml-mark-element` | Select the enclosing element. Repeat to select its parent. |
+| `nxml-expand-region` | Grow a selection from attribute value to quoted value, attribute, tag and enclosing elements. |
+
+For example, select `one <b/> two` in `<p>one <b/> two</p>` and run
+`M-x nxml-wrap-region` with `em`. The result is
+`<p><em>one <b/> two</em></p>`. One undo removes both new tags.
+The commands check nesting and refuse to split a tag or a character
+reference. For an unfinished pair, use `nxml-finish-element` first.
+Names may include a namespace prefix. Supply any needed namespace
+declarations yourself. The scanner skips DTD contents and does not
+expand entities, validate against a schema or infer required attributes.
+
+Custom Imenu providers and key bindings keep precedence. Existing
+profiles need no changes. For persistent commands, add the following
+after `(editor-defaults!)` in `init.scm`. Choose unused keys if you
+already have XML bindings.
+
+~~~scheme
+(import (cf extensions))
+(register-bundled-package! 'nxml-tools)
+(mode-set-key! 'xml "C-c x w" 'nxml-wrap-region)
+(mode-set-key! 'xml "C-c x r" 'nxml-rename-element)
+~~~
+
 ### Comment commands
 
 With a selection, `M-;` toggles comments on the selected text. Use

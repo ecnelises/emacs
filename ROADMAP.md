@@ -10,6 +10,9 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 - **Writing and planning.** [Org](scheme/ORG.md) includes capture,
   agenda, folding, tables and archiving. Hide leading stars or align
   headings and body text without changing the file.
+  Browse XML elements in Imenu. The optional [nxml-tools](scheme/DAILY.md#xml-elements)
+  package wraps selections, renames paired tags and expands selections
+  from attribute values to enclosing elements.
 - **Project work.** The project picker merges sorted Git paths,
   narrows earlier results and restores recent matches on backspace.
   Type ahead or press `C-g` while local project files are being read.

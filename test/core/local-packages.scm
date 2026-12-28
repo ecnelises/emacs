@@ -37,12 +37,12 @@
   (find (lambda (row) (equal? (page-row-value row) name)) rows))
 (check '() (registered-packages))
 (check '() (bundled-problems))
-(check '(review todo-notes imenu-list) (bundled-packages))
+(check '(review todo-notes imenu-list nxml-tools) (bundled-packages))
 (let ((directory (runtime-ref 'bundle-root)))
   (dynamic-wind
     (lambda () (runtime-set! 'bundle-root (path-build root "missing-resources")))
     (lambda ()
-      (check '(review todo-notes imenu-list) (map car (bundled-problems)))
+      (check '(review todo-notes imenu-list nxml-tools) (map car (bundled-problems)))
       (check #f (page-entry "review")))
     (lambda () (runtime-set! 'bundle-root directory))))
 (let ((entry (page-entry "review")))
@@ -116,6 +116,15 @@
         (check definitions (text 0))
         (unload-package! 'imenu-list)))))
 
+(register-bundled-package! 'nxml-tools)
+(load-package! 'nxml-tools)
+(for-each (lambda (name) (check #t (and (registered-command name) #t)))
+          '("nxml-insert-element" "nxml-wrap-region" "nxml-rename-element"
+            "nxml-finish-element" "nxml-mark-element" "nxml-expand-region"))
+(unload-package! 'nxml-tools)
+(check #f (memq 'nxml-tools (loaded-packages)))
+(check "Load nxml-tools 1 and run nxml-wrap-region"
+       (vector-ref (car (registered-command "nxml-wrap-region")) 1))
 (check '() (package-problems))
 
 ;; Registration must survive a missing parent. Before trying to install

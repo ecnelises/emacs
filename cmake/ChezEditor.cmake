@@ -128,7 +128,7 @@ file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/scheme"
   "${PROJECT_SOURCE_DIR}/scheme/cf/*.scm")
 set(chez_resources org-tex.py org-odf.py ssh-file.py babel-python.py babel-ruby.rb
   evaluate.scm native.scm mcp.scm attach.scm init.scm DAILY.md WORKBENCH.md
-  KEYS.md EXTENSIONS.md review.scm todo-notes.scm imenu-list.scm EDITING-NOTES.md METAL.md
+  KEYS.md EXTENSIONS.md review.scm todo-notes.scm imenu-list.scm nxml-tools.scm EDITING-NOTES.md METAL.md
   REMOTE.md REMOTE-BENCH.md ORG.md)
 set(chez_frontends tty.scm)
 if(APPLE)
@@ -246,7 +246,7 @@ if(BUILD_TESTING)
   endforeach()
   set_tests_properties(core.script-job core.term-job PROPERTIES TIMEOUT 30)
   set_tests_properties(core.build-jobs core.package-jobs PROPERTIES TIMEOUT 60)
-  foreach(probe mode-editing clang-format eldoc flymake project-tools local-packages)
+  foreach(probe mode-editing clang-format eldoc flymake project-tools local-packages xml-elements)
     add_test(NAME core.${probe} COMMAND "$<TARGET_FILE:emacs>" --script
       "${PROJECT_SOURCE_DIR}/test/core/${probe}.scm" "${chez_share}")
     set_tests_properties(core.${probe} PROPERTIES TIMEOUT 30)
@@ -443,6 +443,7 @@ if(BUILD_TESTING AND UNIX)
     chez_workflow(project project --embedded)
     chez_workflow(xref xref --embedded)
     chez_workflow(imenu imenu --embedded)
+    chez_workflow(nxml nxml --embedded)
     chez_workflow(which-func which-func --embedded)
     chez_workflow(eldoc-echo eldoc --embedded)
     chez_workflow(build build --embedded)

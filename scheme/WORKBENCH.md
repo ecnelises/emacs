@@ -10,7 +10,8 @@ reload the profile and `-Q` at startup to load the bundled profile.
 Use `M-x list-packages` and press Return on [review](review.scm) to add
 an Unsaved button and a navigable buffer list. Load
 [imenu-list](imenu-list.scm) to browse definitions and headings with
-a source preview in a neighboring pane. The
+a source preview in a neighboring pane. Load [nxml-tools](nxml-tools.scm)
+to [edit XML elements](DAILY.md#xml-elements) in one undo step. The
 [extension guide](EXTENSIONS.md#local-scheme-packages)
 covers local maps, live evaluation and Help.
 

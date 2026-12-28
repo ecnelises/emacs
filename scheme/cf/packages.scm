@@ -82,7 +82,11 @@
   (define catalog
     '((review "1" "review.scm" (review-unsaved) "Review unsaved buffers")
       (todo-notes "1" "todo-notes.scm" (todo-notes todo-notes-mode) "Browse TODO and FIXME notes")
-      (imenu-list "1" "imenu-list.scm" (imenu-list) "Browse definitions and preview source")))
+      (imenu-list "1" "imenu-list.scm" (imenu-list) "Browse definitions and preview source")
+      (nxml-tools "1" "nxml-tools.scm"
+        (nxml-insert-element nxml-wrap-region nxml-rename-element nxml-finish-element
+                             nxml-mark-element nxml-expand-region)
+        "Insert, wrap, rename and select XML elements")))
   (define (bundled-packages) (map car catalog))
   (define (register-bundled-package! name)
     (let ((entry (or (assq name catalog) (error 'package "Unknown bundled package" name)))
