@@ -23,8 +23,8 @@
 
 - Select a separate OpenSSH client configuration in `init.scm` with
   `editor-ssh-config!`. Windows clients accept POSIX helper paths.
-- Reuse recent project file matches on backspace and reduce the cost
-  of preparing large file lists. Matching and ranking stay the same.
+- Merge sorted Git paths when listing project files and reuse recent
+  matches on backspace. Matching and ranking stay the same.
 - Run several local builds and tests in one project. Use `C-x p B` to
   select a log and `C-x p K` to stop one process.
 - Recover unsaved local drafts with `M-x recover-file`. Use

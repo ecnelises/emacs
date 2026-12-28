@@ -1,6 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Manual CPU/allocation probe. Run with --script, the Scheme library
-;; directory and optionally a real project root. No timing assertions.
+;; directory and optionally a real project root, then --enumerate-only
+;; to stop before filtering. No timing assertions.
 (import (chezscheme))
 (load-shared-object #f)
 (define root (cadr (command-line)))
@@ -26,10 +27,15 @@
   (reverse rows))
 (define rows
   (if (pair? (cddr (command-line)))
-      (measure 'enumeration (lambda () (enumerate (caddr (command-line)))))
+      (let ((directory (caddr (command-line))))
+        (collect)
+        (measure 'enumeration (lambda () (enumerate directory))))
       (map (lambda (n)
              (cons (format "src/module_~a/~a.cpp" n (if (zero? (modulo n 40)) "network" "buffer")) n))
            (iota 100000))))
+(when (and (pair? (cddr (command-line))) (equal? (cdddr (command-line)) '("--enumerate-only")))
+  (printf "~a files\n" (length rows))
+  (exit 0))
 (define forward '("n" "ne" "net" "netw" "netwo" "networ" "network"))
 (define backward '("networ" "netwo" "netw" "net" "ne" "n" ""))
 (define (round!)

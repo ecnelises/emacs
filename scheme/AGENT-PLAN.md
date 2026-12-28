@@ -86,6 +86,15 @@ Windows x64 的 `windows` 预设下，新旧版本交替运行四组，每组五
 改写和排除词的六次筛选合计由 152 ms 变为 147 ms，累计分配量由
 7.9 MB 增至 10.2 MB。以上仅测筛选器，不含 Git 枚举、界面绘制和输入延迟。
 
+单独测枚举时，用 `--script test/core/project-picker-bench.scm` 依次传入
+编译后的 Scheme 库目录、Git 工程绝对路径和 `--enumerate-only`。
+在 WSL Debian 的同一份十万文件工作树中，先预热文件系统缓存，
+再用同一可执行文件交替启动新进程各九次。合并 Git 的有序路径段后，
+重新列出并检查文件的耗时中位数由 1.63 s 降至 0.77 s，累计分配量由
+121 MB 降至 93 MB。没有打开的 buffer。此次样本的相对路径与
+`git ls-files --cached --others --exclude-standard -z | LC_ALL=C sort -zu`
+逐字节一致。另用回归用例检查文件缺失、链接、嵌套仓库和已打开的文件。
+
 ### F　代码开发和大型项目
 
 Windows x64 与 WSL Debian 已使用 Tree-sitter 0.25.10 和 C++ 语法库 0.23.4

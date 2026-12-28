@@ -5,7 +5,7 @@
   (export project-root project-override walk-project prefix? project-file project-directory known-projects make-sidebar
           sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-index sidebar-row-label sidebar-row-path
           regular-file-stamp check-buffer-path! directory-entries directory-info)
-  (import (chezscheme) (cf orderless) (cf files) (cf recovery) (cf git-query) (only (cf source) find-string))
+  (import (chezscheme) (cf orderless) (cf files) (cf recovery) (cf git-query))
 
   (define info
     (if (char=? (directory-separator) #\\)
@@ -58,15 +58,7 @@
   ;; different Unicode normalization on macOS). Check parents once, from
   ;; the root down, so a tracked directory replaced by a link stays out.
   (define (git-members root)
-    (and (git-root? root)
-         (let* ((s (git-query root 3 "")) (n (string-length s))
-                (members (make-hashtable string-hash string=?)))
-           (let loop ((a 0))
-             (if (= a n) members
-                 (let ((b (or (find-string s "\x0;" a) (error 'git "Incomplete Git file list"))))
-                   (when (and (> b a) (not (char=? (string-ref s (- b 1)) #\/)))
-                     (hashtable-set! members (substring s a b) #t))
-                   (loop (+ b 1))))))))
+    (and (git-root? root) (git-file-names (git-query root 3 ""))))
 
   ;; Every project operation visits live buffers first. A picker may
   ;; fall back to a visibly marked directory listing, but a failed query
@@ -90,15 +82,16 @@
            (not (file-exists? (path-build path ".git")))))
     (define (inside? dir)
       (or (equal? dir root)
-          (and (prefix? prefix dir)
-               (if (hashtable-contains? dirs dir) (hashtable-ref dirs dir #f)
-                   (let* ((name (path-last dir))
-                          (ok? (and (not (member name '("." ".." ".git" "")))
-                                    (or members (included? name))
-                                    (inside? (path-parent dir))
-                                    (= (info dir scratch) 2) (descend? dir name))))
-                     (hashtable-set! dirs dir ok?)
-                     ok?)))))
+          (let ((known (hashtable-ref dirs dir 'unknown)))
+            (if (not (eq? known 'unknown)) known
+                (and (prefix? prefix dir)
+                     (let* ((name (path-last dir))
+                            (ok? (and (not (member name '("." ".." ".git" "")))
+                                      (or members (included? name))
+                                      (inside? (path-parent dir))
+                                      (= (info dir scratch) 2) (descend? dir name))))
+                       (hashtable-set! dirs dir ok?)
+                       ok?))))))
     (define (relative path) (slash-path (substring path (string-length prefix) (string-length path))))
     (define (walk-dir d)
       (let ((files (guard (c (else (skip!) '())) (directory-list d))))
@@ -118,20 +111,22 @@
           (check!)
           (let ((p (guard (c (else (skip!) #f)) (absolute-path (workspace 'path i)))))
             (when (and p (prefix? prefix p)
-                       (if members (hashtable-contains? members (relative p)) (included? (path-last p)))
+                       (if members (git-file-member? members (relative p)) (included? (path-last p)))
                        (inside? (path-parent p)) (not (file-symbolic-link? p)))
               (hashtable-set! open p i)
               (visit p i (relative p))))))
       (iota (workspace 'count)))
     (if members
-        (vector-for-each
-          (lambda (name)
-            (check!)
-            (let ((p (path-build root (native-path name))))
-              (when (and (not (path-absolute? name)) (not (hashtable-contains? open p))
-                         (inside? (path-parent p)) (= (info p scratch) 1))
-                (visit p #f name))))
-          (vector-sort string<? (hashtable-keys members)))
+        (let ((opened? (positive? (hashtable-size open))))
+          (vector-for-each
+            (lambda (name)
+              (check!)
+              (unless (path-absolute? name)
+                (let ((p (string-append prefix (native-path name))))
+                  (when (and (not (and opened? (hashtable-contains? open p)))
+                             (inside? (path-parent p)) (= (info p scratch) 1))
+                    (visit p #f name)))))
+            members))
         (walk-dir root)))
 
   (define (fallback-label condition)

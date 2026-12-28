@@ -10,8 +10,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 - **Writing and planning.** [Org](scheme/ORG.md) includes capture,
   agenda, folding, tables and archiving. Hide leading stars or align
   headings and body text without changing the file.
-- **Project work.** The project picker narrows earlier results and
-  restores recent matches on backspace.
+- **Project work.** The project picker merges sorted Git paths,
+  narrows earlier results and restores recent matches on backspace.
   [Project settings](scheme/DAILY.md#project-settings-for-c-c-and-other-modes)
   cover indentation, build and test commands and clangd arguments.
   Local builds and tests can run in parallel in one project. The mode
