@@ -314,6 +314,8 @@ if(BUILD_TESTING)
       endif()
       # The source-only suite compiles its own temporary library tree on
       # first use and starts an independent interpreter for each session.
+      # Keep two cold source builds from competing for the startup limit.
+      set_tests_properties(core.chez-tty core.chez-coding PROPERTIES RESOURCE_LOCK chez-source)
       chez_pty_timeout(core.chez-tty 240)
       chez_pty_timeout(core.chez-coding 90)
     endif()
