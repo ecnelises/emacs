@@ -58,22 +58,72 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Cross-project tests cover delayed results, local keys, annotations
   and page links during package reloads.
 
-## Next priorities
+## Development priorities
 
-| Priority | Work | How to check it |
-| --- | --- | --- |
-| 1 | Protect edits during failures | [Save checks](scheme/AGENT-PLAN.md) cover interrupted replacement, competing writers, file limits and full Linux volumes. Check quota exhaustion on native Windows and macOS. |
-| 1 | Keep panes stable | Win32 and GTK tests cover switching tabs and panes during composition. Check native candidate placement and mouse selection with zoom, line numbers, Org and term on each desktop. |
-| 1 | Exercise SSH across systems | Repeat the [OpenSSH project checks](scheme/REMOTE.md#real-openssh-checks) from macOS to Linux. Compare real network failures with the delayed loopback checks before and after remote publication. |
-| 2 | Keep large projects responsive | [Measure first results and cancellation](scheme/AGENT-PLAN.md) with 100,000 paths. Reduce time to the first usable results while preserving traversal order and cancellation. |
-| 2 | Improve build and review workflows | Check diagnostics from multiple build tools running under parallel Make. Review conflicts involving renames across worktrees. |
+Start with data loss, invisible edits and incorrect focus. Run the
+cross-system SSH checks before extending the remote protocol. Use the
+[verification plan](scheme/AGENT-PLAN.md) for reproducible fixtures.
 
-## Longer term
+### 1. Reliable saves and desktop editing
 
-Explore offline remote editing, conflict review across multiple writers,
-and richer Org export and formula support. The
-[design notes](scheme/VISION.md) describe the architectural questions.
-The [verification plan](scheme/AGENT-PLAN.md) lists practical scenarios.
+- Exhaust native user quotas on macOS and Windows in disposable volumes.
+  Fail writes before replacement and during publication. Verify original
+  bytes, dirty state, recovery data and a successful retry after freeing
+  space. Keep full-volume and quota failures separate in reports.
+- On Cocoa, Win32 and GTK, mix Org and term panes, toggle line numbers,
+  zoom and resize during composition. Check candidate placement against
+  the caret, drag selection across lines and verify the focused pane
+  receives the next key.
+- Verify Cocoa capture with the entire scroll view visible. Check header,
+  text, selection and caret together in split and reused panes. Retire
+  the AppKit live-resize fallback only after checking intermediate frames
+  and the first frame after resize at both backing scales.
+
+### 2. Terminal protocols and rendering
+
+- Exercise [DEC 2026 and Kitty keyboard mode](scheme/DAILY.md#terminal-protocols)
+  with real terminals, multiplexers and attached sessions. Check balanced
+  frame boundaries, cancellation, shell handoff and restoration on exit.
+- Prototype Kitty graphics and Sixel independently. Bound image memory,
+  clear stale cells on scroll or resize and retain a text fallback.
+- Measure native Metal overlays against current image presentation.
+  Record long-session input latency, layout, GPU time and skipped frames
+  by workload before choosing which source of jank to address.
+
+### 3. Large projects, builds and review
+
+- Measure cold and warm time to the first selectable result over 100,000
+  paths. Compare order against a complete traversal and measure how long
+  cancellation takes while scanning and filtering.
+- Interleave Make, Ninja and CMake jobs under parallel Make. Track the
+  owning job and directory for each diagnostic. Ask on ambiguous paths.
+- Exercise competing renames and rename/delete conflicts in linked Git
+  worktrees. Show both paths and recheck the selected worktree's index
+  before applying a resolution.
+
+### 4. Remote development
+
+- Run the [real OpenSSH checks](scheme/REMOTE.md#real-openssh-checks)
+  from macOS to Linux. Interrupt slow links before and after publication.
+  Check reconnect, verification and preservation of unsaved edits.
+- Measure on-demand reads of large files and multiplexed requests.
+  Evaluate server change notifications and offline reconciliation with
+  divergent local and remote edits. Track Windows client gaps against
+  the same browse, edit, save, build and reconnect scenarios.
+
+### 5. Concurrent editing and document design
+
+- Extend MCP, editor RPC and proposals with a shared revision baseline.
+  Replay a human edit and two tool edits in different orders. Preserve
+  independent changes and review overlapping regions separately, with
+  author, base and proposed text visible. Recheck revisions on acceptance.
+- Explore live documents with native components and a canonical text or
+  S-expression projection. Test round trips, undo and stable references.
+  Keep richer Org export and formulas as concrete use cases.
+- Prototype copy-on-write workspaces with atomic rollback across buffers.
+  Inject a failure between edits and verify that no partial transaction
+  becomes visible. Define the multi-machine collaboration requirements
+  before choosing a distributed model. See the [design notes](scheme/VISION.md).
 
 ## Evidence and history
 
