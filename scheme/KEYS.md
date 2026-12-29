@@ -84,6 +84,11 @@ Ctrl+G cancels the count. Ctrl+Shift+U still starts GTK Unicode input.
 | Transpose neighboring words | M-t | `transpose-words` |
 | Undo and redo | C-x u / C-M-_ | ⌘Z / ⌘⇧Z or C-x u / C-M-_ |
 
+In a Cocoa document, Home and End scroll directly to the top and bottom
+and leave point and the selection in place. Use `C-a` and `C-e` to move
+within the line. Existing `init.scm` bindings and the Org setting
+`org-special-ctrl-a/e` still apply.
+
 On Win32, GTK and terminals that send modified cursor keys, Ctrl with
 Left or Right moves by word. Ctrl with Up or Down moves by paragraph.
 Add Shift to extend the selection. Ctrl+Home and Ctrl+End move to the

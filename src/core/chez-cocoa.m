@@ -9,7 +9,7 @@
 @interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate, CFTerminalTarget>
 @property (copy) NSIndexSet *maskedStars, *inlineHidden, *inlineLabels;
 @property (copy) NSIndexSet *inlinePictures;
-@property BOOL hasOrgLayout, hasInlayHints;
+@property BOOL hasOrgLayout, hasOrgNumbers, hasInlayHints;
 @property NSFont *fixedFace, *variableFace;
 @property CGFloat documentLineHeight, documentBaseline;
 @property NSArray<NSFont *> *styleFonts;
@@ -546,6 +546,38 @@ long_input_line (NSString *text, NSUInteger point)
 // newline and tab. Paste and marked-text commits remain literal input.
 @implementation CFCodeView
 - (NSTextInputContext *)inputContext { return self.terminalInput.inputContext ?: super.inputContext; }
+// Keep AppKit's key interpretation and scroll-only Home/End semantics.
+// Animating a long jump asks TextKit and the syntax engine to visit every
+// intervening viewport. Scroll once, without changing the selection.
+- (void)jumpToVerticalPosition:(CGFloat)y
+{
+  NSScrollView *scroll = self.enclosingScrollView;
+  NSClipView *clip = scroll.contentView;
+  NSRect target = clip.bounds;
+  NSPoint old = target.origin;
+  target.origin.y = y;
+  [clip scrollToPoint:[clip constrainBoundsRect:target].origin];
+  [scroll reflectScrolledClipView:clip];
+  // A discrete jump has no intermediate views to coalesce. Publish
+  // the final viewport even if the preceding scroll just finished.
+  if (!NSEqualPoints (old, clip.bounds.origin)
+      && [self.window.delegate isKindOfClass:CFEditingWindow.class])
+    ((CFEditingWindow *)self.window.delegate).lastScrollPaint = 0;
+}
+
+- (void)scrollToBeginningOfDocument:(id)sender
+{
+  // Let the clip view include a pinned header's negative top inset.
+  [self jumpToVerticalPosition:NSMinY (self.bounds) - NSHeight (self.visibleRect)];
+}
+
+- (void)scrollToEndOfDocument:(id)sender
+{
+  // Background layout may still be growing the view on the first End.
+  if (self.layoutManager.firstUnlaidCharacterIndex < self.string.length)
+    [self.layoutManager ensureLayoutForTextContainer:self.textContainer];
+  [self jumpToVerticalPosition:NSMaxY (self.bounds)];
+}
 
 // TextKit publishes an ordered range. Preserve the fixed endpoint
 // through shift-extension and through a drag in either direction.
@@ -2188,6 +2220,23 @@ cf_gui_org_inline (int pane, const unsigned char *bytes, ptrdiff_t length, int c
     }
 }
 
+// TextKit moves existing attributes with a splice. Rewriting the same
+// paragraph styles on every heading invalidates the entire document.
+// Check every run, including a pasted fragment inside an ordinary body.
+static void
+org_paragraph (NSTextStorage *store, NSParagraphStyle *style, NSUInteger start, NSUInteger end)
+{
+  while (start < end)
+    {
+      NSRange run;
+      id prior = [store attribute:NSParagraphStyleAttributeName atIndex:start effectiveRange:&run];
+      NSUInteger next = MIN (end, NSMaxRange (run));
+      if (![prior isEqual:style])
+        [store addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange (start, next - start)];
+      start = next;
+    }
+}
+
 // Paragraph geometry belongs to the displayed document. Do not insert
 // any prefix characters into the editable string or shift IME offsets.
 void
@@ -2205,11 +2254,9 @@ cf_gui_org_layout (int pane, const unsigned char *bytes, ptrdiff_t length, int c
       NSUInteger tail = count * 24ULL;
       NSMutableDictionary *styles = [NSMutableDictionary dictionary];
       [store beginEditing];
-      if (v.hasOrgLayout)
-        {
-          clear_labels (store, CFOrgNumberAttribute);
-          [store addAttribute:NSParagraphStyleAttributeName value:v.defaultParagraphStyle range:all];
-        }
+      if (v.hasOrgNumbers) clear_labels (store, CFOrgNumberAttribute);
+      v.hasOrgNumbers = NO;
+      NSUInteger styled = 0;
       for (int i = 0; i < count; ++i)
         {
           uint32_t h[6], next;
@@ -2225,6 +2272,7 @@ cf_gui_org_layout (int pane, const unsigned char *bytes, ptrdiff_t length, int c
           if (h[4]) [stars addIndexesInRange:NSMakeRange (at, h[4])];
           if (h[3])
             {
+              org_paragraph (store, v.defaultParagraphStyle, styled, at);
               NSUInteger body = logical_line_end (text, at);
               for (int part = 0; part < 2; ++part)
                 {
@@ -2239,12 +2287,13 @@ cf_gui_org_layout (int pane, const unsigned char *bytes, ptrdiff_t length, int c
                       style.headIndent = unit * h[3];
                       styles[key] = style;
                     }
-                  [store addAttribute:NSParagraphStyleAttributeName value:style
-                               range:NSMakeRange (start, stop - start)];
+                  org_paragraph (store, style, start, stop);
                 }
+              styled = end;
             }
           if (h[5] && at + depth < end)
             {
+              v.hasOrgNumbers = YES;
               NSString *number = [[NSString alloc] initWithBytes:bytes + tail length:h[5]
                                                         encoding:NSASCIIStringEncoding];
               if (number)
@@ -2253,10 +2302,15 @@ cf_gui_org_layout (int pane, const unsigned char *bytes, ptrdiff_t length, int c
             }
           tail += h[5];
         }
+      if (v.hasOrgLayout) org_paragraph (store, v.defaultParagraphStyle, styled, store.length);
+      BOOL changed = ![stars isEqualToIndexSet:v.maskedStars];
       v.hasOrgLayout = count > 0;
       v.hasVirtualLabels = v.hasOrgLayout || v.inlineLabels.count || v.hasInlayHints;
       v.maskedStars = stars;
       [store endEditing];
+      // Paragraph and numbering changes are tracked by NSTextStorage.
+      // Hidden stars also change glyph generation outside the storage.
+      if (!changed) return;
       [v.layoutManager invalidateGlyphsForCharacterRange:all changeInLength:0 actualCharacterRange:NULL];
       [v.layoutManager invalidateLayoutForCharacterRange:all actualCharacterRange:NULL];
       invalidate_lines (v, 0);
@@ -2359,6 +2413,36 @@ refresh_ink (CFCodeView *code, const unsigned char *bytes, int count, NSArray *p
 }
 
 static void
+clear_temporary_styles (NSLayoutManager *layout, NSUInteger length)
+{
+  // Removing even an absent attribute invalidates every laid-out glyph
+  // in the range. Skip plain gaps and preserve attributes owned by AppKit.
+  NSArray *keys = @[NSForegroundColorAttributeName, NSBackgroundColorAttributeName,
+                    NSUnderlineStyleAttributeName, NSUnderlineColorAttributeName,
+                    NSStrikethroughStyleAttributeName];
+  for (NSUInteger pos = 0; pos < length; )
+    {
+      NSRange run = {0, 0};
+      NSDictionary *old = [layout temporaryAttributesAtCharacterIndex:pos effectiveRange:&run];
+      if (!NSLocationInRange (pos, run))
+        {
+          for (NSString *key in keys)
+            [layout removeTemporaryAttribute:key forCharacterRange:NSMakeRange (pos, length - pos)];
+          break;
+        }
+      NSUInteger end = MIN (length, NSMaxRange (run));
+      if (old.count)
+        {
+          NSMutableDictionary *other = [old mutableCopy];
+          [other removeObjectsForKeys:keys];
+          if (other.count != old.count)
+            [layout setTemporaryAttributes:other forCharacterRange:NSMakeRange (pos, end - pos)];
+        }
+      pos = end;
+    }
+}
+
+static void
 repaint_styles (NSScrollView *scroll, ptrdiff_t diagnostic)
 {
   [scroll.documentView setNeedsDisplay:YES];
@@ -2444,15 +2528,7 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
           repaint_styles (scroll, diagnostic);
           return;
         }
-      if (preserve >= 0)
-        {
-          NSRange all = NSMakeRange (0, n);
-          [layout removeTemporaryAttribute:NSForegroundColorAttributeName forCharacterRange:all];
-          [layout removeTemporaryAttribute:NSBackgroundColorAttributeName forCharacterRange:all];
-          [layout removeTemporaryAttribute:NSUnderlineStyleAttributeName forCharacterRange:all];
-          [layout removeTemporaryAttribute:NSUnderlineColorAttributeName forCharacterRange:all];
-          [layout removeTemporaryAttribute:NSStrikethroughStyleAttributeName forCharacterRange:all];
-        }
+      if (preserve >= 0) clear_temporary_styles (layout, n);
       NSArray *palette = host.syntaxColors;
       NSArray *org = ((CFCodeView *)v).orgColors;
       NSMutableDictionary *styles = [NSMutableDictionary dictionary];
@@ -2547,7 +2623,7 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
               code.maskedStars = nil;
               code.inlineHidden = code.inlineLabels = nil;
               code.inlinePictures = nil;
-              code.hasOrgLayout = NO;
+              code.hasOrgLayout = code.hasOrgNumbers = NO;
               code.hasInlayHints = NO;
               code.hasVirtualLabels = NO;
               code.styledEnd = 0;
@@ -2736,6 +2812,7 @@ cf_gui_next (unsigned char *result)
           clicked = [host.panes allKeysForObject:((NSTextView *) responder).enclosingScrollView].firstObject;
         if ((quitPending || host.action || clicked || pendingFrame || closingFrame) && v.hasMarkedText)
           [v unmarkText];
+        NSTimeInterval wait = host.terminal ? 0.012 : 0.05;
         if (!v.hasMarkedText)
           {
             NSRange sel = v.selectedRange;
@@ -2829,12 +2906,16 @@ cf_gui_next (unsigned char *result)
               }
             // Continuous trackpad events must not starve fontification.
             // Return a viewport notification, never a false idle tick.
-            if (host.scrolled && !host.terminal
-                && CACurrentMediaTime () - host.lastScrollPaint >= 1.0 / 60)
-              return 58;
+            if (host.scrolled && !host.terminal)
+              {
+                // Wake for the trailing viewport even when no further
+                // event arrives. The normal idle timeout is 50 ms.
+                wait = host.lastScrollPaint + 1.0 / 60 - CACurrentMediaTime ();
+                if (wait <= 0) return 58;
+              }
           }
         NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:host.terminal ? 0.012 : 0.05]
+                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:wait]
                                                inMode:NSDefaultRunLoopMode dequeue:YES];
         // Waiting can run a timer, input service or accessibility action.
         // Deliver its completed edit/selection before interpreting the
@@ -3101,7 +3182,8 @@ cf_gui_next (unsigned char *result)
               && NSEqualRanges (v.selectedRange, NSMakeRange (start, 0));
           }
         [NSApp updateWindows];
-        if (!event && !v.hasMarkedText && !quitPending && !host.action && host.prefix == NSNotFound)
+        if (!event && !v.hasMarkedText && !quitPending && !host.action && host.prefix == NSNotFound
+            && (!host.scrolled || host.terminal))
           return 12;
       }
 }

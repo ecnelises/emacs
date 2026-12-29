@@ -4,6 +4,7 @@
 // command. Store timestamps in memory until the last key has been handled.
 #import "core/chez-metal.h"
 #import <QuartzCore/QuartzCore.h>
+#include <mach/mach.h>
 #include <stdatomic.h>
 
 typedef struct
@@ -12,19 +13,39 @@ typedef struct
   double hookStart, hooks, syntaxStart, syntax, attrStart, attrs, layoutStart, layout;
   uint64_t bytes, gc, gcTime;
   int hookCount, styles;
+  NSUInteger point;
+  double top, arrival;
+  int moves;
   _Atomic double frame[CFFrameStageCount];
 } Sample;
 
 static Sample *rows, *current;
 static int count, indexNext;
-static BOOL metal, frames, scheme;
+static BOOL metal, frames, scheme, motion, scroll;
 static double period, viewDelay;
+static uint64_t initialFootprint, peakFootprint, finalFootprint;
+static double lastFootprint;
 
 static void
 fail (const char *what)
 {
   fprintf (stderr, "Input benchmark failed at %d (%s)\n", indexNext, what);
   exit (2);
+}
+
+// macOS physical footprint includes compressed memory. Sample outside
+// key dispatch and keep the maximum separate from the final reading.
+static void
+sample_footprint (double now)
+{
+  task_vm_info_data_t info;
+  mach_msg_type_number_t size = TASK_VM_INFO_COUNT;
+  if (task_info (mach_task_self (), TASK_VM_INFO, (task_info_t)&info, &size) != KERN_SUCCESS
+      || size < TASK_VM_INFO_REV1_COUNT) fail ("memory sample");
+  if (!initialFootprint) initialFootprint = info.phys_footprint;
+  finalFootprint = info.phys_footprint;
+  peakFootprint = MAX (peakFootprint, finalFootprint);
+  lastFootprint = now;
 }
 
 // Called on the Scheme thread. No inputs, command names or paths.
@@ -82,7 +103,7 @@ cf_input_phase (const char *name, uint64_t bytes, uint64_t gc, uint64_t gcTime)
 {
   Sample *row = current;
   if (!row || !row->change || row->draw) return nil;
-  if (self.view.string.length != self.originalLength + (indexNext & 1)) return nil;
+  if (!motion && self.view.string.length != self.originalLength + (indexNext & 1)) return nil;
   row->draw = start;
   // Only the sample pointer crosses queues. The array lives until exit.
   return ^(CFFrameStage phase, CFTimeInterval when) {
@@ -105,6 +126,12 @@ post (NSWindow *window, NSString *key, int code, NSEventModifierFlags flags, Sam
   [NSApp postEvent:event atStart:NO];
 }
 
+static BOOL
+atEdge (NSTextView *v, BOOL end)
+{
+  return end ? NSMaxY (v.visibleRect) >= NSMaxY (v.bounds) - 1 : NSMinY (v.visibleRect) <= 1;
+}
+
 static void
 report (CFMetalTextView *v)
 {
@@ -119,10 +146,12 @@ report (CFMetalTextView *v)
   int hz = 0;
   if (@available (macOS 12.0, *)) hz = (int)v.window.screen.maximumFramesPerSecond;
   printf ("INPUT {\"scale\":%.2f,\"max_hz\":%d,\"width\":%.1f,\"height\":%.1f,"
-          "\"point_size\":%.1f,\"metal\":%d,\"visible\":%d,\"asleep\":%d,\"profile_to_view_ns\":%lld}\n",
+          "\"point_size\":%.1f,\"metal\":%d,\"visible\":%d,\"asleep\":%d,\"profile_to_view_ns\":%lld,"
+          "\"footprint_bytes\":[%llu,%llu,%llu]}\n",
           v.window.backingScaleFactor, hz, NSWidth (v.visibleRect), NSHeight (v.visibleRect),
           v.font.pointSize, metal, !!(v.window.occlusionState & NSWindowOcclusionStateVisible),
-          CGDisplayIsAsleep (CGMainDisplayID ()), llround (viewDelay * 1e9));
+          CGDisplayIsAsleep (CGMainDisplayID ()), llround (viewDelay * 1e9),
+          initialFootprint, peakFootprint, finalFootprint);
   for (int i = 0; i < count; i++)
     {
       Sample *s = rows + i;
@@ -131,6 +160,12 @@ report (CFMetalTextView *v)
         if (value >= 0) printf (",\"%s\":%lld", label, value ? llround ((value - s->post) * 1e9) : 0LL);
       };
       stamp ("change", s->change);
+      if (motion) printf (",\"point\":%lu,\"top\":%.2f", (unsigned long)s->point, s->top);
+      if (scroll)
+        {
+          stamp ("arrival", s->arrival);
+          printf (",\"moves\":%d", s->moves);
+        }
       if (frames)
         {
           stamp ("dequeue", s->dequeue);
@@ -162,6 +197,9 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
   frames = level >= 1;
   scheme = level >= 2;
   metal = direct;
+  const char *keys = getenv ("CF_INPUT_MOTION");
+  motion = keys != NULL;
+  scroll = motion && !strcmp (keys, "scroll");
   count = pairs * 2;
   period = periodMS / 1000;
   rows = calloc (count, sizeof (Sample));
@@ -172,6 +210,7 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
   NSString *path = [NSString stringWithUTF8String:getenv ("CF_INPUT_DOCUMENT")];
   __block NSString *expected = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
   if (!expected) fail ("fixture");
+  NSUInteger lineEnd = [expected rangeOfString:@"\n"].location;
   __block double start = CACurrentMediaTime (), ready = 0, saved = 0;
   [NSTimer scheduledTimerWithTimeInterval:0.002 repeats:YES block:^(NSTimer *timer) {
     double now = CACurrentMediaTime ();
@@ -225,10 +264,38 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
             return;
           }
         if (![v.string isEqual:expected]) fail ("initial text");
+        if (getenv ("CF_INPUT_IMAGES"))
+          {
+            __block int images = 0;
+            [v.textStorage enumerateAttribute:@"CFOrgInline" inRange:NSMakeRange (0, v.string.length)
+              options:0 usingBlock:^(id value, NSRange range, BOOL *stop) {
+                if ([value isKindOfClass:NSImage.class] && [(NSImage *)value size].height > 0) ++images;
+              }];
+            if (images != atoi (getenv ("CF_INPUT_IMAGES"))) fail ("missing inline images");
+          }
         expected = nil;
         trial.originalLength = v.string.length;
         if (frames) v.inputTimer = trial;
-        [NSNotificationCenter.defaultCenter
+        if (motion)
+          {
+            // Home and End scroll the clip view without moving point.
+            // C-e and C-a publish a selection through the Scheme command loop.
+            NSClipView *clip = v.enclosingScrollView.contentView;
+            clip.postsBoundsChangedNotifications = YES;
+            [NSNotificationCenter.defaultCenter
+              addObserverForName:scroll ? NSViewBoundsDidChangeNotification : NSTextViewDidChangeSelectionNotification
+              object:scroll ? (id)clip : v queue:nil usingBlock:^(NSNotification *note) {
+                if (!current || (frames && !current->dequeue)) return;
+                if (!current->change) current->change = CACurrentMediaTime ();
+                if (scroll)
+                  {
+                    ++current->moves;
+                    if (!current->arrival && atEdge (trial.view, indexNext & 1))
+                      current->arrival = CACurrentMediaTime ();
+                  }
+              }];
+          }
+        else [NSNotificationCenter.defaultCenter
           addObserverForName:NSTextStorageDidProcessEditingNotification object:v.textStorage queue:nil
           usingBlock:^(NSNotification *note) {
             NSTextStorage *storage = note.object;
@@ -240,25 +307,54 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
     if (current)
       {
         double age = now - current->post;
-        if (age > 5) fail (!current->change ? "missing edit" : "incomplete dispatch");
+        if (age > 5) fail (!current->change ? "missing change" : "incomplete dispatch");
         if (age < period || !current->change || (scheme && !current->done)) return;
         NSUInteger point = indexNext & 1;
-        if (!NSEqualRanges (v.selectedRange, NSMakeRange (point, 0))
+        if (motion)
+          {
+            current->point = v.selectedRange.location;
+            current->top = NSMinY (v.visibleRect);
+            if (w.documentEdited || v.selectedRange.length
+                || current->point != (!scroll && point ? lineEnd : 0)) fail ("wrong motion");
+            if (scroll && (!current->arrival || !atEdge (v, point))) return;
+            // A viewport-only action skips command dispatch. An idle
+            // tick here means we waited for the event loop timeout.
+            if (scroll && scheme && current->dispatched) fail ("expected viewport notification");
+          }
+        else if (!NSEqualRanges (v.selectedRange, NSMakeRange (point, 0))
             || v.string.length != trial.originalLength + point
             || (point && [v.string characterAtIndex:0] != 'x')) fail ("wrong edit or selection");
         if (indexNext == count)
           {
             if (age < 0.25) return;
+            sample_footprint (now);
             report (v);
             current = NULL;
             if (frames) v.inputTimer = nil;
+            if (motion)
+              {
+                [timer invalidate];
+                post (w, @"q", 12, NSEventModifierFlagCommand, NULL);
+                return;
+              }
             saved = now;
             post (w, @"s", 1, NSEventModifierFlagCommand, NULL);
             return;
           }
       }
+    if (!indexNext || now - lastFootprint >= 10) sample_footprint (now);
     current = rows + indexNext++;
-    if (indexNext & 1) post (w, @"x", 7, 0, current);
+    if (scroll)
+      {
+        BOOL end = indexNext & 1;
+        post (w, end ? @"\uf72b" : @"\uf729", end ? 119 : 115, NSEventModifierFlagFunction, current);
+      }
+    else if (motion)
+      {
+        BOOL end = indexNext & 1;
+        post (w, end ? @"e" : @"a", end ? 14 : 0, NSEventModifierFlagControl, current);
+      }
+    else if (indexNext & 1) post (w, @"x", 7, 0, current);
     else post (w, @"\x7f", 51, 0, current);
   }];
 }

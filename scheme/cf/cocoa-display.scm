@@ -12,7 +12,7 @@
   ;; reused. Rulers, input policy and selection can change independently.
   (define-record-type snapshot
     (fields config revision folds headings inline active guides emphasis gutter?
-            attributes window issues))
+            attributes window other-window issues))
 
   (define (make-cocoa-display workspace view panes viewport hint-size)
     (define cache (make-eqv-hashtable))
@@ -237,7 +237,20 @@
              (min (view 'change-start (cadr prior))
                   (vector-ref (view 'line-range (display-window-start (car window))) 0))))
           (else 0)))
-      (unless (and same-layout? same-attributes? (equal? window (snapshot-window old)))
+      ;; TextKit keeps the other end of a long jump styled when preserve
+      ;; is negative. Remember just that window, and only when the two
+      ;; scans (including two context groups on either side) are disjoint.
+      (define reusable? (and same-layout? same-attributes?))
+      (define same-window? (and reusable? (equal? window (snapshot-window old))))
+      (define other-window
+        (and reusable? (pair? window)
+             (let ((prior (snapshot-window old)))
+               (cond (same-window? (snapshot-other-window old))
+                     ((and (pair? prior)
+                           (or (> (- (car window) (car (last-pair prior))) 4)
+                               (> (- (car prior) (car (last-pair window))) 4))) prior)
+                     (else #f)))))
+      (unless (or same-window? (and other-window (equal? window (snapshot-other-window old))))
         (send-styles id slot theme marks diagnostics window semantic highlights parens rectangle focus (preserve))
         (send-workbench id home))
       (if (zero? style) (line-numbers id 0 1 1 1)
@@ -250,6 +263,6 @@
       (when (and emphasis focused? (or guides-changed? (not same-buffer?) (not (snapshot-emphasis old))))
         (reveal-caret id (if (and capture? (not same-buffer?)) 1 0)))
       (hashtable-set! cache id
-        (make-snapshot config rev folds headings inline active guides emphasis (positive? style) attributes window issues)))
+        (make-snapshot config rev folds headings inline active guides emphasis (positive? style) attributes window other-window issues)))
 
     (values decorate (lambda (id) (hashtable-delete! cache id)) (lambda () (hashtable-clear! cache)))))
