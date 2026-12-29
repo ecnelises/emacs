@@ -48,6 +48,7 @@
 (define mini-row (foreign-procedure "cf_gui_mini_row" (string) void))
 (define mini-read (foreign-procedure "cf_gui_mini_read" (int int) int))
 (define mini-scan (foreign-procedure "cf_gui_mini_scan" () int))
+(define mini-interrupted (foreign-procedure "cf_gui_mini_interrupted" () int))
 (define mini-action (foreign-procedure "cf_gui_mini_action" () int))
 (define mini-set (foreign-procedure "cf_gui_mini_set" (string) void))
 (define mini-close (foreign-procedure "cf_gui_mini_close" () void))
@@ -119,7 +120,8 @@
     (with-minibuffer (string-append title "   C-g cancel")
       (lambda (exchange)
         (let ((show-at (+ (milliseconds) 60)))
-          (parameterize ((project-exchange exchange))
+          (parameterize ((project-exchange exchange)
+                         (path-filter-cancelled? (lambda () (not (zero? (mini-interrupted))))))
             (run (lambda () (and (>= (milliseconds) show-at) (zero? (mini-scan)))))))))))
 
 (define (prompt title)

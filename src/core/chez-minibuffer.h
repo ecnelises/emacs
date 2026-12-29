@@ -618,6 +618,39 @@ cf_gui_mini_row (const char *label)
   @autoreleasepool { [mini addRow:[NSString stringWithUTF8String:label]]; }
 }
 
+static BOOL
+mini_cancel_key (NSEvent *event)
+{
+  NSEventModifierFlags modifiers = NSEventModifierFlagControl | NSEventModifierFlagCommand
+    | NSEventModifierFlagOption;
+  return event.type == NSEventTypeKeyDown && event.window == host.window
+    && (event.modifierFlags & modifiers) == NSEventModifierFlagControl
+    && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"g"];
+}
+
+// Only consume C-g at the head of the input queue. Dispatching events
+// while scoring paths could change the query or select a stale candidate.
+int
+cf_gui_mini_interrupted (void)
+{
+  @autoreleasepool
+    {
+      if (quitPending || host.action || host.files.count) return 1;
+      if (!mini || mini.action || mini.capture) return 0;
+      NSEventMask input = NSEventMaskKeyDown | NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
+        | NSEventMaskOtherMouseDown | NSEventMaskScrollWheel;
+      NSEvent *event = [NSApp nextEventMatchingMask:input untilDate:NSDate.distantPast
+                                            inMode:NSDefaultRunLoopMode dequeue:NO];
+      if (!mini_cancel_key (event)) return 0;
+      // AppKit may return a different NSEvent object on dequeue.
+      NSEvent *next = [NSApp nextEventMatchingMask:input untilDate:NSDate.distantPast
+                                           inMode:NSDefaultRunLoopMode dequeue:YES];
+      if (mini_cancel_key (next)) return 1;
+      if (next) [NSApp postEvent:next atStart:YES];
+      return 0;
+    }
+}
+
 // Keep the same field editor and any marked text when the first set
 // of project results arrives. Run only a bounded, nonblocking event pump.
 int

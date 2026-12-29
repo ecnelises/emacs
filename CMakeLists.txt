@@ -285,6 +285,12 @@ if(BUILD_TESTING)
         add_library(chez_ui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-ui.m)
         target_compile_options(chez_ui_probe PRIVATE -fobjc-arc)
         target_link_libraries(chez_ui_probe PRIVATE "-framework Cocoa")
+        if(CHEZ_TEST_PYTHON)
+          add_custom_target(check-emacs-project
+            COMMAND "${CHEZ_TEST_PYTHON}" "${PROJECT_SOURCE_DIR}/test/core/cocoa-project.py"
+              "$<TARGET_FILE:emacs>" "$<TARGET_FILE:chez_ui_probe>" "${chez_share}"
+            DEPENDS chez_ui_probe emacs USES_TERMINAL VERBATIM)
+        endif()
         add_custom_target(check-emacs-ui
           COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-ui.sh"
             "$<TARGET_FILE:emacs>" "$<TARGET_FILE:chez_ui_probe>" "${chez_share}"

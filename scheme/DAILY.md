@@ -2125,7 +2125,9 @@ Paste a relative path with or without `./` to rank it first.
 If a local scan takes a while, start typing a file or directory name
 while it runs. Return uses the filtered results when they arrive.
 Press `C-g` to stop the scan, including a pending Git query. Cancelling
-never starts a fallback listing. Existing bindings work unchanged.
+never starts a fallback listing. On macOS, `C-g` can also interrupt
+ranking a large local list in the Cocoa picker. Earlier keystrokes
+stay in order. Existing bindings work unchanged.
 To add a shortcut in `init.scm`, import `(cf extensions)` and use
 `(global-set-key! "C-c j" 'project-find-file)` on an available key.
 

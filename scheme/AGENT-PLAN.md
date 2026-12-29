@@ -207,6 +207,34 @@ Scheme 库目录和大型 Git 工程中的一个文件。这个手动测试只�
 这些数字包括终端输出，不含真实显示器刷新。每次打开选择器都重新枚举，
 文件系统缓存已预热。Win32 和 GTK 另用可控的慢 Git 进程测试取消和提前回车。
 
+macOS 27.3.1 arm64 上，在独立 APFS 镜像创建 1,000 个目录，每个目录
+100 个已跟踪的空文件，重新挂载后启动 `-nw`。进程启动至首条提示
+105.77 ms，首次打开列表 1,503.79 ms，首次输入 `s` 3.47 ms。后续九轮
+列表中位数 300.8 ms，十轮扫描取消中位数 8.99 ms，最慢 13.18 ms。
+`--list0` 输出的 2,000,000 字节和 Git 清单完全一致。未清空系统缓存，
+也没有测量重启机器后的首次读取。
+
+Cocoa 专项用 `cmake --build --preset daily --target check-emacs-project`。
+该目标单独创建临时 Git 项目，含一个 `entry.c` 和 99,999 个 `src*` 下的文件。
+也可以给 `test/core/cocoa-project.py` 传入编辑器、UI 探针和 share 目录，
+加 `--fixture` 重用同结构的测试项目，或加 `--renderer appkit` 对照。
+计时从发送 Cocoa 事件到首次观察到对应控件状态，采样间隔 1 ms。
+不包含物理按键和屏幕呈现。最后一轮另在扫描中排入 `ent`，检查只剩 `entry.c`。
+
+macOS 27.3.1 arm64 上分别重新挂载同一 APFS 测试镜像，每种渲染器十轮。
+单位为毫秒，启动指新进程到编辑视图就绪。首次列表从 `C-x p f` 到确认
+十万条计数和首个文件。其余各列取中位数，重开取后九轮。过滤取消将
+`C-g` 紧跟在未缓存的 `e` 后排入队列，扫描取消在显示省略号时发送。
+
+| 渲染器 | 启动 | 首次列表 | 重开 | 首键 s | 退格 | 过滤取消 | 扫描取消 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Metal | 669.73 | 999.39 | 228.08 | 5.20 | 1.16 | 3.40 | 3.60 |
+| AppKit | 248.64 | 993.70 | 228.56 | 7.25 | 1.97 | 4.14 | 3.82 |
+
+改动前 Metal 预热五轮过滤取消中位数 8.24 ms。现在大列表每处理
+8,192 个候选项检查一次队首取消键。启动时间波动较大，未清空系统缓存，
+不能用单次启动数据比较两个渲染器。
+
 对比 `613535c` 时用 WSL Debian 的十万条已跟踪路径（1,000 个目录，
 每个 100 个空文件），预热文件系统缓存。用 `--list0` 替换
 `--enumerate-only` 可输出以 NUL 隔开的相对路径。两版结果均与上面的
@@ -317,7 +345,13 @@ cmake --build --preset daily --target check-chez-metal
 cmake --build --preset daily --target check-emacs-ui
 cmake --build --preset daily --target check-emacs-gui
 cmake --build --preset daily --target check-emacs-metal
+cmake --build --preset daily --target check-emacs-input
 ```
+
+十万路径测试单独运行 `cmake --build --preset daily --target check-emacs-project`。
+该目标会创建并清理十万个临时文件。耗时分布见
+[连续按键](METAL.md#repeated-jumps-and-the-scroll-timer) 和
+[30 分钟 Org 回放](METAL.md#thirty-minute-org-replay)。
 
 每个功能先跑针对性用例，集成时跑全套。性能采样关闭截图、GPU 验证和调试层。最终交付按已验证、部分支持、缺失、有意差异、尚未验证分类，并给出当前最慢的三个操作及证据。
 

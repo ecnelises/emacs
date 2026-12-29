@@ -11,7 +11,7 @@ from pathlib import Path
 from statistics import median
 import sys
 from tempfile import TemporaryDirectory
-from time import perf_counter, sleep
+from time import perf_counter, perf_counter_ns, sleep
 
 from editor_pty import cancel, editor
 
@@ -48,8 +48,14 @@ def measure(name, keys, marker):
     return output
 
 
+def on_spawn(pid, started):
+    global launch
+    launch = started
+
+
 with TemporaryDirectory() as tmp:
-    with editor(Path(tmp) / "home.txt", "", initial=start) as (send, check):
+    with editor(Path(tmp) / "home.txt", "", initial=start, on_spawn=on_spawn) as (send, check):
+        print("launch to greeting ms", round((perf_counter_ns() - launch) / 1e6, 2))
         for trial in range(trials):
             data = measure("list", find, b"Filter: ")
             if b"Files 1/" not in data:
@@ -64,6 +70,9 @@ with TemporaryDirectory() as tmp:
             data = measure("cancel", cancel, b"Cancelled")
             if b"Filter: " in data:
                 raise AssertionError("Scan already complete. Try a larger project.")
+print("first list ms", elapsed["list"][0], "first filter key ms", per_key["filter"][0])
+if trials > 1:
+    print("subsequent lists median ms", median(elapsed["list"][1:]))
 for name, samples in elapsed.items():
     print(name, "ms", samples, "median", median(samples), "max", max(samples))
 for name, samples in per_key.items():

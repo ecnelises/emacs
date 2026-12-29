@@ -1805,6 +1805,111 @@ checkMixedPanes (void)
   }];
 }
 
+// Optional manual benchmark. The driver supplies a disposable Git
+// worktree with one open entry.c and all remaining paths under src*.
+// Time observable controls, not presentation or the OS keyboard queue.
+void
+cf_ui_project (int paths, int rounds, double launch)
+{
+  if (paths < 2 || rounds < 1 || !getenv ("CHEZ_EDITOR_TEST_BACKGROUND")) exit (2);
+  [NSTimer scheduledTimerWithTimeInterval:0.001 repeats:YES block:^(NSTimer *timer) {
+    static int step, trial;
+    static double start, list, filter, erase, cancelFilter, ready;
+    static NSTextView *document;
+    double now = NSProcessInfo.processInfo.systemUptime;
+    if (now - (start ?: launch) > 30)
+      { NSLog (@"Project picker timeout at step %d", step); exit (2); }
+    NSWindow *w = document.window;
+    if (!w)
+      for (NSWindow *candidate in NSApp.windows)
+        if ([candidate.firstResponder isKindOfClass:NSTextView.class] &&
+            [candidate.title containsString:@"entry.c"])
+          { w = candidate; document = (id)w.firstResponder; ready = now; break; }
+    if (!w) return;
+    NSView *mini = find (w.contentView, @"ChezMinibufferView");
+    NSTextField *count = find (mini, @"ChezMinibufferCount");
+    NSTextField *field = find (mini, @"ChezMinibuffer");
+    NSButton *first = find (mini, @"ChezCandidate");
+    NSEventModifierFlags ctrl = NSEventModifierFlagControl;
+    switch (step)
+      {
+      case 0:
+      case 5:
+      case 8:
+        if (mini || w.firstResponder != document) return;
+        REQUIRE (!w.documentEdited && [w.title containsString:@"entry.c"]);
+        start = now;
+        key (w, @"x", 7, ctrl);
+        key (w, @"p", 35, 0);
+        key (w, @"f", 3, 0);
+        break;
+      case 1:
+        if (count.integerValue != paths || !first) return;
+        REQUIRE ([field.accessibilityLabel isEqual:@"Files"] && [first.title isEqual:@"entry.c"]);
+        list = now - start;
+        start = now;
+        key (w, @"s", 1, 0);
+        break;
+      case 2:
+        if (count.integerValue != paths - 1) return;
+        REQUIRE ([field.stringValue isEqual:@"s"] && [first.title hasPrefix:@"src"]);
+        filter = now - start;
+        start = now;
+        key (w, @"\177", 51, 0);
+        break;
+      case 3:
+        if (count.integerValue != paths) return;
+        REQUIRE (!field.stringValue.length && [first.title isEqual:@"entry.c"]);
+        erase = now - start;
+        // A different key forces an uncached filter. Queue C-g directly
+        // behind it so the timer includes work blocking the input loop.
+        key (w, @"e", 14, 0);
+        start = NSProcessInfo.processInfo.systemUptime;
+        key (w, @"g", 5, ctrl);
+        break;
+      case 4:
+        if (mini || w.firstResponder != document) return;
+        cancelFilter = now - start;
+        break;
+      case 6:
+        if (!mini) return;
+        REQUIRE (!first && [field.accessibilityLabel hasPrefix:@"Reading project files"]);
+        if (![count.stringValue isEqual:@"…"]) return;
+        start = now;
+        key (w, @"g", 5, ctrl);
+        break;
+      case 7:
+        if (mini || w.firstResponder != document) return;
+        REQUIRE (!w.documentEdited && [w.title containsString:@"entry.c"]);
+        printf ("PROJECT %d %.3f %.3f %.3f %.3f %.3f %.3f\n", ++trial, (ready - launch) * 1000,
+                list * 1000, filter * 1000, erase * 1000, cancelFilter * 1000, (now - start) * 1000);
+        fflush (stdout);
+        step = trial == rounds ? 8 : 0;
+        return;
+      case 9:
+        // Exercise the same picker with queued non-cancel keys. Neither
+        // the scan nor a subsequent ranking pass may eat the next key.
+        if (![count.stringValue isEqual:@"…"]) return;
+        key (w, @"e", 14, 0);
+        key (w, @"n", 45, 0);
+        key (w, @"t", 17, 0);
+        break;
+      case 10:
+        if (count.integerValue != 1) return;
+        REQUIRE ([field.stringValue isEqual:@"ent"] && [first.title isEqual:@"entry.c"]);
+        key (w, @"g", 5, ctrl);
+        break;
+      default:
+        if (mini || w.firstResponder != document) return;
+        REQUIRE (!w.documentEdited && [w.title containsString:@"entry.c"]);
+        [timer invalidate];
+        key (w, @"q", 12, NSEventModifierFlagCommand);
+        return;
+      }
+    ++step;
+  }];
+}
+
 void
 cf_ui_test (void)
 {

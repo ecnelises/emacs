@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Keep matching and candidate identity identical in both interactive hosts.
 (library (cf orderless)
-  (export orderless-filter orderless-exact-filter orderless-matcher path-filter display-label)
+  (export orderless-filter orderless-exact-filter orderless-matcher path-filter
+          path-filter-cancelled? display-label)
   (import (chezscheme) (cf literal))
 
   (define (components s)
@@ -93,6 +94,7 @@
   ;; A picker owns a fixed set of paths. Its cached arrays are read-only
   ;; and never shared with the next project scan. Matching must preserve
   ;; traversal order even when a longer query changes the ranking.
+  (define path-filter-cancelled? (make-parameter #f))
   (define-record-type path-result (fields query indices labels targets))
   (define (path-filter rows)
     (define entries (list->vector (map path-entry rows)))
@@ -144,6 +146,13 @@
       (define last (and prior (string-ref q k)))
       (define subset (if prior (path-result-indices prior) (candidates q)))
       (define limit (if subset (vector-length subset) n))
+      (define cancel? (and (>= limit 8192) (path-filter-cancelled?)))
+      (define (poll i)
+        (when (and cancel? (fxzero? (fxand i 8191)) (cancel?))
+          ;; A partially compacted rank vector can no longer be used
+          ;; to extend the previous query, even if the caller retries.
+          (set! recent '())
+          (error 'minibuffer "Cancelled")))
       (define buckets (if (and (pair? tests) (pair? (cdr tests))) 81 9))
       (define offsets (make-vector buckets 0))
       (define survivors 0)
@@ -166,6 +175,7 @@
                          (and rank (loop (cdr rest) (max worst rank)
                                          (if (zero? rank) best (min best rank)))))))))))
       (do ((i 0 (+ i 1))) ((= i limit))
+        (poll i)
         ;; Read the previous score before compacting survivors in place.
         (let* ((j (if subset (vector-ref subset i) i))
                (old (and prior (bytevector-u8-ref ranks i)))
@@ -183,6 +193,7 @@
             (do ((i 1 (+ i 1))) ((= i buckets))
               (vector-set! offsets i (+ (vector-ref offsets i) (vector-ref offsets (- i 1)))))
             (do ((i (- survivors 1) (- i 1))) ((negative? i))
+              (poll i)
               (let* ((id (vector-ref indices i)) (row (vector-ref entries id))
                      (rank (bytevector-u8-ref ranks i)) (j (- (vector-ref offsets rank) 1)))
                 (when ids (vector-set! ids i id))
