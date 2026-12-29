@@ -8,7 +8,7 @@
 
 @interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate>
 @property (copy) NSIndexSet *maskedStars, *inlineHidden, *inlineLabels;
-@property (copy) NSDictionary<NSNumber *, NSImage *> *inlinePictures;
+@property (copy) NSIndexSet *inlinePictures;
 @property BOOL hasOrgLayout, hasInlayHints;
 @property NSFont *fixedFace, *variableFace;
 @property CGFloat documentLineHeight, documentBaseline;
@@ -347,9 +347,14 @@ rulers_visible (NSScrollView *scroll, BOOL numbers)
 }
 - (void)drawRect:(NSRect)rect
 {
+  if (((CFMetalWindow *)self.window).drawingSnapshot)
+    {
+      [super drawRect:rect];
+      return;
+    }
   CGFloat scale = self.window.backingScaleFactor;
   NSRect visible = NSIntersectionRect (self.visibleRect, self.bounds);
-  BOOL direct = !self.inLiveResize && !self.metalFailed && CFMetalTextView.rendererMode == 1
+  BOOL direct = !self.metalFailed && CFMetalTextView.rendererMode == 1
     && NSGraphicsContext.currentContext.isDrawingToScreen
     && !NSIsEmptyRect (visible) && self.numberStyle && self.layer && scale > 0;
   // Match the text viewport so Core Animation never stretches the
@@ -810,13 +815,22 @@ void cf_gui_scroll_to (int pane, size_t index)
       rect->size.height = used->size.height = self.documentLineHeight;
       *offset = self.documentBaseline;
     }
-  if (!self.inlinePictures.count || !range.length) return fixed;
+  NSIndexSet *pictures = self.inlinePictures;
+  if (!pictures.count || !range.length) return fixed;
   NSRange chars = [manager characterRangeForGlyphRange:range actualGlyphRange:NULL];
+  // TextKit asks once per line fragment. Only inspect picture anchors
+  // within this fragment, including multiple images on the same line.
+  NSTextStorage *store = manager.textStorage;
+  NSUInteger end = MIN (NSMaxRange (chars), store.length);
   CGFloat height = 0;
-  for (NSNumber *key in self.inlinePictures)
-    if (NSLocationInRange (key.unsignedIntegerValue, chars)
-        && ![self.hiddenCharacters containsIndex:key.unsignedIntegerValue])
-      height = MAX (height, self.inlinePictures[key].size.height);
+  for (NSUInteger i = [pictures indexGreaterThanOrEqualToIndex:chars.location];
+       i < end; i = [pictures indexGreaterThanIndex:i])
+    if (![self.hiddenCharacters containsIndex:i])
+      {
+        id label = [store attribute:CFOrgInlineAttribute atIndex:i effectiveRange:NULL];
+        if ([label isKindOfClass:NSImage.class])
+          height = MAX (height, [(NSImage *)label size].height);
+      }
   if (height <= *offset) return fixed;
   CGFloat extra = ceil (height - *offset + 2);
   rect->size.height += extra;
@@ -1985,7 +1999,7 @@ cf_gui_org_inline (int pane, const unsigned char *bytes, ptrdiff_t length, int c
       if (!v || v.hasMarkedText || count < 0 || length < 16LL * count) return;
       NSTextStorage *store = v.textStorage;
       NSMutableIndexSet *hidden = [NSMutableIndexSet indexSet], *labels = [NSMutableIndexSet indexSet];
-      NSMutableDictionary *pictures = [NSMutableDictionary dictionary];
+      NSMutableIndexSet *pictures = [NSMutableIndexSet indexSet];
       NSString *directory = nil;
       NSUInteger tail = 16ULL * count;
       NSUInteger attempts = 0;
@@ -2065,7 +2079,7 @@ cf_gui_org_inline (int pane, const unsigned char *bytes, ptrdiff_t length, int c
               if (span[3])
                 {
                   if (!image) continue;
-                  pictures[@(a)] = image;
+                  [pictures addIndex:a];
                 }
               CGFloat width = image ? image.size.width : [text sizeWithAttributes:@{NSFontAttributeName:v.fixedFace}].width;
               CGFloat pad = width - v.defaultParagraphStyle.defaultTabInterval / 8;
@@ -2079,7 +2093,6 @@ cf_gui_org_inline (int pane, const unsigned char *bytes, ptrdiff_t length, int c
       v.inlineHidden = hidden;
       v.inlineLabels = labels;
       v.inlinePictures = pictures;
-      v.hasImagePreviews = pictures.count > 0;
       v.hasVirtualLabels = labels.count || v.hasOrgLayout || v.hasInlayHints;
       [store endEditing];
       NSRange all = NSMakeRange (0, store.length);
@@ -2448,7 +2461,6 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
               code.maskedStars = nil;
               code.inlineHidden = code.inlineLabels = nil;
               code.inlinePictures = nil;
-              code.hasImagePreviews = NO;
               code.hasOrgLayout = NO;
               code.hasInlayHints = NO;
               code.hasVirtualLabels = NO;

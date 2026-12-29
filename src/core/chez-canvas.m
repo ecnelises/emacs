@@ -81,15 +81,20 @@ background_row (float *row, unsigned width, int y, float paper,
     }
 }
 
+static id<MTLTexture> preview_texture (NSImage *image, CGFloat scale);
+
 @implementation CFTextFrame
 {
 @public
-  NSMutableArray *fonts;
+  NSMutableArray *fonts, *textures;
+  NSMutableData *pictures;
+  BOOL imageFailed;
   NSMutableData *geometry, *runs, *behind, *aboveText;
   vector_float4 paper;
   NSRect viewport;
   CGFloat scale;
   NSUInteger missing;
+  BOOL retriedSize;
   CFTimeInterval start;
 }
 
@@ -139,6 +144,21 @@ background_row (float *row, unsigned width, int y, float paper,
       [fonts addObject:font];
       [runs appendBytes:&run length:sizeof run];
     }
+}
+
+- (void)image:(NSImage *)image inRect:(NSRect)rect
+{
+  if (!NSIntersectsRect (rect, viewport)) return;
+  id<MTLTexture> texture = preview_texture (image, scale);
+  if (!texture) { imageFailed = YES; return; }
+  if (!pictures) { pictures = [NSMutableData data]; textures = [NSMutableArray array]; }
+  // Keep the full quad. The GPU clips its edges without stretching the
+  // remaining part of an image as it scrolls out of the viewport.
+  struct TextRect item = {{round ((NSMinX (rect) - NSMinX (viewport)) * scale),
+                           round ((NSMinY (rect) - NSMinY (viewport)) * scale),
+                           texture.width, texture.height}, {0}};
+  [pictures appendBytes:&item length:sizeof item];
+  [textures addObject:texture];
 }
 
 - (void)fill:(NSRect)rect color:(NSColor *)color above:(BOOL)above
@@ -207,11 +227,13 @@ static NSString *const paint =
   @"#include <metal_stdlib>\n"
   "using namespace metal;\n"
   "struct Rect { float4 bounds, rgba; };"
-  "struct V { float4 position [[position]]; float4 rgba [[flat]]; };"
+  "struct V { float4 position [[position]]; float4 rgba [[flat]]; float2 uv; };"
   "vertex V rectVertex(uint i [[vertex_id]], uint j [[instance_id]],"
   "  constant Rect *rs [[buffer(0)]], constant float2 &size [[buffer(1)]]) {"
   "  Rect r=rs[j]; float2 p=(r.bounds.xy + r.bounds.zw * float2(i&1,i>>1)) / size;"
-  "  return {float4(p.x*2-1,1-p.y*2,0,1), r.rgba}; }"
+  "  return {float4(p.x*2-1,1-p.y*2,0,1), r.rgba, float2(i&1,i>>1)}; }"
+  "fragment float4 picture(V v [[stage_in]], texture2d<float> tex [[texture(0)]]) {"
+  "  constexpr sampler s(filter::linear, address::clamp_to_edge); return tex.sample(s,v.uv); }"
   "fragment float4 rectFragment(V v [[stage_in]]) {"
   "  return float4(v.rgba.rgb*v.rgba.a,v.rgba.a); }";
 
@@ -224,7 +246,7 @@ static NSString *const paint =
   dispatch_queue_t worker;
   id<MTLCommandQueue> queue;
   EmacsGlyphAtlas *atlas;
-  id<MTLRenderPipelineState> boxes;
+  id<MTLRenderPipelineState> boxes, images;
   atomic_ulong failures;
 }
 @end
@@ -247,7 +269,7 @@ static NSString *const paint =
 
 - (BOOL)prepare
 {
-  if (boxes && atlas) return YES;
+  if (boxes && images && atlas) return YES;
   NSError *error = nil;
   id<MTLLibrary> library = [device newLibraryWithSource:paint options:nil error:&error];
   if (!library) { NSLog (@"Metal rectangle shader: %@", error); return NO; }
@@ -261,6 +283,9 @@ static NSString *const paint =
   target.destinationRGBBlendFactor = target.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
   boxes = [device newRenderPipelineStateWithDescriptor:desc error:&error];
   if (!boxes) { NSLog (@"Metal rectangle pipeline: %@", error); return NO; }
+  desc.fragmentFunction = [library newFunctionWithName:@"picture"];
+  images = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+  if (!images) { NSLog (@"Metal picture pipeline: %@", error); return NO; }
   CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
   atlas = [[EmacsGlyphAtlas alloc] initForDirectRenderingWithDevice:device colorSpace:space];
   CGColorSpaceRelease (space);
@@ -288,6 +313,7 @@ static NSString *const paint =
 - (BOOL)encode:(CFTextFrame *)frame command:(id<MTLCommandBuffer>)command
         target:(id<MTLTexture>)target detached:(const atomic_bool *)detached
 {
+  if (frame->imageFailed) return NO;
   [atlas beginFrame];
   __attribute__((objc_precise_lifetime)) NSData *resolved = [frame runsForWidth:(unsigned)target.width];
   const struct TextRun *runs = resolved.bytes;
@@ -322,11 +348,62 @@ static NSString *const paint =
                         bold:run.bold italic:run.italic smooth:run.smooth color:run.ink size:size encoder:encoder])
         { ok = NO; break; }
     }
+  if (ok && frame->textures.count)
+    {
+      vector_float2 extent = {(float)size.width, (float)size.height};
+      [encoder setRenderPipelineState:images];
+      [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];
+      const struct TextRect *rects = frame->pictures.bytes;
+      NSUInteger index = 0;
+      for (id<MTLTexture> texture in frame->textures)
+        {
+          [encoder setVertexBytes:rects + index++ length:sizeof *rects atIndex:0];
+          [encoder setFragmentTexture:texture atIndex:0];
+          [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        }
+    }
   if (ok) [self rectangles:frame->aboveText size:size encoder:encoder];
   [encoder endEncoding];
   return ok;
 }
 @end
+
+// Org supplies immutable thumbnails and tinted formula images. Rasterize
+// just the preview on the main thread, once per image and backing scale.
+// Only the uploaded texture and its destination cross to the render queue.
+static id<MTLTexture>
+preview_texture (NSImage *image, CGFloat scale)
+{
+  static NSCache *cache;
+  if (!cache) { cache = [NSCache new]; cache.totalCostLimit = 32 << 20; }
+  NSArray *key = @[image, @(scale)];
+  id<MTLTexture> texture = [cache objectForKey:key];
+  if (texture) return texture;
+  NSUInteger w = ceil (image.size.width * scale), h = ceil (image.size.height * scale);
+  if (!w || !h || w > 4096 || h > 4096 || w * h > (2 << 20)) return nil;
+  CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate (NULL, w, h, 8, 4 * w, space,
+    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+  CGColorSpaceRelease (space);
+  if (!ctx) return nil;
+  CGContextTranslateCTM (ctx, 0, h);
+  CGContextScaleCTM (ctx, scale, -scale);
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:ctx flipped:YES];
+  [image drawInRect:(NSRect){NSZeroPoint, image.size} fromRect:NSZeroRect
+           operation:NSCompositingOperationCopy fraction:1 respectFlipped:YES hints:nil];
+  [NSGraphicsContext restoreGraphicsState];
+  MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                    width:w height:h mipmapped:NO];
+  desc.usage = MTLTextureUsageShaderRead;
+  CFTextDevice *engine = [CFTextDevice shared];
+  if (engine) texture = [engine->device newTextureWithDescriptor:desc];
+  [texture replaceRegion:MTLRegionMake2D (0, 0, w, h) mipmapLevel:0
+               withBytes:CGBitmapContextGetData (ctx) bytesPerRow:4 * w];
+  CGContextRelease (ctx);
+  if (texture) [cache setObject:texture forKey:key cost:4 * w * h];
+  return texture;
+}
 
 static NSNumber *
 p95 (const double *samples, NSUInteger count)
@@ -336,6 +413,15 @@ p95 (const double *samples, NSUInteger count)
   for (NSUInteger i = 0; i < n; i++) [sorted addObject:@(samples[i])];
   [sorted sortUsingSelector:@selector(compare:)];
   return n ? sorted[(95 * n - 1) / 100] : @0;
+}
+
+static BOOL
+valid_drawable (NSRect visible, CGFloat scale)
+{
+  CGFloat width = round (NSWidth (visible) * scale);
+  CGFloat height = round (NSHeight (visible) * scale);
+  return scale > 0 && width >= 1 && height >= 1 && width <= 16384 && height <= 16384
+    && width * height <= 40000000;
 }
 
 @implementation CFMetalCanvas
@@ -357,10 +443,7 @@ p95 (const double *samples, NSUInteger count)
   if ((self = [super init]))
     {
       atomic_init (&detached, false);
-      CGFloat width = round (NSWidth (visible) * scale);
-      CGFloat height = round (NSHeight (visible) * scale);
-      if (!(scale > 0 && width >= 1 && height >= 1 && width <= 16384 && height <= 16384
-            && width * height <= 40000000)) return nil;
+      if (!valid_drawable (visible, scale)) return nil;
       engine = [CFTextDevice shared];
       if (!engine) return nil;
       owner = view;
@@ -372,13 +455,16 @@ p95 (const double *samples, NSUInteger count)
       layer.opaque = YES;
       layer.contentsScale = scale;
       layer.frame = visible;
-      layer.drawableSize = CGSizeMake (width, height);
+      layer.contentsGravity = kCAGravityTopLeft;
+      layer.drawableSize = CGSizeMake (round (NSWidth (visible) * scale), round (NSHeight (visible) * scale));
       CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
       layer.colorspace = space;
       CGColorSpaceRelease (space);
-      // TextKit paints the backing during resize and first acquisition.
+      // TextKit paints the backing during first acquisition.
       // Leave it visible until the first opaque Metal frame arrives.
-      if (![view isKindOfClass:NSTextView.class])
+      // Rulers share the scroll view's paper. An opaque layer fill
+      // would cover the native labels when replaying the view tree.
+      if (![view isKindOfClass:NSTextView.class] && ![view isKindOfClass:NSRulerView.class])
         layer.backgroundColor = [(id<CFCanvasBackground>)view backgroundColor].CGColor;
       [view.layer insertSublayer:layer atIndex:0];
     }
@@ -388,7 +474,8 @@ p95 (const double *samples, NSUInteger count)
 - (BOOL)matches:(NSView *)view visible:(NSRect)visible scale:(CGFloat)scale
 {
   return !atomic_load (&detached) && layer.superlayer == view.layer && scale == layer.contentsScale
-    && NSEqualSizes (layer.bounds.size, visible.size);
+    && (NSEqualSizes (layer.bounds.size, visible.size)
+        || (view.inLiveResize && valid_drawable (visible, scale)));
 }
 
 - (void)detach
@@ -423,6 +510,14 @@ p95 (const double *samples, NSUInteger count)
 - (void)submit:(CFTextFrame *)frame visible:(NSRect)visible start:(CFTimeInterval)start
 {
   if (_failed || atomic_load (&detached)) return;
+  // Keep the previous drawable visible during a drag. Replacing the
+  // entire layer on every event can retire every frame before display.
+  if (!NSEqualSizes (layer.bounds.size, visible.size))
+    {
+      layer.drawableSize = CGSizeMake (round (NSWidth (visible) * frame->scale),
+                                       round (NSHeight (visible) * frame->scale));
+      _readback = nil;
+    }
   layer.frame = visible;
   frame->start = CACurrentMediaTime ();
   prepare[offered++ % 128] = (frame->start - start) * 1000.;
@@ -498,8 +593,27 @@ p95 (const double *samples, NSUInteger count)
   // Claim the newest geometry only after nextDrawable returns. Never
   // hold the slot lock across a drawable wait, encoding or presentation.
   CFTextFrame *frame;
-  @synchronized (self) { frame = next; next = nil; }
-  if (!frame) return NO;
+  @synchronized (self)
+    {
+      frame = next;
+      if (!frame) return NO;
+      // A live resize may have replaced the pending geometry while
+      // nextDrawable was blocked. Leave it queued for the new size.
+      if (drawable.texture.width != round (NSWidth (frame->viewport) * frame->scale)
+          || drawable.texture.height != round (NSHeight (frame->viewport) * frame->scale))
+        {
+          // Retry a new size immediately, but bound repeated failures
+          // for the same frame just like a missing drawable.
+          BOOL retry = !frame->retriedSize;
+          frame->retriedSize = YES;
+          dispatch_async (dispatch_get_main_queue (), ^{
+            if (retry) [self finish:YES];
+            else [self drawableUnavailable];
+          });
+          return YES;
+        }
+      next = nil;
+    }
   unsigned long generation = atomic_load (&engine->failures);
   id<MTLCommandBuffer> command = [engine->queue commandBuffer];
   if (!command) return NO;
@@ -598,7 +712,8 @@ p95 (const double *samples, NSUInteger count)
           self->decorations += front;
           self->rasterized += created;
           self->hinted += fitted;
-          self->_readback = bytes;
+          if (bytes && CGSizeEqualToSize (self->layer.drawableSize, CGSizeMake (w, h)))
+            self->_readback = bytes;
           if (elapsed > 0) self->gpu[self->gpuSamples++ % 128] = elapsed;
         }
       [self finish:success];

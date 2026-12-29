@@ -18,6 +18,17 @@ static char appearanceContext;
   BOOL followsApp;
 }
 
+// A layer-backed bitmap cache can report isDrawingToScreen even for
+// an offscreen replay. Draw the subtree into the requested bitmap without
+// submitting or retiring live Metal frames.
+- (void)cacheView:(NSView *)view toBitmapImageRep:(NSBitmapImageRep *)rep
+{
+  BOOL prior = _drawingSnapshot;
+  _drawingSnapshot = YES;
+  @try { [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep]; }
+  @finally { _drawingSnapshot = prior; }
+}
+
 - (void)useEditorAppearance:(NSAppearance *)appearance
 {
   BOOL follow = appearance == nil;
@@ -276,7 +287,9 @@ static char appearanceContext;
       if ([label isKindOfClass:NSImage.class])
         {
           NSImage *image = label;
-          [image drawInRect:NSMakeRect (pos.x, pos.y - image.size.height, image.size.width, image.size.height)
+          NSRect rect = NSMakeRect (pos.x, pos.y - image.size.height, image.size.width, image.size.height);
+          if (self.frame) [self.frame image:image inRect:rect];
+          else [image drawInRect:rect
                    fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
              respectFlipped:YES hints:nil];
           return;
@@ -543,7 +556,7 @@ static int requested = -1;
 {
   // Background layout grows long documents below the viewport. Only
   // redraw for each size change while AppKit is reflowing live text.
-  self.layerContentsRedrawPolicy = enabled && !verify && !self.hasImagePreviews && !self.inLiveResize
+  self.layerContentsRedrawPolicy = enabled && !verify && !self.inLiveResize
     ? NSViewLayerContentsRedrawOnSetNeedsDisplay : NSViewLayerContentsRedrawDuringViewResize;
 }
 
@@ -560,19 +573,12 @@ static int requested = -1;
   self.needsDisplay = YES;
 }
 
-// The glyph-only stream cannot encode arbitrary image pixels. Use the
-// existing mixed bitmap and text presenter for panes with image overlays.
-- (void)setHasImagePreviews:(BOOL)value
-{
-  if (_hasImagePreviews == value) return;
-  _hasImagePreviews = value;
-  [self applyRendererMode];
-}
-
 - (void)setFrameSize:(NSSize)size
 {
   NSSize old = self.visibleRect.size;
   [super setFrameSize:size];
+  if (self.hasMarkedText && !NSEqualSizes (old, self.visibleRect.size))
+    [self.inputContext invalidateCharacterCoordinates];
   if (canvas && !NSEqualSizes (old, self.visibleRect.size))
     [self setNeedsDisplayInRect:self.visibleRect];
 }
@@ -612,8 +618,16 @@ static int requested = -1;
     }
 }
 
+- (void)viewDidChangeBackingProperties
+{
+  [super viewDidChangeBackingProperties];
+  if (self.hasMarkedText) [self.inputContext invalidateCharacterCoordinates];
+  if (enabled) [self setNeedsDisplayInRect:self.visibleRect];
+}
+
 - (void)viewportMoved:(NSNotification *)note
 {
+  if (self.hasMarkedText) [self.inputContext invalidateCharacterCoordinates];
   if (metal || canvas) [self setNeedsDisplayInRect:self.visibleRect];
 }
 
@@ -621,8 +635,7 @@ static int requested = -1;
 {
   [super viewWillStartLiveResize];
   if (!enabled) return;
-  // Invalidate the whole viewport before dropping the old drawable.
-  // An exposed strip alone would leave the rest of the backing empty.
+  // Width changes can reflow every visible line, even on a shrink.
   self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
   [self setNeedsDisplayInRect:self.visibleRect];
 }
@@ -792,7 +805,8 @@ static int requested = -1;
 
 - (void)drawRect:(NSRect)dirty
 {
-  if (!NSGraphicsContext.currentContext.isDrawingToScreen)
+  if (!NSGraphicsContext.currentContext.isDrawingToScreen
+      || ([self.window isKindOfClass:CFMetalWindow.class] && ((CFMetalWindow *)self.window).drawingSnapshot))
     {
       if (self.captureDraft) [self drawBacking:dirty];
       else [super drawRect:dirty];
@@ -808,14 +822,11 @@ static int requested = -1;
   CGFloat scale = self.window.backingScaleFactor;
   NSRect clipped = NSIntersectionRect (self.bounds, self.visibleRect);
   NSRect visible = [self convertRectFromBacking:NSIntegralRect ([self convertRectToBacking:clipped])];
-  if (!verify && !self.hasImagePreviews)
+  if (!verify)
     {
-      // Each Metal canvas has a fixed drawable size. Replacing it on
-      // every drag event can retire every frame before it is presented.
-      // Paint synchronously during the drag and under the first new frame.
       [CATransaction begin];
       [CATransaction setDisableActions:YES];
-      BOOL ready = !self.inLiveResize && self.layer && self.drawsBackground && scale > 0
+      BOOL ready = self.layer && self.drawsBackground && scale > 0
         && !NSIsEmptyRect (visible) && [self.layoutManager isKindOfClass:CFMetalLayoutManager.class];
       if (canvas && (!ready || ![canvas matches:self visible:visible scale:scale]))
         {

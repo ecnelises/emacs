@@ -12,7 +12,7 @@
 - (BOOL)isKeyWindow { return self.focus ? self.focus > 0 : super.isKeyWindow; }
 @end
 
-// Exercise the same AppKit backing paint used for live resize, without
+// Exercise the AppKit backing paint used for initial acquisition, without
 // depending on desktop capture permissions or the display refresh rate.
 @interface CFMetalTextView (BackingProbe)
 - (void)drawBacking:(NSRect)dirty;
@@ -45,8 +45,14 @@ backingCursorPixels (CFMetalTextView *view)
 // Drive live resize without sending mouse events to the user's desktop.
 @interface ProbeTextView : CFMetalTextView
 @property BOOL simulateResize;
+@property NSUInteger backingPaints;
 @end
 @implementation ProbeTextView
+- (void)drawBacking:(NSRect)dirty
+{
+  self.backingPaints++;
+  [super drawBacking:dirty];
+}
 - (BOOL)inLiveResize { return self.simulateResize || [super inLiveResize]; }
 @end
 
@@ -192,20 +198,26 @@ main (void)
       drain (window, 0.4);
       CHECK (layout == view.layoutManager && [view.metalMetrics[@"completed"] integerValue] > 0);
       CHECK (![view.metalMetrics[@"checked"] integerValue]);
+      NSUInteger paints = view.backingPaints;
       view.simulateResize = YES;
       [view viewWillStartLiveResize];
       CHECK (view.layerContentsRedrawPolicy == NSViewLayerContentsRedrawDuringViewResize);
       for (NSNumber *width in @[@668, @420, @542])
         {
+          NSInteger before = [view.metalMetrics[@"completed"] integerValue];
           [window setContentSize:NSMakeSize (width.doubleValue, 271)];
-          drain (window, 0.04);
-          CHECK (!view.metalMetrics && layout == view.layoutManager);
+          drain (window, 0.12);
+          CHECK ([view.metalMetrics[@"completed"] integerValue] > before);
+          CHECK ([view.metalMetrics[@"width"] integerValue] == lround (NSWidth (view.visibleRect) * window.backingScaleFactor));
+          CHECK (view.backingPaints == paints && layout == view.layoutManager);
           CHECK (NSEqualRanges (selection, view.selectedRange));
         }
+      NSInteger beforeEnd = [view.metalMetrics[@"completed"] integerValue];
       view.simulateResize = NO;
       [view viewDidEndLiveResize];
       drain (window, 0.4);
       CHECK (view.layerContentsRedrawPolicy == NSViewLayerContentsRedrawOnSetNeedsDisplay);
+      CHECK (view.backingPaints == paints && [view.metalMetrics[@"completed"] integerValue] > beforeEnd);
       CHECK ([view.metalMetrics[@"direct"] boolValue] && [view.metalMetrics[@"completed"] integerValue] > 0);
       for (int i = 0; i < 40; ++i)
         {

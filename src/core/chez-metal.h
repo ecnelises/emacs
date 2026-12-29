@@ -8,6 +8,8 @@ extern NSAttributedStringKey const CFInlayHintAttribute;
 
 // A nil editor theme follows the application's effective appearance.
 @interface CFMetalWindow : NSWindow
+@property (readonly) BOOL drawingSnapshot;
+- (void)cacheView:(NSView *)view toBitmapImageRep:(NSBitmapImageRep *)rep;
 - (void)useEditorAppearance:(NSAppearance *)appearance;
 @end
 
@@ -23,7 +25,6 @@ extern NSAttributedStringKey const CFInlayHintAttribute;
 // first responder, including across changes of key window.
 @property (nonatomic) BOOL emphasizeCaret;
 @property (nonatomic) BOOL captureDraft;
-@property (nonatomic) BOOL hasImagePreviews;
 @property (nonatomic) NSInteger cursorStyle; // 0 bar, 1 outlined box, 2 horizontal bar
 - (void)applyRendererMode;
 - (void)viewportMoved:(NSNotification *)notification;

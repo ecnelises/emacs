@@ -18,7 +18,7 @@
 {
   if (++self.requests <= self.deny) return nil;
   id<CAMetalDrawable> drawable = [super acquireDrawable];
-  if (self.acquired)
+  if (self.acquired && self.requests == 1)
     {
       dispatch_semaphore_signal (self.acquired);
       dispatch_semaphore_wait (self.resume, dispatch_time (DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC));
@@ -42,6 +42,47 @@ await (BOOL (^ready) (void))
         [NSApp updateWindows];
       }
   return YES;
+}
+
+// Force the first drawable to belong to the previous size. Inspect the
+// far edge of each replacement and the first frame after the drag.
+static int
+resize_frames (NSView *view, unsigned scale, NSImage *image)
+{
+  ProbeCanvas *canvas = [[ProbeCanvas alloc] initWithView:view visible:view.bounds scale:scale];
+  CHECK ([canvas matches:view visible:view.bounds scale:scale]);
+  CHECK (![canvas matches:view visible:view.bounds scale:3 - scale]);
+  canvas.acquired = dispatch_semaphore_create (0);
+  canvas.resume = dispatch_semaphore_create (0);
+  CFTextFrame *old = [[CFTextFrame alloc] initWithView:view visible:view.bounds scale:scale];
+  [canvas submit:old visible:view.bounds start:CACurrentMediaTime ()];
+  CHECK (await (^BOOL{ return !dispatch_semaphore_wait (canvas.acquired, DISPATCH_TIME_NOW); }));
+  NSSize steps[] = {{161, 77}, {92, 51}, {128, 64}, {128, 64}};
+  for (int i = 0; i < 4; ++i)
+    {
+      NSRect rect = {NSZeroPoint, steps[i]};
+      CFTextFrame *frame = [[CFTextFrame alloc] initWithView:view visible:rect scale:scale];
+      [frame image:image inRect:NSMakeRect (-4, -3, 16, 12)];
+      [frame fill:NSMakeRect (5, 1, 1, 6) color:NSColor.greenColor above:YES];
+      [frame fill:NSMakeRect (NSMaxX (rect) - 1, NSMaxY (rect) - 1, 1, 1)
+             color:i == 3 ? NSColor.blueColor : NSColor.redColor above:YES];
+      [canvas submit:frame visible:rect start:CACurrentMediaTime ()];
+      if (!i) dispatch_semaphore_signal (canvas.resume);
+      CHECK (await (^BOOL{ return [canvas.metrics[@"completed"] intValue] == i + 1; }));
+      NSData *readback = canvas.readback;
+      CHECK (readback.length == NSWidth (rect) * NSHeight (rect) * scale * scale * 4);
+      const uint8_t *last = (const uint8_t *)readback.bytes + readback.length - 4;
+      CHECK (last[i == 3 ? 0 : 2] == 255 && last[1] == 0);
+      const uint8_t *pixels = readback.bytes;
+      NSUInteger stride = NSWidth (rect) * scale * 4;
+      CHECK (pixels[2] == 255 && pixels[1] == (scale == 2 ? 255 : 0) && pixels[0] == 0);
+      CHECK (pixels[4 * scale * stride] == 255 && pixels[4 * scale * stride + 2] == 0);
+      CHECK (pixels[4 * scale * stride + 5 * scale * 4 + 1] == 255);
+    }
+  CHECK (!canvas.failed && [canvas.metrics[@"coalesced"] intValue] == 1);
+  [canvas detach];
+  CHECK (![canvas matches:view visible:view.bounds scale:scale]);
+  return 0;
 }
 
 static ProbeCanvas *
@@ -221,6 +262,20 @@ main (void)
       CHECK (ink > 10);
       [restored detach];
       CHECK (!stroke_modes (view, 1) && !stroke_modes (view, 2));
+      // Keep the same image across backing changes. A cached 1x texture
+      // must not replace the 2x representation, or vice versa.
+      NSImage *image = [NSImage imageWithSize:NSMakeSize (16, 12) flipped:YES
+        drawingHandler:^BOOL(NSRect dst) {
+          CGContextRef context = NSGraphicsContext.currentContext.CGContext;
+          CGSize pixel = CGContextConvertSizeToDeviceSpace (context, CGSizeMake (1, 1));
+          [(fabs (pixel.width) > 1.5 ? NSColor.yellowColor : NSColor.redColor) setFill];
+          NSRectFill (NSMakeRect (0, 0, 16, 6));
+          [NSColor.blueColor setFill];
+          NSRectFill (NSMakeRect (0, 6, 16, 6));
+          return YES;
+        }];
+      CHECK (!resize_frames (view, 1, image) && !resize_frames (view, 2, image)
+             && !resize_frames (view, 1, image));
       [window close];
       puts ("Metal drawable recovery, bounded fallback, resize cancellation and shared mask rollback passed");
     }

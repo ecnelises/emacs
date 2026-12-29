@@ -313,7 +313,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
       [CATransaction setDisableActions:YES];
       // A one-key menu can be the only frame drawn before the command
       // blocks. Keep its prompt and buttons on the native AppKit path.
-      BOOL enabled = !self.keyMenu && !surface.inLiveResize && CFMetalTextView.rendererMode == 1
+      BOOL enabled = !self.keyMenu && CFMetalTextView.rendererMode == 1
         && surface.layer && surface.window && scale > 0 && !NSIsEmptyRect (visible);
       if (canvas.failed) failed = YES;
       if (!enabled) failed = NO;

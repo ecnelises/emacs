@@ -10,6 +10,7 @@
 - (void)glyphs:(const CGGlyph *)glyphs positions:(const CGPoint *)positions
          count:(NSInteger)count font:(NSFont *)font ink:(NSColor *)ink
           bold:(BOOL)bold italic:(BOOL)italic;
+- (void)image:(NSImage *)image inRect:(NSRect)rect;
 - (void)fill:(NSRect)rect color:(NSColor *)color above:(BOOL)above;
 @end
 

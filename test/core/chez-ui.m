@@ -122,6 +122,28 @@ glyphPosition (NSTextView *v, NSUInteger index)
                       NSMinY (fragment));
 }
 
+@interface NSTextView (FixtureHitTesting)
+- (NSUInteger)glyphAtEvent:(NSEvent *)event;
+@end
+
+// Feed a point just inside the first visible character through both
+// native insertion and the editor's mouse action hit test.
+static BOOL
+hitsCharacter (NSTextView *v, NSUInteger index)
+{
+  NSPoint p = glyphPosition (v, index);
+  p.x += v.textContainerOrigin.x + 1;
+  p.y += v.textContainerOrigin.y + 10;
+  NSEvent *event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+      location:[v convertPoint:p toView:nil] modifierFlags:0 timestamp:0
+      windowNumber:v.window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+  return [v characterIndexForInsertionAtPoint:p] == index && [v glyphAtEvent:event] == index;
+}
+
+@interface NSWindow (FixtureSnapshot)
+- (void)cacheView:(NSView *)view toBitmapImageRep:(NSBitmapImageRep *)rep;
+@end
+
 // Replay the entire scroll view before cropping to the document viewport.
 // Drawing just the text view cannot catch a sibling ruler covering it.
 static NSData *
@@ -139,7 +161,7 @@ pixels (NSView *v, NSInteger *width, NSInteger *height, BOOL composite)
   NSRect rect = [scroll convertRect:NSIntersectionRect (v.bounds, v.visibleRect) fromView:v];
   NSBitmapImageRep *rep = [scroll bitmapImageRepForCachingDisplayInRect:bounds];
   if (!rep) { *width = *height = 0; return nil; }
-  [scroll cacheDisplayInRect:bounds toBitmapImageRep:rep];
+  [scroll.window cacheView:scroll toBitmapImageRep:rep];
   CGFloat scale = v.window.backingScaleFactor;
   NSInteger w = *width = lround (NSWidth (rect) * scale);
   NSInteger h = *height = lround (NSHeight (rect) * scale);
@@ -249,7 +271,9 @@ capture (NSView *v, NSString *name)
   if (!getenv ("CHEZ_TEST_SNAPSHOT_DIR")) return;
   NSString *dir = [NSString stringWithUTF8String:getenv ("CHEZ_TEST_SNAPSHOT_DIR")];
   NSInteger width, height;
-  NSData *bytes = pixels (v, &width, &height, draftView (v));
+  // The layout image already covers the whole AppKit hierarchy.
+  // Save actual drawable bytes for the separate Metal detail images.
+  NSData *bytes = pixels (v, &width, &height, draftView (v) && !ready (v));
   if (bytes.length != 4 * width * height || !width) exit (9);
   CGDataProviderRef data = CGDataProviderCreateWithCFData ((__bridge CFDataRef)bytes);
   CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
@@ -948,7 +972,7 @@ captureLayout (NSWindow *window, NSString *name)
   NSView *content = window.contentView;
   if (!dir.length || !content || NSIsEmptyRect (content.bounds)) return;
   NSBitmapImageRep *rep = [content bitmapImageRepForCachingDisplayInRect:content.bounds];
-  [content cacheDisplayInRect:content.bounds toBitmapImageRep:rep];
+  [window cacheView:content toBitmapImageRep:rep];
   NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
   NSError *error = nil;
   if (![png writeToFile:[dir stringByAppendingPathComponent:name] options:NSDataWritingWithoutOverwriting error:&error])
@@ -1504,6 +1528,7 @@ cf_ui_test (void)
         REQUIRE (at != NSNotFound && !w.documentEdited);
         NSImage *image = [v.textStorage attribute:@"CFOrgInline" atIndex:at effectiveRange:NULL];
         REQUIRE ([image isKindOfClass:NSImage.class] && image.size.width == 320);
+        if (!ready (v)) return;
         static BOOL requested;
         NSUInteger math = [v.string rangeOfString:@"$E="].location;
         id formula = [v.textStorage attribute:@"CFOrgInline" atIndex:math effectiveRange:NULL];
@@ -1523,6 +1548,7 @@ cf_ui_test (void)
             REQUIRE ([(NSImage *)formula size].width >= 20 && [(NSImage *)formula size].height >= 6);
             NSLog (@"Org typeset math preview passed");
           }
+        capture (v, @"org-preview-metal.png");
         NSRect row = lineAt (v, @"#+AUTHOR", NO);
         REQUIRE (row.size.height >= image.size.height && row.size.height < image.size.height + 32);
         NSString *dir = NSProcessInfo.processInfo.environment[@"CHEZ_TEST_SNAPSHOT_DIR"];
@@ -1566,8 +1592,7 @@ cf_ui_test (void)
         if ([image isKindOfClass:NSImage.class] != (previews == 1)) return;
         if (previews < 2)
           {
-            // Image-bearing panes use AppKit. Check the image itself before
-            // requiring a Metal frame again on the text-only document.
+            // Verify preview toggling independently of the renderer.
             NSLog (@"Org previews %@", previews ? @"restored" : @"cleared");
             int count = previews++ ? 3 : 2;
             for (int i = 0; i < count; ++i) key (w, @"u", 32, ctrl);
@@ -1588,6 +1613,7 @@ cf_ui_test (void)
         REQUIRE ([[v.textStorage attribute:@"CFOrgNumber" atIndex:child + 2 effectiveRange:NULL]
                    isEqual:@"1.1 "]);
         REQUIRE (fabs (title - left - 8 * cell) < 2);
+        REQUIRE (hitsCharacter (v, child + 3));
         REQUIRE ([[v valueForKey:@"maskedStars"] containsIndex:child]);
         REQUIRE (![[v valueForKey:@"maskedStars"] containsIndex:child + 1]);
         REQUIRE (!w.documentEdited);
@@ -1602,6 +1628,7 @@ cf_ui_test (void)
         NSUInteger body = [v.string rangeOfString:@"正文内容"].location;
         REQUIRE (fabs (glyphPosition (v, body).x - glyphPosition (v, 0).x
                        - v.defaultParagraphStyle.defaultTabInterval / 4) < 2);
+        REQUIRE (hitsCharacter (v, body));
         NSUInteger link = [v.string rangeOfString:@"[[file:daily.org]"].location;
         REQUIRE ([[v valueForKey:@"inlineHidden"] containsIndex:link]);
         REQUIRE (![[v valueForKey:@"inlineHidden"] containsIndex:[v.string rangeOfString:@"返回文档"].location]);
@@ -1994,7 +2021,7 @@ cf_ui_test (void)
             static BOOL toggled;
             if (!toggled)
               {
-                REQUIRE ([[v valueForKey:@"hasImagePreviews"] boolValue]);
+                REQUIRE ([[v valueForKey:@"inlinePictures"] count] > 0);
                 for (int i = 0; i < 3; ++i) key (w, @"u", 32, ctrl);
                 key (w, @"c", 8, ctrl);
                 key (w, @"x", 7, ctrl);
