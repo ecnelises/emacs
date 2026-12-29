@@ -73,11 +73,11 @@ input_pipe (Handle &reader, Handle &writer)
 }
 
 inline bool
-output_pipe (Handle &reader, Handle &writer)
+output_pipe (Handle &reader, Handle &writer, DWORD capacity = 0)
 {
   SECURITY_ATTRIBUTES inherit {sizeof inherit, nullptr, TRUE};
   HANDLE read, write;
-  if (!CreatePipe (&read, &write, &inherit, 0)) return false;
+  if (!CreatePipe (&read, &write, &inherit, capacity)) return false;
   reader.reset (read);
   writer.reset (write);
   return SetHandleInformation (read, HANDLE_FLAG_INHERIT, 0);

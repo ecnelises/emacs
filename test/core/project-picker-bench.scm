@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Manual CPU/allocation probe. Run with --script, the Scheme library
 ;; directory and optionally a real project root, then --enumerate-only
-;; to stop before filtering. Pass --common instead of a directory for
+;; to stop before filtering or --list0 for just the NUL-delimited names.
+;; Pass --common instead of a directory for
 ;; an input matching 90% of a synthetic project. No timing assertions.
 (import (chezscheme))
 (load-shared-object #f)
@@ -26,6 +27,10 @@
     (lambda (path slot name) (set! rows (cons (cons name path) rows)))
     (lambda () (error 'bench "Incomplete project")) void)
   (reverse rows))
+(when (and (pair? (cddr (command-line))) (equal? (cdddr (command-line)) '("--list0")))
+  (for-each (lambda (row) (display (car row)) (write-char #\nul))
+            (enumerate (caddr (command-line))))
+  (exit 0))
 (define common? (equal? (cddr (command-line)) '("--common")))
 (define rows
   (if (and (not common?) (pair? (cddr (command-line))))

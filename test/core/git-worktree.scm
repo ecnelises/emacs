@@ -6,6 +6,7 @@
 (library-directories (cons share (library-directories)))
 (when (file-regular? (path-build share "editor.fasl")) (load (path-build share "editor.fasl")))
 (import (cf git-repo) (cf git-branch) (cf interactive) (cf files)
+        (only (cf navigator) walk-project)
         (only (cf source) find-string) (only (cf development) windows-host?))
 
 (define (check expected actual)
@@ -84,4 +85,20 @@
   (check '((source) ()) refreshed)
   (check '("other") (branch linked))
   (check '("main") (branch main)))
+;; Visit the live buffer once, then the merged Git list. Siblings can
+;; share a parent check, but a nested worktree must be checked separately.
+(parameterize ((current-directory main))
+  (delete-file (native-path "a/missing"))
+  (mkdir (native-path "a/nested/.git"))
+  (save-text (native-path "a/extra") #f "untracked\n")
+  (let ((rows '()))
+    (walk-project ctx main #t
+      (lambda (path slot label)
+        (check (path-build main (native-path label)) path)
+        (set! rows (cons (cons label slot) rows)))
+      (lambda () (error 'git "Incomplete traversal")) void)
+    (check (cons (cons name 0)
+                 (map (lambda (s) (cons s #f))
+                      '(".gitattributes" "a/extra" "a/first" "a/z" "ab/file")))
+           (reverse rows))))
 (display "Git worktree paths and open buffer checks passed\n")

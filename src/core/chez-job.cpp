@@ -12,6 +12,7 @@
 #include <csignal>
 #include <sys/socket.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -44,7 +45,9 @@ launch (Job &job, const std::wstring &program, std::wstring line, bool merge_err
   Handle null_file (CreateFileW (L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                  &sa, OPEN_EXISTING, 0, nullptr));
   Handle reader, writer;
-  if (!null_file || !output_pipe (reader, writer)) return 0;
+  // Git can produce several MiB of paths in a burst. Let it fill two
+  // reader chunks before blocking, without enlarging every job's pipe.
+  if (!null_file || !output_pipe (reader, writer, &job == &git ? 65536 : 0)) return 0;
   HANDLE inherited[] = {writer.value, null_file.value, input};
   Attributes attributes;
   if (!attributes.set (PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof (HANDLE) * (input ? 3 : 2)))
@@ -468,5 +471,19 @@ cf_git_start (const char *program, const char *dir, int mode, const char *file)
   return launch (git, program, args, false);
 }
 
-extern "C" int cf_git_poll (unsigned char *bytes, int n) { return read_output (git, bytes, n); }
+extern "C" int
+cf_git_poll (unsigned char *bytes, int n)
+{
+  int result = read_output (git, bytes, n);
+  if (result) return result;
+  // Return to Scheme at least every two milliseconds to check for
+  // cancellation. On a streaming pipe wake as soon as more data arrives.
+#ifdef _WIN32
+  WaitForSingleObject (git.child.process.value, 2);
+#else
+  pollfd fd {git.output, POLLIN, 0};
+  poll (&fd, 1, 2);
+#endif
+  return read_output (git, bytes, n);
+}
 extern "C" void cf_git_cancel () { git.cancel (); }

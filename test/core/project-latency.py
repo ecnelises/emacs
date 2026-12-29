@@ -2,8 +2,9 @@
 """Manual terminal latency probe, with a file inside a large Git worktree.
 
 Run with --embedded, the editor, its Scheme directory and the file.
-An optional final ASCII argument types a common prefix one character at
-a time, then deletes it. Wait for each result before sending another key.
+An optional ASCII argument types a common prefix one character at a time,
+then deletes it. Optionally follow the prefix with the number of trials
+(default 10). Use two trials per process when alternating editor builds.
 The PTY uses a temporary home and opens the supplied file without saving.
 """
 from pathlib import Path
@@ -18,6 +19,9 @@ start = Path(sys.argv[4]).resolve(strict=True)
 if not start.is_file():
     raise ValueError("Expected a file inside a test project")
 query = sys.argv[5] if len(sys.argv) > 5 else "s"
+trials = int(sys.argv[6]) if len(sys.argv) > 6 else 10
+if trials < 1:
+    raise ValueError("Expected at least one trial")
 if not query or not query.isascii() or not query.isprintable() or len(query) > 64:
     raise ValueError("Use a nonempty printable ASCII prefix of at most 64 characters")
 find = b"\x18pf"
@@ -46,7 +50,7 @@ def measure(name, keys, marker):
 
 with TemporaryDirectory() as tmp:
     with editor(Path(tmp) / "home.txt", "", initial=start) as (send, check):
-        for trial in range(10):
+        for trial in range(trials):
             data = measure("list", find, b"Filter: ")
             if b"Files 1/" not in data:
                 raise AssertionError(data[-400:])
