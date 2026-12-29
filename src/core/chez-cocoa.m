@@ -278,6 +278,12 @@ logical_line_end (NSString *s, NSUInteger pos)
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirty
 {
+  // A dirty region can include the sibling clip view on Sonoma.
+  // Constrain labels and the separator as well as the opaque fill.
+  dirty = NSIntersectionRect (dirty, self.bounds);
+  if (NSIsEmptyRect (dirty)) return;
+  [NSGraphicsContext saveGraphicsState];
+  NSRectClip (dirty);
   NSTextView *view = (NSTextView *)self.clientView;
   NSColor *fg = view.textColor ?: NSColor.textColor;
   [(view.backgroundColor ?: NSColor.textBackgroundColor) setFill];
@@ -295,6 +301,7 @@ logical_line_end (NSString *s, NSUInteger pos)
   [[fg colorWithAlphaComponent:0.23] setFill];
   NSRectFillUsingOperation (NSMakeRect (0, NSMaxY (self.bounds) - 1, self.bounds.size.width, 1),
                             NSCompositingOperationSourceOver);
+  [NSGraphicsContext restoreGraphicsState];
 }
 @end
 
@@ -439,7 +446,7 @@ rulers_visible (NSScrollView *scroll, BOOL numbers)
   if (!self.packet)
     {
       [v.backgroundColor setFill];
-      NSRectFill (rect);
+      NSRectFill (NSIntersectionRect (rect, self.bounds));
     }
   if (self.numberStyle == 3) return; // Reserved, blank terminal gutter.
   NSString *s = v.string;
@@ -1788,6 +1795,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       if (![ruler isKindOfClass:CFLineRuler.class])
         {
           ruler = [[CFLineRuler alloc] initWithScrollView:scroll orientation:NSVerticalRuler];
+          if (@available (macOS 14.0, *)) ruler.clipsToBounds = YES;
           ruler.wantsLayer = YES;
           ruler.clientView = v;
           ruler.diagnostic = NSNotFound;
@@ -1830,6 +1838,7 @@ cf_gui_table_guides (int pane, const char *first, const char *second)
           if (![ruler isKindOfClass:CFTableRuler.class])
             {
               ruler = [[CFTableRuler alloc] initWithScrollView:scroll orientation:NSHorizontalRuler];
+              if (@available (macOS 14.0, *)) ruler.clipsToBounds = YES;
               ruler.reservedThicknessForMarkers = 0;
               ruler.clientView = view;
               scroll.horizontalRulerView = ruler;
@@ -3002,7 +3011,6 @@ cf_gui_metal_status (void)
   @autoreleasepool
     {
       int mode = CFMetalTextView.rendererMode;
-      if (((CFCodeView *)host.view).captureDraft) return "AppKit / TextKit (Org capture)";
       if (!mode) return "AppKit / TextKit";
       NSDictionary *m = [(CFMetalTextView *)host.view metalMetrics];
       if (!m) return "Metal requested, AppKit active (pending redraw or fallback)";

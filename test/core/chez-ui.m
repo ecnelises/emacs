@@ -68,7 +68,6 @@ draftView (NSView *v)
 static BOOL
 ready (NSView *v)
 {
-  if (draftView (v)) return ![v valueForKey:@"metalMetrics"] && !NSIsEmptyRect (v.visibleRect);
   NSDictionary *stats = [v valueForKey:@"metalMetrics"];
   return [stats[@"direct"] boolValue] && [stats[@"readbacks"] integerValue] > 0
     && ![stats[@"failed"] boolValue];
@@ -123,29 +122,38 @@ glyphPosition (NSTextView *v, NSUInteger index)
                       NSMinY (fragment));
 }
 
-// The draft uses AppKit even with a Metal source pane. Sample the same
-// visible rectangle and BGRA byte order as the GPU checks below.
+// Replay the entire scroll view before cropping to the document viewport.
+// Drawing just the text view cannot catch a sibling ruler covering it.
 static NSData *
-pixels (NSView *v, NSInteger *width, NSInteger *height)
+pixels (NSView *v, NSInteger *width, NSInteger *height, BOOL composite)
 {
-  if (!draftView (v))
+  if (!composite)
     {
       NSDictionary *stats = [v valueForKey:@"metalMetrics"];
       *width = [stats[@"width"] integerValue];
       *height = [stats[@"height"] integerValue];
       return [v valueForKey:@"metalReadback"];
     }
-  NSRect rect = NSIntersectionRect (v.bounds, v.visibleRect);
-  NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:rect];
-  [v cacheDisplayInRect:rect toBitmapImageRep:rep];
-  NSInteger w = *width = rep.pixelsWide, h = *height = rep.pixelsHigh;
+  NSScrollView *scroll = v.enclosingScrollView;
+  NSRect bounds = scroll.bounds;
+  NSRect rect = [scroll convertRect:NSIntersectionRect (v.bounds, v.visibleRect) fromView:v];
+  NSBitmapImageRep *rep = [scroll bitmapImageRepForCachingDisplayInRect:bounds];
+  if (!rep) { *width = *height = 0; return nil; }
+  [scroll cacheDisplayInRect:bounds toBitmapImageRep:rep];
+  CGFloat scale = v.window.backingScaleFactor;
+  NSInteger w = *width = lround (NSWidth (rect) * scale);
+  NSInteger h = *height = lround (NSHeight (rect) * scale);
+  if (w <= 0 || h <= 0) return nil;
+  CGFloat left = NSMinX (rect) - NSMinX (bounds);
+  CGFloat bottom = scroll.isFlipped ? NSMaxY (bounds) - NSMaxY (rect) : NSMinY (rect) - NSMinY (bounds);
   NSMutableData *data = [NSMutableData dataWithLength:4 * w * h];
   CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
   CGContextRef ctx = CGBitmapContextCreate (data.mutableBytes, w, h, 8, 4 * w,
       space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
   CGColorSpaceRelease (space);
   if (!ctx) return nil;
-  CGContextDrawImage (ctx, CGRectMake (0, 0, w, h), rep.CGImage);
+  CGContextDrawImage (ctx, CGRectMake (-round (left * scale), -round (bottom * scale),
+                                      rep.pixelsWide, rep.pixelsHigh), rep.CGImage);
   CGContextRelease (ctx);
   return data;
 }
@@ -153,7 +161,7 @@ pixels (NSView *v, NSInteger *width, NSInteger *height)
 // Sample the exact glyph bounds, so all-one-color draws cannot pass
 // simply because the attributed string contains the right attributes.
 static BOOL
-hasInk (NSTextView *v, NSString *token, NSColor *color)
+hasInkInFrame (NSTextView *v, NSString *token, NSColor *color, BOOL composite)
 {
   NSRange text = [v.string rangeOfString:token];
   if (!text.length) return NO;
@@ -164,7 +172,7 @@ hasInk (NSTextView *v, NSString *token, NSColor *color)
   bounds = NSOffsetRect (bounds, origin.x - viewport.origin.x, origin.y - viewport.origin.y);
   CGFloat scale = v.window.backingScaleFactor;
   NSInteger width, height;
-  NSData *bytes = pixels (v, &width, &height);
+  NSData *bytes = pixels (v, &width, &height, composite);
   if (!width || !height || bytes.length != 4 * width * height) return NO;
   NSColor *c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
   int r = lround (c.redComponent * 255), g = lround (c.greenComponent * 255), b = lround (c.blueComponent * 255);
@@ -180,14 +188,22 @@ hasInk (NSTextView *v, NSString *token, NSColor *color)
   return NO;
 }
 
+static BOOL
+hasInk (NSTextView *v, NSString *token, NSColor *color)
+{
+  if (!draftView (v)) return hasInkInFrame (v, token, color, NO);
+  return hasInkInFrame (v, token, color, YES)
+    && (![v valueForKey:@"metalMetrics"] || hasInkInFrame (v, token, color, NO));
+}
+
 // Check the middle of the Solarized Light bar in the actual BGRA frame.
 static BOOL
-hasCaptureCaret (NSTextView *v, NSRect caret)
+hasCaretInFrame (NSTextView *v, NSRect caret, BOOL composite)
 {
   NSRect viewport = NSIntersectionRect (v.bounds, v.visibleRect);
   CGFloat scale = v.window.backingScaleFactor;
   NSInteger width, height;
-  NSData *bytes = pixels (v, &width, &height);
+  NSData *bytes = pixels (v, &width, &height, composite);
   NSInteger x = floor ((NSMidX (caret) - NSMinX (viewport)) * scale);
   NSInteger y = floor ((NSMidY (caret) - NSMinY (viewport)) * scale);
   if (bytes.length != 4 * width * height || x < 0 || x >= width || y < 5 || y + 5 >= height) return NO;
@@ -197,6 +213,13 @@ hasCaptureCaret (NSTextView *v, NSRect caret)
       if (abs (px[0] - 0x75) > 3 || abs (px[1] - 0x6e) > 3 || abs (px[2] - 0x58) > 3) return NO;
     }
   return YES;
+}
+
+static BOOL
+hasCaptureCaret (NSTextView *v, NSRect caret)
+{
+  return hasCaretInFrame (v, caret, YES)
+    && (![v valueForKey:@"metalMetrics"] || hasCaretInFrame (v, caret, NO));
 }
 
 // A four-digit number reaches the left half of the gutter. A single
@@ -226,7 +249,7 @@ capture (NSView *v, NSString *name)
   if (!getenv ("CHEZ_TEST_SNAPSHOT_DIR")) return;
   NSString *dir = [NSString stringWithUTF8String:getenv ("CHEZ_TEST_SNAPSHOT_DIR")];
   NSInteger width, height;
-  NSData *bytes = pixels (v, &width, &height);
+  NSData *bytes = pixels (v, &width, &height, draftView (v));
   if (bytes.length != 4 * width * height || !width) exit (9);
   CGDataProviderRef data = CGDataProviderCreateWithCFData ((__bridge CFDataRef)bytes);
   CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
@@ -1020,6 +1043,7 @@ checkCaptureUI (void)
           NSScrollView *scroll = v.enclosingScrollView;
           REQUIRE (scroll.hasHorizontalRuler && scroll.rulersVisible);
           NSRulerView *guide = scroll.horizontalRulerView;
+          if (@available (macOS 14.0, *)) REQUIRE (guide.clipsToBounds);
           NSString *header = [[guide valueForKey:@"lines"] componentsJoinedByString:@" "];
           REQUIRE ([header containsString:@"C-c C-c finish"] && [header containsString:@"C-c C-k abort"]);
           REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (prefix.length, 0)));
@@ -1054,7 +1078,7 @@ checkCaptureUI (void)
         break;
       case 5:
         REQUIRE (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
-        REQUIRE (hasInk (v, @"中文", v.selectedTextAttributes[NSBackgroundColorAttributeName]));
+        if (!hasInk (v, @"中文", v.selectedTextAttributes[NSBackgroundColorAttributeName])) return;
         v.selectedRange = NSMakeRange (typed.length, 0);
         key (w, @"c", 8, NSEventModifierFlagControl);
         key (w, @"c", 8, NSEventModifierFlagControl);
@@ -1307,10 +1331,13 @@ checkOrgEditingUI (void)
           if (!scroll.rulersVisible || !scroll.hasHorizontalRuler) return;
           NSRulerView *guide = scroll.horizontalRulerView;
           REQUIRE ([guide isKindOfClass:NSClassFromString (@"CFTableRuler")]);
+          if (@available (macOS 14.0, *)) REQUIRE (guide.clipsToBounds);
           NSArray *lines = [guide valueForKey:@"lines"];
           if (lines.count != 2) return;
           REQUIRE ([lines[0] containsString:@"Title"] && [lines[1] containsString:@"中国计划 110"]);
           REQUIRE (NSHeight (guide.frame) > 2 * v.font.pointSize);
+          REQUIRE (hasInkInFrame (v, @"中国计划 110", attribute (v, @"中国计划 110",
+                                   NSForegroundColorAttributeName) ?: v.textColor, YES));
           capture (v, @"org-table-guides.png");
           v.selectedRange = NSMakeRange (0, 0);
           [v scrollRangeToVisible:v.selectedRange];

@@ -54,9 +54,9 @@ for every drawable inside a scrolling text view, even while a control
 layer in the same clip view presented frames. GPU readback alone passed
 in both cases.
 
-Org capture uses AppKit for the draft so that an old Metal frame cannot
-cover new input. Other panes keep their renderer. The draft follows the
-current renderer preference again when capture ends.
+Org capture keeps the configured renderer. The horizontal guide and
+line-number gutter clip their drawing to their own bounds, including
+when AppKit invalidates the entire scroll view.
 
 During Org capture the insertion bar is two points wide. The theme
 supplies its color. The bar stays visible while the editor retains first
@@ -155,14 +155,15 @@ below the source. The split cases cover a Task, a blank Plain capture
 and one with the caret on a new line after a label. They check that
 the source receives the new text without moving its point. `C-c c t`
 exercises the single-pane option. All check the narrowed view, header,
-marked text, save and return. Metal runs also read the caret and any
-template glyphs from the rendered frame.
+marked text, save and return. The test draws the enclosing scroll view,
+including its rulers, before sampling the caret, template, committed
+Chinese text and selection. Metal runs also sample the GPU frame.
 
 With `CHEZ_TEST_SNAPSHOT_DIR` set, the check saves separate
 `org-capture-*-layout.png` drawings of the fixture window contents,
 including the header and surrounding panes. These are offscreen AppKit
-drawings. Use the Metal `*-body.png` readbacks to inspect actual caret
-pixels. A timeout logs focus, selection and viewport details and saves
+drawings. The `*-body.png` and `*-typed.png` images crop the scroll view
+to the draft before and after typing. A timeout logs focus, selection and viewport details and saves
 the current layout as `*-timeout.png` if the window exists.
 
 ## Timing one key and its first changed frame

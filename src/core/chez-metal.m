@@ -553,20 +553,11 @@ static int requested = -1;
   canvas = nil;
   failed = NO;
   metal = nil;
-  enabled = !self.captureDraft && CFMetalTextView.rendererMode != 0;
+  enabled = CFMetalTextView.rendererMode != 0;
   verify = CFMetalTextView.rendererMode == 2;
   if (enabled) self.wantsLayer = YES;
   [self updateRedrawPolicy];
   self.needsDisplay = YES;
-}
-
-// Keep the narrowed draft and its input on the same TextKit backing.
-// Detach any opaque drawable left by the previous document in this pane.
-- (void)setCaptureDraft:(BOOL)value
-{
-  if (_captureDraft == value) return;
-  _captureDraft = value;
-  [self applyRendererMode];
 }
 
 // The glyph-only stream cannot encode arbitrary image pixels. Use the
