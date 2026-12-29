@@ -67,7 +67,12 @@ write_all (HANDLE handle, const char *data, size_t length)
     {
       DWORD written = 0;
       DWORD count = length < 65536 ? DWORD (length) : 65536;
-      if (!WriteFile (handle, data, count, &written, nullptr) || !written) return false;
+      if (!WriteFile (handle, data, count, &written, nullptr)) return false;
+      if (!written)
+        {
+          SetLastError (ERROR_WRITE_FAULT);
+          return false;
+        }
       data += written;
       length -= written;
     }

@@ -2903,6 +2903,11 @@ until you can save. The editor still attempts the other drafts. If
 someone else replaced a draft, set it aside before retrying. Save All
 reports how many files reached disk before it stopped.
 
+On Windows the editor also checks the temporary file's length after
+flushing and closing it. If that length differs from the encoded text,
+the save stops with `cannot write file`. The original stays in place
+and the buffer remains modified. Retry after checking available space.
+
 After an interrupted replacement, a single draft for the old disk
 revision can already match the saved file. Rev Emacs checks the full
 text against a second disk read before clearing that redundant copy.

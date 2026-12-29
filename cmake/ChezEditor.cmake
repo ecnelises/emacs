@@ -267,6 +267,17 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND WIN32)
+  add_library(windows-save-probe MODULE test/core/windows-save-probe.cpp test/core/windows-save-probe.def)
+  target_compile_features(windows-save-probe PRIVATE cxx_std_23)
+  target_include_directories(windows-save-probe PRIVATE "${chez_zlib}")
+  target_compile_definitions(windows-save-probe PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE
+    _WIN32_WINNT=0x0A00)
+  target_link_libraries(windows-save-probe PRIVATE emacs_core "${chez_zlib}/zlib.lib" rpcrt4 advapi32 bcrypt user32)
+  add_test(NAME core.windows-save-quota COMMAND "${CMAKE_COMMAND}"
+    "-DEDITOR=$<TARGET_FILE:emacs>" "-DSHARE=${chez_share}" -DPROBE=save-failures
+    "-DSAVE_PROBE=$<TARGET_FILE:windows-save-probe>"
+    -P "${PROJECT_SOURCE_DIR}/test/core/recovery-processes.cmake")
+  set_tests_properties(core.windows-save-quota PROPERTIES TIMEOUT 60)
   add_test(NAME core.minibuffer COMMAND "$<TARGET_FILE:emacs>" --script
     "${PROJECT_SOURCE_DIR}/test/core/minibuffer.scm" "${PROJECT_SOURCE_DIR}/scheme")
   # The embedded runtime exports the same entry points as chez_text.

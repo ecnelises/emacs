@@ -1,0 +1,6 @@
+EXPORTS
+    cf_test_save_fault
+    cf_file_save
+    cf_file_prepare
+    cf_file_publish
+    cf_file_discard

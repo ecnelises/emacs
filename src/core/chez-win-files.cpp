@@ -174,8 +174,7 @@ struct Temporary
   bool flush ()
   {
     if (!FlushFileBuffers (file.value)) return false;
-    file.reset ();
-    return true;
+    return CloseHandle (file.release ()) != FALSE;
   }
   int move_to (const fs::path &destination)
   {
@@ -491,7 +490,8 @@ struct PreparedSave
 
   static int write_error (DWORD code)
   {
-    if (code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL || code == ERROR_DISK_QUOTA_EXCEEDED)
+    if (code == ERROR_DISK_FULL || code == ERROR_HANDLE_DISK_FULL
+        || code == ERROR_DISK_QUOTA_EXCEEDED || code == ERROR_DISK_RESOURCES_EXHAUSTED)
       return -3;
     return code == ERROR_FILE_TOO_LARGE ? -4 : -1;
   }
@@ -501,7 +501,8 @@ struct PreparedSave
     if (!temp.file) return write_error (temp.error);
     if (!rev::win::write_all (temp.file.value, text, len) || !temp.flush ())
       return write_error (GetLastError ());
-    if (!staged.read (open_path (temp.path)) || staged.kind () != 1) return -1;
+    if (!staged.read (open_path (temp.path)) || staged.kind () != 1
+        || staged.size () != len) return -1;
     ready = true;
     if (operation == 0 || operation == 2)
       {
