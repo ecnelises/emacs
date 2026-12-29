@@ -120,6 +120,16 @@ python3 test/core/save-full.py out/daily/revemacs out/daily/share/chez-emacs
 WSL Debian 已分别把正文、草稿以及两者放到小盘上，复查实际空间耗尽时
 的错误、原文、旧草稿、其他文件的保存状态、另存和临时文件清理。
 
+macOS 可用以下命令复测。脚本创建两个临时 APFS 稀疏镜像，分别写满
+128 MiB 容器和 2 GiB 容器中的 32 MB 配额卷。每次只填充新建的测试卷，
+退出时卸载。macOS 27.3.1 arm64 上两种限制都返回 ENOSPC，正文、草稿、
+两者同时写满三种布局均通过。另测正文保存失败后退出，释放占位文件，
+重启从草稿恢复并保存到原路径。配额是 APFS 卷配额，未测按用户限额。
+
+~~~sh
+python3 test/core/save-apfs.py out/daily/revemacs out/daily/share/chez-emacs
+~~~
+
 ## P1 优先补可复用的扩展能力
 
 ### D　Scheme 扩展能否独立交付
