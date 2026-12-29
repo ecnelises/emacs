@@ -47,7 +47,8 @@ with TemporaryDirectory() as tmp:
         check(undo + click(1, 1) * 3 + b"!", "!last")
         check(undo + click(6, 1) * 2 + b"\x1bw" + mouse(5, 2, 1), original + "café")
     with editor(root / "tasks.org", "* Parent\n- [ ] Review\n* Last\n") as (send, check):
-        check(click(4, 2), "* Parent\n- [X] Review\n* Last\n")
+        # Two virtual columns precede the checkbox list.
+        check(click(6, 2), "* Parent\n- [X] Review\n* Last\n")
         check(undo + click(1, 1) + b"\t" + click(3, 2) + b"!", "* Parent\n- [ ] Review\n* !Last\n")
     lines = [f"line {n}\n" for n in range(60)]
     with editor(path, "".join(lines)) as (send, check):

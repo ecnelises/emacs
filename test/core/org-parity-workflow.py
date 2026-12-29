@@ -104,8 +104,8 @@ with TemporaryDirectory() as tmp:
            "** Also\n* Footnotes\n* Z\n<2024-02-29 Thu> [2024-02-29 Thu 17:25-18:30 +1w]\n")
     with editor(path, raw, extra) as (send, check):
         frame = send(b"\x03;s", b"Syntax colors off").decode()
-        for expected in ("* 1 A", "** 1.1 B", "*** C", "* TODO COMMENT hidden",
-                         "** I", "* Y :skip:", "* WithProperty", "** Also", "* Footnotes", "* 2 Z",
+        for expected in ("* 1 A", "  * 1.1 B", "    * C", "* TODO COMMENT hidden",
+                         "  * I", "* Y :skip:", "* WithProperty", "  * Also", "* Footnotes", "* 2 Z",
                          "<2024年2月29日> [2024-02-29 05:25PM-18:30 +1w]"):
             assert expected in frame, (expected, frame)
         check(b"",raw)

@@ -32,10 +32,14 @@ with TemporaryDirectory() as tmp:
                 f"* DONE Done {stamp(0)}\n* COMMENT Ignore {stamp(0)}\n"
                 f"* Archive :ARCHIVE:\n** TODO Old {stamp(0)}\n"
                 f"* Notes\n#+begin_src\n* TODO Hidden {stamp(0)}\n#+end_src\n")
+    # Put the body on a different row from the agenda preview. With Org
+    # indentation both have four spaces and the terminal can reuse the row.
     data = ("#+TODO: NEXT(n) WAITING(w) | DONE(d) CANCELLED(c)\n#+FILETAGS: :team:\n"
-            "* Project :work:\n** NEXT Release\nunique paragraph\n** CANCELLED Skip\n")
+            "* Project :work:\n** NEXT Release\n\nunique paragraph\n** CANCELLED Skip\n")
     other.write_text(data)
-    with editor(path, original) as (send, check):
+    # Near month end the selected entry may scroll the Month heading
+    # above a 20-row viewport. Keep the whole calendar in this fixture.
+    with editor(path, original, size=(52, 132)) as (send, check):
         send(b"\x03Wa", b"Agenda  [a]")
         send(b"t", b"Open tasks   4 matches")
         send(b"q\x03Wo", b"Open TODOs")
