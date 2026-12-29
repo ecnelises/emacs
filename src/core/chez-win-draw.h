@@ -19,6 +19,7 @@ class EditorSurface;
 class Canvas : public desktop::Panes<EditorSurface>
 {
   friend class EditorSurface;
+  friend struct CanvasProbe;
   Microsoft::WRL::ComPtr<ID2D1Factory> d2d;
   Microsoft::WRL::ComPtr<IDWriteFactory> fonts;
   Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> target;
@@ -58,6 +59,15 @@ class EditorSurface
     size_t scalar (UINT32 offset) const;
   };
   struct Run { Layout shape; UINT32 cursor, length; };
+  // Valid only for the current batch of rows on this render target.
+  struct CaretFrame
+  {
+    size_t row, line;
+    float scroll;
+    int x, y, width, height;
+    bool operator== (const CaretFrame &) const = default;
+  };
+  std::optional<CaretFrame> painted;
 
   Canvas &canvas;
   std::array<Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>, 19> inks;
@@ -78,7 +88,7 @@ class EditorSurface
   Layout layout (const std::wstring &s) const;
   void paint_header (float width);
   void paint_welcome ();
-  void paint_pane (HWND window, bool selected);
+  void paint_pane (HWND window, bool selected, bool caret_only);
   void decorate (Row &row);
   void fill (D2D1_RECT_F rect, D2D1_COLOR_F color);
   void label (std::wstring_view s, IDWriteTextFormat *format, D2D1_RECT_F rect,

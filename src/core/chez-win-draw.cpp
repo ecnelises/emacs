@@ -105,6 +105,7 @@ EditorSurface::appearance (const wchar_t *family, int size, int weight, int line
                            int theme, const uint8_t *rgb)
 {
   staged.invalidate ();
+  painted.reset ();
   digits = width_digits;
   numbers = line_numbers;
   cursor_type = cursor;
@@ -175,7 +176,8 @@ Canvas::create_target (HWND window)
   auto props = D2D1::RenderTargetProperties ();
   props.dpiX = props.dpiY = dpi;
   if (FAILED (d2d->CreateHwndRenderTarget (props,
-                                          D2D1::HwndRenderTargetProperties (window, {UINT32 (rect.right), UINT32 (rect.bottom)}),
+                                          D2D1::HwndRenderTargetProperties (window, {UINT32 (rect.right), UINT32 (rect.bottom)},
+                                                                            D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS),
                                           target.GetAddressOf ())))
     return false;
   if (SUCCEEDED (target->CreateSolidColorBrush (D2D1::ColorF (0), brush.GetAddressOf ())))
@@ -185,6 +187,7 @@ Canvas::create_target (HWND window)
       logo.Reset ();
       for (auto &[id, pane] : visible)
         {
+          pane->painted.reset ();
           for (auto &ink : pane->inks) ink.Reset ();
           for (auto &row : pane->rows) row.decorated = false;
         }
@@ -197,6 +200,7 @@ Canvas::create_target (HWND window)
 void
 Canvas::resized (HWND window)
 {
+  for (auto &[id, pane] : visible) pane->painted.reset ();
   if (target)
     {
       RECT rect {};
@@ -270,6 +274,7 @@ EditorSurface::decorate (Row &row)
 void
 EditorSurface::publish_rows ()
 {
+  painted.reset ();
   staged.publish (rows);
   pan (0);
 }
@@ -564,7 +569,7 @@ EditorSurface::draw_marks (const Row &row, float y)
 }
 
 void
-EditorSurface::paint_pane (HWND window, bool selected)
+EditorSurface::paint_pane (HWND window, bool selected, bool caret_only)
 {
   D2D1_SIZE_F dims {float (box.width), float (box.height)};
   auto ink = D2D1::ColorF (colors[0]), paper = D2D1::ColorF (colors[1]);
@@ -574,6 +579,9 @@ EditorSurface::paint_pane (HWND window, bool selected)
   auto chrome = blend (paper, ink, 0.045f);
   auto active = caret_row ();
   float bottom = std::max (0.0f, dims.height - footer);
+  // The top rule and its intersection with the gutter stay unchanged.
+  if (caret_only)
+    canvas.target->PushAxisAlignedClip ({0, bottom + 3, dims.width, dims.height}, D2D1_ANTIALIAS_MODE_ALIASED);
   fill ({0, 0, dims.width, dims.height}, paper);
   fill ({0, bottom, dims.width, dims.height}, chrome);
   fill ({0, bottom, dims.width, bottom + 1}, edge);
@@ -583,9 +591,20 @@ EditorSurface::paint_pane (HWND window, bool selected)
   label (message, canvas.ui.Get (), {dims.width * 0.50f + 4, bottom + 6, dims.width - 14, dims.height}, accent, true);
 
   float left = text_left (), origin = left - offset_x;
-  if (numbers) fill ({0, 0, gutter (), bottom}, chrome);
+  if (caret_only)
+    {
+      canvas.target->PopAxisAlignedClip ();
+      // Use the text clip for the original fills too. The gutter is
+      // unchanged and its antialiased edges may span adjacent rows.
+      float y = top_padding + float (*active) * row_height;
+      canvas.target->PushAxisAlignedClip ({left, y, dims.width, std::min (bottom, y + row_height)},
+                                           D2D1_ANTIALIAS_MODE_ALIASED);
+      fill ({0, 0, dims.width, dims.height}, paper);
+    }
+  if (numbers && !caret_only) fill ({0, 0, gutter (), bottom}, chrome);
   for (size_t i = 0; i < rows.size (); ++i)
     {
+      if (caret_only && i != *active) continue;
       float y = top_padding + float (i) * row_height;
       if (y >= bottom) break;
       auto &row = rows[i];
@@ -594,7 +613,7 @@ EditorSurface::paint_pane (HWND window, bool selected)
       if (focused)
         fill ({numbers ? gutter () : 0, y, dims.width, std::min (bottom, y + row_height)},
               blend (paper, ink, 0.045f));
-      if (numbers && numbers != 3)
+      if (numbers && numbers != 3 && !caret_only)
         {
           auto color = row.diagnostic ? D2D1::ColorF (colors[row.diagnostic == 2 ? 6 : 8])
                                       : focused ? accent : muted;
@@ -647,6 +666,7 @@ EditorSurface::paint_pane (HWND window, bool selected)
         }
       canvas.target->PopAxisAlignedClip ();
     }
+  if (caret_only) canvas.target->PopAxisAlignedClip ();
   if (selected && canvas.welcome.visible && composition.empty ()) paint_welcome ();
 }
 
@@ -654,20 +674,35 @@ void
 Canvas::paint (HWND window)
 {
   if (!focused || !create_target (window)) return;
+  // Moving within a line changes its caret and the status text. Keep
+  // the other rows, especially expensive color glyphs, on the target.
+  // Compare against the last successful paint, not the last key event.
+  std::optional<EditorSurface::CaretFrame> next;
+  if (visible.size () == 1 && !welcome.visible && focused->mark < 0 && focused->composition.empty ())
+    if (auto row = focused->caret_row ())
+      {
+        auto &b = focused->box;
+        next = {*row, focused->current_line, focused->offset_x, b.x, b.y, b.width, b.height};
+      }
+  bool caret_only = next && next == focused->painted;
+  for (auto &[id, pane] : visible) pane->painted.reset ();
   auto &colors = focused->colors;
   target->BeginDraw ();
-  target->Clear (blend (D2D1::ColorF (colors[1]), D2D1::ColorF (colors[0]), .25f));
+  if (!caret_only)
+    target->Clear (blend (D2D1::ColorF (colors[1]), D2D1::ColorF (colors[0]), .25f));
   focused->paint_header (target->GetSize ().width);
   for (auto &[id, surface] : visible)
     {
       const auto &box = surface->box;
       target->SetTransform (D2D1::Matrix3x2F::Translation (float (box.x), float (box.y)));
       target->PushAxisAlignedClip ({0, 0, float (box.width), float (box.height)}, D2D1_ANTIALIAS_MODE_ALIASED);
-      surface->paint_pane (window, surface.get () == focused);
+      surface->paint_pane (window, surface.get () == focused, caret_only);
       target->PopAxisAlignedClip ();
     }
   target->SetTransform (D2D1::Matrix3x2F::Identity ());
-  if (target->EndDraw () == D2DERR_RECREATE_TARGET)
+  auto result = target->EndDraw ();
+  if (result == S_OK) focused->painted = next;
+  if (result == D2DERR_RECREATE_TARGET)
     {
       brush.Reset ();
       target.Reset ();

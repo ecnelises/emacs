@@ -56,6 +56,18 @@ Linux 用 40 ms 和 80 ms 两档延迟另测请求未送达、写入后回复丢
 `core.gtk-gui` 用 GTK 的 Unicode 输入在预编辑时切换视图，再检查
 `C-u 3` 后确认一次“中”只写入一个字。输入法候选窗的位置仍需在实机验证。
 
+`core.windows-motion` 在 96、120、144、168、192 DPI 下读回 Direct2D
+绘制的像素。比较同一行移动到行首、行尾和强制重绘后的画面，再核对
+选区显示、取消和换行后的结果。单窗格内只有光标移动时，沿用其他行
+的像素。选区、输入法预编辑、水平滚动位置变化和新提交的行会触发全绘。
+
+Windows x64 Release 下将 `** TODO 测试 example project 😀 [#A] :tag:`
+重复 3,500 行，末行不带换行。用默认配置从桌面端的 `input-key` 依次发送
+`C-end`、`home`、`end`、`C-home`，每次处理到原生事件队列排空。
+预热一轮后取六轮中 12 次行内移动的中位数，从 59.3 ms 降到 3.8 ms。
+对照同机约 3,000 行的 `scheme/DAILY.md`，从 1.3 ms 降到 0.9 ms。
+计时不含物理键盘事件和合成器呈现，也不代表跳到文件头尾的延迟。
+
 TextKit 负责排版和输入，Metal 默认绘制。先用同一文档切换 `M-x metal-mode`，用 `M-x renderer-status` 核对实际路径。对照 [现有 GPU 测试](METAL.md) 和 test/core/chez-ui.m。
 
 - macOS 捕获专项测试设置 `CHEZ_TEST_SNAPSHOT_DIR` 后，分别保留 AppKit 窗口内容布局图和 Metal 正文读回图。用前者检查分窗与标题，用后者检查光标。继续在窄窗、不同字号和行号设置下检查两行提示、点击命中与退出后的恢复。

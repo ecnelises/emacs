@@ -307,6 +307,12 @@ if(BUILD_TESTING AND WIN32)
   target_compile_features(windows-gui-test PRIVATE cxx_std_23)
   target_include_directories(windows-gui-test PRIVATE src/core)
   target_compile_definitions(windows-gui-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  add_executable(windows-motion-test test/core/windows-motion.cpp src/core/chez-win-draw.cpp)
+  target_compile_features(windows-motion-test PRIVATE cxx_std_23)
+  target_include_directories(windows-motion-test PRIVATE src/core)
+  target_compile_definitions(windows-motion-test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  target_link_libraries(windows-motion-test PRIVATE d2d1 dwrite windowscodecs)
+  add_test(NAME core.windows-motion COMMAND windows-motion-test)
   add_test(NAME core.windows-gui COMMAND "${CMAKE_COMMAND}"
     "-DEDITOR=$<TARGET_FILE:emacs>" "-DPROBE=$<TARGET_FILE:windows-gui-test>"
     -P "${PROJECT_SOURCE_DIR}/test/core/windows-gui.cmake")
@@ -321,7 +327,7 @@ if(BUILD_TESTING AND WIN32)
   add_test(NAME core.windows-picker COMMAND "$<TARGET_FILE:windows-gui-test>"
     "$<TARGET_FILE:emacs>" "${PROJECT_SOURCE_DIR}/test/core/desktop-picker.scm" --picker "${chez_share}")
   set_tests_properties(core.windows-gui core.windows-gutters core.windows-project core.windows-picker
-    core.windows-window
+    core.windows-window core.windows-motion
     PROPERTIES RESOURCE_LOCK windows-display TIMEOUT 45)
 endif()
 
