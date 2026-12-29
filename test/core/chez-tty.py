@@ -162,6 +162,7 @@ with tempfile.TemporaryDirectory() as tmp:
         org = Path(tmp, f"preview-{protocol}.org")
         org.write_text("#+STARTUP: inlineimages\n[[file:pixel.bmp]]\n")
         opts = dict(env, REV_EMACS_TTY_GRAPHICS=protocol, REV_EMACS_SYNC_OUTPUT="1")
+        opts.pop("TMUX", None)
         with editor(org, greeting=begin, env=opts) as tty:
             frame = tty.expect(end)
             assert b"pixel.bmp" in frame
@@ -171,12 +172,43 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert b"\x1bP0;1;0q" in frame and b"#4;2;100;0;0" + b"~" * 24 in frame, frame
             else:
                 assert b"\x1b_G" not in frame and b"\x1bP" not in frame
+            preview = {"kitty": b"\x1b_Ga=T", "sixel": b"\x1bP0;1;0q"}.get(protocol)
+            if preview:
+                for size in ((20, 70), (32, 110)):
+                    tty.resize(*size)
+                    frame = tty.expect(end)
+                    assert begin in frame and b"pixel.bmp" in frame and preview in frame, frame
             tty.send(b"\x0e")
             edit = tty.expect(end)
             assert b"\x1b[2K" in edit and b"\x1b_Ga=T" not in edit and b"\x1bP" not in edit, edit
             if protocol == "kitty":
                 assert b"\x1b_Ga=d,d=I," in edit, edit
+            if preview:
+                tty.send(b"\x10")
+                restored = tty.expect(end)
+                assert begin in restored and preview in restored and b"pixel.bmp" in restored, restored
             tty.send(quit_keys)
+    # tmux forwards SIXEL before releasing synchronized text. An EL in
+    # that buffered text would wipe the image from the attached client.
+    org = Path(tmp, "preview-sixel.org")
+    opts = dict(env, REV_EMACS_TTY_GRAPHICS="sixel", REV_EMACS_SYNC_OUTPUT="1", TMUX="fixture")
+    with editor(org, greeting=begin, env=opts) as tty:
+        def expect_sample(col):
+            frame = tty.expect(end)
+            assert b"pixel.bmp" in frame and b"\x1bP" not in frame, frame
+            sample = tty.expect(b"\x1b\\\x1b8")
+            assert sample.startswith(f"\x1b7\x1b[2;{col}H\x1bP0;1;0q".encode()), sample
+        expect_sample(84)
+        tty.resize(20, 70)
+        expect_sample(64)
+        tty.send(b"\x05")  # Move on the first line. Do not resend row two.
+        tty.expect(end)
+        tty.send(b"\x0e")
+        edit = tty.expect(end)
+        assert b"\x1bP" not in edit and b"\x1b[2K" in edit, edit
+        tty.send(b"\x10")
+        expect_sample(64)
+        tty.send(quit_keys)
     if embedded and sys.platform != "darwin":
         # Simulate a login over SSH even on a developer's desktop.
         env = dict(os.environ, GDK_BACKEND="x11")

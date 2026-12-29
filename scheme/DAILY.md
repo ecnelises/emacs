@@ -127,7 +127,12 @@ or enable `M-x org-toggle-inline-images`. Move point off the image line.
 The preview appears at the right when there is space. The link remains
 readable. The prototype samples up to 16 uncompressed 24-bit BMP files
 beside the document, each at most 1 MiB. It sends 24 × 6 pixels per
-sample. Sixel uses eight colors. No changes to `init.scm` are needed.
+sample. Sixel uses eight colors. Resizing the terminal redraws the
+sample. Moving onto the link clears it for editing and moving away
+restores it. In a Sixel-capable tmux session, Rev sends the image
+after synchronized text so that the text refresh leaves the picture
+visible. Both tmux and the attached terminal need Sixel support.
+No changes to `init.scm` are needed.
 
 ### macOS application
 

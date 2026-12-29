@@ -36,6 +36,14 @@ Sixel、移动光标后清理图像。另在装有 tmux 的环境运行
 推入和弹出配对。两项检查都只观察输出字节。真实终端的像素、滚动和
 窗口缩放仍需单独验证。
 
+macOS 27.3.1 上直接启动 Kitty 和 Latterm 验证了八色 BMP 预览。
+另用支持 Sixel 的 tmux 3.8a，给 Latterm 客户端指定 `-T sixel`，在
+私有会话中设 `REV_EMACS_SYNC_OUTPUT=1 REV_EMACS_TTY_GRAPHICS=sixel`。
+最初 tmux 先转发图片，再把缓冲的清行命令发给终端，屏幕上只有链接。
+现将图片放在同步输出结束之后，用绝对行列定位并恢复光标。直连和经
+tmux 均核对了 80×25 → 70×20 → 110×32 的窗口像素，进入链接行时
+图片消失，离开后重新显示。`core.chez-tty` 另查输出顺序和不变行复用。
+
 [真实 OpenSSH 回归](REMOTE.md#real-openssh-checks) 已覆盖 Linux 客户端和
 Windows 原生客户端到 WSL Debian 的临时 C++ 工程。测试使用独立密钥和
 单次连接，涵盖 clangd 跨文件定义、编译错误跳转、远端冲突、只读快照和本地副本。

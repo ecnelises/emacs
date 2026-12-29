@@ -77,7 +77,7 @@
                           (when (>= (hashtable-size cache) 16) (hashtable-clear! cache))
                           (hashtable-set! cache path (cons stamp pixels))
                           pixels)))))))
-    (define (emit row col document items)
+    (define (emit row col document items . deferred)
       (when (and (positive? remaining) items (not (hashtable-contains? drawn row)))
         (let ((image (find (lambda (v) (and (> (vector-length v) 3) (eq? (vector-ref v 3) 'image))) items)))
           (when image
@@ -85,9 +85,17 @@
             (let ((pixels (sample document (vector-ref image 2))))
               (when pixels
                 (hashtable-set! drawn row #t)
-                (printf "\x1b;7\x1b;[~aG" col)
-                (if (eq? mode 'kitty) (kitty row pixels) (sixel pixels))
-                (display "\x1b;8")))))))
+                (if (and (pair? deferred) (car deferred) (eq? mode 'sixel))
+                    (vector-set! (car deferred) row
+                      (with-output-to-string
+                        (lambda ()
+                          (printf "\x1b;7\x1b;[~a;~aH" (+ row 1) col)
+                          (sixel pixels)
+                          (display "\x1b;8"))))
+                    (begin
+                      (printf "\x1b;7\x1b;[~aG" col)
+                      (if (eq? mode 'kitty) (kitty row pixels) (sixel pixels))
+                      (display "\x1b;8")))))))))
     (define (erase row line)
       ;; Sixel rows are erased by the editor's EL 2. Kitty placements
       ;; outlive text and require an explicit, image-specific deletion.
