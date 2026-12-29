@@ -342,6 +342,14 @@ The fixture runs the editor's project commands and Windows OpenSSH.
 This verifies the transport and editing state on one machine. It
 does not measure network latency or exercise graphical input.
 
+The 2026-12-29 run used Debian 13 on WSL, OpenSSH, clangd 19 and a
+40 ms delay per transfer. Both Linux checks passed, including lost
+uploads and lost acknowledgements. The Windows x64 client also passed
+the project check against the Linux helper, including navigation,
+save, build diagnostics, conflict review and undo. The Windows check
+does not inject both disconnect points. The macOS-to-Linux run remains
+open.
+
 The [save benchmark](REMOTE-BENCH.md) also times 20 diagnostic jumps
 between two open, small source files. A macOS arm64 Release run on
 2026-12-21 measured 16.76 ms median and 17.90 ms P95 from PTY input to

@@ -23,6 +23,18 @@
 | Magit 与工作树 | `core.git-review` 在主工作树保留暂存项，在另一个工作树审阅带中文的重命名、确认中改写索引、解决冲突 | 两种入口都展示原名和新名，拒绝过期操作，冲突不计入暂存数量，主工作树索引内容不变 |
 | Magit 冲突和分支 | 在补丁确认期间重命名分支或分离 HEAD。分别从冲突两侧保留文件和接受删除 | `core.git`、`core.git-review` 拒绝在旧分支上继续操作。暂存删除前若文件重新出现，保留磁盘和索引中的版本 |
 | Git 工作树 | `core.git-worktree` 在同一仓库创建两个工作树，访问含中文、空格和方括号的相对路径，在有修改、缩窄和干净状态下切换分支 | 只列出另一个工作树，分开读取索引，前两次不切换分支，最后只刷新目标工作树里的文件 |
+| 并行构建 | `core.build` 在 Make 的两个并行任务中穿插 Ninja 和 CMake 的输出 | 同名文件保留多个来源供选择，命令回显中的错误示例不产生诊断 |
+| 重命名冲突 | `core.git-review` 在关联工作树里让两侧分别改名，或一侧改名另一侧删除 | 展示原名与两侧结果。确认期间索引内容变化，即使状态字母相同也须重新审阅 |
+| 多工具审阅 | `core.mcp`、`core.protocol` 和 `core.proposal` 检查基准修订、人的未保存输入和两个工具的重叠修改 | 颠倒工具顺序不影响结果。冲突默认保留现有文本，选一项后可以一次撤销 |
+| 内存事务 | `core.chez-native` 让第二、第三个缓冲区分别在首次写入时失败 | 读者仍看到完整旧状态，释放副本后可以重试。检查文本和选区，不推断多文件落盘的原子性 |
+| Org 字段 | `core.org-field` 移动命名表格，编辑字段，计算跨表引用，再撤销和重开 | 表名引用仍有效，规范 Org 文本可重新载入 |
+
+在 WSL Debian 上，`core.chez-tty` 检查默认关闭图形、显式开启 Kitty 或
+Sixel、移动光标后清理图像。另在装有 tmux 的环境运行
+`python3 test/core/tty-tmux.py out/daily/revemacs`。tmux 3.5a 的
+`pipe-pane` 记录到四对同步输出标记，进入 shell、返回和退出时键盘模式
+推入和弹出配对。两项检查都只观察输出字节。真实终端的像素、滚动和
+窗口缩放仍需单独验证。
 
 [真实 OpenSSH 回归](REMOTE.md#real-openssh-checks) 已覆盖 Linux 客户端和
 Windows 原生客户端到 WSL Debian 的临时 C++ 工程。测试使用独立密钥和
@@ -290,3 +302,22 @@ cmake --build --preset daily --target check-emacs-metal
 ```
 
 每个功能先跑针对性用例，集成时跑全套。性能采样关闭截图、GPU 验证和调试层。最终交付按已验证、部分支持、缺失、有意差异、尚未验证分类，并给出当前最慢的三个操作及证据。
+
+### macOS 接手顺序
+
+1. 在图形会话中用 `daily` 构建。先运行下面的 [Capture 专项检查](METAL.md)，
+   对照分屏和复用窗口的截图。用 Solarized 再试中文输入、选择、保存与取消，
+   检查标尺是否遮挡正文、光标或选区。
+2. 用上文的 3,500 行 Org 样本和 `scheme/DAILY.md` 对照。分别记录物理
+   Home / End 与 `C-a` / `C-e` 的实际落点和耗时，区分行内移动和整页滚动。
+   关闭截图后分别用 Metal 和 AppKit 测试。Win32 的局部重绘只改了 Direct2D。
+3. 在 1× 和 2× 屏幕上混排 Org、行号与终端，检查缩放过程、输入法候选窗、
+   拖选与换窗后的第一键。另用隔离卷测配额耗尽，用独立 Linux 主机做
+   [OpenSSH 回归](REMOTE.md#real-openssh-checks)，单独记录跨机结果。
+
+```sh
+snapshots="$(mktemp -d)"
+echo "$snapshots"
+CHEZ_TEST_SNAPSHOT_DIR="$snapshots" CHEZ_UI_ONLY_CAPTURE=1 \
+  cmake --build --preset daily --target check-emacs-ui
+```

@@ -29,7 +29,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   `M-x indent-bars-mode` draws guides using the buffer's indentation.
   Local builds and tests can run in parallel in one project. The mode
   line shows progress. Use `C-x p B` to select a live or recent log.
-  Interleaved Make output prompts for a source when several files match.
+  Interleaved Make, Ninja and CMake output prompts for a source when
+  several files match.
   Error navigation follows Make, Ninja and CMake build directories,
   even after the log drops older directory messages.
   The selected log marks errors and warnings beside source line numbers.
@@ -39,6 +40,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Press `h` on a modified file in Magit status to review and stage hunks.
   Review both paths of a staged rename and resolve conflicts in a
   linked worktree without touching the primary checkout's index.
+  Magit shows both outcomes of competing renames and rename/delete
+  conflicts when Git can establish the original path.
   Hunk review rechecks the branch and commit. Magit can stage a
   resolved file or confirm an existing deletion in a modify/delete
   conflict.
@@ -66,10 +69,11 @@ cross-system SSH checks before extending the remote protocol. Use the
 
 ### 1. Reliable saves and desktop editing
 
-- Exhaust native user quotas on macOS and Windows in disposable volumes.
-  Fail writes before replacement and during publication. Verify original
-  bytes, dirty state, recovery data and a successful retry after freeing
-  space. Keep full-volume and quota failures separate in reports.
+- Reproduce the failures simulated by `core.windows-save-quota` on
+  disposable Windows and macOS volumes. Exhaust real user quotas and
+  fill volumes in separate runs. Check original bytes, dirty state,
+  recovery data and retry after restoring space, including failures
+  during publication.
 - On Cocoa, Win32 and GTK, mix Org and term panes, toggle line numbers,
   zoom and resize during composition. Check candidate placement against
   the caret, drag selection across lines and verify the focused pane
@@ -81,31 +85,32 @@ cross-system SSH checks before extending the remote protocol. Use the
 
 ### 2. Terminal protocols and rendering
 
-- Exercise [DEC 2026 and Kitty keyboard mode](scheme/DAILY.md#terminal-protocols)
-  with real terminals, multiplexers and attached sessions. Check balanced
-  frame boundaries, cancellation, shell handoff and restoration on exit.
-- Prototype Kitty graphics and Sixel independently. Bound image memory,
-  clear stale cells on scroll or resize and retain a text fallback.
+- [DEC 2026 and Kitty keyboard mode](scheme/DAILY.md#terminal-protocols)
+  have PTY and tmux checks for redraws, shell handoff and restoration.
+  Check physical presentation and terminal switching with attached clients.
+- Test the opt-in Kitty and Sixel Org thumbnail prototypes on real
+  terminals at different cell sizes. Verify palette, scrolling and
+  resizing before expanding the current BMP-only input support.
 - Measure native Metal overlays against current image presentation.
   Record long-session input latency, layout, GPU time and skipped frames
   by workload before choosing which source of jank to address.
 
 ### 3. Large projects, builds and review
 
-- Measure cold and warm time to the first selectable result over 100,000
-  paths. Compare order against a complete traversal and measure how long
-  cancellation takes while scanning and filtering.
-- Interleave Make, Ninja and CMake jobs under parallel Make. Track the
-  owning job and directory for each diagnostic. Ask on ambiguous paths.
-- Exercise competing renames and rename/delete conflicts in linked Git
-  worktrees. Show both paths and recheck the selected worktree's index
-  before applying a resolution.
+- Extend the [warm WSL measurements](scheme/AGENT-PLAN.md) to cold
+  starts and native desktop pickers over 100,000 paths. Compare order
+  with a complete traversal and time cancellation during both scanning
+  and filtering. Track first-key latency separately from time to open.
+- Keep the parallel Make, Ninja and CMake regression and the linked
+  worktree rename tests passing. Extend coverage to silent recipes and
+  merges with multiple bases. Avoid guessing a source without evidence.
 
 ### 4. Remote development
 
-- Run the [real OpenSSH checks](scheme/REMOTE.md#real-openssh-checks)
-  from macOS to Linux. Interrupt slow links before and after publication.
-  Check reconnect, verification and preservation of unsaved edits.
+- Repeat the [real OpenSSH checks](scheme/REMOTE.md#real-openssh-checks)
+  from macOS to Linux. Delayed loopback covers lost uploads and replies
+  on Linux and remote project operations from the native Windows client.
+  A separate Mac and Linux host are still needed for cross-host evidence.
 - Measure on-demand reads of large files and multiplexed requests.
   Evaluate server change notifications and offline reconciliation with
   divergent local and remote edits. Track Windows client gaps against
@@ -113,17 +118,18 @@ cross-system SSH checks before extending the remote protocol. Use the
 
 ### 5. Concurrent editing and document design
 
-- Extend MCP, editor RPC and proposals with a shared revision baseline.
-  Replay a human edit and two tool edits in different orders. Preserve
-  independent changes and review overlapping regions separately, with
-  author, base and proposed text visible. Recheck revisions on acceptance.
+- [MCP and proposal review](scheme/DAILY.md#local-clients) share a
+  revision baseline for a batch of attributed edits. Keep the independent
+  edits and conflict choices when a later writer changes the document
+  during review. Today a stale review must be opened again.
 - Explore live documents with native components and a canonical text or
   S-expression projection. Test round trips, undo and stable references.
   Keep richer Org export and formulas as concrete use cases.
-- Prototype copy-on-write workspaces with atomic rollback across buffers.
-  Inject a failure between edits and verify that no partial transaction
-  becomes visible. Define the multi-machine collaboration requirements
-  before choosing a distributed model. See the [design notes](scheme/VISION.md).
+- Verify copy-on-write rollback with larger workspace histories. The
+  three-buffer test injects failures between edits and checks that
+  partial transactions stay private. Exercise the
+  [multi-machine requirements](scheme/VISION.md) before choosing a
+  distributed model.
 
 ## Evidence and history
 
