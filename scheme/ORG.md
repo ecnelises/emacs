@@ -149,14 +149,24 @@ settings, use Scheme in `init.scm` before `profile-serve`.
 (set-default! 'org-timestamp-custom-formats '("%Y年%-m月%d日" . "%F %I:%M%p"))
 ```
 
-Use `M-x org-indent-mode` to show one star per heading and align the
-body with its title. Use `M-x org-hide-leading-stars-mode` for just the
-stars when indentation is off. The corresponding settings are
-`org-startup-indented` and `org-hide-leading-stars`. For one file, add
-`#+STARTUP: indent` or `#+STARTUP: hidestars`. These display options work
-in the terminal, Cocoa, Windows and GTK. They leave the saved text and
-clipboard contents unchanged. Existing indentation in the body is added
-to the virtual margin.
+Org now shows only the final star of each heading by default. Each level
+adds two display columns. Body text starts under the heading title, with
+any spaces in the file added to that margin. The terminal, Cocoa, Windows
+and GTK keep all stars in the saved text and on the clipboard.
+
+Toggle the display with `M-x org-indent-mode`. To see literal headings
+and margins in one file, use `#+STARTUP: noindent showstars`. To keep
+only the last star without indenting the body, use `#+STARTUP: noindent
+hidestars` or toggle `M-x org-hide-leading-stars-mode` with indent mode off.
+
+Profiles that already set `org-startup-indented` keep their choice. To
+restore the old default or use physical `org-adapt-indentation` margins,
+put this in `init.scm` before `profile-serve`.
+
+```scheme
+(import (cf extensions))
+(set-default! 'org-startup-indented #f)
+```
 
 ### Visibility commands
 

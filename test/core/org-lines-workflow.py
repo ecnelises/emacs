@@ -112,7 +112,7 @@ with TemporaryDirectory() as tmp:
     errors = []
     for source, kind, expected in fixtures:
         left, _, right = source.partition("|")
-        extra = {"adapt": "(set-default! 'org-adapt-indentation #t)",
+        extra = {"adapt": "(set-default! 'org-startup-indented #f) (set-default! 'org-adapt-indentation #t)",
                  "keep": "(set-default! 'org-auto-align-tags #f)"}.get(kind, "")
         with editor(path, left + right, options + extra) as (send, check):
             command = {"raw": b"\n", "join": b"\x1b^", "next": b"\x15\x1b^"}.get(kind, b"\r")

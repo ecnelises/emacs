@@ -498,7 +498,7 @@
                 '(org-table-formula-constants)
                 '(org-publish-project-alist)
                 '(constants-unit-system . SI)
-                '(org-startup-indented . #f)
+                '(org-startup-indented . #t)
                 '(org-link-descriptive . #t)
                 '(org-startup-with-link-previews . #f)
                 '(org-startup-with-latex-preview . #f)

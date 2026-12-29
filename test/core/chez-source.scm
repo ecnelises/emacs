@@ -811,6 +811,13 @@
     (check (not (cdr (assq 'org-startup-with-latex-preview settings))))
     (check (eq? (cdr (assq 'constants-unit-system settings)) 'SI))))
 
+;; Incomplete input should not expose all stars or turn source into headings.
+(let* ((s "* A\n:PROPERTIES:\n** B\n#+begin_src text\n*** literal\n")
+       (index (org-layout (org-display-scan s) #t #f #f #f 2)))
+  (check (rejects? (lambda () (org-scan s))))
+  (check (equal? (vector-map hidden-stars index) '#(0 1)))
+  (check (equal? (vector-map body-pad index) '#(2 4))))
+
 ;; org-indent-add-properties and org-num-mode in Org 9.8.13, including skipped levels.
 (let* ((rows (org-scan "pre\n* One\nbody\n*** Three\nbody\n***** Five\ntext\n*** Next\n* Two\n** Third\nbody\n"))
        (index (org-layout rows #t #f #t #f 2))

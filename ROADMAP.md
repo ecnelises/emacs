@@ -10,8 +10,8 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
 - **Writing and planning.** [Org](scheme/ORG.md) includes agenda,
   folding, tables and archiving. [Capture](scheme/ORG.md#capture-and-refile)
   opens a narrowed indirect buffer below the source when space permits
-  and restores your windows on finish or abort. Hide leading stars or
-  align headings and body text without changing the file.
+  and restores your windows on finish or abort. Org shows one star per
+  heading and indents body text by default without changing the file.
   Browse XML elements in Imenu. The optional [nxml-tools](scheme/DAILY.md#xml-elements)
   package wraps selections, renames paired tags and expands selections
   from attribute values to enclosing elements.

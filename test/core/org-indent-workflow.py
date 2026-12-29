@@ -81,6 +81,7 @@ fixtures = [
 def options(policy):
     value = {"nil": "#f", "t": "#t", "headline-data": "'headline-data"}[policy]
     return ("(import (cf extensions)) (set-default! 'org-startup-folded 'showeverything) "
+            "(set-default! 'org-startup-indented #f) "
             f"(set-default! 'org-adapt-indentation {value})")
 
 

@@ -39,7 +39,7 @@ SCHEDULED: <2026-12-21 Mon>
 #+begin_src scheme
 (define (square x) (* x x))
 #+end_src
-#+STARTUP: show2levels indent num
+#+STARTUP: show2levels num
 #+STARTUP: descriptivelinks entitiespretty customtime shrink linkpreviews latexpreview
 \alpha + \beta \rightarrow \gamma
 $E=mc^2$

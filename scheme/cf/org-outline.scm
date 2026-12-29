@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Structural edits use scalar offsets into the original document.
 (library (cf org-outline)
-  (export org-checkbox org-checked? org-statistics-cookie
+  (export org-checkbox org-checked? org-statistics-cookie org-display-scan
           org-scan row-body row-level row-literal? row-source? row-properties? row-logbook? row-opener row-eol row-start
           org-row-at org-end org-parents org-pos org-title org-heading-name org-index org-newline org-task-state org-task-keywords org-task-sequences org-task-sequence org-task-next
           org-fold-ranges org-table-line? org-priority? org-priority-length org-list-marker (rename (depth org-heading-depth))
@@ -58,13 +58,18 @@
                              (string->list (substring s 1 (- n 1)))))
                (loop (+ i 1) i))
               (else (loop (+ i 1) start)))))))
-  (define (org-scan s)
+  (define (org-scan s) (scan s #f))
+  ;; Keep the outline stable while typing a drawer or block. Structural
+  ;; edits still require a complete document through org-scan.
+  (define (org-display-scan s) (scan s #t))
+  (define (scan s display?)
     (define n (string-length s))
     (let loop ((a 0) (stop #f) (rows '()))
       (let* ((lf (find-string s "\n" a))
              (b (if (and lf (> lf a) (char=? (string-ref s (- lf 1)) #\return))
                     (- lf 1) (or lf n)))
              (body (substring s a b))
+             (stop (if (and display? (equal? stop ":end:") (positive? (depth body))) #f stop))
              (line (trim-right (trim-left body)))
              (token (and (> (string-length line) 0) (memv (string-ref line 0) '(#\# #\:))
                          (string-downcase line)))
@@ -79,7 +84,7 @@
         (when (and (equal? stop ":end:") (> (depth body) 0))
           (error 'org "Heading inside an unclosed Org drawer"))
         (cond (lf (loop (+ lf 1) end (cons item rows)))
-              (end (error 'org (string-append "Unclosed Org block. Expected " end)))
+              ((and end (not display?)) (error 'org (string-append "Unclosed Org block. Expected " end)))
               (else (custom-drawers! (list->vector (reverse (cons item rows)))))))))
   (define (org-newline rows)
     (let ((eol (row-eol (vector-ref rows 0))))

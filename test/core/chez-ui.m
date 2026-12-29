@@ -1589,6 +1589,7 @@ cf_ui_test (void)
                    isEqual:@"1.1 "]);
         REQUIRE (fabs (title - left - 8 * cell) < 2);
         REQUIRE ([[v valueForKey:@"maskedStars"] containsIndex:child]);
+        REQUIRE (![[v valueForKey:@"maskedStars"] containsIndex:child + 1]);
         REQUIRE (!w.documentEdited);
         for (int i = 0; i < 3; ++i) key (w, @"u", 32, ctrl);
         key (w, @"\t", 48, 0);

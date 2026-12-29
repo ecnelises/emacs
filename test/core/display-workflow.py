@@ -48,13 +48,23 @@ with TemporaryDirectory() as tmp:
     print("Source colors survive threshold crossings, distant block edits, undo and long lines")
 
     path = root / "daily.org"
+    outline = "* One\ntext\n** Two\nbody\n*** Three\n  nested\n"
+    with editor(path, outline, greeting=b"\x1b[?1049h") as (send, check):
+        frame = re.sub(rb"\x1b\[[0-9;]*m", b"", send(b"", b"C-x C-s save"))
+        assert b"  * Two" in frame and b"    * Three" in frame and b"**" not in frame
+        assert b"    body" in frame and b"        nested" in frame
+        check(b"\x0e\x0e\x0e\x05!", outline.replace("body", "body!"))
+        check(undo, outline)
+    with editor(path, "#+STARTUP: noindent\n" + outline, greeting=b"\x1b[?1049h") as (send, check):
+        frame = send(b"", b"C-x C-s save")
+        assert b"*** Three" in frame and b"\x1b[2Kbody" in frame
     startup = "#+STARTUP: show2levels\r\n* One\r\nbody\r\n** Two\r\n*** Three\r\nend"
     with editor(path, startup) as (send, check):
         first = send(b"\x03;s", b"Syntax colors off")
-        assert b"** Two" in first and b"Three" not in first and b"body" not in first
+        assert b"  * Two" in first and b"Three" not in first and b"body" not in first
         assert b"Three" in send(b"\x15\x15\x15\t", b"All text visible")
         restored = send(b"\x15\x15\t", b"Startup visibility restored")
-        assert b"** Two" in restored and b"Three" not in restored
+        assert b"  * Two" in restored and b"Three" not in restored
         assert b"Three" in send(b"\x153\x1b[Z", b"Headings through level 3")
         send(b"\x05 fold\x1bxorg-cycle-set-startup-visibility\r", b"Startup visibility restored")
         send(b"\x03\x03", b"Major mode: org")
@@ -121,7 +131,7 @@ with TemporaryDirectory() as tmp:
         rolled = send(b"\t", b"Subtree folded")
         assert "…".encode() in rolled and b"* Next" in rolled and b"Child" not in rolled
         children = send(b"\t", b"Showing children")
-        assert b"body" in children and b"** Child" in children and b"child text" not in children
+        assert b"body" in children and b" * Child" in children and b"child text" not in children
         assert b"child text" in send(b"\t", b"Subtree expanded")
         send(b"\x1b[Z", b"Org overview")
         send(b"\x1b[Z", b"All headings")
@@ -154,7 +164,7 @@ with TemporaryDirectory() as tmp:
         check(undo, "| a|b |\n")
     print("Org TAB, global overview, navigation, search, table and CRLF passed")
     toggle = b"\x03;s"
-    fixture = ("#+Title: 日程📖\n#+STARTUP: literallinks\n* TODO 新建 [#A] :group:项目:\n"
+    fixture = ("#+Title: 日程📖\n#+STARTUP: literallinks noindent\n* TODO 新建 [#A] :group:项目:\n"
                "** Two\n*** Three\n**** Four\n:PROPERTIES:\n:ID: ABC\n:END:\n"
                "中文*加粗* /italic/ _line_ +strike+ ~code~ =mono= [[file:abc][link]]\n"
                "  - [X] Mark [1/2]\nDEADLINE: <2026-12-20 Sun>\n"
@@ -185,7 +195,7 @@ with TemporaryDirectory() as tmp:
         check(b"", fixture)
     with editor(path, "#+begin_example\n** Child\n#+end_example\n") as (send, check):
         # A change on a preceding line invalidates the cached lexical state.
-        assert b"\x1b[1m\x1b[38;5;30m** Child" in send(b"!", b"1:2")
+        assert b"\x1b[1m\x1b[38;5;30m * Child" in send(b"!", b"1:2")
         restored = send(undo, b"1:1")
         assert b"\x1b[38;5;30m** Child" in restored and b"\x1b[1m\x1b[38;5;30m** Child" not in restored
     with editor(path, "#+BEGIN_SRC python :results silent\nprint('Hi') # *not emphasis*\n"
@@ -195,9 +205,9 @@ with TemporaryDirectory() as tmp:
         frame = send(toggle, b"Syntax colors on")
         assert b"\x1b[38;5;28m'Hi'" in frame and b"# *not emphasis*" in frame
         assert b"2*3*4 snake_case_more \\*escaped* *unfinished" in frame
-        assert b"\x1b[1m\x1b[38;5;30m** Still visible" in frame
+        assert b"\x1b[1m\x1b[38;5;30m * Still visible" in frame
     with editor(path, "* Intro\n" + "lorem 字 🙂\n" * 55000 + "** Last\n") as (send, check):
-        assert b"\x1b[1m\x1b[38;5;30m** Last" in send(b"\x1b>", b"55003:1")
+        assert b"\x1b[1m\x1b[38;5;30m * Last" in send(b"\x1b>", b"55003:1")
         assert b"\x1b[1m\x1b[38;5;25m* Intro" in send(b"\x1b<", b"1:1")
     # Both delimiters are outside the paint window. Language coloring in
     # the middle of the block must survive a local edit and undo.
@@ -210,9 +220,9 @@ with TemporaryDirectory() as tmp:
     source = "#+BeGiN_Example\r\n" + "a🙂b\r\n" * 13500 + "** Pseudo\r\n#+END_example\r\n** Real\r\n"
     with editor(path, source) as (send, check):
         end = send(b"\x1b>", b"13505:1")
-        assert b"\x1b[2K\x1b[38;5;30m** Pseudo" in end and b"\x1b[1m\x1b[38;5;30m** Real" in end
+        assert b"\x1b[2K\x1b[38;5;30m** Pseudo" in end and b"\x1b[1m\x1b[38;5;30m * Real" in end
         send(b"\x1b<!", b"1:2")
-        assert b"\x1b[1m\x1b[38;5;30m** Pseudo" in send(b"\x1b>", b"13505:1")
+        assert b"\x1b[1m\x1b[38;5;30m * Pseudo" in send(b"\x1b>", b"13505:1")
         send(undo, b"1:1")
         assert b"\x1b[2K\x1b[38;5;30m** Pseudo" in send(b"\x1b>", b"13505:1")
     print("Org faces, inline styles, blocks, live customization, theme and large file passed")

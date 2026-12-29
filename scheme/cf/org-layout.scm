@@ -90,7 +90,7 @@
                (cond ((assoc key cache) => cdr)
                      (else
                       (let ((layout (guard (e (else '#()))
-                                      (org-layout (org-scan (view 'visible)) indent? hide? number? odd? step options))))
+                                      (org-layout (org-display-scan (view 'visible)) indent? hide? number? odd? step options))))
                         (set! cache (cons (cons key layout)
                                           (if (< (length cache) 4) cache (list-head cache 3))))
                         layout))))))))
