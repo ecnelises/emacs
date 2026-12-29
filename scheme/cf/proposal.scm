@@ -6,12 +6,12 @@
 (library (cf proposal)
   (export open-proposal! open-buffer-proposal! proposal-commands)
   (import (chezscheme) (cf changes) (cf text-edits) (cf change-review)
-          (cf files) (cf interactive) (cf json) (cf recovery))
+          (cf files) (cf interactive) (cf json) (cf recovery) (cf proposal-plan))
 
   (define-record-type proposal-file
-    (fields path id stamp disk dirty? base-text base-rev))
+    (fields path id stamp disk base-text base-rev))
   (define-record-type proposal-hunk
-    (fields file-index edit (mutable accepted?)))
+    (fields file-index edit authors original group (mutable accepted?)))
   (define-record-type proposal-state
     (fields title origin files hunks (mutable positions)))
 
@@ -102,7 +102,9 @@
     (emit (format "~a   ~a/~a hunks accepted across ~a file~a\n"
                   (proposal-state-title state) accepted-count n-hunks
                   n-files (if (= n-files 1) "" "s")))
-    (emit "SPC/t toggle   a accept all   u reject all   n/p move   C-c C-c apply   q cancel\n")
+    (emit (if (exists proposal-hunk-group (vector->list hunks))
+              "SPC choose   a accept independent   u clear   n/p move   C-c C-c apply   q cancel\n"
+              "SPC/t toggle   a accept all   u reject all   n/p move   C-c C-c apply   q cancel\n"))
     (do ((fi 0 (+ fi 1))) ((= fi n-files))
       (let* ((pf (vector-ref files fi))
              (base-text (proposal-file-base-text pf))
@@ -115,6 +117,10 @@
                 (emit (format "\nFile ~s\n" (proposal-file-path pf)))
                 (set! printed-header? #t))
               (vector-set! positions hi size)
+              (when (proposal-hunk-authors h)
+                (emit (format "~a  ~s  base ~s\n"
+                              (if (proposal-hunk-group h) "Conflict" "From")
+                              (proposal-hunk-authors h) (proposal-hunk-original h))))
               (let* ((edit (proposal-hunk-edit h))
                      (snap-b (snapshot (rewrite-text base-text (vector edit))))
                      (script (change-script snap-a snap-b))
@@ -175,9 +181,12 @@
               (set! total-size (+ total-size (string-length base-text)))
               (when (> total-size 8388608) (fail "Proposal sources exceed 8 Mi characters"))
               (let ((base-rev (content-id base-text)))
-                (when (and expected-rev (not (equal? expected-rev base-rev)))
+                (when (and expected-rev (not (shared-plan? raw-edits)) (not (equal? expected-rev base-rev)))
                   (fail (format "Stale revision for ~a" path)))
-                (let ((edits (normalize-edits base-text raw-edits)))
+                (let ((edits (if (shared-plan? raw-edits)
+                                 (concurrent-choices raw-edits base-text)
+                                 (map (lambda (e) (vector e #f #f #f))
+                                      (normalize-edits base-text raw-edits)))))
                   (set! total-edits (+ total-edits (length edits)))
                   (when (> total-edits 4096) (fail "Proposal exceeds 4096 edits"))
                   (when (pair? edits)
@@ -187,13 +196,15 @@
                                                   (and slot (ctx 'buffer-id slot))
                                                   (and slot (ctx 'stamp slot))
                                                   disk
-                                                  (and slot (ctx 'dirty? slot))
                                                   base-text
                                                   base-rev)
                               files-acc))
                       (for-each
                         (lambda (edit)
-                          (set! hunks-acc (cons (make-proposal-hunk fi edit #t) hunks-acc)))
+                          (let ((group (vector-ref edit 3)))
+                            (set! hunks-acc
+                              (cons (make-proposal-hunk fi (vector-ref edit 0) (vector-ref edit 1)
+                                                       (vector-ref edit 2) group (not group)) hunks-acc))))
                         edits))))))))
         file-specs)
       (show! ctx title (list->vector (reverse files-acc)) (list->vector (reverse hunks-acc)))))
@@ -204,10 +215,10 @@
   (define (open-buffer-proposal! ctx title edit)
     (let* ((i (ctx 'slot)) (path (absolute-path (ctx 'path))) (text (ctx 'view 'visible))
            (file (make-proposal-file path (ctx 'buffer-id i) (ctx 'stamp)
-                                     (file-version path) (ctx 'dirty? i) text (content-id text)))
+                                     (file-version path) text (content-id text)))
            (edits (normalize-edits text (list edit))))
       (show! ctx title (vector file)
-             (list->vector (map (lambda (e) (make-proposal-hunk 0 e #t)) edits)))))
+             (list->vector (map (lambda (e) (make-proposal-hunk 0 e #f #f #f #t)) edits)))))
 
   (define (show! ctx title files hunks)
     (define n (vector-length hunks))
@@ -218,7 +229,8 @@
       (proposal-state-positions-set! state positions)
       (ctx 'make-auxiliary "*Proposal*" text state proposal-keys #t
            (vector-ref positions 0) 'diff)
-      (format "Review proposal   ~a/~a hunks   SPC toggle   C-c C-c apply   q cancel" n n)))
+      (format "Review proposal   ~a/~a hunks   SPC toggle   C-c C-c apply   q cancel"
+              (length (filter proposal-hunk-accepted? (vector->list hunks))) n)))
 
   (define (active ctx)
     (let ((s (ctx 'auxiliary)))
@@ -244,6 +256,12 @@
            (k (current-hunk-index ctx state))
            (h (vector-ref (proposal-state-hunks state) k))
            (next (not (proposal-hunk-accepted? h))))
+      (when (and next (proposal-hunk-group h))
+        (vector-for-each
+          (lambda (other)
+            (when (eq? (proposal-hunk-group h) (proposal-hunk-group other))
+              (proposal-hunk-accepted?-set! other #f)))
+          (proposal-state-hunks state)))
       (proposal-hunk-accepted?-set! h next)
       (refresh! ctx state k)
       (format "Hunk ~a ~a" (+ k 1) (if next "accepted" "rejected"))))
@@ -254,9 +272,13 @@
            (hunks (proposal-state-hunks state))
            (n (vector-length hunks)))
       (do ((i 0 (+ i 1))) ((= i n))
-        (proposal-hunk-accepted?-set! (vector-ref hunks i) accepted?))
+        (let ((h (vector-ref hunks i)))
+          (unless (and accepted? (proposal-hunk-group h))
+            (proposal-hunk-accepted?-set! h accepted?))))
       (refresh! ctx state k)
-      (format "~a all ~a hunks" (if accepted? "Accepted" "Rejected") n)))
+      (if (and accepted? (exists proposal-hunk-group (vector->list hunks)))
+          "Accepted independent hunks. Select conflicts individually"
+          (format "~a all ~a hunks" (if accepted? "Accepted" "Rejected") n))))
 
   (define (verify-open-or-disk! ctx pf)
     (let ((path (proposal-file-path pf))
@@ -270,8 +292,7 @@
                          (= (ctx 'stamp i) (proposal-file-stamp pf))
                          (zero? (ctx 'scope i))
                          (equal? (content-id (ctx 'buffer-text i)) (proposal-file-base-rev pf))
-                         (or (proposal-file-dirty? pf)
-                             (equal? (file-version path) (proposal-file-disk pf))))
+                         (equal? (file-version path) (proposal-file-disk pf)))
               (fail "Proposal target closed or changed during review. Review again")))
           (unless (and (file-regular? path)
                        (not (file-symbolic-link? path))
@@ -335,26 +356,7 @@
            (files (field doc "files")))
       (unless (vector? files) (fail "Proposal JSON must contain a 'files' array"))
       (values title
-              (map (lambda (entry)
-                     (let ((path (field entry "path"))
-                           (rev (field entry "expected_revision"))
-                           (edits (field entry "edits")))
-                       (unless (string? path) (fail "Each file entry must have a string 'path'"))
-                       (unless (or (not rev) (eq? rev 'null) (string? rev))
-                         (fail "'expected_revision' must be a string or null"))
-                       (unless (vector? edits) (fail "Each file entry must have an 'edits' array"))
-                       (list path
-                             (and (string? rev) rev)
-                             (map (lambda (e)
-                                    (let ((a (field e "start"))
-                                          (b (field e "end"))
-                                          (s (field e "text")))
-                                      (unless (and (integer? a) (exact? a)
-                                                   (integer? b) (exact? b)
-                                                   (string? s))
-                                        (fail "Each edit must have integer 'start', 'end' and string 'text'"))
-                                      (vector a b s)))
-                                  (vector->list edits)))))
+              (map (lambda (entry) (parse-proposal-entry (field entry "path") entry fail))
                    (vector->list files)))))
 
   (define (review-proposal-file ctx)
@@ -375,7 +377,7 @@
           (move "proposal-previous-hunk" #t)
           (session-command "proposal-toggle-hunk" "Toggle accept/reject on the current hunk." '#()
             toggle-hunk)
-          (session-command "proposal-accept-all" "Accept all hunks in the proposal." '#()
+          (session-command "proposal-accept-all" "Accept independent hunks, keeping your conflict choices." '#()
             (lambda (ctx) (set-all! ctx #t)))
           (session-command "proposal-reject-all" "Reject all hunks in the proposal." '#()
             (lambda (ctx) (set-all! ctx #f)))

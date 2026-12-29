@@ -60,12 +60,23 @@ with TemporaryDirectory() as tmp:
         tools = rpc("tools/list")["result"]["tools"]
         names = {t["name"] for t in tools}
         assert {"list_buffers", "read_document", "list_symbols", "search_project",
-                "apply_edits", "undo_transaction", "eval_scheme"} <= names, names
+                "apply_edits", "prepare_proposal", "undo_transaction", "eval_scheme"} <= names, names
 
         err, ra = call_tool("read_document", {"path": "a.scm"})
         assert not err and ra["text"] == orig_a and ra["mode"] == "scheme", ra
         err, rb = call_tool("read_document", {"path": "b.txt"})
         assert not err and rb["text"] == orig_b, rb
+        changes = [{"author": source, "start": 0, "end": 4, "text": value}
+                   for source, value in (("first", "ONE"), ("second", "TWO"))]
+        args = {"path": "b.txt", "expected_revision": rb["revision"], "edits": changes}
+        err, proposal = call_tool("prepare_proposal", args)
+        assert not err and proposal["files"] == [
+            {**args, "path": str(b.resolve()), "base_text": orig_b}], proposal
+        err, reason = call_tool("prepare_proposal", {**args, "expected_revision": "stale"})
+        assert err and "expected_revision" in reason, reason
+        err, reason = call_tool("prepare_proposal", {**args, "edits": [changes[0], changes[0]]})
+        assert err and "same author" in reason, reason
+        assert call_tool("read_document", {"path": "b.txt"}) == (False, rb)
 
         err, syms = call_tool("list_symbols", {"path": "a.scm"})
         assert not err and any(s["name"] == "greet" for s in syms["symbols"]), syms

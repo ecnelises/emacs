@@ -476,6 +476,22 @@ For MCP `read_document` and editor `buffer/read`, `start_line` and
 one or an end before the start is an error. Omit both to read the
 whole document. The revision describes the entire document.
 
+To review edits from several tools, give MCP `prepare_proposal` the
+`path`, the `expected_revision` returned by `read_document` and an
+`edits` array. Each edit has an `author`, zero-based Unicode scalar
+`start`, exclusive `end` and replacement `text`. Give the returned JSON
+object to editor RPC `proposal/open` or save it for
+`M-x review-proposal-file`. It includes the file's full base text.
+Keep it as private as the document. Preparing it makes no edits.
+
+In `*Proposal*`, independent changes start selected. If you have also
+edited a range, the preview shows its base, current text and each
+tool's suggestion. Leave all alternatives unchecked to keep your text.
+Use `n` and `p` to move, `SPC` to select one version, `a` to select
+independent changes and `u` to clear all choices. `C-c C-c` checks the
+reviewed revisions and applies the selection as one undoable change.
+Review again if a document changes while the preview is open.
+
 Start a service with `M-x server-start` or an interactive launch such as
 `revemacs --gui --server=work`. The bundle includes its client beside the
 editor in `Contents/MacOS`. The installed prefix includes both in `bin`.

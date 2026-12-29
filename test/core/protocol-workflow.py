@@ -391,6 +391,40 @@ with TemporaryDirectory() as tmp:
                 assert a_path.read_text(encoding="utf-8") == "HELLO\nmiddle\nworld\n"
                 assert b_path.read_text(encoding="utf-8") == "FOO\nbar\n"
 
+                def live(method, params):
+                    res = subprocess.run(
+                        [exe, "--rpc", f"--socket={sock2}", method, json.dumps(params)],
+                        env=env2, capture_output=True, text=True, timeout=8)
+                    return json.loads(res.stdout)
+
+                # Two tools started before the user typed inside the first
+                # range. Keep the independent final word at its new offset.
+                target = {"path": str(a_path)}
+                baseline = live("buffer/read", target)["result"]
+                edits = [{"author": "lint", "start": 0, "end": 5, "text": "AAA"},
+                         {"author": "format", "start": 0, "end": 5, "text": "BBB"},
+                         {"author": "lint", "start": 13, "end": 18, "text": "END"}]
+                spec = {**target, "base_text": baseline["text"],
+                        "expected_revision": baseline["revision"], "edits": edits}
+                bad = live("proposal/open", {"files": [{**spec, "base_text": "wrong"}]})
+                assert "error" in bad, bad
+                send_keys(b"\x1b<\x06\x06" + "人😀".encode(), "😀".encode())
+                human = "HE人😀LLO\nmiddle\nworld\n"
+                assert live("buffer/read", target)["result"]["text"] == human
+                for order in (edits, edits[::-1]):
+                    result = live("proposal/open", {"files": [{**spec, "edits": order}]})
+                    assert result["result"]["ok"], result
+                    screen = wait_for(b"Review proposal   1/3 hunks")
+                    assert b"Conflict" in screen and b"lint" in screen and b"format" in screen, screen
+                    send_keys(b" ", b"Hunk 1 accepted")
+                    send_keys(b"n ", b"Hunk 2 accepted")
+                    send_keys(b"a", b"Accepted independent hunks")
+                    send_keys(b"\x03\x03", b"Applied 2/3 hunks")
+                    assert live("buffer/read", target)["result"]["text"] == "BBB\nmiddle\nEND\n"
+                    send_keys(b"\x18u", "😀".encode())
+                    assert live("buffer/read", target)["result"]["text"] == human
+                send_keys(b"\x18u", b"HELLO")
+                assert live("buffer/read", target)["result"]["text"] == baseline["text"]
                 send_keys(b"\x18\x03", b"\x1b[?1049l")
                 assert child.wait(timeout=3) == 0
             finally:

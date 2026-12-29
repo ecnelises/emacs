@@ -6,7 +6,7 @@
 (library (cf mcp)
   (export mcp-serve!)
   (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax) (cf source-lines)
-          (cf buffer-regexp) (cf hooks) (cf budget) (only (cf source) find-string))
+          (cf buffer-regexp) (cf hooks) (cf budget) (cf proposal-plan) (only (cf source) find-string))
 
   (define (str? x) (string? x))
   (define (int? x) (and (integer? x) (exact? x)))
@@ -154,6 +154,14 @@
           "size" (string-length text)
           "total_lines" (count-lines text)
           "text" body)))
+
+    (define (tool-prepare-proposal args)
+      (let* ((path (resolve-safe root (field args "path")))
+             (base (view 'visible (ensure-open! path)))
+             (entry (json-object "path" path "expected_revision" (field args "expected_revision")
+                                 "base_text" base "edits" (field args "edits"))))
+        (parse-proposal-entry path entry fail)
+        (json-object "title" "Tool suggestions" "files" (vector entry))))
 
     (define (tool-list-symbols args)
       (let* ((path (resolve-safe root (field args "path")))
@@ -336,6 +344,17 @@
                     "regexp" (json-object "type" "boolean")
                     "max_results" (json-object "type" "integer"))
                   '#("query"))
+        (tool-def "prepare_proposal" "Return a proposal/open payload with the shared baseline and attributed edits. Does not change text."
+          (json-object "path" (json-object "type" "string")
+                       "expected_revision" (json-object "type" "string")
+                       "edits" (json-object "type" "array" "items"
+                         (json-object "type" "object" "properties"
+                           (json-object "author" (json-object "type" "string")
+                                        "start" (json-object "type" "integer")
+                                        "end" (json-object "type" "integer")
+                                        "text" (json-object "type" "string"))
+                           "required" '#("author" "start" "end" "text"))))
+          '#("path" "expected_revision" "edits"))
         (tool-def "apply_edits" "Atomically apply revision-checked edits across one or more files in one undo step."
                   (json-object
                     "edits" (json-object
@@ -363,6 +382,7 @@
             ((equal? name "read_document") (tool-read-document args))
             ((equal? name "list_symbols") (tool-list-symbols args))
             ((equal? name "search_project") (tool-search-project args))
+            ((equal? name "prepare_proposal") (tool-prepare-proposal args))
             ((equal? name "apply_edits") (tool-apply-edits args))
             ((equal? name "undo_transaction") (tool-undo-transaction args))
             ((equal? name "eval_scheme") (tool-eval-scheme args))
