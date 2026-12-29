@@ -46,10 +46,10 @@
       (lacold! 'lacold-pink-light   'lacold-pink-dark   125 175 #xa23b72 #xd47ba8 #xedd4e2 #x563548)
       (lacold! 'lacold-purple-light 'lacold-purple-dark  61 140 #x6f55a3 #xa18bcf #xe1d8ed #x493c5d)
       (store! 'solarized-light 1 '#(0 100 30 245 166 32 160)
-              #x657b83 #xfdf6e3 #x586e75 #xeee8d5 #x93a1a1 #x93a1a1 #xdc322f
+              #x657b83 #xfdf6e3 #x586e75 #xb7d9ed #x93a1a1 #x93a1a1 #xdc322f
               #x2aa198 #xcb4b16 #x268bd2 #x859900)
       (store! 'solarized-dark 2 '#(0 106 36 244 166 32 160)
-              #x839496 #x002b36 #x93a1a1 #x073642 #x586e75 #x586e75 #xdc322f
+              #x839496 #x002b36 #x93a1a1 #x145472 #x586e75 #x586e75 #xdc322f
               #x2aa198 #xcb4b16 #x268bd2 #x859900)))
   (define (canonical name)
     (case name

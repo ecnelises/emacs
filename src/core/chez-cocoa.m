@@ -580,7 +580,7 @@ int cf_gui_scrolled (void)
   return moved;
 }
 
-void cf_gui_input_state (int pane, int inputMode, int cursor, int emphasis)
+void cf_gui_input_state (int pane, int inputMode, int cursor, int emphasis, int capture)
 {
   CFCodeView *v = host.panes[@(pane)].documentView;
   if (!v) return;
@@ -588,6 +588,7 @@ void cf_gui_input_state (int pane, int inputMode, int cursor, int emphasis)
   v.bindPrintableKeys = inputMode == 2;
   v.cursorStyle = cursor;
   v.emphasizeCaret = emphasis != 0;
+  v.captureDraft = capture != 0;
   if (!v.hasMarkedText && v.editable != !readOnly)
     {
       v.editable = !readOnly;
@@ -1121,6 +1122,8 @@ present_window (NSWindow *window)
     return;
   extend_style_bound ((CFCodeView *)self.view, range.location, delta);
   invalidate_lines (self.view, range.location);
+  if (((CFCodeView *)self.view).captureDraft)
+    [self.view setNeedsDisplayInRect:self.view.visibleRect avoidAdditionalLayout:YES];
   // The shortest untouched prefix and suffix bound all splices in
   // an event, including repeated replacements during composition.
   self.prefix = MIN (self.prefix, range.location);
@@ -1749,12 +1752,16 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       NSMutableDictionary *attributes = [v.typingAttributes mutableCopy];
       attributes[NSFontAttributeName] = code.fixedFace;
       attributes[NSParagraphStyleAttributeName] = style;
-      v.typingAttributes = attributes;
       // Matches store! in (cf palette). Copy into AppKit values before
       // returning to Chez. Rendering another keystroke needs no decoding.
       uint32_t p[19];
       memcpy (p, colors, sizeof p);
-      v.textColor = theme ? rgb (p[0]) : NSColor.textColor;
+      // An empty draft has no storage run to recolor. Give the first
+      // insertion the new foreground even when the previous pane was dark.
+      NSColor *foreground = theme ? rgb (p[0]) : NSColor.textColor;
+      v.textColor = foreground;
+      attributes[NSForegroundColorAttributeName] = foreground;
+      v.typingAttributes = attributes;
       v.backgroundColor = theme ? rgb (p[1]) : NSColor.textBackgroundColor;
       host.window.backgroundColor = v.backgroundColor;
       viewport_background (scroll, v.backgroundColor);
@@ -1797,6 +1804,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       [ruler measure];
       rulers_visible (scroll, numbers);
       ruler.needsDisplay = YES;
+      v.needsDisplay = YES;
     }
 }
 
@@ -2994,6 +3002,7 @@ cf_gui_metal_status (void)
   @autoreleasepool
     {
       int mode = CFMetalTextView.rendererMode;
+      if (((CFCodeView *)host.view).captureDraft) return "AppKit / TextKit (Org capture)";
       if (!mode) return "AppKit / TextKit";
       NSDictionary *m = [(CFMetalTextView *)host.view metalMetrics];
       if (!m) return "Metal requested, AppKit active (pending redraw or fallback)";

@@ -60,8 +60,15 @@ visibleComparisonSides (NSView *parent, NSString *token)
 }
 
 static BOOL
+draftView (NSView *v)
+{
+  return [v respondsToSelector:NSSelectorFromString (@"captureDraft")] && [[v valueForKey:@"captureDraft"] boolValue];
+}
+
+static BOOL
 ready (NSView *v)
 {
+  if (draftView (v)) return ![v valueForKey:@"metalMetrics"] && !NSIsEmptyRect (v.visibleRect);
   NSDictionary *stats = [v valueForKey:@"metalMetrics"];
   return [stats[@"direct"] boolValue] && [stats[@"readbacks"] integerValue] > 0
     && ![stats[@"failed"] boolValue];
@@ -116,6 +123,33 @@ glyphPosition (NSTextView *v, NSUInteger index)
                       NSMinY (fragment));
 }
 
+// The draft uses AppKit even with a Metal source pane. Sample the same
+// visible rectangle and BGRA byte order as the GPU checks below.
+static NSData *
+pixels (NSView *v, NSInteger *width, NSInteger *height)
+{
+  if (!draftView (v))
+    {
+      NSDictionary *stats = [v valueForKey:@"metalMetrics"];
+      *width = [stats[@"width"] integerValue];
+      *height = [stats[@"height"] integerValue];
+      return [v valueForKey:@"metalReadback"];
+    }
+  NSRect rect = NSIntersectionRect (v.bounds, v.visibleRect);
+  NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:rect];
+  [v cacheDisplayInRect:rect toBitmapImageRep:rep];
+  NSInteger w = *width = rep.pixelsWide, h = *height = rep.pixelsHigh;
+  NSMutableData *data = [NSMutableData dataWithLength:4 * w * h];
+  CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
+  CGContextRef ctx = CGBitmapContextCreate (data.mutableBytes, w, h, 8, 4 * w,
+      space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+  CGColorSpaceRelease (space);
+  if (!ctx) return nil;
+  CGContextDrawImage (ctx, CGRectMake (0, 0, w, h), rep.CGImage);
+  CGContextRelease (ctx);
+  return data;
+}
+
 // Sample the exact glyph bounds, so all-one-color draws cannot pass
 // simply because the attributed string contains the right attributes.
 static BOOL
@@ -129,9 +163,8 @@ hasInk (NSTextView *v, NSString *token, NSColor *color)
   NSPoint origin = v.textContainerOrigin;
   bounds = NSOffsetRect (bounds, origin.x - viewport.origin.x, origin.y - viewport.origin.y);
   CGFloat scale = v.window.backingScaleFactor;
-  NSDictionary *stats = [v valueForKey:@"metalMetrics"];
-  NSInteger width = [stats[@"width"] integerValue], height = [stats[@"height"] integerValue];
-  NSData *bytes = [v valueForKey:@"metalReadback"];
+  NSInteger width, height;
+  NSData *bytes = pixels (v, &width, &height);
   if (!width || !height || bytes.length != 4 * width * height) return NO;
   NSColor *c = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
   int r = lround (c.redComponent * 255), g = lround (c.greenComponent * 255), b = lround (c.blueComponent * 255);
@@ -153,9 +186,8 @@ hasCaptureCaret (NSTextView *v, NSRect caret)
 {
   NSRect viewport = NSIntersectionRect (v.bounds, v.visibleRect);
   CGFloat scale = v.window.backingScaleFactor;
-  NSDictionary *stats = [v valueForKey:@"metalMetrics"];
-  NSInteger width = [stats[@"width"] integerValue], height = [stats[@"height"] integerValue];
-  NSData *bytes = [v valueForKey:@"metalReadback"];
+  NSInteger width, height;
+  NSData *bytes = pixels (v, &width, &height);
   NSInteger x = floor ((NSMidX (caret) - NSMinX (viewport)) * scale);
   NSInteger y = floor ((NSMidY (caret) - NSMinY (viewport)) * scale);
   if (bytes.length != 4 * width * height || x < 0 || x >= width || y < 5 || y + 5 >= height) return NO;
@@ -193,9 +225,8 @@ capture (NSView *v, NSString *name)
 {
   if (!getenv ("CHEZ_TEST_SNAPSHOT_DIR")) return;
   NSString *dir = [NSString stringWithUTF8String:getenv ("CHEZ_TEST_SNAPSHOT_DIR")];
-  NSDictionary *stats = [v valueForKey:@"metalMetrics"];
-  NSUInteger width = [stats[@"width"] integerValue], height = [stats[@"height"] integerValue];
-  NSData *bytes = [v valueForKey:@"metalReadback"];
+  NSInteger width, height;
+  NSData *bytes = pixels (v, &width, &height);
   if (bytes.length != 4 * width * height || !width) exit (9);
   CGDataProviderRef data = CGDataProviderCreateWithCFData ((__bridge CFDataRef)bytes);
   CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
@@ -996,13 +1027,14 @@ checkCaptureUI (void)
           NSRect local = [v convertRect:[w convertRectFromScreen:caret] fromView:nil];
           local.size.width = 2;
           REQUIRE (NSHeight (caret) > 0 && NSContainsRect (v.visibleRect, local));
-          if (metal && !hasCaptureCaret (v, local)) return;
+          REQUIRE (draftView (v) && (!split || !draftView (source)));
+          if (!hasCaptureCaret (v, local)) return;
           if (prefix.length)
             {
               NSString *token = body ? @"Text" : @"TODO";
               REQUIRE (NSHeight (lineAt (v, token, NO)) > 0);
               NSColor *ink = attribute (v, token, NSForegroundColorAttributeName) ?: v.textColor;
-              if (metal && !hasInk (v, token, ink)) return;
+              if (!hasInk (v, token, ink)) return;
             }
           if (metal) capture (v, [stem stringByAppendingString:@"body.png"]);
           captureLayout (w, [stem stringByAppendingString:@"layout.png"]);
@@ -1016,6 +1048,14 @@ checkCaptureUI (void)
         if (split && ![source.string hasSuffix:stored]) return;
         if (split) REQUIRE (NSEqualRanges (source.selectedRange, original));
         REQUIRE (v.selectedRange.location == typed.length);
+        if (!hasInk (v, @"中文", attribute (v, @"中文", NSForegroundColorAttributeName) ?: v.textColor)) return;
+        capture (v, [stem stringByAppendingString:@"typed.png"]);
+        v.selectedRange = [v.string rangeOfString:@"中文"];
+        break;
+      case 5:
+        REQUIRE (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
+        REQUIRE (hasInk (v, @"中文", v.selectedTextAttributes[NSBackgroundColorAttributeName]));
+        v.selectedRange = NSMakeRange (typed.length, 0);
         key (w, @"c", 8, NSEventModifierFlagControl);
         key (w, @"c", 8, NSEventModifierFlagControl);
         break;
@@ -1023,7 +1063,7 @@ checkCaptureUI (void)
         if (![v.string containsString:@"Heading 1499"] || w.documentEdited) return;
         REQUIRE ([v.string hasSuffix:stored] && NSEqualRanges (v.selectedRange, original));
         REQUIRE (![w.title hasPrefix:@"CAPTURE-"] && !v.enclosingScrollView.hasHorizontalRuler);
-        REQUIRE (v == source && matchingPanes (w.contentView, draft) == 0);
+        REQUIRE (v == source && !draftView (v) && matchingPanes (w.contentView, draft) == 0);
         NSLog (@"%@ %@ capture, focused draft, marked text and return passed",
                metal ? @"Metal" : @"AppKit", layout);
         [timer invalidate];
@@ -1366,7 +1406,7 @@ checkOrgEditingUI (void)
           NSRect local = [v convertRect:[w convertRectFromScreen:caret] fromView:nil];
           local.size.width = 2;
           REQUIRE (NSContainsRect (v.visibleRect, local));
-          // The first readback can still belong to the previous buffer.
+          REQUIRE (draftView (v));
           if (!hasCaptureCaret (v, local)) return;
           capture (v, @"org-capture.png");
           NSArray *lines = [guide valueForKey:@"lines"];

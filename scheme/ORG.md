@@ -1263,6 +1263,9 @@ buffers and configured files again, so edits appear before saving.
 
 `C-c c` or `M-x org-capture` opens built-in [templates](WORKBENCH.md).
 On macOS the template menu opens in the center of the editor window.
+The draft uses AppKit drawing for text, selection and the caret. The
+source pane keeps its renderer. Finishing or cancelling a draft restores
+the configured renderer if you reused the current pane.
 Type a template key, click its row or select with the arrow keys and Return.
 Latin template shortcuts also work with Pinyin selected. Backspace
 returns to the parent group. C-g cancels selection.

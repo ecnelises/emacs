@@ -1265,6 +1265,8 @@ profile remembers a manual choice in `~/.chez-editor/theme.local`
 or the directory set by `CHEZ_EDITOR_STATE`. Set `CHEZ_EDITOR_STATE=off`
 to disable state. Launch with `CONFIG_THEME=solarized-dark` or
 `CONFIG_THEME=solarized-light` to override the preference for a session.
+In graphical windows, both Solarized variants use a blue selection
+background to distinguish the region from the current line.
 Solarized sets the terminal text, background and Org accents. It uses
 RGB with `COLORTERM=truecolor` or `24bit` and indexed colors otherwise.
 Other palettes keep the terminal background. Fonts in a terminal are

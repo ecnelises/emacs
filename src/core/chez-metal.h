@@ -22,6 +22,7 @@ extern NSAttributedStringKey const CFInlayHintAttribute;
 // An emphasized insertion site stays visible while the view retains
 // first responder, including across changes of key window.
 @property (nonatomic) BOOL emphasizeCaret;
+@property (nonatomic) BOOL captureDraft;
 @property (nonatomic) BOOL hasImagePreviews;
 @property (nonatomic) NSInteger cursorStyle; // 0 bar, 1 outlined box, 2 horizontal bar
 - (void)applyRendererMode;

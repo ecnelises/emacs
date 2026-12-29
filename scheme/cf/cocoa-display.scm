@@ -33,7 +33,7 @@
     (define fold-view (foreign-procedure "cf_gui_folds" (int u8* int) void))
     (define table-guides (foreign-procedure "cf_gui_table_guides" (int string string) void))
     (define reveal-caret (foreign-procedure "cf_gui_reveal_caret" (int int) void))
-    (define input-state (foreign-procedure "cf_gui_input_state" (int int int int) void))
+    (define input-state (foreign-procedure "cf_gui_input_state" (int int int int int) void))
     (define set-marks (foreign-procedure "cf_gui_whitespace_marks" (int int) void))
     (define styles (foreign-procedure "cf_gui_styles" (int int u8* int iptr iptr iptr iptr) void))
 
@@ -192,7 +192,7 @@
                               ((buffer-value 'bind-printable-keys) 2)
                               (else 0))
                      (if terminal? 1 (case (buffer-value 'cursor-type) ((box) 1) ((hbar) 2) (else 0)))
-                     (if emphasis 1 0))
+                     (if emphasis 1 0) (if capture? 1 0))
         (set-marks id (if (or home (eq? mode 'term)) 0
                           (+ (whitespace-marks) (* 8 (indent-bar-step (workspace 'mode slot))))))
         (unless same-config?

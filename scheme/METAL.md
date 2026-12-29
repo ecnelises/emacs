@@ -54,6 +54,10 @@ for every drawable inside a scrolling text view, even while a control
 layer in the same clip view presented frames. GPU readback alone passed
 in both cases.
 
+Org capture uses AppKit for the draft so that an old Metal frame cannot
+cover new input. Other panes keep their renderer. The draft follows the
+current renderer preference again when capture ends.
+
 During Org capture the insertion bar is two points wide. The theme
 supplies its color. The bar stays visible while the editor retains first
 responder, even as the key window changes. Selecting text or moving focus
@@ -61,7 +65,7 @@ to a prompt hides it. Explicit box and horizontal cursors keep their shape.
 TextKit supplies the insertion rectangle for both Metal and AppKit.
 
 Rebuild the native host and bundled Scheme libraries together. The private
-Cocoa interface now sends editability, cursor style and emphasis through
+Cocoa interface now sends editability, cursor style, emphasis and draft state through
 `cf_gui_input_state`. Existing Scheme profiles need no changes.
 
 ## Direct drawing
