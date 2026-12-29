@@ -46,6 +46,14 @@
   ;; split UTF-8 characters) in place until cancellation. Never look through an
   ;; escape sequence, a bracketed paste or an already submitted query.
   (define lookahead (make-bytevector (bytevector-length data)))
+  (define kitty-quit (string->utf8 "\x1b;[103;5u"))
+  (define (kitty-quit? i)
+    (let ((n (bytevector-length kitty-quit)))
+      (and (<= (+ i n) limit)
+           (let loop ((j 0))
+             (or (= j n)
+                 (and (= (bytevector-u8-ref data (+ i j)) (bytevector-u8-ref kitty-quit j))
+                      (loop (+ j 1))))))))
   (define (tty-take-quit!)
     (let* ((held (max 0 (- limit index))) (room (- (bytevector-length data) held))
            (n (if (positive? room) (receive lookahead room 0) 0)))
@@ -58,6 +66,8 @@
         (and (< i limit)
              (let ((b (bytevector-u8-ref data i)))
                (cond ((= b 7) (set! index (+ i 1)) #t)
+                     ((and (= b 27) (kitty-quit? i))
+                      (set! index (+ i (bytevector-length kitty-quit))) #t)
                      ((or (>= b 32) (= b 8)) (scan (+ i 1)))
                      (else #f)))))))
 
@@ -172,8 +182,25 @@
                     (string->symbol
                       (string-append (vector-ref '#("S-" "M-" "M-S-" "C-" "C-S-" "C-M-" "C-M-S-") mod)
                                      name)))))))
-  (define (escape)
-    (let ((b (byte 50)))
+  ;; Flag 1 encodes Alt letters and Control chords as CSI code;modifier u.
+  ;; Reuse the Escape-prefix bindings without reading another byte.
+  (define (kitty-key s)
+    (let* ((n (string-length s)) (i (- n 2)))
+      (and (<= 1 i 3) (char=? (string-ref s i) #\;)
+           (for-all (lambda (c) (char<=? #\0 c #\9)) (string->list (substring s 0 i)))
+           (let ((code (string->number (substring s 0 i))))
+             (case (string-ref s (+ i 1))
+               ((#\3) (cond ((memv code '(79 91))
+                             (string->symbol (string-append "M-" (string (integer->char code)))))
+                            ((or (<= 32 code 126) (memv code '(9 13 127))) (escape-key code))
+                            (else #f)))
+               ((#\5) (cond ((<= 97 code 122) (- code 96))
+                            ((memv code '(32 64)) 0)
+                            ((<= 91 code 95) (- code 64))
+                            (else #f)))
+               (else #f))))))
+  (define (escape) (escape-key (byte 50)))
+  (define (escape-key b)
       (cond ((eqv? b 119) 'copy)
             ((eqv? b 0) 'C-M-SPC)
             ((eqv? b 31) 'C-M-_)
@@ -241,6 +268,9 @@
                                    (if (and (fixnum? code) (<= 97 code 122))
                                        (string->symbol (string-append "C-M-" (string (integer->char code))))
                                        'cancel)))
+                                ((equal? key "27u") 'cancel)
+                                ((equal? key "9;2u") 'backtab)
+                                ((and (= b 117) (kitty-key s)) => values)
                                 ((cursor-key s b) => values)
                                 ((equal? key "3;5~") 'C-delete)
                                 ((equal? key "Z") 'backtab)
@@ -253,7 +283,7 @@
                                 ((member key '("F" "4~" "8~")) 'end)
                                 (else 'cancel))))
                        (else (loop (if (< (string-length s) 32)
-                                       (string-append s (string (integer->char b))) "invalid"))))))))))
+                                       (string-append s (string (integer->char b))) "invalid")))))))))
 
   ;; Group printable input already queued in the same read. Finish an
   ;; incomplete UTF-8 scalar before handing the string to the editor.

@@ -103,6 +103,20 @@ loads from source. Explicit `--script` paths and profiles such as `init.scm`
 still load directly. Profile reload replaces definitions and settings in
 the profile. Configure with `-DEMACS_CHEZ_PRECOMPILE=OFF` for source only.
 
+### Terminal protocols
+
+With `-nw`, Rev Emacs groups screen updates with DEC mode 2026 for
+`TERM=xterm-kitty`, `xterm-ghostty`, `foot` and `foot-extra`. Set
+`REV_EMACS_SYNC_OUTPUT=1` to opt in elsewhere or `0` to disable it.
+
+Direct Unix sessions with `TERM=xterm-kitty` request Kitty keyboard
+disambiguation (flag 1). The editor restores the previous keyboard mode
+on exit and while handing input to the full-screen shell. Set
+`REV_EMACS_KITTY_KEYBOARD=1` for another compatible terminal or `0` for
+legacy input. These are launch environment variables. No changes to
+`init.scm` are needed. Windows console input and detached daemons do
+not request keyboard mode.
+
 ### macOS application
 
 With Python 3 and the Chez license and notice files, the daily build

@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-;; Full-screen POSIX front end for the independent Scheme workspace.
+;; Full-screen terminal front end for the independent Scheme workspace.
 (import (chezscheme))
 (library-extensions (cons '(".scm" . ".fasl") (library-extensions)))
 (define root (path-parent (car (command-line))))
@@ -13,6 +13,38 @@
 (import (cf terminal-buffers) (cf term) (only (cf proposal) open-proposal!) (only (cf org-speed) org-speed-entry) (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
         (only (cf navigator) call-with-project-scan sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-index sidebar-row-label sidebar-row-path)
         (only (cf coding) electric-key? electric-char?))
+(import (only (cf development) windows-host?))
+
+;; Only a directly attached byte-stream terminal owns the keyboard stack.
+;; Windows reads native console events. A daemon can change clients.
+(define (terminal-option name default)
+  (let ((value (getenv name))) (if value (equal? value "1") default)))
+(define kitty-terminal? (equal? (getenv "TERM") "xterm-kitty"))
+(define keyboard?
+  (and (not (windows-host?)) (not (equal? (getenv "REV_EMACS_DAEMON") "tty"))
+       (terminal-option "REV_EMACS_KITTY_KEYBOARD" kitty-terminal?)))
+(define sync-output?
+  (terminal-option "REV_EMACS_SYNC_OUTPUT"
+    (member (getenv "TERM") '("xterm-kitty" "xterm-ghostty" "foot" "foot-extra"))))
+(define (keyboard! on?)
+  (when keyboard?
+    (display (if on? "\x1b;[>1u" "\x1b;[<u"))
+    (flush-output-port)))
+
+;; End synchronized output before waiting for input, even if rendering
+;; raises an exception. Keep slow layout work outside the frame.
+(define-syntax tty-frame
+  (syntax-rules ()
+    ((_ body ...)
+     (dynamic-wind
+       (lambda ()
+         (when sync-output? (display "\x1b;[?2026h"))
+         (display "\x1b;[?25l"))
+       (lambda () body ...)
+       (lambda ()
+         (when sync-output? (display "\x1b;[?2026l"))
+         (flush-output-port))))))
+
 (define-values (base-handlers startup-warning) (startup-editor-profile root))
 (define handlers base-handlers)
 (define-values (initial attach) (open-workspace (cddr (command-line))))
@@ -293,7 +325,6 @@
       (set! hits (make-vector (+ 1 last) '()))
       (set! sidebar-width side)
       (unless files (set! sidebar-tree #f))
-      (display "\x1b;[?25l")
       (when (positive? side) (draw-sidebar files pieces (- side 2) (- last 1)))
       (for-each
         (lambda (rect)
@@ -303,13 +334,13 @@
               (let-values (((v h) (apply pane pieces rect)))
                 (when (= id (panes 'focused)) (set! y v) (set! x h)))))))
         (pane-rectangles dimensions))
-      (do ((i 0 (+ 1 i))) ((= i last))
-        (paint i (lambda () (for-each display (reverse (vector-ref pieces i))))))
-      (if prompt (paint-field last width prompt at)
-          (begin
-            (paint last (lambda () (render message width 0 0 0)))
-            (printf "\x1b;[~a;~aH\x1b;[?25h" y x)))
-      (flush-output-port)))
+      (tty-frame
+        (do ((i 0 (+ 1 i))) ((= i last))
+          (paint i (lambda () (for-each display (reverse (vector-ref pieces i))))))
+        (if prompt (paint-field last width prompt at)
+            (begin
+              (paint last (lambda () (render message width 0 0 0)))
+              (printf "\x1b;[~a;~aH\x1b;[?25h" y x))))))
   (define (pane pieces id left-edge offset available lines)
     (define active? (= id (panes 'focused)))
     (define top (hashtable-ref tops id 0))
@@ -630,15 +661,14 @@
            (height (min 12 (max 2 (div n 2))))
            (hints (if (pair? prompt) (key-prompt-lines (car prompt) width height)
                       (which-key-lines handlers prefix width height))))
-      (display "\x1b;[?25l")
-      (for-each
-        (lambda (line i)
-          (paint (+ (- n (length hints)) i) (lambda ()
-                     (when (zero? i) (display "\x1b;[7m"))
-                     (render line width 0 0 0)
-                     (display "\x1b;[0m"))))
-        hints (iota (length hints)))
-      (flush-output-port)))
+      (tty-frame
+        (for-each
+          (lambda (line i)
+            (paint (+ (- n (length hints)) i) (lambda ()
+                       (when (zero? i) (display "\x1b;[7m"))
+                       (render line width 0 0 0)
+                       (display "\x1b;[0m"))))
+          hints (iota (length hints))))))
   (define (suffix . prefixes)
     (define deadline (and (pair? prefixes) (which-key-deadline workspace slot)))
     (let loop ((shown #f))
@@ -712,16 +742,15 @@
                (width (max 1 (- (modulo dimensions 65536) 1)))
                (count (min (vector-length labels) (- last 1)))
                (start (max 0 (- (+ selected 1) count))))
-          (display "\x1b;[?25l")
-          (do ((j 0 (+ j 1))) ((= j (min 8 (- last 1))))
-            (paint (- last 1 j)
-              (lambda ()
-                (when (< j count)
-                  (let ((k (+ start (- count 1 j))))
-                    (render-row (string-append (if (= k selected) "> " "  ") (vector-ref labels k))
-                                (+ width 1) (= k selected)))))))
-          (paint-field last width (string-append label input) (+ (string-length label) cursor))
-          (flush-output-port))
+          (tty-frame
+            (do ((j 0 (+ j 1))) ((= j (min 8 (- last 1))))
+              (paint (- last 1 j)
+                (lambda ()
+                  (when (< j count)
+                    (let ((k (+ start (- count 1 j))))
+                      (render-row (string-append (if (= k selected) "> " "  ") (vector-ref labels k))
+                                  (+ width 1) (= k selected)))))))
+            (paint-field last width (string-append label input) (+ (string-length label) cursor))))
         (let ((key (next)))
           (workspace (if (eq? key 'idle) 'idle 'tick))
           (case key
@@ -754,22 +783,21 @@
       (let* ((height (- (vector-length rows) 1))
              (width (max 1 (- (modulo dimensions 65536) 1)))
              (top (max 0 (- (+ selected 1) height))))
-        (display "\x1b;[?25l")
-        (do ((row 0 (+ row 1))) ((= row height))
-          (let ((i (+ top row)))
-            (paint row
-              (lambda ()
-                (when (< i count)
-                  (let* ((label (vector-ref labels i)) (n (string-length label))
-                         (s (if (and (> width 10) (> n (- width 2)))
-                                (string-append (substring label 0 5) "…"
-                                               (substring label (+ (- n width) 8) n))
-                                label)))
-                    (render-row (string-append (if (= selected i) "> " "  ") s)
-                                (+ width 1) (= selected i))))))))
-        (if cursor (paint-field height width title cursor)
-            (paint height (lambda () (render title width 0 0 0))))
-        (flush-output-port)))
+        (tty-frame
+          (do ((row 0 (+ row 1))) ((= row height))
+            (let ((i (+ top row)))
+              (paint row
+                (lambda ()
+                  (when (< i count)
+                    (let* ((label (vector-ref labels i)) (n (string-length label))
+                           (s (if (and (> width 10) (> n (- width 2)))
+                                  (string-append (substring label 0 5) "…"
+                                                 (substring label (+ (- n width) 8) n))
+                                  label)))
+                      (render-row (string-append (if (= selected i) "> " "  ") s)
+                                  (+ width 1) (= selected i))))))))
+          (if cursor (paint-field height width title cursor)
+              (paint height (lambda () (render title width 0 0 0)))))))
   (define (choose title labels initial)
     (define count (vector-length labels))
     (let loop ((i initial) (redraw #t))
@@ -845,7 +873,7 @@
     (terminal-open! (or (and (terminal-buffer? kind) (terminal-buffer-directory kind))
                         (project 'remote-root) (project 'root)) (width) (height) kind)
     (dynamic-wind
-      (lambda () (tty-mouse! #f))
+      (lambda () (tty-mouse! #f) (keyboard! #f))
       (lambda ()
         (unless (string=? pending "")
           (terminal-input! (string->utf8 pending))
@@ -877,6 +905,7 @@
                           (loop (not (= old dimensions))))))))))))
       (lambda ()
         (set! dimensions 0)
+        (keyboard! #t)
         (tty-mouse! (mouse-enabled?))
         (display "\x1b;[0m\x1b;[?2004h")
         (flush-output-port))))
@@ -1209,7 +1238,7 @@
                  (set! shown? #t)
                  (draw (string-append title "   C-g cancel")))
                (and (not unread) (tty-take-quit!) (begin (set! pending "") #t)))))))
-  (dynamic-wind void
+  (dynamic-wind (lambda () (keyboard! #t))
     (lambda ()
       (guard (c (else (set! message (if (message-condition? c) (condition-message c) "Startup failed"))))
         (project 'editor-server 'set-runner!
@@ -1294,7 +1323,7 @@
                                     (if (pages 'page) (page-key key) (step key))))
                         (when running (workspace 'tick)) #t))))))
             (loop again)))))
-    (lambda () (terminal-close-all!) (life 'stop))))
+    (lambda () (keyboard! #f) (terminal-close-all!) (life 'stop))))
 
 (with-terminal
   (lambda ()

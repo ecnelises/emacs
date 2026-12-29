@@ -103,6 +103,31 @@ with tempfile.TemporaryDirectory() as tmp:
     os.environ["HOME"] = tmp  # Keep the default ~/org agenda out of this fixture.
     os.environ.pop("CHEZ_EDITOR_PROFILE", None)
     os.environ["CHEZ_EDITOR_STATE"] = str(Path(tmp, "state"))
+    path = Path(tmp, "kitty.txt")
+    path.write_text("")
+    env = dict(os.environ, TERM="xterm-kitty")
+    env.pop("REV_EMACS_KITTY_KEYBOARD", None)
+    env.pop("REV_EMACS_SYNC_OUTPUT", None)
+    begin, end = b"\x1b[?2026h", b"\x1b[?2026l"
+    with editor(path, greeting=b"\x1b[>1u", env=env) as tty:
+        tty.expect(begin)
+        assert b"C-x C-s save" in tty.expect(end)
+        tty.send(b"abc\x1b[97;5uX\x1b[120;5u\x1b[115;5u")
+        tty.expect(b"Saved")
+        tty.expect(end)
+        assert path.read_text() == "Xabc"
+        tty.send(b"\x1b[120;3u")
+        tty.expect(begin)
+        assert b"M-x" in tty.expect(end)
+        tty.send(b"\x1b[103;5u")
+        tty.expect(end)
+        tty.send(b"\x1b[120;5u\x1b[99;5u")
+        tty.expect(b"\x1b[<u")
+    env.update(REV_EMACS_KITTY_KEYBOARD="0", REV_EMACS_SYNC_OUTPUT="0")
+    with editor(path, greeting=b"\x1b[?1049h", env=env) as tty:
+        first = tty.expect(b"C-x C-s save")
+        assert begin not in first and b"\x1b[>1u" not in first
+        tty.send(quit_keys)
     if embedded and sys.platform != "darwin":
         # Simulate a login over SSH even on a developer's desktop.
         env = dict(os.environ, GDK_BACKEND="x11")
