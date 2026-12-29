@@ -605,7 +605,9 @@ checkSourceColors (void)
       }
     else if (step == 1)
       {
-        if (![v.string hasPrefix:@"xint sample"]) return;
+        // TextKit inserts synchronously. Wait until Scheme has
+        // acknowledged the edit before checking the shifted styles.
+        if (!w.documentEdited || ![v.string hasPrefix:@"xint sample"]) return;
         REQUIRE (!attribute (v, @"int sample", NSForegroundColorAttributeName));
         NSRange old = NSMakeRange (3, original.length - 3), shifted = NSMakeRange (4, old.length);
         REQUIRE ([[original attributedSubstringFromRange:old]
@@ -620,7 +622,7 @@ checkSourceColors (void)
       }
     else if (step == 3)
       {
-        if (![v.string hasPrefix:@"/* 文😀\n"]) return;
+        if (!w.documentEdited || ![v.string hasPrefix:@"/* 文😀\n"]) return;
         REQUIRE ([attribute (v, @"int item", NSForegroundColorAttributeName) isEqual:comment]);
         REQUIRE ([attribute (v, @"int tail", NSForegroundColorAttributeName) isEqual:keyword]);
         if (metal && !hasInk (v, @"int sample", comment)) return;
@@ -675,6 +677,9 @@ checkOrgColors (void)
     NSTextView *v = (NSTextView *)w.firstResponder;
     BOOL metal = !getenv ("EMACS_COCOA_METAL");
     if (v.isFieldEditor || (metal && !ready (v)) || ![v.string hasSuffix:@"Tail\n"]) return;
+    // insertText changes NSTextStorage immediately. Wait for the host to
+    // publish the edit before inspecting the resulting Scheme styles.
+    if ((step == 1 || step == 3 || step == 6) && !w.documentEdited) return;
     if (!metal) REQUIRE (![v valueForKey:@"metalMetrics"]);
     switch (step)
       {
@@ -736,12 +741,44 @@ checkOrgColors (void)
         REQUIRE ([sourceInk (v) isEqualToAttributedString:[[NSAttributedString alloc] initWithString:v.string]]);
         toggleSyntax (w);
         break;
-      default:
+      case 9:
         if (![attribute (v, @"Intro", NSForegroundColorAttributeName) isEqual:heading]) return;
         REQUIRE ([sourceInk (v) isEqualToAttributedString:original]);
         REQUIRE (traits (v, @"Intro") & NSBoldFontMask);
         REQUIRE (!w.documentEdited);
         NSLog (@"%@ Org colors, heading traits, link cleanup, scrolling and undo passed", metal ? @"Metal" : @"AppKit");
+        [v scrollPoint:NSZeroPoint];
+        v.selectedRange = NSMakeRange ([v.string rangeOfString:@"Body"].location, 0);
+        [v setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0) replacementRange:v.selectedRange];
+        break;
+      case 10:
+        REQUIRE (v.hasMarkedText && !w.documentEdited);
+        [v scrollPoint:NSMakePoint (0, 1800)];
+        break;
+      case 11:
+        {
+          REQUIRE (v.hasMarkedText && NSMinY (v.visibleRect) > 1000);
+          // Observe the location available to AppKit before it consumes
+          // the next key. Do not depend on a particular input source.
+          __block id monitor;
+          monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+            if (event.window != w || event.keyCode != 4) return event;
+            [NSEvent removeMonitor:monitor];
+            monitor = nil;
+            NSRect rect = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
+            NSRect local = [v convertRect:[w convertRectFromScreen:rect] fromView:nil];
+            local.size.width = 1;
+            REQUIRE (NSHeight (local) > 0 && NSContainsRect (v.visibleRect, local));
+            REQUIRE ([[v.string substringWithRange:v.markedRange] isEqual:@"ni"]);
+            [v insertText:@"" replacementRange:v.markedRange];
+            return nil;
+          }];
+          key (w, @"h", 4, 0);
+        }
+        break;
+      default:
+        REQUIRE (!v.hasMarkedText && !w.documentEdited && [v.string isEqual:original.string]);
+        NSLog (@"%@ offscreen composition returned before input dispatch", metal ? @"Metal" : @"AppKit");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }
@@ -982,6 +1019,24 @@ captureLayout (NSWindow *window, NSString *name)
     }
 }
 
+// Compare the screen rectangle offered to the input method with the
+// shaped marked text, including the clip offset, rulers and split origin.
+static void
+checkPreedit (NSTextView *v, int step)
+{
+  REQUIRE (v.hasMarkedText && v.window.firstResponder == v);
+  NSRange marked = v.markedRange;
+  REQUIRE ([[v.string substringWithRange:marked] isEqual:@"zhong"]);
+  NSRect screen = [v firstRectForCharacterRange:marked actualRange:NULL];
+  NSRect local = [v convertRect:[v.window convertRectFromScreen:screen] fromView:nil];
+  NSPoint start = glyphPosition (v, marked.location);
+  REQUIRE (NSContainsRect (v.visibleRect, local) && NSWidth (local) > 0 && NSHeight (local) > 0);
+  REQUIRE (fabs (NSMinX (local) - start.x - v.textContainerOrigin.x) < 2);
+  REQUIRE (fabs (NSMinY (local) - start.y - v.textContainerOrigin.y) < 2);
+  NSRect caret = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
+  REQUIRE (fabs (NSMinX (caret) - NSMaxX (screen)) < 2 && fabs (NSMinY (caret) - NSMinY (screen)) < 2);
+}
+
 // Exercise both a new capture pane and a reused pane initially scrolled
 // far down the file. Drive the mouse and keyboard paths in both renderers.
 static void
@@ -1024,6 +1079,7 @@ checkCaptureUI (void)
       {
       case 0:
         if (![v.string containsString:@"Heading 1499"]) return;
+        if (body || !split) [w setContentSize:NSMakeSize (1180, 810)];
         source = v;
         original = NSMakeRange ([v.string rangeOfString:@"Heading 1499"].location, 0);
         v.selectedRange = original;
@@ -1087,11 +1143,20 @@ checkCaptureUI (void)
           if (metal) capture (v, [stem stringByAppendingString:@"body.png"]);
           captureLayout (w, [stem stringByAppendingString:@"layout.png"]);
           [v setMarkedText:@"zhong" selectedRange:NSMakeRange (5, 0) replacementRange:v.selectedRange];
-          REQUIRE (v.hasMarkedText);
-          [v insertText:@"中文😀" replacementRange:NSMakeRange (NSNotFound, 0)];
+          checkPreedit (v, step);
+          if (body || !split)
+            {
+              REQUIRE (scroll.hasVerticalRuler && ((NSFont *)[v valueForKey:@"fixedFace"]).pointSize == 23);
+              [w setContentSize:NSMakeSize (740, 550)];
+            }
         }
         break;
       case 4:
+        checkPreedit (v, step);
+        captureLayout (w, [stem stringByAppendingString:@"marked.png"]);
+        [v insertText:@"中文😀" replacementRange:NSMakeRange (NSNotFound, 0)];
+        break;
+      case 5:
         if (![v.string isEqualToString:draft] || v.hasMarkedText) return;
         if (split && ![source.string hasSuffix:stored]) return;
         if (split) REQUIRE (NSEqualRanges (source.selectedRange, original));
@@ -1100,9 +1165,10 @@ checkCaptureUI (void)
         capture (v, [stem stringByAppendingString:@"typed.png"]);
         v.selectedRange = [v.string rangeOfString:@"中文"];
         break;
-      case 5:
+      case 6:
         REQUIRE (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"中文"]));
         if (!hasInk (v, @"中文", v.selectedTextAttributes[NSBackgroundColorAttributeName])) return;
+        captureLayout (w, [stem stringByAppendingString:@"selected.png"]);
         v.selectedRange = NSMakeRange (typed.length, 0);
         key (w, @"c", 8, NSEventModifierFlagControl);
         key (w, @"c", 8, NSEventModifierFlagControl);
@@ -1490,9 +1556,259 @@ checkOrgEditingUI (void)
   }];
 }
 
+static NSEvent *
+dragEvent (NSTextView *view, NSEventType type, NSUInteger index)
+{
+  NSPoint point = glyphPosition (view, index);
+  point.x += view.textContainerOrigin.x + 1;
+  point.y += view.textContainerOrigin.y + 8;
+  return [NSEvent mouseEventWithType:type location:[view convertPoint:point toView:nil]
+      modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:view.window.windowNumber
+      context:nil eventNumber:1 clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+}
+
+// Repainting a live PTY must preserve focus and partially composed text.
+static void
+checkMixedPanes (void)
+{
+  BOOL metal = !getenv ("EMACS_COCOA_METAL");
+  [NSTimer scheduledTimerWithTimeInterval:0.14 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    static NSTextView *term, *preedit;
+    static CGFloat size, bodyX;
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    NSTextView *v = [w.firstResponder isKindOfClass:NSTextView.class] ? (id)w.firstResponder : nil;
+    if (++attempts > 65)
+      {
+        NSLog (@"Mixed pane timeout at %d: %@ %@", step, w.title,
+               [find (w.contentView, @"ChezModeLine") string]);
+        exit (2);
+      }
+    if (!v || (step != 1 && step != 15 && step != 20 && v.isFieldEditor)) return;
+    NSEventModifierFlags ctrl = NSEventModifierFlagControl;
+    switch (step)
+      {
+      case 0:
+        if (![v.string hasPrefix:@"** Notes"]) return;
+        [w setContentSize:NSMakeSize (960, 720)];
+        key (w, @"x", 7, ctrl);
+        key (w, @"2", 19, 0);
+        key (w, @"x", 7, NSEventModifierFlagOption);
+        break;
+      case 1:
+        if (!v.isFieldEditor) return;
+        [v insertText:@"term" replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+        break;
+      case 2:
+        if (v.editable || ![w.title containsString:@"term"]) return;
+        term = v;
+        preedit = find (v, @"ChezTerminalInput");
+        if (!preedit || !term.string.length) return;
+        REQUIRE (preedit.inputContext == v.inputContext && !preedit.alphaValue);
+        [preedit setMarkedText:@"zhong" selectedRange:NSMakeRange (5, 0)
+             replacementRange:NSMakeRange (NSNotFound, 0)];
+        [w setContentSize:NSMakeSize (920, 660)];
+        break;
+      case 3:
+        REQUIRE (v == term && !term.editable && preedit.hasMarkedText && preedit.alphaValue);
+        REQUIRE (NSContainsRect (v.visibleRect, preedit.frame));
+        REQUIRE (![term.string containsString:@"zhong"]);
+        [preedit insertText:@"" replacementRange:preedit.markedRange];
+        break;
+      case 4:
+        REQUIRE (!preedit.hasMarkedText && !preedit.alphaValue && !preedit.string.length);
+        REQUIRE (![term.string containsString:@"zhong"]);
+        [preedit setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0)
+             replacementRange:NSMakeRange (NSNotFound, 0)];
+        [preedit insertText:@"你" replacementRange:preedit.markedRange];
+        break;
+      case 5:
+        if (![v.string containsString:@"你"]) return;
+        REQUIRE (!preedit.string.length && !preedit.alphaValue && !w.documentEdited);
+        [preedit insertText:@"好" replacementRange:preedit.selectedRange];
+        break;
+      case 6:
+        if (![v.string containsString:@"你好"]) return;
+        REQUIRE (![v.string containsString:@"你你"] && !v.editable);
+        NSLog (@"Terminal preedit stayed local, cancel and two UTF-8 commits passed");
+        [preedit setMarkedText:@"pending" selectedRange:NSMakeRange (7, 0)
+             replacementRange:preedit.selectedRange];
+        key (w, @"x", 7, ctrl);
+        key (w, @"o", 31, 0);
+        break;
+      case 7:
+        if (v == term || ![v.string hasPrefix:@"** Notes"]) return;
+        REQUIRE (term.window == w && !term.hiddenOrHasHiddenAncestor && v.editable);
+        REQUIRE (!preedit.superview && !preedit.string.length);
+        REQUIRE (![term.string containsString:@"pending"] && ![v.string containsString:@"pending"]);
+        size = ((NSFont *)[v valueForKey:@"fixedFace"]).pointSize;
+        key (w, @"=", 24, NSEventModifierFlagCommand);
+        key (w, @"c", 8, ctrl);
+        key (w, @";", 41, 0);
+        key (w, @"n", 45, 0);
+        break;
+      case 8:
+        if (((NSFont *)[v valueForKey:@"fixedFace"]).pointSize <= size || !v.enclosingScrollView.hasVerticalRuler) return;
+        // Model an IME consuming Escape by removing only the marked
+        // run. A local monitor keeps this independent of the input source.
+        v.selectedRange = [v.string rangeOfString:@"正文😀"];
+        bodyX = glyphPosition (v, v.selectedRange.location).x;
+        REQUIRE (bodyX > v.textContainer.lineFragmentPadding + size);
+        [v setValue:@(NSMaxRange (v.selectedRange)) forKey:@"anchor"];
+        [v setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0) replacementRange:v.selectedRange];
+        REQUIRE (v.hasMarkedText);
+        [v setMarkedText:@"zhong" selectedRange:NSMakeRange (5, 0) replacementRange:v.markedRange];
+        checkPreedit (v, step);
+        REQUIRE (fabs (glyphPosition (v, v.markedRange.location).x - bodyX) < 1);
+        {
+          __block id monitor;
+          monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+            if (event.window != w || event.keyCode != 53) return event;
+            [NSEvent removeMonitor:monitor];
+            monitor = nil;
+            [v insertText:@"" replacementRange:v.markedRange];
+            return nil;
+          }];
+        }
+        key (w, @"\033", 53, 0);
+        break;
+      case 9:
+        REQUIRE (!v.hasMarkedText && !w.documentEdited);
+        REQUIRE ([v.string isEqual:@"** Notes\n正文😀\n"]);
+        REQUIRE (NSEqualRanges (v.selectedRange, [v.string rangeOfString:@"正文😀"]));
+        REQUIRE ([[v valueForKey:@"anchor"] unsignedIntegerValue] == NSMaxRange (v.selectedRange));
+        REQUIRE (fabs (glyphPosition (v, v.selectedRange.location).x - bodyX) < 1);
+        NSLog (@"Escape restored the reversed selection, Chinese text and emoji");
+        v.selectedRange = NSMakeRange ([v.string rangeOfString:@"正文"].location, 0);
+        [v setMarkedText:[[NSAttributedString alloc] initWithString:@"zhong"]
+           selectedRange:NSMakeRange (5, 0) replacementRange:v.selectedRange];
+        checkPreedit (v, step);
+        [w setContentSize:NSMakeSize (760, 550)];
+        break;
+      case 10:
+        checkPreedit (v, step);
+        REQUIRE (fabs (glyphPosition (v, v.markedRange.location).x - bodyX) < 1);
+        {
+          NSPoint before = [v firstRectForCharacterRange:v.markedRange actualRange:NULL].origin;
+          NSPoint origin = w.frame.origin;
+          [w setFrameOrigin:NSMakePoint (origin.x + 80, origin.y - 50)];
+          NSPoint after = [v firstRectForCharacterRange:v.markedRange actualRange:NULL].origin;
+          REQUIRE (fabs ((after.x - before.x) - (NSMinX (w.frame) - origin.x)) < 1);
+          REQUIRE (fabs ((after.y - before.y) - (NSMinY (w.frame) - origin.y)) < 1);
+        }
+        REQUIRE (!w.documentEdited && term.window == w && !term.hasMarkedText);
+        captureLayout (w, metal ? @"mixed-metal.png" : @"mixed-appkit.png");
+        [v insertText:@"中" replacementRange:v.markedRange];
+        break;
+      case 11:
+        if (!w.documentEdited || ![v.string containsString:@"中正文"]) return;
+        REQUIRE (fabs (glyphPosition (v, [v.string rangeOfString:@"中正文"].location).x - bodyX) < 1);
+        {
+          NSRange caret = v.selectedRange;
+          NSUInteger start = [v.string rangeOfString:@"Notes"].location;
+          NSUInteger end = [v.string rangeOfString:@"文"].location;
+          [NSApp postEvent:dragEvent (v, NSEventTypeLeftMouseUp, end) atStart:YES];
+          [NSApp postEvent:dragEvent (v, NSEventTypeLeftMouseDragged, end) atStart:YES];
+          [v mouseDown:dragEvent (v, NSEventTypeLeftMouseDown, start)];
+          REQUIRE (NSEqualRanges (v.selectedRange, NSMakeRange (start, end - start)));
+          v.selectedRange = caret;
+        }
+        key (w, @"x", 7, ctrl);
+        key (w, @"o", 31, 0);
+        break;
+      case 12:
+        if (v != term) return;
+        preedit = find (v, @"ChezTerminalInput");
+        if (!preedit) return;
+        [preedit setMarkedText:@"pending" selectedRange:NSMakeRange (7, 0)
+             replacementRange:preedit.selectedRange];
+        key (w, @"c", 8, ctrl);
+        key (w, @"j", 38, ctrl);
+        break;
+      case 13:
+        if (find (v, @"ChezTerminalInput")) return;
+        REQUIRE (!preedit.superview && !preedit.string.length && ![term.string containsString:@"pending"]);
+        key (w, @"c", 8, ctrl);
+        key (w, @"k", 40, ctrl);
+        break;
+      case 14:
+        preedit = find (v, @"ChezTerminalInput");
+        if (!preedit) return;
+        [preedit setMarkedText:@"pending" selectedRange:NSMakeRange (7, 0)
+             replacementRange:preedit.selectedRange];
+        key (w, @"x", 7, NSEventModifierFlagOption);
+        break;
+      case 15:
+        if (!v.isFieldEditor) return;
+        REQUIRE (!preedit.string.length && ![v.string containsString:@"pending"]);
+        key (w, @"\033", 53, 0);
+        break;
+      case 16:
+        if (v != term || !find (v, @"ChezTerminalInput")) return;
+        REQUIRE (![v.string containsString:@"pending"]);
+        NSLog (@"Terminal prefixes cancelled preedit before pane, mode and prompt changes");
+        key (w, @"x", 7, ctrl);
+        key (w, @"o", 31, 0);
+        break;
+      case 17:
+        if (v == term) return;
+        key (w, @"x", 7, 0);
+        break;
+      case 18:
+        if (![v.string containsString:@"中x正文"]) return;
+        REQUIRE (![term.string containsString:@"中x正文"]);
+        key (w, @"s", 1, NSEventModifierFlagCommand);
+        break;
+      case 19:
+        if (w.documentEdited) return;
+        NSLog (@"Org and term pane composition, resize, zoom and focus passed");
+        key (w, @"x", 7, ctrl);
+        key (w, @"1", 18, 0);
+        key (w, @"u", 32, ctrl);
+        key (w, @"x", 7, NSEventModifierFlagOption);
+        break;
+      case 20:
+        if (!v.isFieldEditor) return;
+        [v insertText:@"term" replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+        break;
+      case 21:
+        if (!find (v, @"ChezTerminalInput") || !v.string.length) return;
+        REQUIRE (![v.string containsString:@"你好"]);
+        term = v;
+        // Cycle past the Org buffer to the first shell.
+        key (w, @"]", 30, NSEventModifierFlagCommand);
+        key (w, @"]", 30, NSEventModifierFlagCommand);
+        break;
+      case 22:
+        if (![v.string containsString:@"你好"]) return;
+        REQUIRE (v == term);
+        preedit = find (v, @"ChezTerminalInput");
+        REQUIRE (preedit);
+        [preedit setMarkedText:@"pending" selectedRange:NSMakeRange (7, 0)
+             replacementRange:preedit.selectedRange];
+        key (w, @"]", 30, NSEventModifierFlagCommand);
+        break;
+      default:
+        if ([v.string containsString:@"你好"] || !find (v, @"ChezTerminalInput")) return;
+        REQUIRE (v == term && !preedit.superview && !preedit.string.length);
+        REQUIRE (![v.string containsString:@"pending"] && ![find (v, @"ChezTerminalInput") hasMarkedText]);
+        NSLog (@"Two PTYs reused one pane without sharing preedit");
+        [timer invalidate];
+        key (w, @"q", 12, NSEventModifierFlagCommand);
+        return;
+      }
+    ++step;
+  }];
+}
+
 void
 cf_ui_test (void)
 {
+  if (getenv ("CF_UI_MIXED")) { checkMixedPanes (); return; }
   if (getenv ("CF_UI_EDIT")) { checkEditingUI (); return; }
   if (getenv ("CF_UI_SEQUENCE")) { checkSequenceUI (); return; }
   if (getenv ("CF_UI_COLORS")) { checkSourceColors (); return; }

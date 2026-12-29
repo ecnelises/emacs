@@ -7,8 +7,13 @@
 #import <QuartzCore/QuartzCore.h>
 #include "vt.h"
 
-@interface CFGridView : NSView
+@protocol CFTerminalTarget
+@property (weak) NSTextView *terminalInput;
+@end
+
+@interface CFGridView : NSView <CFTerminalTarget>
 @property (nonatomic) struct emacs_vt *grid;
+@property (weak) NSTextView *terminalInput;
 @property CGFloat wheelRemainder;
 @property (nonatomic) NSFont *font;
 @property NSColor *textColor, *backgroundColor, *cursorColor, *selectionColor;
@@ -22,7 +27,9 @@
 @property (readonly) NSDictionary *metalMetrics;
 @property (readonly) NSData *metalReadback;
 + (unsigned)packedSize:(NSSize)size font:(NSFont *)font;
+- (void)clearSelection;
 - (NSString *)inputForKey:(NSEvent *)event;
+- (NSRect)cursorRect;
 + (NSString *)vtInputForKey:(NSEvent *)event application:(BOOL)application paste:(BOOL)paste;
 @end
 
@@ -98,6 +105,7 @@ grid_cell_size (NSFont *font)
 - (NSData *)metalReadback { return canvas.readback; }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
+- (NSTextInputContext *)inputContext { return self.terminalInput.inputContext ?: super.inputContext; }
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString *)accessibilityRole { return NSAccessibilityTextAreaRole; }
 - (NSString *)accessibilityLabel { return @"Project terminal"; }
@@ -401,13 +409,17 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
     }
   grid_flush (frame, &batch);
   if (s.visible && !selection.length)
-    {
-      const struct emacs_vt_cell *row = emacs_vt_row (_grid, s.y, false);
-      int x = s.x && !row[s.x].width ? s.x - 1 : s.x;
-      NSRect rect = NSMakeRect (gridInset + x * cell.width, gridInset + s.y * cell.height,
-                                cell.width * MAX (1, row[x].width), cell.height);
-      cf_draw_cursor (frame, rect, _cursorColor, _cursorStyle, self.window.backingScaleFactor);
-    }
+    cf_draw_cursor (frame, self.cursorRect, _cursorColor, _cursorStyle, self.window.backingScaleFactor);
+}
+
+- (NSRect)cursorRect
+{
+  if (!_grid) return NSZeroRect;
+  struct emacs_vt_info s = emacs_vt_state (_grid);
+  const struct emacs_vt_cell *row = emacs_vt_row (_grid, s.y, false);
+  int x = s.x && !row[s.x].width ? s.x - 1 : s.x;
+  return NSMakeRect (gridInset + x * cell.width, gridInset + s.y * cell.height,
+                     cell.width * MAX (1, row[x].width), cell.height);
 }
 
 - (void)viewWillMoveToWindow:(NSWindow *)window
@@ -492,14 +504,198 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
     default: return event.characters;
     }
 }
-- (NSString *)inputForKey:(NSEvent *)event
+- (void)clearSelection
 {
-  struct emacs_vt_info s = emacs_vt_state (_grid);
   if (selection.length)
     {
       selection = anchor = NSMakeRange (0, 0);
       self.needsDisplay = YES;
     }
+}
+- (NSString *)inputForKey:(NSEvent *)event
+{
+  struct emacs_vt_info s = emacs_vt_state (_grid);
+  [self clearSelection];
   return [CFGridView vtInputForKey:event application:s.application paste:s.paste];
+}
+@end
+
+// Keep terminal preedit out of both the read-only scrollback and the PTY.
+// The terminal keeps first responder for selection and VT keys. Its
+// input context must be active before the first printable key arrives.
+@interface CFTerminalInput : NSTextView
+- (void)positionAtCursor;
+- (void)beginIn:(NSView<CFTerminalTarget> *)target font:(NSFont *)font;
+- (BOOL)handlePrintableKey:(NSEvent *)event;
+- (NSData *)takeCommit;
+- (void)finish;
+@end
+
+@implementation CFTerminalInput
+- (instancetype)initWithFrame:(NSRect)frame
+{
+  if ((self = [super initWithFrame:frame]))
+    {
+      self.identifier = @"ChezTerminalInput";
+      self.alphaValue = 0;
+      self.richText = self.allowsUndo = NO;
+      self.automaticQuoteSubstitutionEnabled = self.automaticDashSubstitutionEnabled = NO;
+      self.automaticSpellingCorrectionEnabled = self.automaticTextReplacementEnabled = NO;
+      self.continuousSpellCheckingEnabled = NO;
+      self.horizontallyResizable = self.verticallyResizable = NO;
+      self.textContainerInset = NSZeroSize;
+      self.textContainer.lineFragmentPadding = 0;
+      self.textContainer.widthTracksTextView = NO;
+      self.textContainer.containerSize = NSMakeSize (CGFLOAT_MAX, CGFLOAT_MAX);
+      self.wantsLayer = YES;
+    }
+  return self;
+}
+
+- (NSView *)hitTest:(NSPoint)p { return nil; }
+
+// Keep glyph coordinates fixed while the bounds pan horizontally.
+- (NSPoint)textContainerOrigin { return NSZeroPoint; }
+
+// AppKit only blinks a caret in the first responder, which remains the
+// terminal. Draw the composition caret at the input method's selection.
+- (void)drawRect:(NSRect)dirty
+{
+  [super drawRect:dirty];
+  if (!self.hasMarkedText || self.selectedRange.length || self.window.firstResponder != self.superview) return;
+  NSRect r = [self firstRectForCharacterRange:self.selectedRange actualRange:NULL];
+  r = [self convertRect:[self.window convertRectFromScreen:r] fromView:nil];
+  cf_draw_cursor (nil, r, self.insertionPointColor, CFCursorBar, self.window.backingScaleFactor);
+}
+
+- (void)setSelectedRange:(NSRange)range affinity:(NSSelectionAffinity)affinity stillSelecting:(BOOL)selecting
+{
+  [super setSelectedRange:range affinity:affinity stillSelecting:selecting];
+  if (self.hasMarkedText) self.needsDisplay = YES;
+}
+
+- (void)positionAtCursor
+{
+  if (self.hasMarkedText && !self.alphaValue) self.alphaValue = 1;
+  NSView *target = self.superview;
+  NSRect visible = target.visibleRect;
+  if (NSIsEmptyRect (visible)) return;
+  NSRect caret;
+  if ([target isKindOfClass:CFGridView.class])
+    caret = ((CFGridView *)target).cursorRect;
+  else
+    {
+      NSTextView *v = (NSTextView *)target;
+      NSRect r = [v firstRectForCharacterRange:NSMakeRange (v.selectedRange.location, 0) actualRange:NULL];
+      caret = [v convertRect:[v.window convertRectFromScreen:r] fromView:nil];
+    }
+  CGFloat line = ceil (self.font.ascender - self.font.descender + self.font.leading);
+  CGFloat height = MIN (NSHeight (visible), MAX (NSHeight (caret), line));
+  CGFloat preferred = ceil (self.textStorage.size.width) + self.font.pointSize;
+  CGFloat width = MIN (NSWidth (visible), preferred);
+  NSRect frame = NSMakeRect (MAX (NSMinX (visible), MIN (NSMinX (caret), NSMaxX (visible) - width)),
+                             MAX (NSMinY (visible), MIN (NSMinY (caret), NSMaxY (visible) - height)),
+                             width, height);
+  BOOL moved = !NSEqualRects (frame, self.frame);
+  if (moved) self.frame = frame;
+  // The overlay is one line high. Pan only the preedit, keeping the
+  // terminal's own cursor and scrollback still.
+  CGFloat offset = 0;
+  if (preferred > width && self.hasMarkedText)
+    {
+      // firstRectForCharacterRange: can be empty for an offscreen caret.
+      NSLayoutManager *layout = self.layoutManager;
+      [layout ensureLayoutForTextContainer:self.textContainer];
+      NSUInteger point = self.selectedRange.location;
+      CGFloat end = NSMaxX ([layout usedRectForTextContainer:self.textContainer]);
+      CGFloat x = point < self.string.length
+        ? [layout locationForGlyphAtIndex:[layout glyphIndexForCharacterAtIndex:point]].x
+        : end;
+      offset = MIN (NSMinX (self.bounds), ceil (end + 2 - width));
+      if (x < offset) offset = floor (x);
+      if (x + 2 > offset + width) offset = ceil (x + 2 - width);
+      offset = MAX (0, offset);
+    }
+  if (NSMinX (self.bounds) != offset)
+    {
+      [self setBoundsOrigin:NSMakePoint (offset, 0)];
+      moved = YES;
+    }
+  if (moved && self.hasMarkedText) [self.inputContext invalidateCharacterCoordinates];
+}
+
+- (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)replacement
+{
+  [super setMarkedText:text selectedRange:selection replacementRange:replacement];
+  // The IME may query the new anchor before the event loop resumes.
+  if (self.hasMarkedText) [self positionAtCursor];
+}
+
+- (void)beginIn:(NSView<CFTerminalTarget> *)target font:(NSFont *)font
+{
+  self.font = font;
+  if ([target isKindOfClass:CFGridView.class])
+    {
+      CFGridView *grid = (CFGridView *)target;
+      self.backgroundColor = grid.backgroundColor;
+      self.textColor = grid.textColor;
+      self.insertionPointColor = grid.cursorColor;
+    }
+  else
+    {
+      NSTextView *view = (NSTextView *)target;
+      self.backgroundColor = view.backgroundColor;
+      self.textColor = view.textColor;
+      self.insertionPointColor = view.insertionPointColor;
+    }
+  [target addSubview:self];
+  [self positionAtCursor];
+  target.terminalInput = self;
+  [self.inputContext activate];
+}
+
+- (BOOL)handlePrintableKey:(NSEvent *)event
+{
+  if (!self.superview || (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
+                                                 | NSEventModifierFlagFunction))) return NO;
+  if (event.characters.length)
+    {
+      unichar c = [event.characters characterAtIndex:0];
+      if (c < 32 || c == 127 || (c >= 0xf700 && c <= 0xf8ff)) return NO;
+    }
+  else if (!(event.modifierFlags & NSEventModifierFlagOption)) return NO;
+  [self positionAtCursor];
+  if ([self.window isKindOfClass:CFMetalWindow.class])
+    return [(CFMetalWindow *)self.window handleTerminalKey:event client:self];
+  return [self.inputContext handleEvent:event];
+}
+
+- (NSData *)takeCommit
+{
+  if (self.hasMarkedText)
+    {
+      [self positionAtCursor];
+      return nil;
+    }
+  if (self.alphaValue) self.alphaValue = 0;
+  if (!self.string.length) return nil;
+  NSData *text = [self.string dataUsingEncoding:NSUTF8StringEncoding];
+  self.string = @"";
+  return text;
+}
+
+- (void)finish
+{
+  if (!self.superview) return;
+  if (self.hasMarkedText)
+    {
+      [self unmarkText];
+      [self.inputContext discardMarkedText];
+    }
+  [self.inputContext deactivate];
+  [(NSView<CFTerminalTarget> *)self.superview setTerminalInput:nil];
+  self.alphaValue = 0;
+  self.string = @"";
+  [self removeFromSuperview];
 }
 @end

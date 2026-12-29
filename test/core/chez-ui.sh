@@ -6,7 +6,7 @@ dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
 unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT CF_UI_SOURCE CF_UI_SEQUENCE CF_UI_COLORS
-unset CF_UI_ORG_COLORS CF_UI_LONG CF_UI_CAPTURE
+unset CF_UI_MIXED CF_UI_ORG_COLORS CF_UI_LONG CF_UI_CAPTURE
 if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
@@ -60,6 +60,8 @@ cat >>"$dir/.ui.scm" <<'SCM'
              (list (completion-candidate (- p 3) (+ p 1) "@日期😀" "Date" "local")))))))
 (set-default! 'org-agenda-files '())
 (when (or (getenv "CF_UI_ORG_EDIT") (getenv "CF_UI_CAPTURE"))
+  (when (member (getenv "CF_UI_CAPTURE") '("body" "current"))
+    (editor-display! 'solarized-light #t #t "IBM Plex Mono" 23 "PingFang SC"))
   (editor-theme! 'solarized-light #f)
   (when (equal? (getenv "CF_UI_CAPTURE") "current")
     (set-default! 'org-capture-split-window #f))
@@ -79,6 +81,16 @@ cat >>"$dir/.ui.scm" <<'SCM'
           (error 'test "Reject the fourth typed character"))))))
 ((foreign-procedure "cf_ui_test" () void))
 SCM
+if [ -n "${CHEZ_UI_ONLY_MIXED:-}" ] || [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}${CHEZ_UI_ONLY_EDIT:-}" ]; then
+  for backend in metal appkit; do
+    if [ "$backend" = appkit ]; then export EMACS_COCOA_METAL=appkit; fi
+    printf '** Notes\n正文😀\n' >"$dir/lists.org"
+    HOME="$dir" XDG_CONFIG_HOME="$dir" SHELL=/bin/sh ENV= CF_UI_MIXED=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+    printf '** Notes\n中x正文😀\n' | cmp - "$dir/lists.org"
+    unset EMACS_COCOA_METAL
+  done
+  if [ -n "${CHEZ_UI_ONLY_MIXED:-}" ]; then exit 0; fi
+fi
 if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}" ]; then
   printf '😀 squareLocal sq' > "$dir/input.c"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/input.c"

@@ -6,7 +6,7 @@
 #import <ImageIO/ImageIO.h>
 #import <IOKit/hidsystem/IOLLEvent.h>
 
-@interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate>
+@interface CFCodeView : CFMetalTextView <NSLayoutManagerDelegate, CFTerminalTarget>
 @property (copy) NSIndexSet *maskedStars, *inlineHidden, *inlineLabels;
 @property (copy) NSIndexSet *inlinePictures;
 @property BOOL hasOrgLayout, hasInlayHints;
@@ -17,6 +17,7 @@
 @property BOOL prepareFonts;
 @property BOOL foregroundOnly;
 @property BOOL bindPrintableKeys;
+@property (weak) NSTextView *terminalInput;
 @property NSArray *orgColors;
 @property NSUInteger anchor;
 @property NSTrackingArea *workbenchTracking;
@@ -33,6 +34,7 @@
 @property NSMutableDictionary<NSNumber *, NSScrollView *> *panes;
 @property NSString *tree;
 @property CFGridView *terminal;
+@property CFTerminalInput *terminalInput;
 @property NSSplitView *split;
 @property NSScrollView *sidebar;
 @property CFMetalTextView *status;
@@ -43,7 +45,8 @@
 @property NSMutableDictionary<NSString *, NSMenu *> *groups;
 @property NSMutableArray<NSString *> *files;
 @property int action;
-@property BOOL syncing, pendingKey, suggestion, numericArgument, recordingMacro, writingMode, termCharMode, pageMode;
+@property BOOL syncing, pendingKey, suggestion, numericArgument, recordingMacro, writingMode, pageMode;
+@property unsigned termSession;
 @property BOOL scrolled;
 @property CFTimeInterval lastScrollPaint;
 @property NSUInteger prefix, suffix, baseLength;
@@ -542,6 +545,8 @@ long_input_line (NSString *text, NSUInteger point)
 // Let AppKit resolve input methods and key bindings before interpreting
 // newline and tab. Paste and marked-text commits remain literal input.
 @implementation CFCodeView
+- (NSTextInputContext *)inputContext { return self.terminalInput.inputContext ?: super.inputContext; }
+
 // TextKit publishes an ordered range. Preserve the fixed endpoint
 // through shift-extension and through a drag in either direction.
 - (NSUInteger)activeEnd
@@ -564,14 +569,14 @@ long_input_line (NSString *text, NSUInteger point)
 // Once text storage has changed, the old endpoints no longer refer to
 // its string. Capture them before the first replacement, including IME
 // composition, so undo can restore the selection the user typed over.
-- (void)rememberInputSelection
+- (void)rememberInputSelectionForPreedit:(BOOL)preedit
 {
   if (self != host.view || host.syncing || host.composed || self.hasMarkedText
       || host.prefix != NSNotFound) return;
   NSRange r = self.selectedRange;
   host.inputAnchor = 0;
   if (r.location == NSNotFound || NSMaxRange (r) > host.baseLength
-      || NSEqualRanges (r, host.lastSelection)) return;
+      || ((!preedit || !r.length) && NSEqualRanges (r, host.lastSelection))) return;
   host.inputPoint = self.activeEnd;
   host.inputAnchor = 1 + (host.inputPoint == r.location ? NSMaxRange (r) : r.location);
 }
@@ -582,6 +587,20 @@ long_input_line (NSString *text, NSUInteger point)
   if (self.workbenchHover.length) [self highlightWorkbench:NSMakeRange (0, 0)];
   if ([self.window.delegate isKindOfClass:CFEditingWindow.class])
     ((CFEditingWindow *)self.window.delegate).scrolled = YES;
+}
+
+// Scrolling is independent of point. Let the user read elsewhere while
+// composing, but expose the insertion line before the next IME query.
+// TextKit can return an empty firstRect for an offscreen selection.
+- (void)revealComposition
+{
+  NSRange selection = self.selectedRange;
+  NSRect rect = [self firstRectForCharacterRange:NSMakeRange (selection.location, 0) actualRange:NULL];
+  NSRect local = [self convertRect:[self.window convertRectFromScreen:rect] fromView:nil];
+  local.size.width = 1;
+  if (NSHeight (local) > 0 && NSContainsRect (self.visibleRect, local)) return;
+  [self scrollRangeToVisible:selection];
+  [self.inputContext invalidateCharacterCoordinates];
 }
 
 int cf_gui_scrolled (void)
@@ -849,7 +868,7 @@ void cf_gui_scroll_to (int pane, size_t index)
 }
 - (BOOL)readSelectionFromPasteboard:(NSPasteboard *)board type:(NSPasteboardType)type
 {
-  [self rememberInputSelection];
+  [self rememberInputSelectionForPreedit:NO];
   BOOL ok = [super readSelectionFromPasteboard:board type:type];
   // Record only the text AppKit actually committed. Never poll or read
   // the system pasteboard in the background.
@@ -963,6 +982,33 @@ void cf_gui_scroll_to (int pane, size_t index)
     }
   [super setTypingAttributes:attributes];
 }
+// A fallback glyph elsewhere on the line can enlarge TextKit's ink
+// bounds for a Pinyin run. Offer the IME the actual insertion edges of
+// a single horizontal Latin run. Keep native geometry for other ranges.
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actual
+{
+  if (!range.length || !self.hasMarkedText || !NSEqualRanges (range, self.markedRange))
+    return [super firstRectForCharacterRange:range actualRange:actual];
+  NSRange covered = NSMakeRange (NSNotFound, 0);
+  NSRect rect = [super firstRectForCharacterRange:range actualRange:&covered];
+  if (actual) *actual = covered;
+  NSString *string = self.string;
+  if (!NSEqualRanges (range, covered) || NSWidth (rect) <= 0 || NSMaxRange (range) > string.length)
+    return rect;
+  for (NSUInteger i = range.location; i < NSMaxRange (range); ++i)
+    {
+      unichar c = [string characterAtIndex:i];
+      if (c < ' ' || c > '~') return rect;
+    }
+  NSRect start = [super firstRectForCharacterRange:NSMakeRange (range.location, 0) actualRange:NULL];
+  NSRect end = [super firstRectForCharacterRange:NSMakeRange (NSMaxRange (range), 0) actualRange:NULL];
+  if (NSMinY (start) != NSMinY (end) || NSMinX (end) <= NSMinX (start)
+      || NSHeight (start) <= 0 || NSMinX (start) < NSMinX (rect) || NSMinX (end) > NSMaxX (rect))
+    return rect;
+  start.size.width = NSMinX (end) - NSMinX (start);
+  return start;
+}
+
 // Keep fallback decoration out of the document, undo and typing attributes.
 // Remove it before AppKit replaces the old UTF-16 range.
 - (void)clearPreeditRules
@@ -980,9 +1026,29 @@ void cf_gui_scroll_to (int pane, size_t index)
 }
 - (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)range
 {
-  [self rememberInputSelection];
+  [self rememberInputSelectionForPreedit:YES];
   [self clearPreeditRules];
   if (self == host.view) host.composed = YES;
+  // At the beginning of an Org body line, typing attributes can still
+  // describe the preceding heading or the unindented default paragraph.
+  // Preserve the target line's geometry for both plain and styled input.
+  if (self.hasOrgLayout)
+    {
+      NSUInteger at = range.location;
+      if (at == NSNotFound)
+        at = self.hasMarkedText ? self.markedRange.location : self.selectedRange.location;
+      if (at < self.textStorage.length)
+        {
+          NSParagraphStyle *style = [self.textStorage attribute:NSParagraphStyleAttributeName
+                                                        atIndex:at effectiveRange:NULL];
+          if (style && ![style isEqual:self.typingAttributes[NSParagraphStyleAttributeName]])
+            {
+              NSMutableDictionary *typing = [self.typingAttributes mutableCopy];
+              typing[NSParagraphStyleAttributeName] = style;
+              self.typingAttributes = typing;
+            }
+        }
+    }
   // Keep clause boundaries, underlines and input-method metadata intact.
   if (self.fixedFace && [text isKindOfClass:NSAttributedString.class])
     {
@@ -1058,7 +1124,7 @@ void cf_gui_scroll_to (int pane, size_t index)
   // This is a plain-text editor. A commit may carry a proportional font
   // even without a preceding setMarkedText: (e.g. direct English input).
   if ([text isKindOfClass:NSAttributedString.class]) text = [text string];
-  [self rememberInputSelection];
+  [self rememberInputSelectionForPreedit:NO];
   [super insertText:text replacementRange:range];
 }
 - (void)insertNewline:(id)sender
@@ -1123,6 +1189,15 @@ present_window (NSWindow *window)
 {
   if (self != host && frames[@(self.frameID)] && !getenv ("CHEZ_EDITOR_TEST_BACKGROUND"))
     pendingFrame = self.frameID;
+}
+- (void)windowDidMove:(NSNotification *)note
+{
+  // A window move can change the candidate anchor in screen coordinates
+  // without moving the document inside its clip view.
+  NSTextView *view = (id)self.window.firstResponder;
+  if (view == self.terminalInput.superview) view = self.terminalInput;
+  if (![view isKindOfClass:NSTextView.class] || !view.hasMarkedText) return;
+  [view.inputContext invalidateCharacterCoordinates];
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
 {
@@ -1403,6 +1478,7 @@ cf_gui_open (void)
 static void
 close_frame (CFEditingWindow *frame)
 {
+  [frame.terminalInput finish];
   frame.view.textStorage.delegate = nil;
   frame.window.delegate = nil;
   [frame.window close];
@@ -1468,10 +1544,19 @@ cf_gui_terminal_size (void)
   return [CFGridView packedSize:host.split.bounds.size font:editor_font (NO, 0, NO)];
 }
 
-void
-cf_gui_term_mode (int flag)
+static void
+end_terminal_input (void)
 {
-  if (host) host.termCharMode = flag != 0;
+  [host.terminalInput finish];
+  host.terminalInput = nil;
+}
+
+void
+cf_gui_term_mode (unsigned session)
+{
+  // Switching buffers can reuse the same text view for a different PTY.
+  if (host.termSession != session && !host.terminal) end_terminal_input ();
+  host.termSession = session;
 }
 
 // Rows are (kind, start, split, end) in UTF-16. Only attributes change.
@@ -1560,6 +1645,7 @@ cf_gui_terminal (struct emacs_vt *grid)
 {
   @autoreleasepool
     {
+      if (host.terminal.grid != grid) end_terminal_input ();
       if (!grid)
         {
           host.terminal.grid = NULL;
@@ -2604,15 +2690,46 @@ cf_gui_key_state (int prefix, int suggestion, int numeric)
   host.writingMode = (numeric & 4) != 0;
 }
 
+// Never carry preedit or a late commit from one PTY into another.
+static CFTerminalInput *
+terminal_input (CFCodeView *view)
+{
+  CFTerminalInput *input = host.terminalInput;
+  NSView<CFTerminalTarget> *target = host.terminal;
+  if (!target && host.termSession) target = view;
+  if (!target && !input) return nil;
+  if (target != host.window.firstResponder || host.action || quitPending || pendingFrame || closingFrame)
+    target = nil;
+  if (target && target == input.superview) return input;
+  end_terminal_input ();
+  if (target)
+    {
+      host.terminalInput = [[CFTerminalInput alloc] initWithFrame:NSMakeRect (0, 0, 60, 24)];
+      [host.terminalInput beginIn:target font:editor_font (NO, 0, NO)];
+    }
+  return host.terminalInput;
+}
+
 // 6 = committed replacement, 7 = selection only. Publish these before
 // requests so Save and buffer switching see all committed input.
 int
 cf_gui_next (unsigned char *result)
 {
+  BOOL escapedPreedit = NO;
   for (;;)
     @autoreleasepool
       {
         CFCodeView *v = (CFCodeView *)host.view;
+        CFTerminalInput *terminal = terminal_input (v);
+        NSData *commit = [terminal takeCommit];
+        if (commit.length)
+          {
+            [host.terminal clearSelection];
+            host.payload = commit;
+            uint64_t fields[] = {0, 0, 0, 0, commit.length};
+            memcpy (result, fields, sizeof fields);
+            return 40;
+          }
         NSResponder *responder = host.window.firstResponder;
         NSNumber *clicked = nil;
         if (responder != v && [responder isKindOfClass:CFCodeView.class])
@@ -2641,6 +2758,7 @@ cf_gui_next (unsigned char *result)
                 uint64_t fields[] = {a, b, 0, 0, host.payload.length, host.inputAnchor, host.inputPoint};
                 [(CFCodeView *)v publishSelection:fields];
                 memcpy (result, fields, sizeof fields);
+                if (edit && escapedPreedit) return 65;
                 return edit ? (host.pasted ? 44 : host.composed ? 60 : 6) : 7;
               }
             if (quitPending && (!host.action || host.action == 15))
@@ -2724,6 +2842,7 @@ cf_gui_next (unsigned char *result)
         if (event.type == NSEventTypeKeyDown && !v.hasMarkedText
             && (host.prefix != NSNotFound || quitPending || host.action || host.copied
                 || !NSEqualRanges (v.selectedRange, host.lastSelection)
+                || (terminal.string.length && !terminal.hasMarkedText)
                 || host.window.firstResponder != responder))
           {
             [NSApp postEvent:event atStart:YES];
@@ -2769,6 +2888,24 @@ cf_gui_next (unsigned char *result)
             quitPending = YES;
             continue;
           }
+        NSSet *roots = (mods & NSEventModifierFlagOption) && (event.modifierFlags & NX_DEVICERALTKEYMASK)
+          ? host.rightKeyRoots : host.keyRoots;
+        // These editor prefixes also work during terminal composition.
+        // Discard the unfinished syllable before dispatching the prefix.
+        BOOL termPrefix = host.termSession && !host.terminal
+          && (((mods & NSEventModifierFlagControl) && ([key isEqualToString:@"x"] || [key isEqualToString:@"c"]))
+              || (mods == NSEventModifierFlagOption && [key isEqualToString:@"x"] && [roots containsObject:@"M-x"]));
+        if (terminal.hasMarkedText && key && event.window == host.window
+            && !(mods & NSEventModifierFlagCommand))
+          {
+            if (termPrefix)
+              end_terminal_input ();
+            else
+              {
+                [host.window handleTerminalKey:event client:terminal];
+                continue;
+              }
+          }
         if (host.terminal && key && event.window == host.window)
           {
             BOOL cmd = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
@@ -2787,6 +2924,7 @@ cf_gui_next (unsigned char *result)
               }
             if (!cmd || [key isEqualToString:@"v"])
               {
+                if ([terminal handlePrintableKey:event]) continue;
                 NSString *input = [host.terminal inputForKey:event];
                 host.payload = [input dataUsingEncoding:NSUTF8StringEncoding];
                 uint64_t fields[] = {0, 0, 0, 0, host.payload.length};
@@ -2814,12 +2952,9 @@ cf_gui_next (unsigned char *result)
             BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
             // Match the unmodified key on either side. Unbound Option
             // combinations still go to AppKit, including dead keys.
-            NSSet *roots = option && (event.modifierFlags & NX_DEVICERALTKEYMASK)
-              ? host.rightKeyRoots : host.keyRoots;
-            if (host.termCharMode && !host.pendingKey && !command && host.window.firstResponder == v
-                && !(ctrl && ([key isEqualToString:@"x"] || [key isEqualToString:@"c"]))
-                && !(option && !ctrl && !shift && [key isEqualToString:@"x"]))
+            if (host.termSession && !host.pendingKey && !command && !termPrefix)
               {
+                if ([terminal handlePrintableKey:event]) continue;
                 NSString *input = [CFGridView vtInputForKey:event application:NO paste:NO];
                 if (input.length)
                   {
@@ -2951,7 +3086,20 @@ cf_gui_next (unsigned char *result)
           host.action = [key isEqualToString:@"r"] ? 13
             : (event.modifierFlags & NSEventModifierFlagShift ? 5 : 4);
         else if (event)
-          [NSApp sendEvent:event];
+          {
+            // Let the input source consume Escape. Apple Chinese can
+            // delete a selection along with the marked run. Scheme can
+            // distinguish that deletion from a real commit.
+            BOOL escape = key && event.keyCode == 53 && !mods && event.window == host.window
+              && host.window.firstResponder == v && host.composed && host.inputAnchor && v.hasMarkedText;
+            NSUInteger start = escape ? v.markedRange.location : NSNotFound;
+            if (key && event.window == host.window && host.window.firstResponder == v
+                && v.hasMarkedText && !(mods & NSEventModifierFlagCommand) && event.keyCode != 53)
+              [v revealComposition];
+            [NSApp sendEvent:event];
+            escapedPreedit = escape && !v.hasMarkedText && v == host.view
+              && NSEqualRanges (v.selectedRange, NSMakeRange (start, 0));
+          }
         [NSApp updateWindows];
         if (!event && !v.hasMarkedText && !quitPending && !host.action && host.prefix == NSNotFound)
           return 12;

@@ -2618,6 +2618,19 @@ window or measure physical keyboard latency. A local run logged an
 IMKCFRunLoopWakeUpReliable port warning during the simulation. Verify
 real input sources before relying on this for extended composition work.
 
+When composing over a selection in a Cocoa document or minibuffer,
+pressing Escape to cancel restores the original text and selection if
+the input method removes the marked text. In a prompt the first Escape
+cancels composition and the next dismisses the prompt. The document's
+modified state and undo history stay intact. If the input method keeps
+composing or commits a candidate, Rev respects that result.
+You can scroll away from an unfinished composition. Continuing to
+type brings its insertion line back into view. With Apple Shuangpin,
+the system candidate strip may stay behind until the next letter
+after a window move. You can still select a candidate directly with
+Space or a number. Existing `init.scm` profiles need no changes.
+See the [Org and input method checks](METAL.md#chinese-input-on-macos).
+
 ### Full-screen terminal
 
 For a terminal that behaves like an ordinary buffer (split panes, `C-x o`,
@@ -2628,6 +2641,19 @@ the editor. Use `C-c C-j` for read-only line mode, `C-c C-k` to resume char
 mode, `C-c C-c` to send Ctrl-C, `C-c C-x` for Ctrl-X, `C-c C-d` for EOF,
 `C-c C-y` to paste, and `C-x k` to close the buffer and kill its process.
 The legacy full-screen terminal (`C-x p s` / `⌘4`) remains available.
+
+On macOS both the `term` buffer in char mode and the full-screen
+terminal accept native input methods. The preedit appears at the
+terminal cursor and scrolls horizontally if it outgrows the pane.
+Selecting a candidate sends the committed text to the PTY. Cancelling
+with Escape sends no preedit text. In a `term` buffer the editor
+prefixes `C-x`, `C-c` and `M-x` cancel unfinished input before acting.
+For example, `C-x o` switches panes and `C-c C-j` enters line mode
+without sending the unfinished syllable to the shell. Hiding the
+full-screen terminal with `⌘4` also clears unfinished input.
+Control keys, arrow keys and paste keep their terminal behavior outside composition.
+Existing `init.scm` profiles need no changes. In `-nw` the host terminal
+continues to handle composition.
 
 Switching from a numbered file to `M-x term` keeps a blank margin in
 that pane. Its width follows zoom and the last file's line number
@@ -2709,7 +2735,7 @@ Motion and deletion handle common combining marks and
 the core emoji sequence table. Vertical movement uses display columns
 with a scalar fallback beyond 8,192 columns. Unusually long clusters,
 bidi and terminal-specific widths can still disagree with the display.
-The terminal accepts committed IME text from the host terminal. It has
+The `-nw` editor accepts committed IME text from the host terminal. It has
 no graphical candidate window, system clipboard or review screen.
 The terminal supplies one copy for duplicate and prompts for a missing comment prefix.
 

@@ -11,6 +11,9 @@ extern NSAttributedStringKey const CFInlayHintAttribute;
 @property (readonly) BOOL drawingSnapshot;
 - (void)cacheView:(NSView *)view toBitmapImageRep:(NSBitmapImageRep *)rep;
 - (void)useEditorAppearance:(NSAppearance *)appearance;
+// Terminal input goes directly to its context, bypassing NSWindow's
+// ordinary key dispatch for documents and the shared field editor.
+- (BOOL)handleTerminalKey:(NSEvent *)event client:(NSTextView *)client;
 @end
 
 // One text system in either backend. No extra editable document or input

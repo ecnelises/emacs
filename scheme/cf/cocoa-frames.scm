@@ -88,6 +88,26 @@
         (values result updates)))
     (define (remember-input! p mark)
       (hashtable-set! versions (panes 'focused) (list (revision (current-slot)) p mark)))
+    ;; Escape may commit text or cancel composition. Only undo an exact
+    ;; deletion of the original selection. TextKit may include unchanged
+    ;; text on either side in its edit notification.
+    (define (restore-preedit! anchor point start end replacement)
+      (let ((at (min anchor point)) (to (max anchor point)))
+        (and (<= start at) (< at to) (<= to end)
+             (let ((a (view 'from-utf16 at)) (b (view 'from-utf16 to)))
+               (and (string=? replacement
+                              (string-append (view 'read (view 'from-utf16 start) a)
+                                             (view 'read b (view 'from-utf16 end))))
+                    (let* ((id (panes 'focused)) (data (string->utf8 (view 'read a b)))
+                           (m (if (= anchor at) a b)) (p (if (= point at) a b)))
+                      ;; Only TextKit saw the preedit. Repair that pane
+                      ;; without changing the buffer or its undo history.
+                      (when (zero? (send-text data (bytevector-length data) id 0 at at anchor point))
+                        (error 'gui "Invalid preedit selection"))
+                      (view 'seek p m)
+                      (remember-input! p m)
+                      (forget-pane! id)
+                      #t))))))
     (define (reset-display!)
       (hashtable-clear! versions)
       (reset-decoration!))
@@ -159,4 +179,4 @@
                     (lambda () (use-frame! active 0)))))))
           ids)))
     (register! active)
-    (values show arrange! with-updates remember-input! refresh-visible! reset-display!)))
+    (values show arrange! with-updates remember-input! restore-preedit! refresh-visible! reset-display!)))

@@ -141,6 +141,8 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   CFMiniSurface *surface;
   CFMetalCanvas *canvas;
   NSRange visibleRows;
+  NSString *beforePreedit;
+  NSRange preeditSelection;
   BOOL failed;
 }
 
@@ -284,6 +286,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
         row.frame = NSMakeRect (14, 6 + h * (visible - i + top - (self.keyMenu ? 1 : 0)), MAX (1, w - 28), h);
     }
   surface.needsDisplay = YES;
+  if (input.hasMarkedText) [input.inputContext invalidateCharacterCoordinates];
 }
 
 - (NSDictionary *)metalMetrics { return canvas.metrics; }
@@ -537,6 +540,35 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
           else if (ctrl && [key isEqualToString:@"j"]) self.action = 6;
         }
       if (self.action != 0) return;
+      // This field editor is shared by prompts. Keep a snapshot only
+      // while the input source is replacing a nonempty query selection.
+      BOOL composing = editor.hasMarkedText;
+      NSRange selection = editor.selectedRange;
+      if (!composing)
+        {
+          beforePreedit = selection.length ? editor.string.copy : nil;
+          preeditSelection = selection;
+        }
+      BOOL escape = composing && event.keyCode == 53 && !flags
+        && beforePreedit && editor.markedRange.location == preeditSelection.location;
+      [NSApp sendEvent:event];
+      if (editor != self.field.currentEditor || !editor.hasMarkedText)
+        {
+          // Apple Chinese can remove both the marked run and the
+          // selected query on Escape. Leave partial and real commits alone.
+          if (escape && editor == self.field.currentEditor
+              && NSEqualRanges (editor.selectedRange, NSMakeRange (preeditSelection.location, 0))
+              && [editor.string isEqual:[beforePreedit stringByReplacingCharactersInRange:preeditSelection
+                                                                               withString:@""]])
+            {
+              [editor.textStorage replaceCharactersInRange:editor.selectedRange
+                                       withString:[beforePreedit substringWithRange:preeditSelection]];
+              editor.selectedRange = preeditSelection;
+              [editor scrollRangeToVisible:preeditSelection];
+            }
+          beforePreedit = nil;
+        }
+      return;
     }
   [NSApp sendEvent:event];
 }

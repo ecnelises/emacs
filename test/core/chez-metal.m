@@ -12,6 +12,21 @@
 - (BOOL)isKeyWindow { return self.focus ? self.focus > 0 : super.isKeyWindow; }
 @end
 
+@interface CFMetalWindow (CompositionProbe)
+- (void)rememberComposition:(NSTextView *)view;
+- (BOOL)shouldReanchorComposition:(NSTextView *)view event:(NSEvent *)event;
+@end
+
+static BOOL
+reanchor (NSTextView *view, NSString *key, NSEventModifierFlags flags)
+{
+  CFMetalWindow *window = (id)view.window;
+  NSEvent *event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags
+      timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+      characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:4];
+  return [window shouldReanchorComposition:view event:event];
+}
+
 // Exercise the AppKit backing paint used for initial acquisition, without
 // depending on desktop capture permissions or the display refresh rate.
 @interface CFMetalTextView (BackingProbe)
@@ -296,6 +311,22 @@ main (void)
       drain (window, 0.15);
       CHECK (view.hasMarkedText && [view.metalMetrics[@"direct"] boolValue]);
       CHECK ([view.metalMetrics[@"decorations"] integerValue] > 0);
+      [view setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0) replacementRange:view.markedRange];
+      [window rememberComposition:view];
+      CHECK (!reanchor (view, @"h", 0));
+      NSPoint origin = window.frame.origin;
+      [window setFrameOrigin:NSMakePoint (origin.x, origin.y - 50)];
+      CHECK (reanchor (view, @"h", 0));
+      [window setFrameOrigin:NSMakePoint (origin.x + 80, origin.y - 50)];
+      CHECK (reanchor (view, @"h", 0));
+      for (NSString *key in @[@" ", @"2", @"\033", @"\r", @"\177", @"-"])
+        CHECK (!reanchor (view, key, 0));
+      CHECK (!reanchor (view, @"h", NSEventModifierFlagCommand));
+      [view setMarkedText:@"ni" selectedRange:NSMakeRange (1, 0) replacementRange:view.markedRange];
+      CHECK (!reanchor (view, @"h", 0));
+      [view setMarkedText:@"输入" selectedRange:NSMakeRange (2, 0) replacementRange:view.markedRange];
+      CHECK (!reanchor (view, @"h", 0));
+      [window setFrameOrigin:origin];
       [view unmarkText];
       [view setSelectedRange:NSMakeRange (0, 2)];
       drain (window, 0.15);

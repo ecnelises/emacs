@@ -69,7 +69,7 @@ cf_gui_test (const char *scratch)
         }];
       [NSTimer scheduledTimerWithTimeInterval:0.16 repeats:YES block:^(NSTimer *timer) {
         static int step, attempts;
-        static NSTextView *first, *second;
+        static NSTextView *first, *second, *terminalInput;
         static NSMenuItem *oldCommand;
         NSWindow *w = NSApp.keyWindow;
         // A background test process may own a visible window without
@@ -589,12 +589,19 @@ cf_gui_test (const char *scratch)
                 step = 75;
                 break;
               }
+            terminalInput = child (v, @"ChezTerminalInput");
+            [terminalInput setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0)
+                       replacementRange:terminalInput.selectedRange];
+            if (!terminalInput.hasMarkedText) exit (8);
             key (w, @"4", 21, cmd); break;
           case 76:
             CHECK ([v.string isEqualToString:@"external"] && !w.documentEdited);
+            CHECK (!terminalInput.superview && !terminalInput.string.length);
             key (w, @"4", 21, cmd); break;
           case 77:
             if (![[v accessibilityValue] containsString:path.stringByDeletingLastPathComponent.lastPathComponent]) exit (9);
+            if (!child (v, @"ChezTerminalInput") || child (v, @"ChezTerminalInput") == terminalInput
+                || [child (v, @"ChezTerminalInput") hasMarkedText]) exit (9);
             key (w, @"e", 14, 0);
             key (w, @"x", 7, 0);
             key (w, @"i", 34, 0);

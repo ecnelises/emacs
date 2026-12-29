@@ -32,6 +32,31 @@ modified_key (NSEvent *event, BOOL control, BOOL meta, BOOL shift)
 
 #define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "Mini failure at %d: %s\n", __LINE__, #expr); return 1; } } while (0)
 
+// Consume keys like an IME without switching the user's input source.
+static BOOL
+cancel_query (NSTextView *input, NSString *commit)
+{
+  cf_gui_mini_set ("a中文😀b");
+  input.selectedRange = NSMakeRange (1, 4);
+  id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+    if (event.window != host.window) return event;
+    if (event.keyCode == 53)
+      [input insertText:commit replacementRange:input.markedRange];
+    else
+      [input setMarkedText:event.characters selectedRange:NSMakeRange (event.characters.length, 0)
+          replacementRange:input.hasMarkedText ? input.markedRange : input.selectedRange];
+    return nil;
+  }];
+  for (NSString *s in @[@"n", @"ni", @"\033"])
+    [mini handleEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:host.window.windowNumber context:nil
+        characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:[s isEqual:@"\033"] ? 53 : 45]];
+  [NSEvent removeMonitor:monitor];
+  if (mini.action || input.hasMarkedText || mini.field.currentEditor != input) return NO;
+  if (commit.length) return [input.string isEqual:@"a你b"];
+  return [input.string isEqual:@"a中文😀b"] && NSEqualRanges (input.selectedRange, NSMakeRange (1, 4));
+}
+
 static BOOL
 refresh (NSData *old)
 {
@@ -176,6 +201,7 @@ main (void)
       cf_gui_mini_path ();
       NSTextView *input = (NSTextView *)mini.field.currentEditor;
       CHECK (input && input.isFieldEditor && input == host.window.firstResponder);
+      CHECK (cancel_query (input, @"") && cancel_query (input, @"你"));
       [mini updateLayout];
       NSRect original = mini.prompt.frame;
       CHECK ([mini.prompt.font isEqual:mini.field.font]);

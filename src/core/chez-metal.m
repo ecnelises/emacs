@@ -16,6 +16,79 @@ static char appearanceContext;
 @implementation CFMetalWindow
 {
   BOOL followsApp;
+  __weak NSTextView *compositionClient;
+  NSRect compositionAnchor;
+}
+
+static NSRect
+composition_anchor (NSTextView *view)
+{
+  return [view firstRectForCharacterRange:NSMakeRange (view.markedRange.location, 0) actualRange:NULL];
+}
+
+// Apple Shuangpin can keep the first syllable's screen position after
+// invalidateCharacterCoordinates. Reacquire it only when extending a
+// plain phonetic run. Doing this on a move itself hides the candidates
+// and can turn the user's subsequent Space into a raw Latin commit.
+- (BOOL)shouldReanchorComposition:(NSTextView *)view event:(NSEvent *)event
+{
+  if (!compositionClient || view != compositionClient || !view.hasMarkedText
+      || !self.isKeyWindow || event.window != self
+      || (event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask)
+      || event.characters.length != 1) return NO;
+  unichar key = [event.characters characterAtIndex:0];
+  if (key < 'a' || key > 'z') return NO;
+  NSRange run = view.markedRange;
+  if (!NSEqualRanges (view.selectedRange, NSMakeRange (NSMaxRange (run), 0))) return NO;
+  NSRect now = composition_anchor (view);
+  if (NSHeight (now) <= 0
+      || (fabs (NSMinX (now) - NSMinX (compositionAnchor)) < 1
+          && fabs (NSMinY (now) - NSMinY (compositionAnchor)) < 1)) return NO;
+  for (NSUInteger i = run.location; i < NSMaxRange (run); ++i)
+    {
+      unichar c = [view.string characterAtIndex:i];
+      if (c != ' ' && (c < 'a' || c > 'z')) return NO;
+    }
+  return YES;
+}
+
+- (void)prepareComposition:(NSTextView *)view event:(NSEvent *)event
+{
+  if (![self shouldReanchorComposition:view event:event]) return;
+  NSTextInputContext *context = view.inputContext;
+  if (context != NSTextInputContext.currentInputContext
+      || ![context.selectedKeyboardInputSource isEqual:@"com.apple.inputmethod.SCIM.Shuangpin"]) return;
+  [context deactivate];
+  [context activate];
+}
+
+- (void)rememberComposition:(NSTextView *)view
+{
+  compositionClient = nil;
+  if (!view.hasMarkedText || view.window != self) return;
+  compositionAnchor = composition_anchor (view);
+  if (NSHeight (compositionAnchor) > 0) compositionClient = view;
+}
+
+- (void)sendEvent:(NSEvent *)event
+{
+  if (event.type != NSEventTypeKeyDown || ![self.firstResponder isKindOfClass:NSTextView.class])
+    {
+      [super sendEvent:event];
+      return;
+    }
+  NSTextView *client = (id)self.firstResponder;
+  [self prepareComposition:client event:event];
+  [super sendEvent:event];
+  [self rememberComposition:client];
+}
+
+- (BOOL)handleTerminalKey:(NSEvent *)event client:(NSTextView *)client
+{
+  [self prepareComposition:client event:event];
+  BOOL handled = [client.inputContext handleEvent:event];
+  [self rememberComposition:client];
+  return handled;
 }
 
 // A layer-backed bitmap cache can report isDrawingToScreen even for

@@ -49,6 +49,29 @@ center (CFGridView *view, int column)
   return sample (view, column + .5, .5);
 }
 
+static BOOL
+preedit_caret (NSTextView *input)
+{
+  NSRect r = [input firstRectForCharacterRange:input.selectedRange actualRange:NULL];
+  r = [input convertRect:[input.window convertRectFromScreen:r] fromView:nil];
+  NSBitmapImageRep *rep = [input bitmapImageRepForCachingDisplayInRect:input.bounds];
+  [input cacheDisplayInRect:input.bounds toBitmapImageRep:rep];
+  CGFloat scale = rep.pixelsWide / NSWidth (input.bounds);
+  if (!NSIntersectsRect (input.bounds, NSMakeRect (NSMinX (r), NSMinY (r), 1, NSHeight (r)))) return NO;
+  NSInteger center = round ((NSMinX (r) - NSMinX (input.bounds)) * scale);
+  for (NSInteger x = MAX (0, center - 1); x < MIN (rep.pixelsWide, center + 3); ++x)
+    {
+      NSInteger red = 0;
+      for (NSInteger y = 0; y < rep.pixelsHigh; ++y)
+        {
+          NSColor *c = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+          if (c.redComponent > c.greenComponent + .35) ++red;
+        }
+      if (red > rep.pixelsHigh / 2) return YES;
+    }
+  return NO;
+}
+
 static NSEvent *
 mouse (CFGridView *view, NSEventType type, int column, int clicks)
 {
@@ -174,6 +197,39 @@ main (void)
       view.needsDisplay = YES;
       CHECK (wait_for_grid (view, view.metalReadback) && !view.metalMetrics);
       CHECK (view.grid == grid && emacs_vt_state (grid).x == 3);
+      CFTerminalInput *input = [[CFTerminalInput alloc] initWithFrame:NSMakeRect (0, 0, 60, 24)];
+      [input beginIn:view font:view.font];
+      CHECK (window.firstResponder == view && view.inputContext == input.inputContext);
+      CHECK (![input handlePrintableKey:left]);
+      [input setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0) replacementRange:input.selectedRange];
+      CHECK (![input takeCommit] && input.alphaValue && NSContainsRect (view.visibleRect, input.frame));
+      CHECK (fabs (NSMinX (view.cursorRect) - NSMinX (input.frame)) < 1);
+      input.insertionPointColor = NSColor.redColor;
+      CHECK (preedit_caret (input));
+      [input setMarkedText:@"ni" selectedRange:NSMakeRange (1, 0) replacementRange:input.markedRange];
+      CHECK (preedit_caret (input));
+      feed (view, "abc");
+      CHECK (![input takeCommit] && fabs (NSMinX (view.cursorRect) - NSMinX (input.frame)) < 1);
+      [input insertText:@"你😀" replacementRange:input.markedRange];
+      CHECK ([[input takeCommit] isEqual:[@"你😀" dataUsingEncoding:NSUTF8StringEncoding]]);
+      CHECK (![input takeCommit] && !input.alphaValue);
+      NSString *longInput = [@"" stringByPaddingToLength:110 withString:@"zhong" startingAtIndex:0];
+      [input setMarkedText:longInput selectedRange:NSMakeRange (longInput.length, 0)
+          replacementRange:input.selectedRange];
+      CHECK (NSContainsRect (view.visibleRect, input.frame) && preedit_caret (input));
+      for (NSNumber *position in @[@55, @0, @110])
+        {
+          input.selectedRange = NSMakeRange (position.unsignedIntegerValue, 0);
+          CHECK (![input takeCommit] && preedit_caret (input));
+        }
+      [input setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0) replacementRange:input.markedRange];
+      CHECK (NSMinX (input.bounds) == 0 && preedit_caret (input));
+      [input insertText:@"" replacementRange:input.markedRange];
+      CHECK (![input takeCommit] && !input.string.length);
+      [input setMarkedText:@"x" selectedRange:NSMakeRange (1, 0) replacementRange:input.selectedRange];
+      CHECK (![input takeCommit] && preedit_caret (input));
+      [input finish];
+      CHECK (!view.terminalInput && !input.superview && ![input takeCommit]);
       view.grid = NULL;
       [window close];
       emacs_vt_free (grid);
