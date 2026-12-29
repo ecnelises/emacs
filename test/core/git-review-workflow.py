@@ -233,6 +233,58 @@ with TemporaryDirectory(prefix="rev-git-review-") as tmp:
         send(b"q", b"Cancelled")
     print("Linked worktree rename diff, stale unstage, conflict review and isolated index passed")
 
+    for competing in (True, False):
+        # The two branches disagree on the same old path. Keep unrelated
+        # staged bytes in the primary worktree throughout the review.
+        main = root = home / ("competing" if competing else "removed")
+        root.mkdir()
+        git("init", "-q", "-b", "main")
+        git("config", "core.hooksPath", os.devnull)
+        git("config", "user.name", "Tester")
+        git("config", "user.email", "test@example.invalid")
+        (main / "old file").write_text(text)
+        (main / "anchor").write_text("anchor\n")
+        git("add", "--", ".")
+        git("commit", "-qm", "base")
+        linked = home / (main.name + " linked")
+        git("worktree", "add", "-q", "-b", "topic", str(linked))
+        if competing:
+            git("mv", "--", "old file", "theirs")
+        else:
+            git("rm", "-q", "--", "old file")
+        git("commit", "-qm", "other change")
+        (main / "anchor").write_text("primary change\n")
+        git("add", "--", "anchor")
+        primary = git("diff", "--cached")
+        root = linked
+        git("mv", "--", "old file", "a mine")
+        git("commit", "-qm", "our rename")
+        try:
+            git("merge", "--no-edit", "main")
+            raise AssertionError("expected rename conflict")
+        except subprocess.CalledProcessError as error:
+            assert error.returncode == 1
+        with editor(linked / "anchor", "anchor\n", **isolated) as (send, check):
+            send(b"\x18g", b"rename/rename" if competing else b"rename/delete")
+            send(b"", b"old file  ours a mine  theirs " + (b"theirs" if competing else b"(deleted)"))
+            send(b"s", b"Type yes")
+            status = git("status", "--porcelain")
+            # A changed stage can retain all the same status letters.
+            other = git("rev-parse", "HEAD:anchor").strip()
+            subprocess.run(["git", "update-index", "--index-info"], cwd=root, check=True,
+                           input=b"100644 " + other + b" 2\ta mine\n", env=dict(HOME=str(home), **isolated))
+            assert git("status", "--porcelain") == status
+            pending = git("ls-files", "-u")
+            send(b"yes\r", b"Git state changed")
+            assert git("ls-files", "-u") == pending
+            send(b"gsyes\r", b"Staged resolution")
+            assert git("show", ":a mine") == text.encode()
+            assert git("ls-files", "-u") == b"".join(
+                line for line in pending.splitlines(True) if not line.endswith(b"\ta mine\n"))
+            assert git("-C", str(main), "diff", "--cached") == primary
+            send(b"q", b"Cancelled")
+    print("Competing renames, rename/delete and per-path index rechecks passed")
+
     # An absent path resolves a modify/delete conflict only after a
     # separate confirmation. Recreating it must invalidate that review.
     for deleted_by_us in (False, True):

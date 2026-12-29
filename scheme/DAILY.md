@@ -1517,6 +1517,12 @@ paths together. The linked worktree keeps its own index. Unmerged
 entries describe which side changed or deleted the file and count
 only as conflicts until resolved. No profile changes are required.
 
+For a two-parent merge with a single merge base, Magit asks Git which
+paths were renamed on each side. A `rename/rename` or `rename/delete`
+hint lists the original path and both outcomes. Resolve each unmerged
+row separately. Staging one row leaves the other rows for review. If
+the merge head or an index stage changes, press `g` and review again.
+
 Press `h` on a modified file to review individual hunks directly from
 status. Choose the unstaged row to stage hunks with `s`, or the staged
 row to undo staging with `u`. Use `n` and `p` to move. If two nearby

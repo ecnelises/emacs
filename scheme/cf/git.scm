@@ -124,10 +124,57 @@
   ;; rewrites. Remember the disk file that was offered, plus the staged
   ;; object IDs. A cached diff alone has no blob IDs for unmerged paths.
   (define-record-type review (fields root status rows index stamps))
+  (define (merge-head root)
+    (load-bytes (car (git-metadata root '("MERGE_HEAD"))) 8192))
   (define (index-snapshot root rows)
     (list (index-state root) (git-checkout-state root)
           (and (exists (lambda (row) (unmerged? (cdr row))) rows)
-               (git-run root '("ls-files" "--unmerged" "-z" "--") #t))))
+               (git-run root '("ls-files" "--unmerged" "-z" "--") #t))
+          (and (exists (lambda (row) (unmerged? (cdr row))) rows)
+               (merge-head root))))
+
+  ;; Porcelain lists the two destinations and the deleted source as
+  ;; separate conflicts. Ask Git for rename evidence on each side of a
+  ;; two-parent merge. These hints never contribute paths to git add.
+  (define (rename-hints root review)
+    (define hints (make-hashtable string-hash string=?))
+    (define index (review-index review))
+    (define head (car (cadr index)))
+    (define merge (cadddr index))
+    (define (changes base tip)
+      (let ((out (make-hashtable string-hash string=?)))
+        (let loop ((fields (git-fields root
+                             (list "diff" "--name-status" "--no-ext-diff" "--no-textconv"
+                                   "--find-renames" "--diff-filter=RD" "-z" base tip "--"))))
+          (cond ((null? fields) out)
+                ((equal? (car fields) "D")
+                 (hashtable-set! out (cadr fields) #f)
+                 (loop (cddr fields)))
+                ((prefix? "R" (car fields))
+                 (hashtable-set! out (cadr fields) (caddr fields))
+                 (loop (cdddr fields)))
+                (else (error 'git "Unexpected rename record"))))))
+    ;; Leave the ordinary unmerged rows available for octopus merges,
+    ;; multiple merge bases, unavailable objects or non-UTF-8 paths.
+    (guard (e (else #f))
+      (when (and merge (git-object? head))
+        (let* ((text (utf8->string merge))
+               (other (substring text 0 (- (string-length text) 1)))
+               (bases (and (git-object? other) (string=? text (string-append other "\n"))
+                           (git-lines root (list "merge-base" "--all" head other)))))
+          (when (and (pair? bases) (null? (cdr bases)) (git-object? (car bases)))
+            (let ((ours (changes (car bases) head)) (theirs (changes (car bases) other)))
+              (vector-for-each
+                (lambda (old)
+                  (let ((a (hashtable-ref ours old #f)) (b (hashtable-ref theirs old #f)))
+                    (when (and (hashtable-contains? theirs old) (not (equal? a b)))
+                      (let ((hint (format "~a  ~a  ours ~a  theirs ~a"
+                                    (if (and a b) "rename/rename" "rename/delete")
+                                    old (or a "(deleted)") (or b "(deleted)"))))
+                        (for-each (lambda (path) (when path (hashtable-set! hints path hint)))
+                                  (list old a b))))))
+                (hashtable-keys ours)))))))
+    hints)
   (define (capture-review root status rows)
     (define stamps (make-eq-hashtable))
     (for-each
@@ -211,7 +258,7 @@
 
   (define (parents root)
     (cons (git-lines root '("rev-parse" "--revs-only" "HEAD"))
-          (load-bytes (car (git-metadata root '("MERGE_HEAD"))) 8192)))
+          (merge-head root)))
 
   (define (review-commit ctx root snapshot merge)
     (define bytes (utf8->string snapshot))
@@ -337,6 +384,8 @@
       (define root (git-here view))
       (define status (git-query root 0 ""))
       (define-values (branch rows) (status-rows status))
+      (define snapshot (capture-review root status rows))
+      (define hints (rename-hints root snapshot))
       (define (recent)
         ;; An unborn branch still has a useful index and worktree.
         (guard (c (else '()))
@@ -358,7 +407,8 @@
                                   (code ((if index? change-index change-tree) item)))
                              (page-link (format "  ~a   ~a" (if (unmerged? item) #\! code) name)
                                "magit-status-visit-file"
-                               (cond ((unmerged? item) (change-conflict item))
+                               (cond ((unmerged? item)
+                                      (or (hashtable-ref hints name #f) (change-conflict item)))
                                      ((change-old item) (string-append "from " (change-old item)))
                                      ((eqv? code #\?) "new") (else (description code)))
                                (string-append (if index? "+" "-") name))))
@@ -367,7 +417,7 @@
         (fold-left (lambda (n r) (if (pred (cdr r)) (+ n 1) n)) 0 rows))
       (define (quantity n label)
         (format "~a ~a~a" n label (if (= n 1) "" "s")))
-      (set! displayed (capture-review root status rows))
+      (set! displayed snapshot)
       (append (list (page-heading (format "Head   ~a" branch))
                     (page-text (format "  ~a" root))
                     (page-text (if (null? rows) "  Working tree clean"
