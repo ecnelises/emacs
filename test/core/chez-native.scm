@@ -14,6 +14,38 @@
   (unless (guard (c (else #t)) (thunk) #f) (error 'test "expected failure")))
 (define commands (load-profile profile-path))
 (let ()
+  ;; A reader holding the live workspace must see the same text and
+  ;; marks even when the next copy-on-write branch fails mid-batch.
+  (define base (cons (vector "one" "two" "three") (vector 1 2 3)))
+  (define fail-at #f)
+  (define copies 0)
+  (define discarded '())
+  (define store
+    (make-draft-store
+      (lambda (old)
+        (set! copies (+ copies 1))
+        (when (eqv? fail-at copies) (error 'drafts "injected branch failure"))
+        (string-copy old))
+      (lambda (s) (set! discarded (cons s discarded)))))
+  (define (run)
+    (call-with-drafts store base
+      (lambda (tx)
+        (do ((i 0 (+ i 1))) ((= i 3))
+          (string-set! (draft-write! tx i) 0 #\!)
+          (vector-set! (cdr (draft-frame tx)) i 0)
+          (same base '(#("one" "two" "three") . #(1 2 3)))))))
+  (for-each
+    (lambda (n)
+      (set! fail-at n) (set! copies 0) (set! discarded '())
+      (fails run)
+      (same copies n)
+      (same (length discarded) (- n 1))
+      (same base '(#("one" "two" "three") . #(1 2 3))))
+    '(2 3))
+  (set! fail-at #f)
+  (run)
+  (same base '(#("!ne" "!wo" "!hree") . #(0 0 0))))
+(let ()
   ;; Fake handles make ownership observable across abort, projection,
   ;; nested calls, workspace growth and slot reuse.
   (define base (cons (vector 1 2) (vector #f 4)))

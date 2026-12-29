@@ -45,6 +45,23 @@ with TemporaryDirectory(prefix="rev-field-") as tmp:
             check(move + argkeys + wrap, expected)
             check(undo, text)
     print(f"{len(examples)} field splits, joins, region wraps and insertions passed", flush=True)
+    # The field editor and the canonical Org text refer to the same
+    # component. A named reference survives moving it down the document,
+    # editing the field, recalculation, undo, and reopening from disk.
+    doc = "#+NAME: price\n| 2 |\n\n| 6 |\n#+TBLFM: $1=remote(price,@1$1)*3\n"
+    moved = "notes\n" + doc
+    edited = moved.replace("| 2 |", "| 7 |")
+    updated = edited.replace("| 6 |", "| 21 |")
+    with editor(path, doc) as (send, check):
+        send(b"notes\r" + down + right * 2 + field, b"Edit field @1$1")
+        check(b"\x01\x0b7" + enter, edited)
+        send(mx("org-table-iterate-buffer-tables"), b"Buffer tables recalculated")
+        check(b"", updated)
+        check(undo, edited)
+        check(undo, moved)
+    with editor(path, path.read_text()) as (send, check):
+        send(b"\x1b>\x10" + enter, b"Table recalculated")
+        check(b"", moved)
     text = "| hello | 中国 |\r\n| long  | 二   |\r\n#+TBLFM: $1=$2\r\n"
     with editor(path, text) as (send, check):
         send(right * 10 + field, b"Edit field @1$2")
