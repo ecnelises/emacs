@@ -128,6 +128,30 @@ with tempfile.TemporaryDirectory() as tmp:
         first = tty.expect(b"C-x C-s save")
         assert begin not in first and b"\x1b[>1u" not in first
         tty.send(quit_keys)
+    # One red BGR pixel plus row padding. Keep the text under the
+    # sample available when its row becomes the editing line.
+    image = Path(tmp, "pixel.bmp")
+    image.write_bytes(struct.pack("<2sIHHIIiiHHIIiiII", b"BM", 58, 0, 0, 54, 40, 1, 1,
+                                  1, 24, 0, 4, 0, 0, 0, 0) + b"\0\0\xff\0")
+    for protocol in ("off", "kitty", "sixel"):
+        org = Path(tmp, f"preview-{protocol}.org")
+        org.write_text("#+STARTUP: inlineimages\n[[file:pixel.bmp]]\n")
+        opts = dict(env, REV_EMACS_TTY_GRAPHICS=protocol, REV_EMACS_SYNC_OUTPUT="1")
+        with editor(org, greeting=begin, env=opts) as tty:
+            frame = tty.expect(end)
+            assert b"pixel.bmp" in frame
+            if protocol == "kitty":
+                assert b"\x1b_Ga=T,q=2,f=24,s=24,v=6,i=" in frame and b"/wAA" * 144 in frame, frame
+            elif protocol == "sixel":
+                assert b"\x1bP0;1;0q" in frame and b"#4;2;100;0;0" + b"~" * 24 in frame, frame
+            else:
+                assert b"\x1b_G" not in frame and b"\x1bP" not in frame
+            tty.send(b"\x0e")
+            edit = tty.expect(end)
+            assert b"\x1b[2K" in edit and b"\x1b_Ga=T" not in edit and b"\x1bP" not in edit, edit
+            if protocol == "kitty":
+                assert b"\x1b_Ga=d,d=I," in edit, edit
+            tty.send(quit_keys)
     if embedded and sys.platform != "darwin":
         # Simulate a login over SSH even on a developer's desktop.
         env = dict(os.environ, GDK_BACKEND="x11")

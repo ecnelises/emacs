@@ -13,13 +13,17 @@
 (import (cf terminal-buffers) (cf term) (only (cf proposal) open-proposal!) (only (cf org-speed) org-speed-entry) (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
         (only (cf navigator) call-with-project-scan sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-index sidebar-row-label sidebar-row-path)
         (only (cf coding) electric-key? electric-char?))
-(import (only (cf development) windows-host?))
+(import (only (cf development) windows-host?) (cf tty-graphics))
 
 ;; Only a directly attached byte-stream terminal owns the keyboard stack.
 ;; Windows reads native console events. A daemon can change clients.
 (define (terminal-option name default)
   (let ((value (getenv name))) (if value (equal? value "1") default)))
 (define kitty-terminal? (equal? (getenv "TERM") "xterm-kitty"))
+(define graphics-mode
+  (and (not (windows-host?)) (not (equal? (getenv "REV_EMACS_DAEMON") "tty"))
+       (let ((mode (getenv "REV_EMACS_TTY_GRAPHICS")))
+         (cond ((equal? mode "kitty") 'kitty) ((equal? mode "sixel") 'sixel) (else #f)))))
 (define keyboard?
   (and (not (windows-host?)) (not (equal? (getenv "REV_EMACS_DAEMON") "tty"))
        (terminal-option "REV_EMACS_KITTY_KEYBOARD" kitty-terminal?)))
@@ -192,6 +196,8 @@
   (define panes
     (make-panes workspace view (lambda (i) (switch i) (set! slot i))))
   (define inline-for (make-org-inline-reader view))
+  (define previews-for (and graphics-mode (make-org-inline-reader view #t)))
+  (define-values (begin-images! image! erase-image!) (make-tty-graphics graphics-mode))
   (define guide-for (make-org-guide view))
   (define org-layout-for (make-org-layout-reader view))
   (define style-for (make-styler workspace view))
@@ -211,6 +217,10 @@
   (define goal #f)
   (define dimensions 0)
   (define rows '#())
+  (define (clear-images!)
+    (when graphics-mode
+      (do ((i 0 (+ i 1))) ((= i (vector-length rows)))
+        (erase-image! i (vector-ref rows i)))))
   ;; Rebuilt by the same pass that decides wrapping, horizontal clipping
   ;; and fold visibility. A hit only retains the painted slice of a line.
   (define hits '#())
@@ -229,6 +239,7 @@
   (define (paint i thunk)
     (let ((line (with-output-to-string thunk)))
       (unless (equal? line (vector-ref rows i))
+        (when graphics-mode (erase-image! i (vector-ref rows i)))
         (printf "\x1b;[~a;1H~a\x1b;[2K" (+ 1 i) paper)
         (display line)
         (unless (string=? paper "") (display "\x1b;[0m"))
@@ -268,6 +279,7 @@
       (set! dimensions 0))
     (let ((now (tty-size)))
       (unless (= now dimensions)
+        (clear-images!)
         (set! dimensions now)
         (set! rows (make-vector (max 3 (quotient now 65536)) #f)))))
   ;; Keep the insertion point visible, including in a horizontally
@@ -313,6 +325,7 @@
                 (lambda ()
                   (render-row (sidebar-row-label (vector-ref entries index)) width (eqv? index active))))))))
   (define (draw-editor prompt at)
+    (when graphics-mode (begin-images!))
     (let-values (((p m) (selection)))
       (reveal-point! (workspace 'id slot) (view 'stamp slot) (view 'scope) p m))
     (resize!)
@@ -355,6 +368,8 @@
     (define (setting thunk) (with-buffer (workspace 'id slot) mode thunk))
     (define hints (and (not (eq? mode 'org)) (project 'inlays slot)))
     (define inline (if (eq? mode 'org) (setting (lambda () (inline-for slot))) hints))
+    (define images (and previews-for (eq? mode 'org) (not (workspace 'untitled? slot))
+                        (setting (lambda () (previews-for slot)))))
     (define layout (and (eq? mode 'org) (setting (lambda () (org-layout-for slot)))))
     (define (line-prefix a)
       (let ((section (and layout (org-line-layout layout a))))
@@ -504,7 +519,11 @@
                             (line-whitespace-marks whitespace
                               (and (< (+ row 1) count) (= (+ from (string-length text)) b)
                                    (not (folded-row folds row))))
-                            (if (and (= from a) (zero? hide)) bar-step 0)))))))))
+                            (if (and (= from a) (zero? hide)) bar-step 0))
+                    (when (and images (not (= row line)) (= from a) (not m)
+                               (< (- b a) 4096) (< (+ padding (columns s) 7) width))
+                      (image! (+ offset (- vrow top)) (- (+ left-edge available) 5)
+                              (workspace 'path slot) (inline-line images a))))))))))
       (track! (+ offset height) left-edge available id height #f 0 "")
       (paint (+ offset height)
         (lambda ()
@@ -873,7 +892,7 @@
     (terminal-open! (or (and (terminal-buffer? kind) (terminal-buffer-directory kind))
                         (project 'remote-root) (project 'root)) (width) (height) kind)
     (dynamic-wind
-      (lambda () (tty-mouse! #f) (keyboard! #f))
+      (lambda () (clear-images!) (tty-mouse! #f) (keyboard! #f))
       (lambda ()
         (unless (string=? pending "")
           (terminal-input! (string->utf8 pending))
@@ -1323,7 +1342,7 @@
                                     (if (pages 'page) (page-key key) (step key))))
                         (when running (workspace 'tick)) #t))))))
             (loop again)))))
-    (lambda () (keyboard! #f) (terminal-close-all!) (life 'stop))))
+    (lambda () (clear-images!) (keyboard! #f) (terminal-close-all!) (life 'stop))))
 
 (with-terminal
   (lambda ()

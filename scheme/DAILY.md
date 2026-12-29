@@ -117,6 +117,16 @@ legacy input. These are launch environment variables. No changes to
 `init.scm` are needed. Windows console input and detached daemons do
 not request keyboard mode.
 
+To try one-row Org previews on a directly connected Unix terminal,
+launch with `REV_EMACS_TTY_GRAPHICS=kitty` or `REV_EMACS_TTY_GRAPHICS=sixel`.
+Choose the protocol your terminal supports. Both are off by default.
+Put `#+STARTUP: inlineimages` and `[[file:pixel.bmp]]` on separate lines,
+or enable `M-x org-toggle-inline-images`. Move point off the image line.
+The preview appears at the right when there is space. The link remains
+readable. The prototype samples up to 16 uncompressed 24-bit BMP files
+beside the document, each at most 1 MiB. It sends 24 × 6 pixels per
+sample. Sixel uses eight colors. No changes to `init.scm` are needed.
+
 ### macOS application
 
 With Python 3 and the Chez license and notice files, the daily build
