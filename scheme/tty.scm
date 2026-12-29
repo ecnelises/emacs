@@ -337,6 +337,7 @@
            (y 1) (x 1))
       (set! hits (make-vector (+ 1 last) '()))
       (set! sidebar-width side)
+      (pages 'reflow)
       (unless files (set! sidebar-tree #f))
       (when (positive? side) (draw-sidebar files pieces (- side 2) (- last 1)))
       (for-each
@@ -929,10 +930,11 @@
         (display "\x1b;[0m\x1b;[?2004h")
         (flush-output-port))))
   (define pages
-    (make-pages workspace view (lambda () slot) panes project pick read-path!
-                (lambda (entry n) (dispatch entry n))
-                (lambda ()
-                  (list-ref (assv (panes 'focused) (pane-rectangles (tty-size))) 3)) #f))
+    (let ((rect (lambda () (assv (panes 'focused) (pane-rectangles (tty-size))))))
+      (make-pages workspace view (lambda () slot) panes project pick read-path!
+                  (lambda (entry n) (dispatch entry n))
+                  (lambda () (list-ref (rect) 3)) #f
+                  (lambda () (- (list-ref (rect) 4) 1)))))
   (define (pane-viewport folds . peer)
     (let* ((id (if (pair? peer) (car peer) (panes 'focused)))
            (rect (assv id (pane-rectangles dimensions))))

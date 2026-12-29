@@ -190,6 +190,10 @@
            (for-all (lambda (c) (char<=? #\0 c #\9)) (string->list (substring s 0 i)))
            (let ((code (string->number (substring s 0 i))))
              (case (string-ref s (+ i 1))
+               ;; Kitty can encode Shift-W as CSI 119;2u even in a
+               ;; prefix sequence. Deliver the same text as a literal W.
+               ((#\2) (and (or (<= 97 code 122) (<= 65 code 90))
+                           (string (char-upcase (integer->char code)))))
                ((#\3) (cond ((memv code '(79 91))
                              (string->symbol (string-append "M-" (string (integer->char code)))))
                             ((or (<= 32 code 126) (memv code '(9 13 127))) (escape-key code))

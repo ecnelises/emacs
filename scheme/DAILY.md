@@ -110,7 +110,9 @@ With `-nw`, Rev Emacs groups screen updates with DEC mode 2026 for
 `REV_EMACS_SYNC_OUTPUT=1` to opt in elsewhere or `0` to disable it.
 
 Direct Unix sessions with `TERM=xterm-kitty` request Kitty keyboard
-disambiguation (flag 1). The editor restores the previous keyboard mode
+disambiguation (flag 1). Shifted ASCII letters reported as CSI-u work
+like uppercase text, including the `W` in `C-c W`. Existing bindings
+need no changes. The editor restores the previous keyboard mode
 on exit and while handing input to the full-screen shell. Set
 `REV_EMACS_KITTY_KEYBOARD=1` for another compatible terminal or `0` for
 legacy input. These are launch environment variables. No changes to

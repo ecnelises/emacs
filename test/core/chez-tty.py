@@ -123,6 +123,31 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.expect(end)
         tty.send(b"\x1b[120;5u\x1b[99;5u")
         tty.expect(b"\x1b[<u")
+    with editor(path, greeting=begin, env=env) as tty:
+        tty.expect(end)
+        tty.resize(24, 80)
+        tty.send(b"\x1b[99;5u\x1b[119;2u")  # C-c W from Kitty send-key
+        tty.expect(b"Workbench")
+        frame = tty.expect(end)
+        assert b"\x1b[7;1H\x1b[2K    \x1b[7ma  Agenda" in frame, frame
+        assert b"Recent Files" in frame and b"Projects" in frame
+        tty.send(b"\t")
+        tty.expect(b"\x1b[7mo  Open TODOs")
+        tty.expect(end)
+        # Reflow from three columns to two and back to four. The action
+        # under point must survive even if its screen coordinates change.
+        for rows, cols, line in ((16, 55, 4), (40, 140, 7)):
+            tty.resize(rows, cols)
+            tty.expect(b"Workbench")
+            frame = tty.expect(end)
+            assert f"\x1b[{line};1H".encode() in frame
+            assert b"\x1b[7mo  Open TODOs" in frame and b"Git" in frame, frame
+            if cols == 140:
+                second_row = frame.partition(b"\x1b[9;1H\x1b[2K")[2].split(b"\x1b[2K", 1)[0]
+                assert b"Capture" in second_row, frame
+        tty.send(b"f")
+        tty.expect(b"Find file:")
+        tty.send(b"\x07q" + quit_keys)
     env.update(REV_EMACS_KITTY_KEYBOARD="0", REV_EMACS_SYNC_OUTPUT="0")
     with editor(path, greeting=b"\x1b[?1049h", env=env) as tty:
         first = tty.expect(b"C-x C-s save")

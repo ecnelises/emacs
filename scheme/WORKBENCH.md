@@ -73,6 +73,13 @@ shortcuts that should go straight to search. `workbench-find-file` uses
 the same minibuffer as `C-x C-f`. The Scheme commands `dired` and
 `dired-jump` share the directory page.
 
+In a terminal, Workbench adjusts the margins, section spacing and
+number of columns to the focused pane. Resizing keeps the current
+shortcut selected. Tall panes put a blank line between action rows
+when the history still fits. Short panes give priority to the actions.
+The desktop layout, shortcuts and existing `init.scm` settings are
+unchanged.
+
 With `start-workbench` enabled, Workbench and recent-file lookups
 supplement this editor's history with `recentf` and `projects.eld` from
 `$XDG_CONFIG_HOME/revemacs/` or `~/.config/revemacs/`. Workbench shows project
