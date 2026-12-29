@@ -347,8 +347,9 @@ The 2026-12-29 run used Debian 13 on WSL, OpenSSH, clangd 19 and a
 uploads and lost acknowledgements. The Windows x64 client also passed
 the project check against the Linux helper, including navigation,
 save, build diagnostics, conflict review and undo. The Windows check
-does not inject both disconnect points. The macOS-to-Linux run remains
-open.
+does not inject both disconnect points. Both delayed loopback checks
+also passed on macOS 27.3.1 arm64, including both disconnects and
+clangd navigation. The macOS-to-Linux run remains open.
 
 The [save benchmark](REMOTE-BENCH.md) also times 20 diagnostic jumps
 between two open, small source files. A macOS arm64 Release run on

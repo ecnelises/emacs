@@ -19,6 +19,7 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   filename and word starts, narrows earlier results and restores recent
   matches on backspace.
   Type ahead or press `C-g` while local project files are being read.
+  Cocoa also checks for cancellation while ranking large result sets.
   Win32 and GTK request labels as rows become visible and show the
   match count without limiting how far you can scroll.
   [Project settings](scheme/DAILY.md#project-settings-for-c-c-and-other-modes)
@@ -69,38 +70,37 @@ cross-system SSH checks before extending the remote protocol. Use the
 
 ### 1. Reliable saves and desktop editing
 
-- Reproduce the failures simulated by `core.windows-save-quota` on
-  disposable Windows and macOS volumes. Exhaust real user quotas and
-  fill volumes in separate runs. Check original bytes, dirty state,
-  recovery data and retry after restoring space, including failures
-  during publication.
-- On Cocoa, Win32 and GTK, mix Org and term panes, toggle line numbers,
-  zoom and resize during composition. Check candidate placement against
-  the caret, drag selection across lines and verify the focused pane
-  receives the next key.
-- Verify Cocoa capture with the entire scroll view visible. Check header,
-  text, selection and caret together in split and reused panes. Retire
-  the AppKit live-resize fallback only after checking intermediate frames
-  and the first frame after resize at both backing scales.
+- [APFS checks](scheme/AGENT-PLAN.md) cover a full container and an
+  exhausted volume quota, restart and retry. Exercise per-user quotas,
+  Windows volumes and failures during publication separately.
+- Cocoa tests mix Org and term panes, line numbers, zoom, composition,
+  minibuffer selection recovery, PTY input and focus. Repeat on Win32 and GTK.
+  [Apple Shuangpin](scheme/METAL.md#chinese-input-on-macos) can leave
+  the panel behind while moving a window or scrolling. Rev refreshes
+  its position when the next letter extends the composition. Check
+  continuous tracking and repeat with other input sources.
+- Repeat the [Cocoa capture and resize checks](scheme/METAL.md) on
+  Sonoma and on physical 1× and 2× displays. Check the candidate
+  window during cross-screen drags and the first frame after release.
 
 ### 2. Terminal protocols and rendering
 
 - [DEC 2026 and Kitty keyboard mode](scheme/DAILY.md#terminal-protocols)
   have PTY and tmux checks for redraws, shell handoff and restoration.
   Check physical presentation and terminal switching with attached clients.
-- Test the opt-in Kitty and Sixel Org thumbnail prototypes on real
-  terminals at different cell sizes. Verify palette, scrolling and
-  resizing before expanding the current BMP-only input support.
-- Measure native Metal overlays against current image presentation.
-  Record long-session input latency, layout, GPU time and skipped frames
-  by workload before choosing which source of jank to address.
+- Kitty and Latterm (Sixel) on macOS displayed an eight-color BMP and
+  cleared it on entering the link line. Kitty restored it after scrolling
+  and changing font size. Latterm restored it after resizing both
+  directly and through an attached tmux 3.8a client.
+- [Metal](scheme/METAL.md) draws Org image textures directly. The
+  scrolling replay includes 32 thumbnails. Collect daily session data
+  alongside scripted input, layout, GC and GPU measurements.
 
 ### 3. Large projects, builds and review
 
-- Extend the [warm WSL measurements](scheme/AGENT-PLAN.md) to cold
-  starts and native desktop pickers over 100,000 paths. Compare order
-  with a complete traversal and time cancellation during both scanning
-  and filtering. Track first-key latency separately from time to open.
+- [Cocoa and terminal measurements](scheme/AGENT-PLAN.md) cover 100,000
+  paths. Cocoa reports scan and filter cancellation separately. Repeat
+  the desktop measurements on Win32 and GTK.
 - Keep the parallel Make, Ninja and CMake regression and the linked
   worktree rename tests passing. Extend coverage to silent recipes and
   merges with multiple bases. Avoid guessing a source without evidence.
@@ -109,7 +109,7 @@ cross-system SSH checks before extending the remote protocol. Use the
 
 - Repeat the [real OpenSSH checks](scheme/REMOTE.md#real-openssh-checks)
   from macOS to Linux. Delayed loopback covers lost uploads and replies
-  on Linux and remote project operations from the native Windows client.
+  on macOS and Linux and project operations from the Windows client.
   A separate Mac and Linux host are still needed for cross-host evidence.
 - Measure on-demand reads of large files and multiplexed requests.
   Evaluate server change notifications and offline reconciliation with
