@@ -2374,6 +2374,11 @@ Locations use plain `path:line:column:`, `path:line:`, MSVC's
 in exception messages. Windows drive letters are accepted.
 
 Local builds track Make and Ninja directory messages as output arrives.
+When parallel Make recipes run Ninja and CMake, the editor retains
+earlier build directories as well as those in echoed, literal
+`cmake --build DIR` recipes. It ignores Ninja progress rows that quote
+diagnostic text inside a command. If multiple source paths exist, pick
+the file you meant before jumping.
 A diagnostic keeps its source directory even after the corresponding
 message scrolls out of the retained log. If a tool omits these messages,
 the editor recognizes a literal directory in `make -C`, `ninja -C`,

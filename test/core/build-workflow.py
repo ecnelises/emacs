@@ -153,6 +153,48 @@ def mixed_make_ninja(root):
     print("Recursive Make and Ninja diagnostics survived line and byte limits")
 
 
+def parallel_drivers(root):
+    make, cmake, ninja = (shutil.which(tool) for tool in ("make", "cmake", "ninja"))
+    if not all((make, cmake, ninja)) or b"GNU Make" not in subprocess.run(
+            [make, "--version"], capture_output=True).stdout:
+        return
+    # The left Ninja reports its diagnostic after CMake has started
+    # another build in the right subtree. Keep both Make children alive.
+    left, right = root / "direct", root / "generated"
+    obj, build = left / "obj", right / "out debug"
+    obj.mkdir(parents=True)
+    right.mkdir()
+    (root / "drivers.mk").write_text(
+        ".PHONY: all direct generated\nall: direct generated\ndirect generated:\n\t@$(MAKE) -C $@\n")
+    wait = ("i=0; while [ ! -f {} ]; do i=$$((i + 1)); "
+            "[ $$i -lt 300 ] || exit 2; sleep .02; done")
+    (left / "Makefile").write_text(f'all:\n\t@"{ninja}" -C obj\n')
+    (obj / "build.ninja").write_text(
+        "rule driver\n  command = touch started && " + wait.format("../../generated/ready") +
+        " && echo 'early.c:2:3: error: direct' && touch finished\nbuild all: driver\n")
+    (right / "Makefile").write_text(
+        "all:\n\t@" + wait.format("../direct/obj/started") +
+        f'\n\t"{cmake}" --build "out debug"\n\t@touch ready\n\t@' +
+        wait.format("../direct/obj/finished") + "\n")
+    (right / "CMakeLists.txt").write_text(
+        'cmake_minimum_required(VERSION 3.15)\nproject(drivers NONE)\n'
+        'add_custom_target(report ALL COMMAND "${CMAKE_COMMAND}" -E echo '
+        '"late.c:2:3: error: generated" VERBATIM)\n')
+    subprocess.run([cmake, "-G", "Ninja", "-S", right, "-B", build,
+                    "-DCMAKE_MAKE_PROGRAM=" + ninja], check=True)
+    code = "one\n  missing\n"
+    (obj / "early.c").write_text(code)
+    (build / "late.c").write_text(code)
+    libs = {k: os.environ[k] for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") if k in os.environ}
+    with editor(root / "test.c", "", LC_ALL="C", **libs) as (send, check):
+        send(b"\x18pcmake -j2 -w -f drivers.mk\r", b"compile exited 0", 20)
+        send(b"\x18pn", b"late.c:2:3: error: generated")
+        send(b"\x18pn", b"early.c:2:3: error: direct")
+        send(b"\x18pP", b"late.c:2:3: error: generated")
+        check(b"!", "one\n  !missing\n", build / "late.c")
+    print("Parallel Make with interleaved Ninja and CMake builds passed")
+
+
 def marker_jobs(root):
     code = "int i;\nint j;\nint k;\n"
     error, warning = b"\x1b[31m!", b"\x1b[33m?"
@@ -180,6 +222,7 @@ with TemporaryDirectory() as tmp:
     directory_jobs(root)
     parallel_make(root)
     mixed_make_ninja(root)
+    parallel_drivers(root)
     marker_jobs(root)
     # The same line from tools reporting four different column conventions.
     for unit, column in (("auto", 4), ("utf-8", 9), ("utf-16", 5), ("display", 13)):

@@ -122,6 +122,16 @@
     (define (under roots dir)
       (if (path-absolute? dir) (list dir)
           (unique (map (lambda (d) (join d dir)) roots))))
+    ;; Make may echo a recipe for a CMake build that never prints a
+    ;; directory banner. Only accept literal, standalone invocations.
+    (define (recipe line)
+      (and (pair? active) (<= (string-length line) 4096)
+           (find-string line "--build" 0)
+           (let ((args (words line)))
+             (and args (>= (length args) 3) (equal? (tool (car args)) "cmake")
+                  (equal? (cadr args) "--build") (not (member "&&" args))
+                  (not (char=? #\- (string-ref (caddr args) 0)))
+                  (list 'cmake 0 (native-path (caddr args)))))))
     (define (update! event)
       (let ((depth (cadr event)) (dir (caddr event)))
         (case (car event)
@@ -135,13 +145,20 @@
            (let ((match (find (lambda (job) (and (= depth (invocation-depth job))
                                                 (equal? dir (invocation-name job)))) active)))
              (when match (set! active (remq match active)))))
-          ((ninja)
+          ((ninja cmake)
            (if (null? active) (set! base dir)
                (let ((jobs (leaves)))
                  (for-each
                    (lambda (job)
-                     (let* ((roots (invocation-roots job)) (paths (under roots dir)))
-                       (invocation-dirs-set! job (if (null? (cdr jobs)) paths (append roots paths)))))
+                     ;; A second child can start before the first prints
+                     ;; its diagnostic. Neither tool identifies its Make
+                     ;; parent, and an echoed command has no exit banner.
+                     (let ((paths (under (invocation-roots job) dir)))
+                       (invocation-dirs-set! job
+                         (if (and (eq? (car event) 'ninja) (null? (cdr jobs))
+                                  (equal? (invocation-dirs job) (invocation-roots job)))
+                             paths
+                             (unique (append (invocation-dirs job) paths))))))
                    jobs)))))
         (set! dirs (if (null? active) (list base)
                        (unique (apply append (map invocation-dirs (leaves))))))
@@ -152,7 +169,7 @@
     ;; Keep the immutable directory choices with each row. Never stat a
     ;; path from the log until the user actually requests a jump.
     (lambda (line complete?)
-      (let ((event (directory-event line)))
+      (let ((event (or (directory-event line) (recipe line))))
         (cond (event (when (and complete? (not overflow?)) (update! event)) #f)
               ((parse line)
                => (lambda (loc)

@@ -58,6 +58,11 @@
         (cond ((and (< i n) (char=? (string-ref line i) #\space)) (loop (+ i 1)))
               ;; Parallel MSBuild prefixes cl.exe output with e.g. 2>.
               ((number i ">") => (lambda (pos) (loop (cdr pos))))
+              ;; Ninja can print the entire recipe, including quoted
+              ;; diagnostics, on a progress row before the actual output.
+              ((and (after i "[")
+                    (let ((done (number (+ i 1) "/" #t)))
+                      (and done (number (cdr done) "] ")))) n)
               ((after i "--> ")) ((after i "ruby: ")) ((after i "ruby.exe: "))
               (else i))))
     (define (severity? i word)

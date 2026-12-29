@@ -31,6 +31,7 @@
 (check (list (here "foo.c")) (locations "echo 'make -C other'" "foo.c:2:3: error"))
 (check (list (here "out 测试/foo.c")) (locations "ninja.exe -C 'out 测试'" "foo.c(2,3): error"))
 (check (list (here "obj/foo.c")) (locations "make --directory=obj" "foo.c:2:3: error"))
+(check #f (build-location "[1/1] cd out && cmake -E echo \"foo.c:2:3: error\""))
 (check (list #f (here "out/foo.c") #f (here "out/sub/foo.c") #f (here "out/foo.c") #f (here "foo.c"))
        (locations "make" "make: Entering directory 'out'" "foo.c:2:3: error"
                   "make[1]: Entering directory 'sub'" "foo.c:2:3: error"
@@ -66,6 +67,24 @@
 (check (list #f #f (here "same/foo.c"))
        (locations "gmake" "gmake[1]: Entering directory 'same'"
                   "gmake[1]: Entering directory 'same'" "foo.c:2:3: error"))
+(let ((log (locations "make -j2"
+             "make[1]: Entering directory 'left'"
+             "make[1]: Entering directory 'right'"
+             "ninja: Entering directory `obj'"
+             "cmake --build \"out debug\" --parallel 2"
+             "ninja: Entering directory `gen'"
+             "foo.c:2:3: error"
+             "make[1]: Leaving directory 'right'"
+             "cmake --build $(untrusted)"
+             "cmake --build other && echo ignored"
+             "foo.c:2:3: error")))
+  (define (choices dirs)
+    (list-sort string<? (map (lambda (d) (native-path (string-append d "/foo.c"))) dirs)))
+  (check (choices '("left" "left/obj" "left/out debug" "left/gen"
+                    "right" "right/obj" "right/out debug" "right/gen"))
+         (build-path-options (car (list-ref log 5))))
+  (check (choices '("left" "left/obj" "left/out debug" "left/gen"))
+         (build-path-options (car (list-ref log 9)))))
 ;; A preview can see a complete-looking directory event before its
 ;; newline arrives. Only a complete row may update the directory stack.
 (let ((log (make-build-log "make" build-location)))
