@@ -114,7 +114,7 @@
     (define (refresh-visible!)
       (for-each (lambda (id)
                   (panes 'visit id
-                    (lambda () (decorate-pane id (current-slot) project pages (revision (current-slot))))))
+                    (lambda () (decorate-pane id (current-slot) project pages (revision (current-slot)) '()))))
                 (panes 'ids)))
     (define (sync-sidebar! state passive?)
       (let* ((tree (project 'sidebar-tree)) (changed? (not (eq? tree (window-state-sidebar state)))))
@@ -152,7 +152,7 @@
                  (apply send 0 (cdr delta)))
                 (else (send 1 0 0 (view 'visible))))
           (hashtable-set! versions id version))
-        (decorate-pane id slot project pages rev)))
+        (decorate-pane id slot project pages rev updates)))
     (define (paint-frame! passive? updates)
       (let ((state (arrange! #f)))
         (sync-sidebar! state passive?)

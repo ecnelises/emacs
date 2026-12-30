@@ -2,7 +2,7 @@
 ;; Virtual Org prefixes. The editor, clipboard and disk always see source
 ;; offsets. Both renderers use one sparse index entry per real heading.
 (library (cf org-layout)
-  (export org-layout org-line-layout make-org-layout-reader
+  (export org-layout org-line-layout make-org-layout-reader org-stable-line
           heading-start heading-stars heading-pad body-pad hidden-stars heading-label)
   (import (chezscheme) (cf org-outline) (cf runtime) (cf org-planning) (cf org-properties))
 
@@ -71,6 +71,21 @@
           (let ((mid (div (+ a b) 2)))
             (if (<= (heading-start (vector-ref index mid)) start)
                 (loop (+ mid 1) b) (loop a mid))))))
+
+  ;; A splice contained in one line cannot affect the outline if both
+  ;; versions have the same star prefix and neither can open or close
+  ;; a block/drawer. Numbering has additional dependencies (tags, task
+  ;; keywords and properties), so its callers always rebuild.
+  (define (org-stable-line before after)
+    (define (classify text)
+      (let* ((end (string-length text))
+             (n (if (and (> end 0) (char=? (string-ref text (- end 1)) #\newline)) (- end 1) end))
+             (body (substring text 0 (if (and (< 0 n end) (char=? (string-ref text (- n 1)) #\return)) (- n 1) n)))
+             (i (skip-space body 0)))
+        (and (or (= i (string-length body)) (not (memv (string-ref body i) '(#\# #\:))))
+             (org-heading-depth body))))
+    (let ((old (classify before)) (new (classify after)))
+      (and old new (= old new))))
 
   ;; Cache by document revision, narrowing and options. Moving point,
   ;; folding and scrolling never renumber a document. Bound the cache

@@ -621,7 +621,7 @@ grid_append (CFTextFrame *frame, struct grid_run *run,
       [self setBoundsOrigin:NSMakePoint (offset, 0)];
       moved = YES;
     }
-  if (moved && self.hasMarkedText) [self.inputContext invalidateCharacterCoordinates];
+  if (moved) CFCompositionMoved (self);
 }
 
 - (void)setMarkedText:(id)text selectedRange:(NSRange)selection replacementRange:(NSRange)replacement

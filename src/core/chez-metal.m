@@ -13,11 +13,75 @@ NSAttributedStringKey const CFInlayHintAttribute = @"CFInlayHint";
 // appearance to the window itself, including for the system palette.
 // Do not freeze the user's light/dark choice at window creation.
 static char appearanceContext;
+@interface CFMetalWindow (CompositionTracking)
+- (void)trackComposition:(NSTextView *)client;
+@end
+
+void
+CFCompositionMoved (NSTextView *client)
+{
+  if (!client.hasMarkedText) return;
+  if ([client.window isKindOfClass:CFMetalWindow.class])
+    [(CFMetalWindow *)client.window trackComposition:client];
+  else
+    [client.inputContext invalidateCharacterCoordinates];
+}
+
 @implementation CFMetalWindow
 {
   BOOL followsApp;
   __weak NSTextView *compositionClient;
   NSRect compositionAnchor;
+  __weak NSTextView *movingClient;
+  NSTimer *geometryTimer;
+  BOOL reportingGeometry;
+}
+
+// Clip changes, ruler layout and window moves can all arrive during
+// AppKit tracking. Pair start/end once per burst, even when the last
+// change switches screens or the input client resigns before settling.
+- (void)finishCompositionGeometry
+{
+  NSTextView *client = movingClient;
+  movingClient = nil;
+  [geometryTimer invalidate];
+  geometryTimer = nil;
+  if (client)
+    {
+      NSTextInputContext *context = client.inputContext;
+      if (@available (macOS 14.0, *)) [context textInputClientDidEndScrollingOrZooming];
+      if (client.window == self && client.hasMarkedText)
+        [context invalidateCharacterCoordinates];
+    }
+}
+
+- (void)trackComposition:(NSTextView *)client
+{
+  if (reportingGeometry || !client.hasMarkedText || client.window != self) return;
+  reportingGeometry = YES;
+  @try
+    {
+      NSTextInputContext *context = client.inputContext;
+      if (geometryTimer && movingClient != client) [self finishCompositionGeometry];
+      if (!geometryTimer)
+        {
+          movingClient = client;
+          __weak CFMetalWindow *window = self;
+          geometryTimer = [NSTimer timerWithTimeInterval:0.06 repeats:NO block:^(NSTimer *timer) {
+            [window finishCompositionGeometry];
+          }];
+          [NSRunLoop.mainRunLoop addTimer:geometryTimer forMode:NSRunLoopCommonModes];
+          if (@available (macOS 14.0, *)) [context textInputClientWillStartScrollingOrZooming];
+        }
+      else geometryTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.06];
+      [context invalidateCharacterCoordinates];
+      if (@available (macOS 15.4, *))
+        {
+          [context textInputClientDidScroll];
+          [context textInputClientDidUpdateSelection];
+        }
+    }
+  @finally { reportingGeometry = NO; }
 }
 
 static NSRect
@@ -54,6 +118,7 @@ composition_anchor (NSTextView *view)
 
 - (void)prepareComposition:(NSTextView *)view event:(NSEvent *)event
 {
+  if (geometryTimer) [self finishCompositionGeometry];
   if (![self shouldReanchorComposition:view event:event]) return;
   NSTextInputContext *context = view.inputContext;
   if (context != NSTextInputContext.currentInputContext
@@ -650,8 +715,7 @@ static int requested = -1;
 {
   NSSize old = self.visibleRect.size;
   [super setFrameSize:size];
-  if (self.hasMarkedText && !NSEqualSizes (old, self.visibleRect.size))
-    [self.inputContext invalidateCharacterCoordinates];
+  if (!NSEqualSizes (old, self.visibleRect.size)) CFCompositionMoved (self);
   if (canvas && !NSEqualSizes (old, self.visibleRect.size))
     [self setNeedsDisplayInRect:self.visibleRect];
 }
@@ -694,13 +758,13 @@ static int requested = -1;
 - (void)viewDidChangeBackingProperties
 {
   [super viewDidChangeBackingProperties];
-  if (self.hasMarkedText) [self.inputContext invalidateCharacterCoordinates];
+  CFCompositionMoved (self);
   if (enabled) [self setNeedsDisplayInRect:self.visibleRect];
 }
 
 - (void)viewportMoved:(NSNotification *)note
 {
-  if (self.hasMarkedText) [self.inputContext invalidateCharacterCoordinates];
+  CFCompositionMoved (self);
   if (metal || canvas) [self setNeedsDisplayInRect:self.visibleRect];
 }
 

@@ -6,6 +6,9 @@ extern NSAttributedStringKey const CFOrgNumberAttribute;
 extern NSAttributedStringKey const CFOrgInlineAttribute;
 extern NSAttributedStringKey const CFInlayHintAttribute;
 
+// Report geometry only. Never restart a live syllable to reposition it.
+void CFCompositionMoved (NSTextView *client);
+
 // A nil editor theme follows the application's effective appearance.
 @interface CFMetalWindow : NSWindow
 @property (readonly) BOOL drawingSnapshot;

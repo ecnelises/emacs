@@ -314,6 +314,12 @@ main (void)
       [view setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0) replacementRange:view.markedRange];
       [window rememberComposition:view];
       CHECK (!reanchor (view, @"h", 0));
+      CFCompositionMoved (view);
+      NSTimer *burst = [window valueForKey:@"geometryTimer"];
+      CFCompositionMoved (view);
+      CHECK (burst.valid && burst == [window valueForKey:@"geometryTimer"]);
+      drain (window, 0.15);
+      CHECK (!burst.valid && ![window valueForKey:@"geometryTimer"] && view.hasMarkedText);
       NSPoint origin = window.frame.origin;
       [window setFrameOrigin:NSMakePoint (origin.x, origin.y - 50)];
       CHECK (reanchor (view, @"h", 0));

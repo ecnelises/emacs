@@ -632,7 +632,7 @@ long_input_line (NSString *text, NSUInteger point)
   local.size.width = 1;
   if (NSHeight (local) > 0 && NSContainsRect (self.visibleRect, local)) return;
   [self scrollRangeToVisible:selection];
-  [self.inputContext invalidateCharacterCoordinates];
+  CFCompositionMoved (self);
 }
 
 int cf_gui_scrolled (void)
@@ -1019,6 +1019,24 @@ void cf_gui_scroll_to (int pane, size_t index)
 // a single horizontal Latin run. Keep native geometry for other ranges.
 - (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actual
 {
+  // An empty capture has no character from which AppKit can derive an
+  // insertion rect. During the first split layout it can still report
+  // the previous viewport. Use TextKit's visible extra line in that case.
+  if (self.captureDraft && !range.location && !range.length && !self.string.length && self.window)
+    {
+      NSRect native = [super firstRectForCharacterRange:range actualRange:actual];
+      NSRect local = [self convertRect:[self.window convertRectFromScreen:native] fromView:nil];
+      local.size.width = 2;
+      if (NSHeight (local) > 0 && NSContainsRect (self.visibleRect, local)) return native;
+      NSRect line = self.layoutManager.extraLineFragmentUsedRect;
+      line.origin.x += self.textContainerOrigin.x;
+      line.origin.y += self.textContainerOrigin.y;
+      line.size.width = 2;
+      if (NSHeight (line) <= 0 || !NSContainsRect (self.visibleRect, line)) return native;
+      if (actual) *actual = range;
+      line.size.width = 0;
+      return [self.window convertRectToScreen:[self convertRect:line toView:nil]];
+    }
   if (!range.length || !self.hasMarkedText || !NSEqualRanges (range, self.markedRange))
     return [super firstRectForCharacterRange:range actualRange:actual];
   NSRange covered = NSMakeRange (NSNotFound, 0);
@@ -1222,14 +1240,16 @@ present_window (NSWindow *window)
   if (self != host && frames[@(self.frameID)] && !getenv ("CHEZ_EDITOR_TEST_BACKGROUND"))
     pendingFrame = self.frameID;
 }
+- (void)windowDidChangeScreen:(NSNotification *)note { [self windowDidMove:note]; }
+- (void)windowDidChangeBackingProperties:(NSNotification *)note { [self windowDidMove:note]; }
+- (void)windowDidResize:(NSNotification *)note { [self windowDidMove:note]; }
 - (void)windowDidMove:(NSNotification *)note
 {
   // A window move can change the candidate anchor in screen coordinates
   // without moving the document inside its clip view.
   NSTextView *view = (id)self.window.firstResponder;
   if (view == self.terminalInput.superview) view = self.terminalInput;
-  if (![view isKindOfClass:NSTextView.class] || !view.hasMarkedText) return;
-  [view.inputContext invalidateCharacterCoordinates];
+  if ([view isKindOfClass:NSTextView.class]) CFCompositionMoved (view);
 }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
 {
@@ -2237,6 +2257,40 @@ org_paragraph (NSTextStorage *store, NSParagraphStyle *style, NSUInteger start, 
     }
 }
 
+// A verified single-line edit leaves every later paragraph attached
+// to its old text. The hidden stars live outside NSTextStorage, so move
+// their UTF-16 offsets explicitly, including across emoji insertions.
+int
+cf_gui_org_line (int pane, NSUInteger start, NSUInteger end, NSInteger delta, int first, int body)
+{
+  @autoreleasepool
+    {
+      CFCodeView *v = host.panes[@(pane)].documentView;
+      if (!v || !v.hasOrgLayout || v.hasOrgNumbers || v.hasMarkedText
+          || start > end || end > v.string.length || delta > (NSInteger)(end - start))
+        return 0;
+      if (delta && v.maskedStars.count)
+        {
+          NSMutableIndexSet *stars = [v.maskedStars mutableCopy];
+          [stars shiftIndexesStartingAtIndex:(NSUInteger)((NSInteger)end - delta) by:delta];
+          v.maskedStars = stars;
+        }
+      NSParagraphStyle *style = v.defaultParagraphStyle;
+      if (body)
+        {
+          CGFloat unit = style.defaultTabInterval / 8;
+          NSMutableParagraphStyle *indented = [style mutableCopy];
+          indented.firstLineHeadIndent = first * unit;
+          indented.headIndent = body * unit;
+          style = indented;
+        }
+      [v.textStorage beginEditing];
+      org_paragraph (v.textStorage, style, start, end);
+      [v.textStorage endEditing];
+      return 1;
+    }
+}
+
 // Paragraph geometry belongs to the displayed document. Do not insert
 // any prefix characters into the editable string or shift IME offsets.
 void
@@ -2478,8 +2532,11 @@ cf_gui_styles (int pane, int theme, const unsigned char *bytes, int count, ptrdi
       BOOL previous = code.foregroundOnly, faces = NO;
       // A scroll adds styles without removing earlier ones. Only a
       // complete repaint can retire an older, more complex map.
+      // Plain Org paragraph indents do not own temporary colors. Virtual
+      // labels, images and numbering still require a complete repaint.
       code.foregroundOnly = (preserve >= 0 || previous) && diagnostic < 0 && focus < 0 && !code.hiddenCharacters.count
-        && !code.hasOrgLayout && !code.hasInlayHints && !code.workbenchTracking
+        && !code.hasOrgNumbers && !code.inlineHidden.count && !code.inlineLabels.count
+        && !code.inlinePictures.count && !code.hasInlayHints && !code.workbenchTracking
         && foreground_map (bytes, count, n, host.syntaxColors.count, code.orgColors.count, &faces);
       BOOL compare = previous && code.foregroundOnly && preserve >= 0;
       if (compare && !faces && !code.styledEnd)

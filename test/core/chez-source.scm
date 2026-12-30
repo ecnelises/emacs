@@ -811,6 +811,15 @@
     (check (not (cdr (assq 'org-startup-with-latex-preview settings))))
     (check (eq? (cdr (assq 'constants-unit-system settings)) 'SI))))
 
+;; The incremental Cocoa path only reuses an index for unchanged structure.
+(check (org-stable-line "** 计划\r\n" "** 💡计划\r\n"))
+(check (org-stable-line "body" ""))
+(check (not (org-stable-line "** Title" "* Title")))
+(check (not (org-stable-line "* Title" "*Title")))
+(check (not (org-stable-line "begin" "  #+begin_src text")))
+(check (not (org-stable-line ":END:" "done")))
+(check (not (org-stable-line "body" "  :custom:")))
+
 ;; Incomplete input should not expose all stars or turn source into headings.
 (let* ((s "* A\n:PROPERTIES:\n** B\n#+begin_src text\n*** literal\n")
        (index (org-layout (org-display-scan s) #t #f #f #f 2)))

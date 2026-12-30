@@ -4,15 +4,43 @@
 (library (cf cocoa-display)
   (export make-cocoa-display)
   (import (chezscheme) (cf runtime) (cf hooks) (cf display) (cf decorations) (cf timing)
-          (cf inline) (cf org-inline) (cf org-layout) (cf org-table-guide) (only (cf term) term-char-mode?)
+          (cf inline) (cf org-inline) (cf org-layout) (only (cf source) find-string) (cf org-table-guide) (only (cf term) term-char-mode?)
           (only (cf mode-line) mode-line-guides)
           (cf rectangle) (only (cf syntax) syntax-issue syntax-grammar-directory))
 
   ;; Only text layout and style inputs determine whether spans can be
   ;; reused. Rulers, input policy and selection can change independently.
   (define-record-type snapshot
-    (fields config revision folds headings inline active guides emphasis gutter?
+    (fields config revision folds headings outline inline active guides emphasis gutter?
             attributes window other-window issues))
+
+  ;; Keep the original sparse index in its own coordinate system. A
+  ;; non-structural splice preserves line numbers, so even a change on
+  ;; the first line needs no shifted copy of a ten-thousand-entry vector.
+  ;; Readers retain CoW snapshots of the baseline and previous revision.
+  (define-record-type outline (fields (immutable options outline-options-of) baseline previous))
+
+  (define (outline-change old view delta)
+    (define start (view 'from-utf16 (cadr delta)))
+    (define added (cadddr delta))
+    (define info (view 'line-at start))
+    (define prior (snapshot-outline old))
+    (define before (outline-previous prior))
+    (define row (before 'line-at start))
+    (define left (vector-ref info 2))
+    (define right (vector-ref info 3))
+    (and (<= (- right left) 4096) (<= (- (vector-ref row 3) left) 4096)
+         (= (vector-ref row 1) (vector-ref info 1)) (= (vector-ref row 2) left)
+         (<= (+ start (string-length added)) right)
+         (not (find-string added "\n" 0))
+         (org-stable-line (before 'read left (vector-ref row 3)) (view 'read left right))
+         (let* ((base ((outline-baseline prior) 'line-range (vector-ref info 0)))
+                (at (vector-ref base 0))
+                (h (org-line-layout (snapshot-headings old) at))
+                (body (if h (body-pad h) 0)))
+           (list (view 'to-utf16 left) (view 'to-utf16 right)
+                 (- (view 'to-utf16 (+ start (string-length added))) (caddr delta))
+                 (if (and h (= at (heading-start h))) (heading-pad h) body) body))))
 
   (define (make-cocoa-display workspace view panes viewport hint-size)
     (define cache (make-eqv-hashtable))
@@ -30,6 +58,7 @@
         (build-lines id data count)))
     (define org-inline-view (foreign-procedure "cf_gui_org_inline" (int u8* iptr int string) void))
     (define org-view (foreign-procedure "cf_gui_org_layout" (int u8* iptr int) void))
+    (define org-line (foreign-procedure "cf_gui_org_line" (int size_t size_t iptr int int) int))
     (define fold-view (foreign-procedure "cf_gui_folds" (int u8* int) void))
     (define table-guides (foreign-procedure "cf_gui_table_guides" (int string string) void))
     (define reveal-caret (foreign-procedure "cf_gui_reveal_caret" (int int) void))
@@ -138,12 +167,12 @@
             (view 'from-utf16 (bytevector-u64-native-ref bounds 0))))
         focused? (modulo (hint-size) 65536)))
 
-    (define (decorate id slot project pages rev)
+    (define (decorate id slot project pages rev updates)
       (define mode (mode-name (workspace 'mode slot)))
       (with-buffer (car rev) mode
-        (lambda () (decorate-buffer id slot project pages rev mode))))
+        (lambda () (decorate-buffer id slot project pages rev mode updates))))
 
-    (define (decorate-buffer id slot project pages rev mode)
+    (define (decorate-buffer id slot project pages rev mode updates)
       (define old (hashtable-ref cache id #f))
       (define prior (and old (snapshot-revision old)))
       (define same-buffer? (and prior (eq? (car prior) (car rev)) (= (caddr prior) (caddr rev))))
@@ -170,7 +199,19 @@
       (define semantic (project 'semantics slot))
       (define-values (overlays folds) (apply display-ranges rev))
       (define marks (project 'debug-spans slot overlays))
-      (define headings (and org? (org-layout-for slot)))
+      (define outline-options
+        (and org? (>= (view 'size) 8192) (not (buffer-value 'org-startup-numerated))
+             (map buffer-value '(org-startup-indented org-hide-leading-stars
+                                 org-indent-indentation-per-level org-odd-levels-only))))
+      (define reuse-outline?
+        (and outline-options same-buffer? same-config? (snapshot-outline old)
+             (equal? outline-options (outline-options-of (snapshot-outline old)))))
+      (define changed-line
+        (and reuse-outline? (not same-text?)
+             (let ((delta (assoc prior updates))) (and delta (outline-change old view delta)))))
+      (define headings
+        (and org? (if (or changed-line (and reuse-outline? same-text?))
+                      (snapshot-headings old) (org-layout-for slot))))
       (define inline (if org? (inline-for slot) (project 'inlays slot)))
       (define active
         (and inline org? (let ((a (vector-ref (view 'line-at point) 2)))
@@ -204,8 +245,14 @@
                            (if (and (pair? guides) (pair? (cdr guides))) (cadr guides) "")))
         (when (and (not same-inline?) (or inline (and old (snapshot-inline old))))
           (send-inline id slot inline active))
-        (when (and (not same-headings?) (or headings (and old (snapshot-headings old))))
-          (send-org-layout id headings))
+        (cond ((and changed-line (zero? (apply org-line id changed-line)))
+               ;; Full native replacement or temporary composition discarded
+               ;; the paragraph state. Rebuild from current offsets.
+               (set! changed-line #f)
+               (set! headings (org-layout-for slot))
+               (send-org-layout id headings))
+              ((and (not same-headings?) (or headings (and old (snapshot-headings old))))
+               (send-org-layout id headings)))
         (unless (and same-text? same-folds?) (send-folds id folds)))
 
       (define highlights (display-highlights view point))
@@ -262,7 +309,14 @@
       ;; Hand focus back after installing the draft, its header and folds.
       (when (and emphasis focused? (or guides-changed? (not same-buffer?) (not (snapshot-emphasis old))))
         (reveal-caret id (if (and capture? (not same-buffer?)) 1 0)))
-      (hashtable-set! cache id
-        (make-snapshot config rev folds headings inline active guides emphasis (positive? style) attributes window other-window issues)))
+      (let ((outline
+              (and outline-options headings (positive? (vector-length headings))
+                   (if (and reuse-outline? same-text?) (snapshot-outline old)
+                       (let ((reader (view 'snapshot)))
+                         (make-outline outline-options
+                           (if changed-line (outline-baseline (snapshot-outline old)) reader) reader))))))
+        (hashtable-set! cache id
+          (make-snapshot config rev folds headings outline inline active guides emphasis (positive? style)
+                         attributes window other-window issues))))
 
     (values decorate (lambda (id) (hashtable-delete! cache id)) (lambda () (hashtable-clear! cache)))))

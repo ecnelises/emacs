@@ -45,6 +45,18 @@ the gaps between runs. It updates only mismatched ranges. Switching
 documents, changing the palette, or applying fonts, underlines,
 folds or overlapping styles goes through the full styling path.
 No previous document string or copy of its color map is retained.
+Plain Org indents and hidden stars can use this comparison too. Inline
+labels, numbering and image runs keep the full styling pass.
+
+For unnumbered Org buffers of at least 8,192 characters, each pane can
+reuse its sparse heading index across an ordinary single-line edit.
+Two shared snapshots locate the original heading by line number and
+check the previous line. TextKit repairs the changed paragraph and
+shifts the following hidden stars in UTF-16 units. Changes to heading
+depth, directives, drawers, multiple lines, restrictions or settings
+rebuild the index. The UI test edits a body above 10,000 nested tasks,
+checks the last hidden stars after inserting and undoing an emoji, then
+deepens a heading and checks mouse hit testing on both renderers.
 
 With the `'system` palette, each window follows the application's effective
 appearance. The host assigns it explicitly to the window and observes
@@ -245,6 +257,17 @@ location. Rev refreshes Apple Shuangpin's anchor on an unmodified
 letter at the end of a phonetic run. Reactivating the input context
 on the move itself can make Space commit literal `ni`.
 
+Rev also groups geometry updates during scroll, window moves, zoom,
+resize and changes of screen or backing scale. It brackets each burst
+with AppKit's scrolling notifications and ends it when the next key
+arrives or after 60 ms of inactivity. With Apple Shuangpin on the
+single 2× test screen, the text anchor moved from (494, 401) to
+(574, 397) during a scroll and two window moves. The system panel
+remained at (477, 407) until `h`, then moved to (557, 403). In separate
+runs Space committed 你 and Escape cancelled the extended composition.
+Continuous panel tracking without a key and physical cross-display
+transitions remain unverified on other systems.
+
 The following panel origins were measured in screen points from the
 top left on macOS 27.3.1. The tests used separate compositions and
 read the floating window bounds independently of TextKit.
@@ -357,6 +380,23 @@ The same five-round baseline measured 28.92 / 33.83 / 36.10 ms to
 presentation on `large-cpp` and 29.04 / 34.78 / 36.53 ms on `scroll-org`.
 Other local checks ran during parts of the replay. These are scripted
 measurements, with no physical keyboard or all-day session data.
+
+The subsequent single-line index and foreground comparison changes
+used a separate paired run. Use `--visible --require-presentation
+--case org --rounds 3 --warmup 5 --pairs 42 --period-ms 40`. Each
+backend had 252 measured edits. Times below are P50 / P95 / P99 in ms.
+
+| Stage | Before | After |
+| --- | --- | --- |
+| Metal layout setup | 7.075 / 7.419 / 7.702 | 0.008 / 0.014 / 0.020 |
+| Metal applying attributes | 4.526 / 4.672 / 4.832 | 0.135 / 0.225 / 0.309 |
+| Metal post to dispatch completion | 16.82 / 19.89 / 25.62 | 2.11 / 5.06 / 11.83 |
+| Metal post to presentation | 39.61 / 43.62 / 47.19 | 25.75 / 30.89 / 35.41 |
+| AppKit post to draw entry | 19.04 / 22.17 / 27.44 | 5.11 / 10.44 / 15.93 |
+
+Mean Scheme allocation per edit went from 11.90 MB to 1.77 MB.
+Collections fell from 354 to 51 for each renderer. The AppKit
+measurement ends on entry to draw and excludes physical presentation.
 
 ### Thirty-minute Org replay
 

@@ -286,7 +286,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
         row.frame = NSMakeRect (14, 6 + h * (visible - i + top - (self.keyMenu ? 1 : 0)), MAX (1, w - 28), h);
     }
   surface.needsDisplay = YES;
-  if (input.hasMarkedText) [input.inputContext invalidateCharacterCoordinates];
+  CFCompositionMoved (input);
 }
 
 - (NSDictionary *)metalMetrics { return canvas.metrics; }
