@@ -5,7 +5,9 @@
 (library (cf protocol)
   (export protocol-handle! protocol-state-notification)
   (import (chezscheme) (cf json) (cf files) (cf recovery) (cf syntax) (cf source-lines) (cf orderless)
-          (cf buffer-regexp) (cf hooks) (cf cells) (cf proposal-plan) (only (cf source) find-string))
+          (cf buffer-regexp) (cf hooks) (cf cells) (cf proposal-plan)
+          (only (cf proposal) open-proposal! append-proposal!)
+          (only (cf interactive) session-command) (only (cf source) find-string))
 
   (define (str? x) (string? x))
   (define (int? x) (and (integer? x) (exact? x)))
@@ -156,7 +158,7 @@
                  (json-object
                    "protocol" "rev-emacs/1"
                    "version" 1
-                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "save" "attach" "styles" "search" "transport" "predict" "commands" "notifications" "shutdown")
+                   "capabilities" '#("buffers" "revisions" "edits" "undo" "symbols" "proposals" "proposal/append" "save" "attach" "styles" "search" "transport" "predict" "commands" "notifications" "shutdown")
                    "mode" (or daemon "interactive")))
                #t #f))
 
@@ -514,7 +516,8 @@
                  (values (ok-response req-id (json-object "ok" #t "message" (if (str? msg) msg "Saved")))
                          #t #f))))
 
-            ((string=? method "proposal/open")
+            ((member method '("proposal/open" "proposal/append"))
+             (unless run-command (fail "Proposal review unavailable"))
              (let ((title (let ((t (field params "title")))
                             (cond ((not t) "Proposal")
                                   ((and (str? t) (positive? (string-length t))) t)
@@ -528,9 +531,24 @@
                               (parse-proposal-entry (validate-local-path (field entry "path"))
                                                     entry bad-params))
                             (vector->list raw-files))))
-                 (values (ok-response req-id
-                           (json-object "ok" #t "title" title "files" (length specs)))
-                         #t (cons 'proposal-open (cons title specs))))))
+                 ;; Publish before replying so the next tool can immediately
+                 ;; address this exact review, even from a different pane.
+                 (let* ((adding? (string=? method "proposal/append"))
+                        (id (field params "review_id"))
+                        (slot (and adding? (str? id)
+                                   (find (lambda (i) (equal? id (doc-id->string (workspace 'id i))))
+                                         (iota (workspace 'count))))))
+                   (when (and adding? (not slot)) (bad-params "Expected a live review_id"))
+                   (let ((message
+                           (run-command
+                             (session-command (if adding? "proposal-append" "proposal-open") "" '#()
+                               (lambda (ctx)
+                                 (if adding? (append-proposal! ctx slot specs)
+                                     (open-proposal! ctx title specs)))) 1)))
+                     (values (ok-response req-id
+                               (json-object "ok" #t "title" title "files" (length specs)
+                                            "review_id" (doc-id->string (workspace 'id (or slot (cur-focused))))))
+                             #t (if adding? message (cons 'proposal-open message))))))))
 
             ((string=? method "buffer/kill")
              (let* ((force? (eq? #t (field params "force")))

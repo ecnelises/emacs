@@ -318,7 +318,8 @@
                      (and (< i (vector-length (targets)))
                           (or (equal? name (vector-ref (vector-ref (targets) i) 0))
                               (loop (+ i 1)))))))
-          (member name '("reload-profile" "find-file" "dired" "dired-jump" "workbench-open-workbench" "workbench-find-file"
+          (member name '("proposal-open" "proposal-append"
+                         "reload-profile" "find-file" "dired" "dired-jump" "workbench-open-workbench" "workbench-find-file"
                          "workbench-scratch" "consult-buffer" "switch-to-buffer" "new-buffer"
                          "next-buffer" "previous-buffer"
                          "switch-to-buffer-other-window" "scratch-buffer" "ibuffer" "list-buffers"
@@ -402,11 +403,11 @@
         ((and (eq? (active) 'home) (> (vector-length (car entry)) 4)
               (equal? (vector-ref (car entry) 4) "Modes"))
          (invoke-from-origin entry count))
-        ((or (pane-command? name) (member name '("next-buffer" "previous-buffer")))
+        ((or (pane-command? name) (member name '("next-buffer" "previous-buffer" "proposal-append")))
          (invoke entry count))
         ;; Capture chooses its own destination. The restricted renderer
         ;; context cannot open it or start a draft there.
-        ((member name '("ibuffer" "list-buffers" "org-capture" "org-capture-today"))
+        ((member name '("ibuffer" "list-buffers" "org-capture" "org-capture-today" "proposal-open"))
          (invoke entry count))
         ((or (current-special) (and (page-active?) (help? name))) (run-action! entry count))
         (else (leave-on-success (lambda () (invoke entry count))))))

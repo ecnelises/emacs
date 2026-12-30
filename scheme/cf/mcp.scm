@@ -344,7 +344,7 @@
                     "regexp" (json-object "type" "boolean")
                     "max_results" (json-object "type" "integer"))
                   '#("query"))
-        (tool-def "prepare_proposal" "Return a proposal/open payload with the shared baseline and attributed edits. Does not change text."
+        (tool-def "prepare_proposal" "Prepare attributed edits for proposal/open or proposal/append with a live review_id. Does not change text."
           (json-object "path" (json-object "type" "string")
                        "expected_revision" (json-object "type" "string")
                        "edits" (json-object "type" "array" "items"

@@ -10,7 +10,7 @@
   (load (path-build root "editor.fasl")))
 (import (cf inline) (cf org-inline) (cf org-table-guide) (cf org-layout) (cf mode-line) (cf runtime) (cf decorations) (cf pages) (cf minibuffer) (only (cf tools) clipboard-transfer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf tty) (cf cells) (cf daily) (cf peer) (cf editor))
 
-(import (cf terminal-buffers) (cf term) (only (cf proposal) open-proposal!) (only (cf org-speed) org-speed-entry) (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
+(import (cf terminal-buffers) (cf term) (only (cf org-speed) org-speed-entry) (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
         (only (cf navigator) call-with-project-scan sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-index sidebar-row-label sidebar-row-path)
         (only (cf coding) electric-key? electric-char?))
 (import (only (cf development) windows-host?) (cf tty-graphics))
@@ -1305,11 +1305,6 @@
                      (case done
                        ((server-shutdown) (set! running #f) (life 'discard))
                        ((client-open) (set! message (project 'editor-server 'message)))
-                       ((proposal-open)
-                        (let ((p (project 'editor-server 'take-proposal)))
-                          (when p
-                            (invoke (session-command "proposal-open" "" '#()
-                                      (lambda (ctx) (open-proposal! ctx (car p) (cdr p)))) 1))))
                        (else (when (string? done) (set! message done))))
                      (case key
                        ((eof)

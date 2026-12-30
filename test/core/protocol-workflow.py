@@ -88,6 +88,128 @@ def check_symbols(proc, root):
             print(json.dumps({"symbols": n + 2, "rpc_ns": elapsed}), flush=True)
 
 
+def check_proposal_batches(live, wait_for, keys, a, b):
+    def read(path):
+        return live("buffer/read", {"path": str(path)})["result"]
+
+    def batch(path, author, start, end, text):
+        base = read(path)
+        return {"path": str(path), "base_text": base["text"],
+                "expected_revision": base["revision"],
+                "edits": [{"author": author, "start": start, "end": end, "text": text}]}
+
+    one = batch(a, "Alpha", 0, 5, "ONE")
+    one["edits"].append({"author": "Alpha", "start": 6, "end": 12, "text": "MID"})
+    two = batch(a, "Beta", 0, 5, "TWO")
+    other = batch(b, "Beta", 0, 3, "OTHER")
+    review = live("proposal/open", {"files": [one]})["result"]["review_id"]
+    wait_for(b"Review proposal   2/2 hunks")
+    keys(b"n ", b"Hunk 2 rejected")
+
+    def add(*files):
+        return live("proposal/append", {"review_id": review, "files": files})
+
+    assert "error" in add(other, batch(a, "Alpha", 0, 5, "CLASH"))
+    assert "error" in add({**other, "path": str(a)})
+    assert "error" in add(two, two)
+    assert "error" in add({"path": str(a), "edits": two["edits"]})
+    assert add(two)["result"]["review_id"] == review
+    screen = wait_for(b"Merged proposal   0/3 hunks")
+    assert b"Alpha" in screen and b"Beta" in screen and b"Conflict" in screen, screen
+    assert b"1 pending" in screen, screen
+    keys(b"n ", b"Hunk 2 accepted")
+    keys(b"\x18ba.txt\r", b"HELLO")
+    assert add(two, other)["result"]["review_id"] == review
+    wait_for(b"Merged proposal   1/4 hunks")
+    buffers = live("buffer/list", {})["result"]["buffers"]
+    assert [buf["path"] for buf in buffers if buf["focused"]] == [str(a)], buffers
+    keys(b"\x18b*Proposal*\r", b"1/4 hunks accepted")
+    keys(b"\t", b"Pending choice at hunk 4")
+    keys(b" ", b"Hunk 4 accepted")
+    assert add(one, other)["result"]["review_id"] == review
+    wait_for(b"Merged proposal   2/4 hunks")
+    keys(b"\t", b"No pending choices")
+    keys(b"\x03\x03", b"Applied 2/4 hunks in 2 files")
+    assert read(a)["text"] == "TWO\nmiddle\nworld\n" and read(b)["text"] == "OTHER\nbar\n"
+    assert "error" in add(two)
+    keys(b"\x18u", b"HELLO")
+    assert read(a)["text"] == one["base_text"] and read(b)["text"] == other["base_text"]
+
+
+def check_proposal_refresh(live, wait_for, keys, a, b):
+    def read(path):
+        return live("buffer/read", {"path": str(path)})["result"]
+
+    def spec(path, edits):
+        doc = read(path)
+        return {"path": str(path), "base_text": doc["text"],
+                "expected_revision": doc["revision"], "edits": edits}
+
+    def edit(start, end, text):
+        result = live("buffer/edit", {"files": [
+            {"path": str(a), "expected_revision": read(a)["revision"],
+             "edits": [{"start": start, "end": end, "text": text}]}]})
+        assert result["result"]["applied"] == 1, result
+
+    first = spec(a, [{"author": "lint", "start": 0, "end": 5, "text": "AAA"},
+                     {"author": "format", "start": 0, "end": 5, "text": "BBB"},
+                     {"author": "lint", "start": 6, "end": 12, "text": "MID"},
+                     {"author": "lint", "start": 13, "end": 18, "text": "END"}])
+    second = spec(b, [{"author": "lint", "start": 0, "end": 3, "text": "TOP"}])
+    assert live("proposal/open", {"files": [first, second]})["result"]["ok"]
+    wait_for(b"Review proposal   3/5 hunks")
+    keys(b"n ", b"Hunk 2 accepted")
+    keys(b"n ", b"Hunk 3 rejected")
+
+    # The writer moves every offset. Keep both the selected alternative
+    # and the explicit rejection. A stale apply must not touch either file.
+    edit(0, 0, "注😀\n")
+    keys(b"\x03\x03", b"changed during review")
+    assert read(a)["text"] == "注😀\n" + first["base_text"]
+    assert read(b)["text"] == second["base_text"]
+    keys(b"g", b"Refreshed proposal   3/5 hunks")
+    keys(b" ", b"Hunk 3 accepted")
+    keys(b" ", b"Hunk 3 rejected")
+
+    # The writer now edits inside the previously independent final word.
+    # Refresh again. Only the new conflict should lose its check mark.
+    edit(18, 18, "!")
+    keys(b"\x03\x03", b"changed during review")
+    keys(b"g", b"Refreshed proposal   2/5 hunks")
+    keys(b"\x03\x03", b"Applied 2/5 hunks in 2 files")
+    assert read(a)["text"] == "注😀\nBBB\nmiddle\nwo!rld\n"
+    assert read(b)["text"] == "TOP\nbar\n"
+    assert a.read_text() == first["base_text"] and b.read_text() == second["base_text"]
+    keys(b"\x18u", b"HELLO")
+    assert read(a)["text"] == "注😀\nHELLO\nmiddle\nwo!rld\n"
+    assert read(b)["text"] == second["base_text"]
+    for _ in range(2):
+        assert live("buffer/undo", {})["result"]["ok"]
+    assert read(a)["text"] == first["base_text"]
+
+    # A conflict choice is consent to replace the specific text on screen.
+    # An external change to another open file must leave the old preview
+    # intact. Once reconciled, even a same-length change needs a new choice.
+    assert live("proposal/open", {"files": [first, second]})["result"]["ok"]
+    wait_for(b"Review proposal   3/5 hunks")
+    keys(b"n ", b"Hunk 2 accepted")
+    b.write_text("external\n")
+    keys(b"g", b"changed on disk")
+    keys(b"\x03\x03", b"changed during review")
+    assert read(b)["text"] == second["base_text"] and b.read_text() == "external\n"
+    b.write_text(second["base_text"])
+    keys(b"g", b"Refreshed proposal   4/5 hunks")
+    edit(2, 3, "!")
+    keys(b"g", b"Refreshed proposal   3/5 hunks")
+    keys(b" ", b"Hunk 1 accepted")
+    keys(b"n ", b"Hunk 2 accepted")
+    keys(b"g", b"Refreshed proposal   4/5 hunks")
+    keys(b"q", b"Proposal cancelled")
+    assert read(a)["text"] == "HE!LO\nmiddle\nworld\n"
+    assert live("buffer/undo", {})["result"]["ok"]
+    assert read(a)["text"] == first["base_text"]
+
+
 with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     a_path = root / "a.txt"
@@ -425,6 +547,8 @@ with TemporaryDirectory() as tmp:
                     assert live("buffer/read", target)["result"]["text"] == human
                 send_keys(b"\x18u", b"HELLO")
                 assert live("buffer/read", target)["result"]["text"] == baseline["text"]
+                check_proposal_refresh(live, wait_for, send_keys, a_path, b_path)
+                check_proposal_batches(live, wait_for, send_keys, a_path, b_path)
                 send_keys(b"\x18\x03", b"\x1b[?1049l")
                 assert child.wait(timeout=3) == 0
             finally:

@@ -17,7 +17,7 @@
         (only (cf minibuffer) pick-initial-query pick-initial-index pick-result!)
         (only (cf navigator) call-with-project-scan)
         (cf kmacro) (cf term) (only (cf terminal) terminal-live? terminal-close-all!)
-        (only (cf proposal) open-proposal!) (only (cf mode-line) mode-line-name mode-line-caption)
+        (only (cf mode-line) mode-line-name mode-line-caption)
         (only (cf which-func) which-function-label)
         (only (cf coding) electric-key?)
         (only (cf arguments) self-inserting? current-prefix-argument make-argument-reader argument-keys repeat-input))
@@ -772,12 +772,6 @@
            (case reply
              ((server-shutdown) (life 'discard) (set! running? #f))
              ((client-open) (set! reveal? #t) (set! message (project 'editor-server 'message)))
-             ((proposal-open)
-              (let ((proposal (project 'editor-server 'take-proposal)))
-                (when proposal
-                  (set! message
-                    (invoke (session-command "proposal-open" "" '#()
-                              (lambda (ctx) (open-proposal! ctx (car proposal) (cdr proposal)))) 1)))))
              (else
               (cond ((string? reply) (set! message reply))
                     ((and (not reply) (not (pages 'page)) (equal? message ""))

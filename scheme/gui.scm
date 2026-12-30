@@ -14,7 +14,7 @@
 (import (cf cocoa-frames) (cf runtime) (cf decorations) (cf orderless) (cf pages) (cf minibuffer) (cf display) (cf syntax) (cf registry) (cf lifecycle) (cf terminal) (cf interactive) (cf native) (cf hooks) (cf recovery) (cf panes) (cf project) (cf daily) (cf editor) (cf peer))
 
 (import (only (cf org-speed) org-speed-entry) (only (cf org-typing) org-input-line?) (only (cf text-flow) writing-mode?) (cf kmacro) (cf isearch) (cf arguments))
-(import (cf terminal-buffers) (cf term) (only (cf proposal) open-proposal!))
+(import (cf terminal-buffers) (cf term))
 (import (cf timing))
 (import (only (cf navigator) call-with-project-scan))
 (define term-session (foreign-procedure "cf_gui_term_mode" (unsigned) void))
@@ -725,16 +725,7 @@
                         (cond ((eq? done 'server-shutdown) (life 'discard) #f)
                               ((eq? done 'client-open)
                                (dismiss!) (show) (present-gui 1) (report (project 'editor-server 'message)) #t)
-                              ((eq? done 'proposal-open)
-                               (dismiss!)
-                               (let ((p (project 'editor-server 'take-proposal)))
-                                 (when p
-                                   (let ((msg (pages 'invoke
-                                                (session-command "proposal-open" "" '#()
-                                                  (lambda (ctx) (open-proposal! ctx (car p) (cdr p)))) 1)))
-                                     (show) (present-gui 1) (report msg))))
-                               #t)
-                               ((eq? done 'build-progress) (document-status last-echo) #t)
+                              ((eq? done 'build-progress) (document-status last-echo) #t)
                               ((eq? done 'redisplay) (show) #t)
                               (else
                                (cond (done (dismiss!) (show) (report done))

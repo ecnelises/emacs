@@ -491,13 +491,63 @@ object to editor RPC `proposal/open` or save it for
 `M-x review-proposal-file`. It includes the file's full base text.
 Keep it as private as the document. Preparing it makes no edits.
 
+For separate batches, open the first JSON file and press `A`
+(`proposal-add-file`) in `*Proposal*` to add the next file. Tools
+using the editor RPC can share the `review_id` returned by
+`proposal/open`. For example, given two MCP results and a client that
+returns each RPC result object, send both to the same editor session.
+
+~~~python
+review = rpc("proposal/open", first)
+rpc("proposal/append", {"review_id": review["review_id"], "files": second["files"]})
+~~~
+
+Each `proposal/open` starts a separate review. Appending updates the
+specified review even while you edit another buffer. Its ID expires
+when the review closes. Later batches can add files. For a file already
+in the review, use the same `base_text` and revision. Use a distinct
+`author` for each tool. Replaying the same edits has no effect. Different
+overlapping edits from the same author or a mismatched base reject
+the entire batch. The previous preview stays available.
+
 In `*Proposal*`, independent changes start selected. If you have also
 edited a range, the preview shows its base, current text and each
 tool's suggestion. Leave all alternatives unchecked to keep your text.
 Use `n` and `p` to move, `SPC` to select one version, `a` to select
-independent changes and `u` to clear all choices. `C-c C-c` checks the
-reviewed revisions and applies the selection as one undoable change.
-Review again if a document changes while the preview is open.
+independent changes and `u` to reject all suggestions. `C-c C-c` checks
+the reviewed revisions and applies only the checked rows to the buffers
+in one undo step, even if some choices are pending. Save separately to
+write the changes to disk.
+
+For proposals with `base_text`, the header counts pending decisions.
+Three alternatives for the same word count as one. Use `TAB` and
+`S-TAB` to cycle through pending ranges across files. Within a range,
+compare alternatives with `n` and `p`. Press `SPC` on the version you
+want, or `k` to mark the range `Kept` and jump to the next pending
+decision. You can still revisit it with `n` or `p`. The bulk command
+`a` reselects all independent changes and leaves conflicts alone.
+
+Appended suggestions start unchecked. Identical results share one row
+with all contributors. If a second tool challenges an independent
+change, both alternatives start unchecked. Unaffected choices survive.
+A new alternative makes a range pending again, even if you previously
+kept your text. Replaying the same batch preserves your decision.
+
+If someone edits the document during review, press `g`
+(`proposal-refresh`). Rev compares the original suggestions with the
+current buffers and reads unopened files from disk. It keeps your
+choices when only the offsets moved. For example, adding a line above
+a conflict preserves your choice. Editing the disputed word clears it.
+Check the rows marked `Changed` with `SPC`. Point moves to the first new
+choice. Suggestions already present disappear. Press `C-c C-c` to apply
+or `q` to cancel. Refresh alone makes no edits.
+
+Refresh uses the proposal you opened, even if its JSON file changes.
+If another program changed the copy on disk since Rev last read or
+saved an open file, resolve that difference first. Closing or renaming
+the target buffer requires reopening the proposal. Only entries with
+`base_text` can follow source edits. If a plain entry changes, request
+a fresh proposal.
 
 Start a service with `M-x server-start` or an interactive launch such as
 `revemacs --gui --server=work`. The bundle includes its client beside the

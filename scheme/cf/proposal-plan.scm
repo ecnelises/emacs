@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Proposal JSON and RPC share a single baseline and scalar offsets.
 (library (cf proposal-plan)
-  (export parse-proposal-entry shared-plan? concurrent-choices)
+  (export parse-proposal-entry shared-plan? combine-plans concurrent-choices map-concurrent-choices)
   (import (chezscheme) (cf changes) (cf json) (cf recovery) (cf text-edits))
 
   (define-record-type shared-plan (fields base edits))
@@ -36,29 +36,51 @@
                                  (equal? rev (content-id base)))))
       (fail "base_text must match expected_revision and fit in 1 Mi characters"))
     (let ((edits (map parse (vector->list raw))))
-      (when shared?
-        ;; Reject ambiguous contributions before acknowledging an RPC,
-        ;; including two insertions at the same point by one author.
-        (let ((last (make-hashtable string-hash string=?)))
-          (for-each
-            (lambda (e)
-              (let* ((name (vector-ref e 3)) (prev (hashtable-ref last name #f))
-                     (a (vector-ref e 0)))
-                (when (and prev (or (< a (vector-ref prev 1))
-                                    (= a (vector-ref e 1) (vector-ref prev 0) (vector-ref prev 1))))
-                  (fail "Overlapping edits from the same author"))
-                (hashtable-set! last name e)))
-            (list-sort edit-before? edits))))
+      (when shared? (check-authors edits fail))
       (list path (and (string? rev) rev) (if shared? (make-shared-plan base edits) edits))))
+
+  ;; Same-author contributions must compose unambiguously even if
+  ;; they arrive separately. Replaying an identical batch is harmless.
+  (define (check-authors edits fail)
+    (let ((last (make-hashtable string-hash string=?)))
+      (for-each
+        (lambda (e)
+          (let* ((name (vector-ref e 3)) (prev (hashtable-ref last name #f))
+                 (a (vector-ref e 0)))
+            (when (and prev (or (< a (vector-ref prev 1))
+                                (= a (vector-ref e 1) (vector-ref prev 0) (vector-ref prev 1))))
+              (fail "Overlapping edits from the same author"))
+            (hashtable-set! last name e)))
+        (list-sort edit-before? edits))))
+
+  (define (combine-plans old incoming fail)
+    (unless (equal? (shared-plan-base old) (shared-plan-base incoming))
+      (fail "Batches need the same base_text for each shared file"))
+    (let ((seen (make-hashtable equal-hash equal?)) (edits '()) (size 0))
+      (for-each
+        (lambda (e)
+          (unless (hashtable-contains? seen e)
+            (hashtable-set! seen e #t)
+            (set! size (+ size (- (vector-ref e 1) (vector-ref e 0)) (string-length (vector-ref e 2))))
+            (when (or (> size 8388608) (> (hashtable-size seen) 4096))
+              (fail "Combined proposal exceeds file edit limits"))
+            (set! edits (cons e edits))))
+        (append (shared-plan-edits old) (shared-plan-edits incoming)))
+      (check-authors edits fail)
+      (make-shared-plan (shared-plan-base old) (reverse edits))))
 
   (define (edit-before? a b)
     (or (< (vector-ref a 0) (vector-ref b 0))
         (and (= (vector-ref a 0) (vector-ref b 0)) (< (vector-ref a 1) (vector-ref b 1)))))
 
+  (define (concurrent-choices plan current)
+    (map-concurrent-choices plan current
+      (lambda (edit names old group key) (vector edit names old group))))
+
   ;; Cluster only true overlaps, including insertions at the same point.
   ;; Current edits have no author. A choice replaces the entire cluster,
   ;; leaving every scalar outside the cluster untouched.
-  (define (concurrent-choices plan current)
+  (define (map-concurrent-choices plan current make-choice)
     (define base (shared-plan-base plan))
     (define edits (shared-plan-edits plan))
     (define (start e) (vector-ref e 0))
@@ -92,7 +114,12 @@
         (list-sort string>? (vector->list (hashtable-keys authors))))
       (let ((conflict? (or (not (string=? live old)) (> (hashtable-size versions) 1))))
         (map (lambda (s)
-               (vector (vector left right s) (hashtable-ref versions s '()) old (and conflict? group)))
+               (let ((names (hashtable-ref versions s '())))
+                 ;; Live offsets move when someone inserts earlier text.
+                 ;; Match the same base span, contributors and exact pair
+                 ;; of texts shown to the reviewer, even for insertions.
+                 (make-choice (vector left right s) names old (and conflict? group)
+                              (list a b names s live conflict?))))
              (list-sort string<? (remove live (vector->list (hashtable-keys versions)))))))
     (define mine (map local (change-script (snapshot base) (snapshot current) 'scalar)))
     (define incoming

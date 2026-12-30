@@ -1196,7 +1196,18 @@ For changes to subtree and table command names, see [Org](ORG.md).
 | start-process with a sentinel | run-process! and a completion procedure |
 | GUD source debugging setup | [editor-debug-adapter! per major mode](DAILY.md#debugging-a-local-executable) |
 | eval-expression / load-file | M-: / C-c z L with trusted Scheme |
-| Multi-file patch review | `M-x review-proposal-file` (JSON) or `(review-proposal! title file-specs)` opens `*Proposal*` (`SPC`/`t` toggle hunk, `a` select independent changes, `u` clear, `n`/`p` move, `C-c C-c` apply with one undo step, `q` cancel) |
+| Multi-file patch review | `M-x review-proposal-file` (JSON) or `(review-proposal! title file-specs)` opens `*Proposal*` (`SPC`/`t` toggle hunk, `a` select independent changes, `u` clear, `n`/`p` move, `g` [refresh shared proposals](DAILY.md#local-clients), `C-c C-c` apply with one undo step, `q` cancel) |
+
+Existing profiles need no changes. For JSON or RPC proposals with
+`base_text`, press `g` to refresh or `A` (`proposal-add-file`) to merge
+another batch into the current review. `TAB` (`proposal-next-pending`)
+and `S-TAB` (`proposal-previous-pending`) cycle through pending ranges.
+Use `k` (`proposal-keep-current`) to keep your text and advance.
+Scheme `review-proposal!` and formatter previews still require the
+original revision. To add a personal shortcut in `init.scm`, import
+`(cf extensions)` and use `(global-set-key! "C-c J" 'proposal-next-pending)`
+if that key is free. Substitute `proposal-refresh` or `proposal-add-file`
+to bind either of those commands instead.
 
 `M-x` lists registered interactive commands, including those added
 with `define-interactive`. Use `M-X` to narrow the list to a buffer's

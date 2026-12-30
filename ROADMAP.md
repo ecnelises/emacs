@@ -46,6 +46,11 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   Hunk review rechecks the branch and commit. Magit can stage a
   resolved file or confirm an existing deletion in a modify/delete
   conflict.
+  In [shared proposal reviews](scheme/DAILY.md#local-clients), press
+  `A` to add a batch or `g` after another writer changes the source.
+  Tools can send later batches to the same review with `proposal/append`.
+  Rev keeps choices for unchanged hunks and leaves changed suggestions
+  unchecked.
   Term buffers share the pane layout with source files.
   Save named layouts with `M-x desktop-save-as` and return to one with
   `desktop-switch` without closing other buffers.
@@ -128,10 +133,9 @@ cross-system SSH checks before extending the remote protocol. Use the
 
 ### 5. Concurrent editing and document design
 
-- [MCP and proposal review](scheme/DAILY.md#local-clients) share a
-  revision baseline for a batch of attributed edits. Keep the independent
-  edits and conflict choices when a later writer changes the document
-  during review. Today a stale review must be opened again.
+- [Proposal review](scheme/DAILY.md#local-clients) requires the same base
+  for batches targeting one file. Explore reviewing suggestions based
+  on different revisions without silently overwriting intervening edits.
 - Explore live documents with native components and a canonical text or
   S-expression projection. Test round trips, undo and stable references.
   Keep richer Org export and formulas as concrete use cases.
