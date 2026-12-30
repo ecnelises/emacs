@@ -15,6 +15,8 @@
         ("Browse directory" . "dired-jump")
         ("Open path" . "workbench-find-file")
         ("Scratch buffer" . "workbench-scratch")
+        ("Learn Scheme" . "scheme-tutorial")
+        ("Edit init.scm" . "edit-user-init-file")
         ("Terminal" . "workbench-project-terminal")
         ("Search project" . "workbench-project-search")
         ("Git status" . "workbench-git-status")

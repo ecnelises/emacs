@@ -560,6 +560,7 @@
           ((narrow) (view 'narrow 'keep-region) "Narrowed to selection")
           ((widen) (view 'widen) "Widened")
           ((reload reload-profile) (life 'reload))
+          ((preview-profile preview-tutorial) (life result))
           ((renderer-status metal-mode) (if (foreign-entry? "cf_gtk_init") "GTK / Pango" "Win32 / DirectWrite"))
           ((terminal repl) (terminal! (eq? result 'repl)))
           ((debugger) (terminal! (pages 'read-file "Debug executable")))

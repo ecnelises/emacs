@@ -4,7 +4,7 @@
 (library (cf registry)
   (export define-command command-group register-editor-commands read-binding binding-picker resolve-key
           which-key-deadline which-key-lines key-prompt-lines terminal-key-name)
-  (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (only (cf packages) package-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel)
+  (import (chezscheme) (cf decorations) (only (cf files) ssh-path?) (only (cf extensions) extension-commands) (only (cf customize) customization-commands) (only (cf packages) package-commands) (cf interactive) (cf orderless) (cf syntax) (cf tools) (cf display) (cf evaluate) (cf semantic) (cf babel)
           (only (cf hooks) registered-modes mode-name mode-indent) (cf editing) (cf document-motion)
           (cf git-rebase) (cf markdown) (only (cf imenu) imenu-command) (cf health) (cf clang-format)
           (only (cf desktop) named-desktop-command)
@@ -660,7 +660,7 @@
               (if (assq 'git-rebase (registered-modes)) (git-rebase-commands) '())
               (list (imenu-command entries)) (which-function-commands) (eldoc-commands) (hi-lock-commands)
               (show-paren-commands) (whitespace-commands) (browse-url-commands)
-              (extension-commands) (package-commands) (list (grouped check-health-command "Help"))
+              (extension-commands) (customization-commands) (package-commands) (list (grouped check-health-command "Help"))
               (scheme-commands) (semantic-commands)
               (map (lambda (cmd) (grouped cmd "Code")) (inferior-commands))
               (if org? (org-bindings) '())

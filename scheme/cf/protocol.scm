@@ -119,7 +119,8 @@
 
   (define blocked-rpc-commands
     '("eval-expression" "eval-defun" "eval-last-sexp" "eval-print-last-sexp"
-      "eval-region" "eval-buffer" "load-file" "ielm" "run-scheme-script"
+      "eval-region" "eval-buffer" "load-file" "preview-profile" "restore-profile-source"
+      "edit-user-init-file" "scheme-tutorial" "ielm" "run-scheme-script"
       "racket-run" "racket-test" "ocaml-run" "scribble-build"
       "scheme-repl" "scheme-eval" "scheme-eval-insert"
       "run-scheme" "scheme-send-region" "scheme-send-definition" "scheme-send-last-sexp"

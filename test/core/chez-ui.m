@@ -1130,6 +1130,10 @@ checkCaptureUI (void)
           NSRect caret = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
           NSRect local = [v convertRect:[w convertRectFromScreen:caret] fromView:nil];
           local.size.width = 2;
+          if (NSHeight (caret) <= 0 || !NSContainsRect (v.visibleRect, local))
+            NSLog (@"%@caret %@ visible %@ extra %@ origin %@", stem, NSStringFromRect (local),
+                   NSStringFromRect (v.visibleRect), NSStringFromRect (v.layoutManager.extraLineFragmentRect),
+                   NSStringFromPoint (v.textContainerOrigin));
           REQUIRE (NSHeight (caret) > 0 && NSContainsRect (v.visibleRect, local));
           REQUIRE (draftView (v) && (!split || !draftView (source)));
           if (!hasCaptureCaret (v, local)) return;
@@ -1184,6 +1188,108 @@ checkCaptureUI (void)
         key (w, @"q", 12, NSEventModifierFlagCommand);
       }
     step++;
+  }];
+}
+
+static void
+checkSchemeLesson (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    const NSEventModifierFlags ctrl = NSEventModifierFlagControl;
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    NSTextView *v = [w.firstResponder isKindOfClass:NSTextView.class] ? (id)w.firstResponder : nil;
+    NSTextView *bar = find (w.contentView, @"ChezModeLine");
+    if (++attempts > 80)
+      {
+        NSLog (@"Scheme lesson timeout at %d, mode line %@", step, bar.string);
+        exit (2);
+      }
+    if (!v || (step != 3 && (v.isFieldEditor || !ready (v)))) return;
+    switch (step)
+      {
+      case 0:
+        key (w, @"c", 8, ctrl);
+        key (w, @"W", 13, NSEventModifierFlagShift);
+        break;
+      case 1:
+        if (![v.string containsString:@"Learn Scheme"]) return;
+        key (w, @"l", 37, 0);
+        break;
+      case 2:
+        if (![v.string containsString:@"my-wrap"]) return;
+        REQUIRE (!w.documentEdited);
+        key (w, @"c", 8, ctrl);
+        key (w, @"z", 6, 0);
+        key (w, @"p", 35, 0);
+        break;
+      case 3:
+        if (!v.isFieldEditor) return;
+        [v insertText:@"yes" replacementRange:v.selectedRange];
+        key (w, @"\r", 36, 0);
+        break;
+      case 4:
+        if (![v.string containsString:@"山海经"]) return;
+        v.selectedRange = [v.string rangeOfString:@"山海经"];
+        key (w, @"c", 8, ctrl);
+        key (w, @"j", 38, 0);
+        break;
+      case 5:
+        if (![v.string containsString:@"《山海经》"]) return;
+        key (w, @"z", 6, NSEventModifierFlagCommand);
+        break;
+      case 6:
+        if ([v.string containsString:@"《山海经》"]) return;
+        REQUIRE ([v.string containsString:@"山海经"]);
+        NSLog (@"Workbench, Scheme preview, bound command and undo passed");
+        exit (0);
+      }
+    ++step;
+  }];
+}
+
+static void
+checkOrgOutline (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    if (++attempts > 100) { NSLog (@"Org outline timeout at %d", step); exit (2); }
+    NSWindow *w = nil;
+    for (NSWindow *candidate in NSApp.windows)
+      if (find (candidate.contentView, @"ChezModeLine")) { w = candidate; break; }
+    if (![w.firstResponder isKindOfClass:NSTextView.class]) return;
+    NSTextView *v = (NSTextView *)w.firstResponder;
+    if ((!getenv ("EMACS_COCOA_METAL") && !ready (v)) || ![v.string hasSuffix:@"Task 9999\n"]) return;
+    if (step == 1 && ![v.string containsString:@"Body😀"]) return;
+    if (step == 2 && w.documentEdited) return;
+    if (step == 3 && ![v.string containsString:@"*** Child"]) return;
+    NSUInteger depth = step == 3 ? 3 : 2;
+    NSUInteger child = [v.string rangeOfString:@"Child"].location - depth - 1;
+    NSUInteger end = [v.string rangeOfString:@"*** Task 9999"].location;
+    NSIndexSet *masked = [v valueForKey:@"maskedStars"];
+    REQUIRE ([masked containsIndexesInRange:NSMakeRange (child, depth - 1)]);
+    REQUIRE (![masked containsIndex:child + depth - 1]);
+    REQUIRE ([masked containsIndexesInRange:NSMakeRange (end, 2)] && ![masked containsIndex:end + 2]);
+    NSUInteger text = [v.string rangeOfString:@"Text"].location;
+    CGFloat unit = v.defaultParagraphStyle.defaultTabInterval / 8;
+    REQUIRE (fabs (glyphPosition (v, text).x - glyphPosition (v, 0).x - 2 * depth * unit) < 2);
+    REQUIRE (hitsCharacter (v, text));
+    if (!step)
+      {
+        v.selectedRange = NSMakeRange (NSMaxRange ([v.string rangeOfString:@"Body"]), 0);
+        [v insertText:@"😀" replacementRange:v.selectedRange];
+      }
+    else if (step == 1) key (w, @"z", 6, NSEventModifierFlagCommand);
+    else if (step == 2)
+      {
+        REQUIRE ([v.string hasPrefix:@"* Parent\nBody\n** Child"]);
+        v.selectedRange = NSMakeRange (child + 2, 0);
+        [v insertText:@"*" replacementRange:v.selectedRange];
+      }
+    else exit (0);
+    ++step;
   }];
 }
 
@@ -1921,6 +2027,8 @@ cf_ui_test (void)
   if (getenv ("CF_UI_LONG")) { checkLongTyping (); return; }
   if (getenv ("CF_UI_SOURCE")) { checkSourceUI (); return; }
   if (getenv ("CF_UI_ORG_EDIT")) { checkOrgEditingUI (); return; }
+  if (getenv ("CF_UI_OUTLINE")) { checkOrgOutline (); return; }
+  if (getenv ("CF_UI_LESSON")) { checkSchemeLesson (); return; }
   if (getenv ("CF_UI_CAPTURE")) { checkCaptureUI (); return; }
   if (getenv ("CF_UI_LSP")) { checkLanguageUI (); return; }
   [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(NSTimer *timer) {

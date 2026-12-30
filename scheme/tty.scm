@@ -1011,7 +1011,7 @@
         ((save-all) (set! message (life 'save-all)))
         ((save save-as) (set! message (life 'save (eq? result 'save-as) (lambda () (pages 'destination)))))
         ((buffers) (choose-buffer)) ((next-buffer) (navigate 'next))
-        ((reload) (set! message (life 'reload)))
+        ((reload preview-profile preview-tutorial) (set! message (life result)))
         (else (if (terminal-buffer? result) (terminal! result)
                   (set! message (if (string? result) result "")))))))
   (define roots '())

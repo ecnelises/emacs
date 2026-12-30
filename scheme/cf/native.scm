@@ -1,8 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
-  (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile)
+  (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile preview-editor-profile)
   (import (chezscheme) (only (cf arguments) typing-context) (cf edit-history) (cf edit-drafts) (cf decorations) (cf runtime) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
+          (only (cf customize) personal-profile run-preview!)
           (only (cf tools) format-edits-point) (only (cf text-properties) rebase-properties!)
           (only (cf line-context) current-line-context make-command-context))
 
@@ -102,13 +103,14 @@
      edits)
     (check (commit d)))
 
-  (define (load-profile path)
+  (define (load-profile path) (collect-commands (lambda () (load path))))
+  (define (collect-commands load!)
     (let ((handlers #f))
       (parameterize ((profile-consumer
                        (lambda (settings keys commands)
                          (when handlers (error 'profile "duplicate registration"))
                          (set! handlers commands))))
-        (load path))
+        (load!))
       (unless handlers (error 'profile "no commands"))
       ;; A raw profile can install minor-mode bindings to commands
       ;; returned by profile-serve. Make them visible to key validation
@@ -118,21 +120,20 @@
 
   ;; Evaluate trusted profile top-level definitions in a fresh environment.
   ;; A failed load must not redefine globals used by the live handlers.
-  (define (personal-profile)
-    (and (pair? (cdr (command-line))) (equal? (cadr (command-line)) "@embedded")
-         (let* ((xdg (getenv "XDG_CONFIG_HOME")) (home (getenv "HOME"))
-                (dir (if (and xdg (path-absolute? xdg)) xdg
-                         (and home (path-absolute? home) (path-build home ".config"))))
-                (root (and dir (path-build dir "revemacs"))))
-           (and root (find file-exists?
-                           (map (lambda (name) (path-build root name))
-                                '("init.scm" "init.ss")))))))
-
   (define (load-editor-profile root . activate)
     (let ((path (or (getenv "CHEZ_EDITOR_PROFILE") (personal-profile) (path-build root "init.scm"))))
       (install-profile! root path activate)))
 
-  (define (install-profile! root path activate)
+  (define (preview-editor-profile root path draft activate)
+    (let ((origin (or path (getenv "CHEZ_EDITOR_PROFILE") (personal-profile) (path-build root "init.scm"))))
+      (install-profile! root origin (list activate)
+        (lambda ()
+          ;; A lesson augments the saved settings. An init buffer replaces
+          ;; the corresponding source, including its profile-serve call.
+          (unless path (load origin))
+          (run-preview! draft)))))
+
+  (define (install-profile! root path activate . preview)
     (apply install-file-hooks!
       (lambda ()
         ;; A personal profile and a package can both change command-line.
@@ -140,7 +141,7 @@
         (runtime-set! 'bundle-root
           (string->immutable-string
             (parameterize ((current-directory (if (equal? root "") "." root))) (current-directory))))
-        (read-editor-profile path))
+        (read-editor-profile path preview))
       activate))
 
   ;; Only interactive auto-discovery can fall back. Explicit profiles, batch
@@ -155,7 +156,7 @@
                                           (if (message-condition? c) (condition-message c) "")))))
           (values (install-profile! root path '()) #f)))))
 
-  (define (read-editor-profile path)
+  (define (read-editor-profile path preview)
     (define (arg? a)
       (or (member a '("review" "region" "comment" "count"))
           (and (vector? a) (= 2 (vector-length a))
@@ -180,7 +181,7 @@
                           (library-extensions (library-extensions))
                           (command-line (list path)))
              (runtime-set! 'environment (interaction-environment))
-             (load-profile path))))
+             (if (pair? preview) (collect-commands (car preview)) (load-profile path)))))
       (unless (and (list? entries) (for-all valid? entries))
         (error 'profile "Malformed Scheme command"))
       (let loop ((rest entries)

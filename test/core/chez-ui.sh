@@ -6,7 +6,7 @@ dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
 unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT CF_UI_SOURCE CF_UI_SEQUENCE CF_UI_COLORS
-unset CF_UI_MIXED CF_UI_ORG_COLORS CF_UI_LONG CF_UI_CAPTURE
+unset CF_UI_MIXED CF_UI_ORG_COLORS CF_UI_LONG CF_UI_CAPTURE CF_UI_OUTLINE CF_UI_LESSON CF_UI_STARTED
 if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
@@ -79,7 +79,9 @@ cat >>"$dir/.ui.scm" <<'SCM'
       (lambda (name path point)
         (when (and (equal? name "gui-edit") (= (observe) 4))
           (error 'test "Reject the fourth typed character"))))))
-((foreign-procedure "cf_ui_test" () void))
+(unless (getenv "CF_UI_STARTED")
+  (putenv "CF_UI_STARTED" "1")
+  ((foreign-procedure "cf_ui_test" () void)))
 SCM
 if [ -n "${CHEZ_UI_ONLY_MIXED:-}" ] || [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}${CHEZ_UI_ONLY_EDIT:-}" ]; then
   for backend in metal appkit; do
@@ -119,9 +121,14 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}" ]; then
     printf '* Work [1/2]\n- [X] First\n- [ ] 第二项\n  + Child\n' > "$dir/lists.org"
     make_capture_target
     HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_ORG_EDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+    HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_LESSON=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
   fi
   for backend in metal appkit; do
     if [ "$backend" = appkit ]; then export EMACS_COCOA_METAL=appkit; fi
+    if [ -z "${CHEZ_UI_ONLY_CAPTURE:-}" ]; then
+      awk 'BEGIN { print "* Parent\nBody\n** Child\nText"; for(i=0;i<10000;i++) print "*** Task " i }' >"$dir/lists.org"
+      HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_OUTLINE=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+    fi
     for layout in split current empty body; do
       make_capture_target
       HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_CAPTURE="$layout" "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/capture.org"

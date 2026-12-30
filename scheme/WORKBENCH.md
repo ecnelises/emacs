@@ -7,6 +7,15 @@ and `user-lisp/workbench`. The command implementations live in [cf/](cf/).
 Use `C-c W` for the dashboard, `M-x` to find a command, `C-c , R` to
 reload the profile and `-Q` at startup to load the bundled profile.
 
+From Workbench, press `l` to open the [editable lesson](EXTENSIONS.md#learn-scheme)
+or `i` for `edit-user-init-file`. This opens the active personal
+`init.scm`, its `init.ss` fallback or an explicit external
+`--scheme-init` profile. With no profile, confirm creation of a missing
+configuration directory. Rev fills the buffer from the installed
+defaults and waits for `C-x C-s` before creating the file. Use
+`C-c z p` to try edits first. Keep any existing `custom.scm` load in
+your profile if you already use one.
+
 Use `M-x list-packages` and press Return on [review](review.scm) to add
 an Unsaved button and a navigable buffer list. Load
 [imenu-list](imenu-list.scm) to browse definitions and headings with

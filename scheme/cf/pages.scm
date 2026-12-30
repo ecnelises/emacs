@@ -341,6 +341,7 @@
                  (and h (> (vector-length (car h)) 4) (equal? (vector-ref (car h) 4) "Modes"))))
           (and (eq? (active) 'home)
                (member name '("workbench-search" "workbench-project-terminal"
+                              "scheme-tutorial" "edit-user-init-file"
                               "ielm" "scheme-repl" "dired-sidebar-toggle-sidebar" "workbench-sidebar"
                               "workbench-github-dispatch" "workbench-freshrss"
                               "workbench-project-search" "workbench-project-compile"
@@ -466,7 +467,7 @@
     (define (action-entry name)
       (let ((h (command name)))
         (and h (session-action? (cdr h))
-             (not (member name '("eval-expression" "eval-region" "eval-buffer" "eval-print-last-sexp" "eval-defun" "eval-last-sexp" "load-file"))) h)))
+             (not (member name '("eval-expression" "eval-region" "eval-buffer" "eval-print-last-sexp" "eval-defun" "eval-last-sexp" "load-file" "preview-profile" "restore-profile-source"))) h)))
     (define (require-action name)
       (or (action-entry name) (error 'page "Expected a registered session command" name)))
     (define (emit-row! add row home?)
@@ -713,7 +714,8 @@
         (#\s "Scratch" "workbench-scratch") (#\b "Buffers" "consult-buffer")
         (#\f "Find file" "workbench-find-file") (#\d "Dired" "dired")
         (#\p "Project file" "workbench-project-find-file") (#\t "Terminal" "workbench-project-terminal")
-        (#\m "Git" "workbench-git-status")))
+        (#\m "Git" "workbench-git-status")
+        (#\l "Learn Scheme" "scheme-tutorial") (#\i "Edit init.scm" "edit-user-init-file")))
     (define (history)
       (define recent (guard (e (else '())) (workspace 'recent)))
       (define-values (legacy roots)

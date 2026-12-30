@@ -532,6 +532,8 @@
                             (lambda (title) (show) (quoted-key title)))))
               (show) (report result)))
            ((debugger) (dispatch 57))
+           ((preview-profile preview-tutorial)
+            (let ((msg (life message))) (set! last-backend #f) (show) (report msg)))
            ((terminal) (dispatch 39)) ((repl) (dispatch 53)) ((reload) (dispatch 13)) ((undo) (dispatch 4))
            ((redo) (dispatch 5))
            ((save) (dispatch 2)) ((save-as) (dispatch 35)) ((save-all) (dispatch 36))

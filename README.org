@@ -46,9 +46,15 @@ Use =C-h k= followed by a key to see what it does.
 
 * Make it yours
 
-Rev Emacs uses Chez Scheme for commands and extensions. It leaves
-=init.el= untouched and cannot run Elisp packages. To get started, copy
-[[file:scheme/init.scm][the bundled profile]] to =~/.config/revemacs/init.scm=.
+Press =C-c W l= for an editable Scheme lesson. Press =C-c z p=, type
+=yes= and press Return. Select 山海经 and press =C-c j= to turn it into
+《山海经》. Edit the brackets and preview again. Use =C-c , R= to reload
+the saved settings.
+
+To keep a command, press =C-c W i= and paste it into your personal
+profile. A new profile starts with [[file:scheme/init.scm][the bundled settings]]. Use =C-x C-s=
+to save. Rev leaves =init.el= untouched and cannot run Elisp packages.
+On Unix the default file is =~/.config/revemacs/init.scm=.
 On Windows the usual location is =%USERPROFILE%/.config/revemacs/init.scm=.
 
 To try a setting, press =M-:= in a file and evaluate this expression.

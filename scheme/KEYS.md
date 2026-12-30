@@ -178,6 +178,8 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 | Show a signature or the [full documentation at point](DAILY.md#eldoc) | M-x eldoc-print-current-symbol-info / eldoc-doc-buffer |
 | Inspect the Unicode scalar at point and its Cocoa font | C-x = or M-x describe-char |
 | Evaluate trusted Scheme in this editor | M-: or C-c z : |
+| Open the Scheme lesson or personal init file | C-c W l / C-c W i |
+| Preview settings or recover the previous [working source](EXTENSIONS.md#learn-scheme) | C-c z p / C-c z u |
 | Current definition or live interaction buffer | C-M-x or M-x ielm, then C-j |
 | Last top-level form, region, accessible buffer | C-x C-e / C-c z R / C-c z B |
 | Load an extension or reload the profile | C-c z L / C-c , R |
@@ -222,7 +224,8 @@ In a prompt `C-g` cancels just that prompt.
   for Find file, `d` for Dired, `p` for project files (Find file outside
   a project), `s` to reuse or create an untitled buffer, `t` for the
   terminal or `m` for Git. Use `a` for agenda, `c` for capture and `n`
-  for configured notes. `/` searches actions, buffers, projects and history.
+  for configured notes. Use `l` to learn Scheme and `i` to edit your profile.
+  `/` searches actions, buffers, projects and history.
 - **Dired** is a read-only buffer per directory. Ordinary motion and
   search work. `n`/`p` move between names, `^` lists the parent, Return
   or `f` opens, `o` opens in the other pane and Tab

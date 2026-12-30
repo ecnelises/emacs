@@ -3,7 +3,7 @@
 ;; policy. Native widgets and terminal prompts stay at the edges.
 (library (cf lifecycle)
   (export make-lifecycle)
-  (import (chezscheme) (cf native) (only (cf org-clock) make-clock-poller)
+  (import (chezscheme) (cf native) (only (cf customize) preview-source preview-error) (only (cf org-clock) make-clock-poller)
           (only (cf org-timer-state) make-timer-poller) (cf files) (cf hooks)
           (only (cf runtime) explicit-buffer-modes) (only (cf dired) dired-state?) (only (cf term) term-state?)
           (only (cf eldoc) make-eldoc-poller) (only (cf tools) milliseconds))
@@ -23,19 +23,29 @@
                (workspace 'save-as i (prompt) submit!))
               ((workspace 'remote? i) (project 'save-ssh))
               (else (workspace 'save i submit!)))))
-    (define (reload!)
+    (define (reload! op)
       ;; Resetting the transports could lose an acknowledgement for a
       ;; write already committed on the host. Keep polling it instead.
       (when (project 'saving?)
         (error 'reload "SSH save pending. Wait for completion or C-g to cancel before reloading"))
       (let* ((modes (explicit-buffer-modes))
-             (next (load-editor-profile root (lambda () (workspace 'activate modes)))))
-        (view 'commands (cons edit next))
-        (project 'reset-language)
-        (ring 'reload)
-        (pages 'reset)
-        (install! next)
-        "Reloaded Scheme profile"))
+             (activate (lambda () (workspace 'activate modes)))
+             (i (focused))
+             (draft (and (not (eq? op 'reload)) (preview-source (workspace 'id i) (view 'visible))))
+             (next (if draft
+                       (guard (c (else (preview-error draft view c)))
+                         (preview-editor-profile root (and (eq? op 'preview-profile) (workspace 'path i))
+                                                 draft activate))
+                       (load-editor-profile root activate))))
+        (if (string? next) next
+            (begin
+              (view 'commands (cons edit next))
+              (project 'reset-language)
+              (ring 'reload)
+              (pages 'reset)
+              (install! next)
+              (if draft "Preview active   C-c , R reload disk   C-c z u restore text"
+                  "Reloaded Scheme profile")))))
     (lambda (op . args)
       (case op
         ((start)
@@ -55,7 +65,7 @@
          (workspace 'discard))
         ((save) (apply save! args))
         ((save-all) (workspace 'save-all submit!))
-        ((reload) (reload!))
+        ((reload preview-profile preview-tutorial) (reload! op))
         ((cancel) (project 'cancel))
         ((arm-eldoc) (arm-eldoc!))
         ((eldoc) (poll-eldoc (car args)))

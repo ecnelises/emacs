@@ -12,6 +12,41 @@ binding without executing it. Type q to leave Help. Open another file.
 The command still works through M-x stamp. The local key and line number
 override stayed in the first document.
 
+## Learn Scheme
+
+Press `C-c W l` or run `M-x scheme-tutorial`. The lesson is an editable
+buffer. Press `C-c z p` (`preview-profile`), type `yes` and press Return.
+Select 山海经 and press `C-c j`. Undo with `C-x u`. Change the delimiters
+in the command and preview again. This example also works in the
+[browser](WEB.md).
+
+~~~scheme
+(import (cf extensions) (cf palette))
+(editor-theme! 'solarized-light)
+(define-interactive (my-wrap ctx) "Wrap selected text"
+  (insert! "《" (region-string) "》"))
+(global-set-key! "C-c j" 'my-wrap)
+~~~
+
+To keep it, copy the example to your personal `init.scm` after
+`(editor-defaults!)`. Change the last line to choose a free key if
+`C-c j` is already bound. The shortcut is installed only when you run
+the example. Existing profiles need no edits.
+
+The lesson runs on top of the saved desktop profile. In the actual
+init buffer a preview evaluates the entire unsaved profile, including
+its `profile-serve` call. Both replace session-only registrations just
+like a reload. A failed preview leaves the active command registry in
+place and moves point to the failing top-level form. The preview
+itself never saves the source. Run only trusted code since explicit
+file writes and other external effects of Scheme cannot be undone.
+
+* `C-c z u` (`restore-profile-source`) restores the last successfully
+  previewed source for the current buffer or its starting text. Confirm
+  before replacing the text. Undo this edit with `C-x u`.
+* `C-c , R` restores the saved settings and keeps buffer edits.
+* `C-x C-s` in the init buffer saves your changes. Reload to apply them.
+
 ## Files and sessions
 
 The profile uses Scheme. To migrate `(global-auto-revert-mode 1)` and
