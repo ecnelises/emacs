@@ -15,6 +15,7 @@
         ("Browse directory" . "dired-jump")
         ("Open path" . "workbench-find-file")
         ("Scratch buffer" . "workbench-scratch")
+        ("Editing tutorial" . "help-with-tutorial")
         ("Learn Scheme" . "scheme-tutorial")
         ("Edit init.scm" . "edit-user-init-file")
         ("Terminal" . "workbench-project-terminal")

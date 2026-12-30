@@ -63,7 +63,9 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   portable bytecode and the C++ buffer in a worker. It includes private
   files, offline startup, Scheme customization, Org tasks and optional
   desktop proposal review with Git HEAD comparison.
-- **Customization.** [Chez Scheme](scheme/EXTENSIONS.md) drives commands,
+- **Learning and customization.** Press `C-h t` to practice editing in
+  the [interactive tutorial](scheme/WORKBENCH.md#editing-tutorial).
+  [Chez Scheme](scheme/EXTENSIONS.md) drives commands,
   modes and profiles. Open the editable lesson with `C-c W l`, preview
   with `C-c z p` and restore the last working text with `C-c z u`.
   The Workbench and lesson default to English and offer Simplified

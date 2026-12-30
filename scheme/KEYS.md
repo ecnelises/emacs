@@ -173,6 +173,7 @@ blank line or oversized block, use Shift + Meta + arrow to extend manually.
 
 | Action | Terminal and Cocoa |
 | --- | --- |
+| Start or resume the [editing tutorial](WORKBENCH.md#editing-tutorial) | C-h t / F1 t / C-c W h |
 | Inspect a key without executing it | C-h k followed by the key |
 | Inspect modes, command, variable or command keys | C-h m / f / v / w |
 | Show a signature or the [full documentation at point](DAILY.md#eldoc) | M-x eldoc-print-current-symbol-info / eldoc-doc-buffer |

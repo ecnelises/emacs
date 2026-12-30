@@ -16,7 +16,36 @@ defaults and waits for `C-x C-s` before creating the file. Use
 `C-c z p` to try edits first. Keep any existing `custom.scm` load in
 your profile if you already use one.
 
-The desktop Workbench and Scheme lesson default to English on every
+## Editing tutorial
+
+Press `C-h t`, `F1 t` or `C-c W h` to practice in a temporary buffer.
+You can also run `M-x help-with-tutorial`. Plan a trip in eight
+exercises covering motion, typing, undo, cutting, copying, search,
+named commands and split windows. Each check looks at the resulting
+text or cursor position. Use any bindings you like.
+
+Press `C-h T` (capital T) for the other language. This opens the Chinese
+tutorial in an English session or the English tutorial in a Chinese
+session. It leaves your language setting and the first lesson intact.
+In a document buffer, `C-u C-h t` also opens the other language.
+
+| Key | Action |
+| --- | --- |
+| `C-c C-c` | Check your answer and advance, or get a hint |
+| `C-c C-r` | Start the current exercise over |
+| `C-c C-p` / `C-c C-n` | Revisit the previous exercise or skip ahead |
+| `C-c C-k` | Discard the practice buffer and return |
+
+Changing exercises replaces the practice text and clears its undo
+history. Switch to another buffer and use `C-h t` to resume in the
+same session. Existing profiles need no changes. If you used an Elisp
+binding for `help-with-tutorial`, import `(cf extensions)` in `init.scm`
+and use, for example, `(global-set-key! "C-c H" 'help-with-tutorial)`
+on a free key. Workbench `l` still opens the separate Scheme lesson.
+
+## Language
+
+The desktop Workbench and both tutorials default to English on every
 system. To use Simplified Chinese, add these lines to your personal
 `init.scm` after `(editor-defaults!)`, save and press `C-c , R`.
 

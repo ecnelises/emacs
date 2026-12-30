@@ -30,6 +30,11 @@ in a browser worker. Open the Workbench, click Eval, and try
 
 * Your first session
 
+New to Emacs? Press =C-h t= (Ctrl+h, then t) or choose =h= in Workbench.
+The [[file:scheme/WORKBENCH.md#editing-tutorial][editing tutorial]] gives you a temporary buffer to practice in.
+Press =C-c C-c= to check an exercise and =C-c C-r= to try again.
+Press =C-h T= for the other language (English or Simplified Chinese).
+
 Press =C-c W= to open Workbench. It brings together recent files,
 open buffers and projects. Press =M-x= to find a command by name.
 
@@ -55,7 +60,7 @@ Press =C-c W l= for an editable Scheme lesson. Press =C-c z p=, type
 =[hello]=. Edit the brackets and preview again. Use =C-c , R= to reload
 the saved settings.
 
-Workbench and the lesson default to English. See the
+Workbench and both tutorials default to English. See the
 [[file:scheme/WORKBENCH.md][language setting]] to use Simplified Chinese. On the Web, use the
 language menu in the sidebar.
 

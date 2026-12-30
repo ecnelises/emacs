@@ -318,7 +318,7 @@
                      (and (< i (vector-length (targets)))
                           (or (equal? name (vector-ref (vector-ref (targets) i) 0))
                               (loop (+ i 1)))))))
-          (member name '("proposal-open" "proposal-append"
+          (member name '("proposal-open" "proposal-append" "help-with-tutorial" "help-with-tutorial-other-language"
                          "reload-profile" "find-file" "dired" "dired-jump" "workbench-open-workbench" "workbench-find-file"
                          "workbench-scratch" "consult-buffer" "switch-to-buffer" "new-buffer"
                          "next-buffer" "previous-buffer"
@@ -407,7 +407,8 @@
          (invoke entry count))
         ;; Capture chooses its own destination. The restricted renderer
         ;; context cannot open it or start a draft there.
-        ((member name '("ibuffer" "list-buffers" "org-capture" "org-capture-today" "proposal-open"))
+        ((member name '("ibuffer" "list-buffers" "org-capture" "org-capture-today"
+                        "help-with-tutorial" "help-with-tutorial-other-language" "proposal-open"))
          (invoke entry count))
         ((or (current-special) (and (page-active?) (help? name))) (run-action! entry count))
         (else (leave-on-success (lambda () (invoke entry count))))))
@@ -716,6 +717,7 @@
         (#\f "Find file" "workbench-find-file") (#\d "Dired" "dired")
         (#\p "Project file" "workbench-project-find-file") (#\t "Terminal" "workbench-project-terminal")
         (#\m "Git" "workbench-git-status")
+        (#\h "Editing tutorial" "help-with-tutorial")
         (#\l "Learn Scheme" "scheme-tutorial") (#\i "Edit init.scm" "edit-user-init-file")))
     (define (history)
       (define recent (guard (e (else '())) (workspace 'recent)))
