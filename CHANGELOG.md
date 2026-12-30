@@ -1,5 +1,36 @@
 # Rev Emacs
 
+## 0.1.2
+
+- Press `C-h t` to practice editing in a temporary buffer. Check your
+  work with `C-c C-c`, retry with `C-c C-r` or switch between English
+  and Simplified Chinese with `C-h T`.
+
+- Review suggestions from multiple tools in one `*Proposal*` buffer.
+  Press `A` to add a batch or send `proposal/append` with the review ID.
+  Batches for the same file must share a base revision.
+
+- Cycle through pending decisions with `TAB` and `S-TAB`. Press `k` to
+  keep your text or `SPC` to choose an alternative. Refresh with `g`
+  after editing the source. Unchanged choices survive, and you can
+  undo the applied changes across files in one step.
+
+- Try Scheme settings in Workbench with `C-c z p`. Restore the last
+  working text with `C-c z u`. Workbench and the Scheme lesson now
+  default to English.
+
+- Use the experimental [browser editor](scheme/WEB.md) to edit local
+  drafts, evaluate Scheme and send proposals to the desktop editor.
+
+- Org now uses visual indentation by default. Preview local images in
+  terminals with Kitty graphics or Sixel support.
+
+- Keep input method composition visible in Org and terminal panes on
+  macOS. Cancel large Cocoa project searches with `C-g`.
+
+- See competing rename paths in Magit conflict review. Windows also
+  checks for incomplete writes before replacing a file on save.
+
 ## 0.1.1
 
 - Open Org capture below the source when space permits. Keep the
