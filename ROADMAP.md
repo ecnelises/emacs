@@ -54,8 +54,15 @@ editing on macOS, Linux and Windows. The default branch is `rev`.
   matching helper. Single-file SSH access remains available separately.
   Compare with the server in Ediff (`C-x p =`), keep a local copy
   (`C-x p W`) or verify an interrupted save (`C-x p R`).
+- **Browser.** The experimental [Web edition](scheme/WEB.md) runs Chez
+  portable bytecode and the C++ buffer in a worker. It includes private
+  files, offline startup, Scheme customization, Org tasks and optional
+  desktop proposal review with Git HEAD comparison.
 - **Customization.** [Chez Scheme](scheme/EXTENSIONS.md) drives commands,
-  modes and profiles. See [Workbench](scheme/WORKBENCH.md) for migration
+  modes and profiles. Open the editable lesson with `C-c W l`, preview
+  with `C-c z p` and restore the last working text with `C-c z u`.
+  The Workbench and lesson default to English and offer Simplified
+  Chinese. See [Workbench](scheme/WORKBENCH.md) for migration
   from Elisp. Use `M-x list-packages` to load bundled packages and
   inspect missing dependencies. `M-x check-health` reports tools
   for the current project. Extensions own their process sessions.
@@ -76,8 +83,8 @@ cross-system SSH checks before extending the remote protocol. Use the
 - Cocoa tests mix Org and term panes, line numbers, zoom, composition,
   minibuffer selection recovery, PTY input and focus. Repeat on Win32 and GTK.
   [Apple Shuangpin](scheme/METAL.md#chinese-input-on-macos) can leave
-  the panel behind while moving a window or scrolling. Rev refreshes
-  its position when the next letter extends the composition. Check
+  the panel behind while moving a window or scrolling despite geometry
+  notifications. Rev refreshes its position on the next letter. Check
   continuous tracking and repeat with other input sources.
 - Repeat the [Cocoa capture and resize checks](scheme/METAL.md) on
   Sonoma and on physical 1× and 2× displays. Check the candidate
@@ -94,7 +101,10 @@ cross-system SSH checks before extending the remote protocol. Use the
   directly and through an attached tmux 3.8a client.
 - [Metal](scheme/METAL.md) draws Org image textures directly. The
   scrolling replay includes 32 thumbnails. Collect daily session data
-  alongside scripted input, layout, GC and GPU measurements.
+  alongside scripted input, layout, GC and GPU measurements. Compare
+  AppKit and Metal P95/P99 latency and dropped frames over long sessions.
+  Recheck Home/End on 3,500 Org lines, emoji text and `scheme/DAILY.md`
+  alongside the [incremental Org editing replay](scheme/METAL.md).
 
 ### 3. Large projects, builds and review
 
@@ -130,6 +140,21 @@ cross-system SSH checks before extending the remote protocol. Use the
   partial transactions stay private. Exercise the
   [multi-machine requirements](scheme/VISION.md) before choosing a
   distributed model.
+
+### 6. Browser and language support
+
+- Test Safari and Firefox alongside Chromium. Check offline upgrades,
+  storage eviction, export and recovery after interrupted writes.
+  Verify real file pickers, permission changes and competing saves.
+- Exercise system IMEs with split panes, zoom and keyboard shortcuts.
+  Measure startup, typing and cancellation on large files and folders.
+  Expand Org folding and scheduling using the shared Scheme libraries.
+- Keep desktop access opt-in. Design scoped interfaces for terminals,
+  language servers and builds before extending the review bridge.
+- Extend the English and Simplified Chinese catalogs to the remaining
+  native dialogs, help, diagnostics and browser messages. Keep English
+  as the fallback. Check narrow terminal widths, translated prompts
+  and screen reader labels without translating user text or commands.
 
 ## Evidence and history
 
