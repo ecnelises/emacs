@@ -128,7 +128,7 @@ file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/scheme"
   "${PROJECT_SOURCE_DIR}/scheme/cf/*.scm")
 set(chez_resources org-tex.py org-odf.py ssh-file.py babel-python.py babel-ruby.rb
   evaluate.scm native.scm mcp.scm attach.scm init.scm DAILY.md WORKBENCH.md
-  KEYS.md EXTENSIONS.md review.scm todo-notes.scm imenu-list.scm nxml-tools.scm EDITING-NOTES.md METAL.md
+  KEYS.md EXTENSIONS.md review.scm todo-notes.scm imenu-list.scm nxml-tools.scm EDITING-NOTES.md METAL.md WEB.md
   REMOTE.md REMOTE-BENCH.md ORG.md)
 set(chez_frontends tty.scm)
 if(APPLE)

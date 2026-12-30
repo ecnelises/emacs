@@ -9,6 +9,10 @@ matching Chez kernel and boot files at build time.  No Lisp bootstrap,
 Autotools configure step or existing Emacs executable is used.
 The previous GNU build guide is available in revision ebf0fa2e4ea.
 
+For the experimental browser build, see scheme/WEB.md. It uses the
+Emscripten portable-bytecode build of Chez Scheme 10.4.1 and a separate
+output directory. The native presets need no browser dependencies.
+
 macOS and Linux
 ---------------
 

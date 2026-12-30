@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#17332f">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Rev Emacs</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="rev.svg">
+  <link rel="stylesheet" href="rev.css">
+</head>
+<body>
+  <aside id="rail" aria-label="Workspace">
+    <header><img src="rev.svg" width="33" alt="">Rev Emacs <small>WEB</small></header>
+    <nav>
+      <button data-do="workbench" data-icon="home">Workbench</button>
+      <button data-do="org-agenda" data-icon="agenda">Agenda</button>
+      <button data-do="org-capture" data-icon="plus">Capture <kbd>C-c c</kbd></button>
+    </nav>
+    <section id="explorer">
+      <h3>Buffers <button title="New buffer" aria-label="New buffer" data-do="new" data-icon="plus"></button></h3>
+      <div id="files"></div>
+      <div id="directory"></div>
+    </section>
+    <nav id="guides">
+      <button data-do="scheme-tutorial" data-icon="code">Learn Scheme</button>
+      <button data-do="edit-user-init-file" data-icon="settings">Edit init.scm</button>
+    </nav>
+  </aside>
+  <main>
+    <header id="tools">
+      <button data-do="toggle-sidebar" title="Toggle sidebar" aria-label="Toggle sidebar" data-icon="rail"></button>
+      <strong id="crumb">Workbench</strong>
+      <button data-do="execute-extended-command" title="Run command" data-icon="prompt">M-x</button>
+      <button data-do="eval-expression" title="Evaluate Scheme" data-icon="code">Eval</button>
+      <button data-do="split-window-right" data-icon="split" title="Split right" aria-label="Split right"></button>
+      <button data-do="save-buffer" class="primary" data-icon="save">Save</button>
+    </header>
+    <article id="home">
+      <div class="sheet">
+        <div class="landscape" aria-hidden="true"><svg id="contours" viewBox="0 0 700 126"></svg></div>
+        <div class="epigraph"><span></span> WORKSPACE</div>
+        <h1>Rev Emacs</h1>
+        <p id="runtime">Starting Chez Scheme…</p>
+        <div id="columns">
+          <section>
+            <h2>Start</h2>
+            <button data-do="new" data-icon="plus">New buffer <kbd>C-x C-f</kbd></button>
+            <button data-do="open-file" data-icon="file">Open file</button>
+            <button data-do="open-directory" data-icon="folder">Open folder</button>
+            <button data-do="find-file" data-icon="globe">Open URL or path</button>
+          </section>
+          <section>
+            <h2>Continue</h2>
+            <div id="recent"></div>
+          </section>
+        </div>
+        <section class="lab">
+          <div>
+            <h2>Make your first command</h2>
+            <p>Try a theme, wrap a selection and bind a key.</p>
+          </div>
+          <button data-do="scheme-tutorial">Learn Scheme <span>→</span></button>
+        </section>
+        <p class="note">Private files stay in this browser. Export important work before clearing site data.</p>
+      </div>
+    </article>
+    <article id="agenda" hidden>
+      <div class="sheet">
+        <div class="epigraph"><span></span> ORG</div>
+        <h1>Agenda</h1>
+        <p>Open tasks in your Org buffers</p>
+        <button data-do="org-capture" data-icon="plus" class="primary">Capture a task</button>
+        <div id="tasks"></div>
+      </div>
+    </article>
+    <section id="panes" hidden></section>
+    <footer>
+      <div id="status">
+        <button data-do="switch-to-buffer" id="mode">Rev</button>
+        <span id="notice" role="status" aria-live="polite"></span>
+        <span id="network"></span>
+        <span id="position"></span>
+      </div>
+      <form id="mini" hidden>
+        <label id="label" for="answer"></label>
+        <input id="answer" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="submit">↵</button>
+        <button type="button" data-do="keyboard-quit">Esc</button>
+      </form>
+      <div id="choices" hidden></div>
+    </footer>
+  </main>
+  <input type="file" multiple id="picker" hidden>
+  <template id="pane-template">
+    <section class="pane">
+      <header><span class="name"></span>
+        <button class="preview" data-do="preview-profile">Preview</button>
+        <button title="Undo" aria-label="Undo" data-do="undo" data-icon="undo"></button>
+        <button title="Redo" aria-label="Redo" data-do="redo" data-icon="redo"></button>
+        <button title="Search" aria-label="Search" data-do="isearch-forward" data-icon="search"></button>
+        <button title="Export file" aria-label="Export file" data-do="export" data-icon="export"></button>
+        <button title="Keep only this pane" data-do="delete-other-windows" data-icon="close" aria-label="Keep only this pane"></button>
+      </header>
+      <div class="text">
+        <div class="gutter" aria-hidden="true"><pre></pre></div>
+        <textarea aria-label="Buffer" wrap="off" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off"></textarea>
+      </div>
+    </section>
+  </template>
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>

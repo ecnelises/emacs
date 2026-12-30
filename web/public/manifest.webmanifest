@@ -1,0 +1,11 @@
+{
+  "name": "Rev Emacs",
+  "short_name": "Rev Emacs",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#17332f",
+  "background_color": "#fcfcf9",
+  "icons": [{"src": "rev.svg", "sizes": "any", "type": "image/svg+xml"}]
+}

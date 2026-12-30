@@ -24,6 +24,10 @@ revemacs -nw main.cpp
 Building from source? Follow the [[file:INSTALL][installation guide]]. Use the =daily=
 preset on macOS and Linux, or =windows= on Windows.
 
+The experimental [[file:scheme/WEB.md][Web edition]] runs the C++ text core and Chez Scheme
+in a browser worker. Open the Workbench, click Eval, and try
+=(insert! "你好，来自浏览器中的 Chez Scheme！")=. Save with =C-x C-s=.
+
 * Your first session
 
 Press =C-c W= to open Workbench. It brings together recent files,

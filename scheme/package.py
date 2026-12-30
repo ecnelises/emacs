@@ -19,6 +19,7 @@ files = {
     "REMOTE-BENCH.md": source / "REMOTE-BENCH.md",
     "REMOTE.md": source / "REMOTE.md",
     "METAL.md": source / "METAL.md",
+    "WEB.md": source / "WEB.md",
     "KEYS.md": source / "KEYS.md",
     "EDITING-NOTES.md": source / "EDITING-NOTES.md",
     "COPYING": source.parent / "COPYING",
