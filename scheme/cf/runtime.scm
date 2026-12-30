@@ -330,6 +330,7 @@
                      org-num-skip-commented org-num-skip-footnotes org-num-skip-unnumbered
                      org-startup-with-link-previews org-startup-with-latex-preview
                      org-hide-drawer-startup org-hide-block-startup) (boolean? value))
+                   ((ui-language) (memq value '(en zh-CN)))
                    ((cocoa-renderer) (memq value '(appkit metal verify auto)))
                    ((ns-option-modifier) (memq value '(meta none)))
                    ((ns-right-option-modifier) (memq value '(inherit meta none)))
@@ -573,6 +574,7 @@
                 '(org-indent-indentation-per-level . 2)
                 '(org-hide-drawer-startup . #t)
                 '(org-hide-block-startup . #f)
+                '(ui-language . en)
                 '(cocoa-renderer . auto)
                 '(ns-option-modifier . meta)
                 '(ns-right-option-modifier . inherit)

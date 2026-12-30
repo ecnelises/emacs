@@ -16,6 +16,20 @@ defaults and waits for `C-x C-s` before creating the file. Use
 `C-c z p` to try edits first. Keep any existing `custom.scm` load in
 your profile if you already use one.
 
+The desktop Workbench and Scheme lesson default to English on every
+system. To use Simplified Chinese, add these lines to your personal
+`init.scm` after `(editor-defaults!)`, save and press `C-c , R`.
+
+~~~scheme
+(import (cf extensions))
+(set-default! 'ui-language 'zh-CN)
+~~~
+
+Set the value to `'en` or remove the setting to restore English. Each
+language has its own editable lesson buffer. Your command names, keys
+and custom action labels stay as written. Existing profiles need no
+changes. The [browser](WEB.md) remembers its own choice.
+
 Use `M-x list-packages` and press Return on [review](review.scm) to add
 an Unsaved button and a navigable buffer list. Load
 [imenu-list](imenu-list.scm) to browse definitions and headings with

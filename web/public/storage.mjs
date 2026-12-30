@@ -4,6 +4,7 @@
 // inside the transaction, including when another tab is still typing.
 export const INIT = 'private:/config/init.scm'
 export const INBOX = 'private:/inbox.org'
+export const LESSON_ZH = 'private:/learn.zh-CN.scm'
 export const LESSON = 'private:/learn.scm'
 export const SCRATCH = 'private:/scratch.org'
 

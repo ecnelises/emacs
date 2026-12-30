@@ -31,7 +31,7 @@ with TemporaryDirectory() as directory:
         send(wrap, b"Unbound key C-c j")
         send(preview + yes, b"Preview active")
         send(switch + b"example.org\r", b"example.org")
-        check(b"\x18h" + wrap, "《" + original + "》")
+        check(b"\x18h" + wrap, "[" + original + "]")
         check(undo, original)
         send(reload_profile, b"Reloaded Scheme profile")
         send(wrap, b"Unbound key C-c j")
@@ -78,3 +78,12 @@ with TemporaryDirectory() as directory:
     with editor(file, original, CHEZ_EDITOR_PROFILE=str(profile)) as (send, check):
         check(b"\x18h" + wrap, "[" + original + "]")
         check(undo, original)
+
+    profile.write_text(base + "\n(import (cf extensions))\n(set-default! 'ui-language 'zh-CN)\n")
+    with editor(file, original, size=(36, 124)) as (send, check):
+        send(b"\x03W", "学习 Scheme".encode())
+        send(b"l", "山海经".encode())
+        send(preview, "运行可信".encode())
+        send(yes, "预览已生效".encode())
+        send(switch + b"example.org\r", b"example.org")
+        check(b"\x18h" + wrap, "《" + original + "》")

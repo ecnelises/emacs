@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import {t} from './i18n.mjs'
 import {decodeFile} from './storage.mjs'
 import {message} from './ui.mjs'
 
@@ -37,7 +38,7 @@ export function project(mini, openLocal, lookup, goTo) {
     current = null
   }
   async function scan(query) {
-    if (!folder) throw Error('Open a local folder first')
+    if (!folder) throw Error(t('Open a local folder first'))
     cancel()
     const controller = current = new AbortController()
     const {signal} = controller
@@ -69,7 +70,7 @@ export function project(mini, openLocal, lookup, goTo) {
       signal.throwIfAborted()
       const count = query && matches.size === 500 ? 'First 500' : matches.size
       message(count + ' results' + (skipped ? ' · ' + skipped + ' files skipped' : ''))
-      if (matches.size) mini.ask('Project', '', async key => {
+      if (matches.size) mini.ask(t('Project'), '', async key => {
         const {path, handle, at} = matches.get(key)
         const doc = await openLocal(await handle.getFile(), handle, path)
         if (at != null) goTo(doc, at)
@@ -82,6 +83,6 @@ export function project(mini, openLocal, lookup, goTo) {
     setFolder(dir) { cancel(); folder = dir },
     cancel,
     find: () => scan(null),
-    search: () => mini.ask('Find in project', '', text => text && scan(text))
+    search: () => mini.ask(t('Find in project'), '', text => text && scan(text))
   }
 }

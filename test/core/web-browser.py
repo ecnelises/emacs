@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Exercise a built Rev Web in an isolated Chromium context on loopback."""
 import argparse
+import re
 import functools
 import http.server
 from pathlib import Path
@@ -45,7 +46,7 @@ class Host(http.server.SimpleHTTPRequestHandler):
 
 
 def check(browser, url, snapshots):
-    ctx = browser.new_context(viewport={'width': 1230, 'height': 802})
+    ctx = browser.new_context(locale='zh-CN', viewport={'width': 1230, 'height': 802})
     page = ctx.new_page()
     page.set_default_timeout(8000)
     errors = []
@@ -75,10 +76,24 @@ def check(browser, url, snapshots):
 
     try:
         ready()
+        lang = page.locator('#language')
+        expect(lang).to_have_value('en')
+        expect(page.locator('#crumb')).to_have_text('Workbench')
         snap('workbench')
+        lang.select_option('zh-CN')
+        expect(page.locator('html')).to_have_attribute('lang', 'zh-CN')
+        expect(page.locator('#crumb')).to_have_text('工作台')
+        page.locator('#guides [data-do=scheme-tutorial]').click()
+        expect(area).to_have_value(re.compile('山海经'))
+        expect(page.locator('.active .preview')).to_have_text('预览')
+        lang.select_option('en')
+        expect(area).to_have_value(re.compile('山海经'))
+        expect(page.locator('.active .preview')).to_have_text('Preview')
+        page.locator('#rail [data-do=workbench]').click()
         hello = '你好，来自浏览器中的 Chez Scheme！'
         key('Alt+Shift+;')
-        expect(page.locator('#answer')).to_have_value(f'(insert! "{hello}")')
+        expect(page.locator('#answer')).to_have_value('(insert! "Hello from Chez Scheme in the browser!")')
+        page.locator('#answer').fill(f'(insert! "{hello}")')
         key('Enter')
         expect(area).to_have_value(hello)
         key('Control+x')
@@ -89,8 +104,12 @@ def check(browser, url, snapshots):
         key('Control+x')
         key('Control+s')
         expect(notice).to_contain_text('Saved scratch.org')
+        lang.select_option('zh-CN')
         ctx.set_offline(True)
         ready()
+        expect(lang).to_have_value('zh-CN')
+        expect(page.locator('#network')).to_have_text('离线')
+        lang.select_option('en')
         page.locator('#files button[title="private:/scratch.org"]').click()
         expect(area).to_have_value(hello)
         key('End')
@@ -123,7 +142,7 @@ def check(browser, url, snapshots):
         area.select_text()
         key('Control+c')
         key('j')
-        expect(area).to_have_value('《' + hello + '草稿》')
+        expect(area).to_have_value('[' + hello + '草稿]')
         ask('Control+c', 'c', text='整理项目')
         expect(area).to_have_value('* TODO 整理项目\n')
         key('Control+c')

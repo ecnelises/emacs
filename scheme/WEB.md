@@ -12,9 +12,15 @@ Alternatively run `python3 web/serve.py --open` from the checkout. Keep
 the same origin (`http://127.0.0.1:8787/` by default) to reach the same
 private files.
 
+The interface starts in English regardless of browser locale. Use the
+language selector at the bottom of the sidebar for Simplified Chinese.
+The browser remembers the choice for this origin when storage is
+available. Each language has its own editable lesson. Switching leaves
+your open files, unsaved text and key bindings in place.
+
 1. In Workbench, click **Eval**, press `M-:` or use `C-c z :`. With an
    empty scratch buffer the prompt offers
-   `(insert! "你好，来自浏览器中的 Chez Scheme！")`. Press Return to run
+   `(insert! "Hello from Chez Scheme in the browser!")`. Press Return to run
    it or type your own expression. Workbench opens `scratch.org`.
 2. Press `C-x u` to undo. Use the redo arrow or `Ctrl-Shift-z`.
    Save with `C-x C-s`. Wait for **Offline ready** on the first visit.
@@ -22,7 +28,7 @@ private files.
    **Continue**. The service worker caches the editor, both boot images
    and the Scheme libraries. It excludes user files and network replies.
 4. Open **Learn Scheme** (`C-c W l`). Click **Preview** or use `C-c z p`,
-   type `yes` and press Return. Select 山海经, then press `C-c j`.
+   type `yes` and press Return. Select `hello`, then press `C-c j`.
    Change the delimiters and preview again.
 5. Use **Edit init.scm** (`C-c W i`) to keep commands. Preview edits,
    then save. Enabling startup evaluation is a separate decision.
@@ -63,7 +69,7 @@ form and native packages require their desktop host.
 (set-default! 'display-line-numbers #t)
 (set-default! 'tab-width 2)
 (define-interactive (my-wrap ctx) "Wrap selected text"
-  (insert! "《" (region-string) "》"))
+  (insert! "[" (region-string) "]"))
 (global-set-key! "C-c j" 'my-wrap)
 ~~~
 

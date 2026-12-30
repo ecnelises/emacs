@@ -130,7 +130,8 @@
         (let* ((msg (json-read source)) (action (field msg "action")))
           (cond
             ((equal? action "info")
-             (reply (json-object "version" (scheme-version) "lesson" scheme-lesson)))
+             (reply (json-object "version" (scheme-version) "lesson" (scheme-lesson 'en)
+                                 "lessonZh" (scheme-lesson 'zh-CN))))
             ((equal? action "agenda") (reply (json-object "rows" (agenda))))
             ((equal? action "org-todo") (reply (json-object "line" (cycle-task (field msg "line")))))
             (else

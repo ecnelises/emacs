@@ -59,6 +59,11 @@ h3, .epigraph { font-size: 11px; font-weight: 650; text-transform: uppercase; le
 }
 #files button, #directory button { font-size: 13px }
 #files button.changed::after { margin-left: auto; content: ''; width: 6px; height: 6px; flex: none; background: #f3c77c; border-radius: 50% }
+#language {
+  margin: 8px 6px 0; padding: 6px 8px; width: calc(100% - 12px);
+  border: 1px solid #ffffff30; border-radius: 6px; color: inherit;
+  background: var(--rail); font: inherit; color-scheme: dark;
+}
 #guides { padding: 11px 0; border-top: 1px solid #ffffff20 }
 #directory details { padding-left: 9px }
 #directory summary { font-size: 13px; padding: 5px 0; cursor: pointer; overflow-wrap: anywhere }

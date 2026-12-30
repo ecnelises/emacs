@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import {INIT, INBOX, LESSON, SCRATCH, privatePath, workspace} from './storage.mjs'
+import {t, language} from './i18n.mjs'
+import {INIT, INBOX, LESSON, LESSON_ZH, SCRATCH, privatePath, workspace} from './storage.mjs'
 import {fail, message, splice} from './ui.mjs'
 
 export async function connect() {
@@ -80,7 +81,7 @@ export async function buffers(update) {
   function persist(doc, changes) {
     ++writing
     const task = doc.work.then(async () => {
-      if (!store) throw Error('Browser storage unavailable. Use Export.')
+      if (!store) throw Error(t('Browser storage unavailable. Use Export.'))
       doc.version = await store.write(doc.key, doc.version, changes)
       doc.failure = false
     }).catch(e => {
@@ -95,7 +96,7 @@ export async function buffers(update) {
     if (!doc.modified) return
     if (!store) {
       doc.failure = dirty(doc)
-      if (doc.failure) message('Storage unavailable. Export before closing.', true)
+      if (doc.failure) message(t('Storage unavailable. Export before closing.'), true)
       return
     }
     doc.modified = false
@@ -126,7 +127,7 @@ export async function buffers(update) {
     update(doc)
   }
   async function apply(doc, operation) {
-    if (doc.composing || doc.busy || doc.damaged) throw Error('Finish the current edit first')
+    if (doc.composing || doc.busy || doc.damaged) throw Error(t('Finish the current edit first'))
     doc.busy = true
     update(doc)
     let changed = false
@@ -147,12 +148,12 @@ export async function buffers(update) {
   }
 
   async function save(doc, write, trust) {
-    if (doc.composing || doc.saving || doc.busy || doc.damaged) throw Error('Finish the current edit first')
+    if (doc.composing || doc.saving || doc.busy || doc.damaged) throw Error(t('Finish the current edit first'))
     const text = doc.text, edits = doc.edits
     doc.saving = true
     try {
       const state = await core({op: 'read', id: doc.id})
-      if (state.text !== text) throw Error('Buffer changed. Export a copy and reload.')
+      if (state.text !== text) throw Error(t('Buffer changed. Export a copy and reload.'))
       if (doc.kind === 'private') {
         await draft(doc)
         await persist(doc, {body: text, draft: null, trusted: !!trust, cursor: doc.cursor,
@@ -168,7 +169,7 @@ export async function buffers(update) {
         await draft(doc)
       }
       update(doc)
-      if (!doc.failure) message('Saved ' + nameOf(doc.path) + (dirty(doc) ? ' · newer edits remain' : ''))
+      if (!doc.failure) message(t('Saved ') + nameOf(doc.path) + (dirty(doc) ? t(' · newer edits remain') : ''))
     } finally { doc.saving = false }
   }
 
@@ -176,6 +177,7 @@ export async function buffers(update) {
   const info = await core({op: 'scheme', id: scratch.id, a: 0, b: 0, request: {action: 'info'}})
   if (!info.version) throw Error(info.error || 'Chez failed to start')
   defaults.set(LESSON, info.lesson)
+  defaults.set(LESSON_ZH, info.lessonZh)
   const entries = await store?.files() || []
   for (const entry of entries) {
     let saved
@@ -203,7 +205,7 @@ export async function buffers(update) {
       doc.text = entry.draft
     }
   }
-  for (const path of [INBOX, LESSON, INIT]) {
+  for (const path of [INBOX, language === 'zh-CN' ? LESSON_ZH : LESSON, INIT]) {
     if (!docs.has(path)) await open(path, defaults.get(path))
   }
   return {docs, core, store, info, settings, defaults, unavailable, edit, apply, save, schedule, open, create, unique}

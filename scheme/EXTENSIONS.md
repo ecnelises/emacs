@@ -16,7 +16,7 @@ override stayed in the first document.
 
 Press `C-c W l` or run `M-x scheme-tutorial`. The lesson is an editable
 buffer. Press `C-c z p` (`preview-profile`), type `yes` and press Return.
-Select 山海经 and press `C-c j`. Undo with `C-x u`. Change the delimiters
+Select `hello` and press `C-c j`. Undo with `C-x u`. Change the delimiters
 in the command and preview again. This example also works in the
 [browser](WEB.md).
 
@@ -24,7 +24,7 @@ in the command and preview again. This example also works in the
 (import (cf extensions) (cf palette))
 (editor-theme! 'solarized-light)
 (define-interactive (my-wrap ctx) "Wrap selected text"
-  (insert! "《" (region-string) "》"))
+  (insert! "[" (region-string) "]"))
 (global-set-key! "C-c j" 'my-wrap)
 ~~~
 

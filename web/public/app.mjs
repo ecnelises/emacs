@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import {t, language, chooseLanguage, localize} from './i18n.mjs'
 import {connectEditor, propose, gitHead} from './desktop.mjs'
 import {editing} from './editing.mjs'
 import {project, importFolder} from './project.mjs'
 import {buffers, dirty, isOrg, nameOf} from './buffers.mjs'
-import {INIT, LESSON, INBOX, SCRATCH, privatePath, decodeFile, encodeFile,
+import {INIT, LESSON, LESSON_ZH, INBOX, SCRATCH, privatePath, decodeFile, encodeFile,
         webURL, request, strongETag, writeFile} from './storage.mjs'
 import {$, element, label, landscape, decorate, message, fail, attempt,
         binding, minibuffer, scalarOffset} from './ui.mjs'
@@ -26,9 +27,9 @@ function selectPage(next) {
 function refresh() {
   if (!space) return
   const doc = active?.doc
-  $('#crumb').textContent = page === 'buffer' ? doc.path : page === 'workbench' ? 'Workbench' : 'Agenda'
+  $('#crumb').textContent = page === 'buffer' ? doc.path : page === 'workbench' ? t('Workbench') : t('Agenda')
   $('#mode').textContent = page === 'buffer'
-    ? (isOrg(doc) ? 'Org' : /\.scm$/.test(doc.path) ? 'Scheme' : 'Text') + ' · UTF-8'
+    ? (isOrg(doc) ? 'Org' : /\.scm$/.test(doc.path) ? 'Scheme' : t('Text')) + ' · UTF-8'
     : 'Rev Emacs'
   $('#rail').querySelectorAll('nav button').forEach(button =>
     button.classList.toggle('current', page === button.dataset.do))
@@ -76,7 +77,7 @@ function cursor(pane, start, end = start, reveal = false) {
 function render(pane, reset = false) {
   const {node, doc, area} = pane
   node.querySelector('.name').textContent = (dirty(doc) ? '● ' : '') + nameOf(doc.path)
-  node.querySelector('.preview').hidden = ![LESSON, INIT].includes(doc.path)
+  node.querySelector('.preview').hidden = ![LESSON, LESSON_ZH, INIT].includes(doc.path)
   area.readOnly = !!doc.busy || !!doc.damaged
   if (doc.composing === pane) return
   if (area.value !== doc.text) {
@@ -95,8 +96,8 @@ function update(doc, pull = false) {
   for (const pane of panes) if (pane.doc === doc) render(pane, pull && pane === active)
   if (dirty(doc) !== doc.marked) {
     doc.marked = dirty(doc)
-    if (doc.marked && active?.doc === doc && $('#notice').textContent.startsWith('Saved ')) {
-      message('Unsaved changes')
+    if (doc.marked && active?.doc === doc && $('#notice').textContent.startsWith(t('Saved '))) {
+      message(t('Unsaved changes'))
     }
     refresh()
   }
@@ -109,9 +110,10 @@ function selectPane(pane) {
 }
 function makePane(doc) {
   const node = $('#pane-template').content.firstElementChild.cloneNode(true)
+  const translate = localize(node)
   decorate(node)
   const area = node.querySelector('textarea')
-  const pane = {node, area, doc}
+  const pane = {node, area, doc, translate}
   function sync() {
     if (!pane.doc.composing && !pane.doc.busy) space.edit(pane.doc, area.value, area.selectionEnd)
   }
@@ -143,7 +145,7 @@ function visit(doc, at = doc.cursor) {
   render(active)
   active.area.focus()
   cursor(active, at, at, true)
-  message(doc.failure ? 'Draft not saved. Export a copy.' : dirty(doc) ? 'Unsaved changes' : '', doc.failure)
+  message(doc.failure ? t('Draft not saved. Export a copy.') : dirty(doc) ? t('Unsaved changes') : '', doc.failure)
 }
 function ensureEditor() {
   if (page !== 'buffer') visit(space.docs.get(SCRATCH))
@@ -176,7 +178,7 @@ function insert(text) {
 async function history(op) {
   const {doc} = ensureEditor()
   const result = await space.apply(doc, {op})
-  message(result.text === undefined ? 'No more ' + op : op === 'undo' ? 'Undo' : 'Redo')
+  message(result.text === undefined ? 'No more ' + op : op === 'undo' ? t('Undo') : t('Redo'))
 }
 async function agenda() {
   selectPage('org-agenda')
@@ -190,7 +192,7 @@ async function agenda() {
     tasks.append(element('h2', nameOf(doc.path)))
     for (const [line, title] of result.rows) {
       const row = element('div', '')
-      const next = element('button', 'Next state')
+      const next = element('button', t('Next state'))
       next.onclick = attempt(async () => {
         await cycleTask(doc, line)
         await agenda()
@@ -199,15 +201,15 @@ async function agenda() {
       tasks.append(row)
     }
   }
-  if (!tasks.childElementCount) tasks.append(element('p', 'No open tasks. Use Capture to add one.'))
+  if (!tasks.childElementCount) tasks.append(element('p', t('No open tasks. Use Capture to add one.')))
 }
 async function cycleTask(doc, line) {
-  if (!isOrg(doc)) throw Error('Open an Org file first')
+  if (!isOrg(doc)) throw Error(t('Open an Org file first'))
   const text = doc.text
   const result = await space.core({op: 'scheme', id: doc.id, a: 0, b: text.length,
     request: {action: 'org-todo', line}})
   if (result.error) throw Error(result.error)
-  if (text !== doc.text || doc.busy || doc.composing) throw Error('Buffer changed. Try again.')
+  if (text !== doc.text || doc.busy || doc.composing) throw Error(t('Buffer changed. Try again.'))
   const rows = text.split('\n')
   rows[line] = result.line
   space.edit(doc, rows.join('\n'), doc.cursor)
@@ -215,28 +217,28 @@ async function cycleTask(doc, line) {
   message('Task updated · C-x C-s to save ' + nameOf(doc.path))
 }
 function capture() {
-  mini.ask('Capture TODO', '', title => {
+  mini.ask(t('Capture TODO'), '', title => {
     const inbox = space.docs.get(INBOX)
     if (!title.trim()) return
-    if (inbox.busy || inbox.composing) throw Error('Finish the current edit first')
+    if (inbox.busy || inbox.composing) throw Error(t('Finish the current edit first'))
     const text = inbox.text + (inbox.text && !inbox.text.endsWith('\n') ? '\n' : '') +
       '* TODO ' + title.trim() + '\n'
     space.edit(inbox, text, text.length - 1)
     visit(inbox)
-    message('Captured in inbox.org · C-x C-s to save')
+    message(t('Captured in inbox.org · C-x C-s to save'))
   })
 }
 function find() {
   const pane = ensureEditor()
-  mini.ask('Search', search, text => {
+  mini.ask(t('Search'), search, text => {
     if (!text) return
     search = text
     const from = pane.area.selectionEnd
     let at = pane.doc.text.indexOf(text, from)
     if (at < 0) at = pane.doc.text.indexOf(text)
-    if (at < 0) return message('No match', true)
+    if (at < 0) return message(t('No match'), true)
     cursor(pane, at, at + text.length, true)
-    message(at < from ? 'Wrapped' : 'Found')
+    message(at < from ? t('Wrapped') : t('Found'))
   })
 }
 
@@ -281,7 +283,7 @@ async function showDirectory(directory) {
   const root = $('#directory')
   root.replaceChildren(element('h3', directory.name),
     label('Find file', 'file', attempt(tree.find), 'C-x p f'),
-    label('Search', 'search', attempt(tree.search), 'C-x p g'))
+    label(t('Search'), 'search', attempt(tree.search), 'C-x p g'))
   if (narrow.matches) $('#rail').hidden = false
   await listDirectory(directory, root, 'local:/' + directory.name)
 }
@@ -315,7 +317,7 @@ function download() {
   anchor.download = nameOf(doc.path) || 'buffer.txt'
   anchor.click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
-  message('Export requested · buffer unchanged')
+  message(t('Export requested · buffer unchanged'))
 }
 async function openPath(name) {
   const path = name.trim()
@@ -327,7 +329,7 @@ async function openPath(name) {
     const {text, eol, bom} = await decodeFile(await response.blob())
     const doc = await space.open(url, text, {kind: 'http', tag: strongETag(response), bom, eol, key: externalKey(url)})
     visit(doc)
-    if (!doc.tag) message('No strong ETag · export edits to save a copy')
+    if (!doc.tag) message(t('No strong ETag · export edits to save a copy'))
     return
   }
   const doc = await space.create(privatePath(path))
@@ -348,17 +350,17 @@ async function conflict(doc, incoming, tag) {
     const start = lines.slice(0, line).join('\n').length + (line ? 1 : 0)
     cursor(pane, start, start + (lines[line]?.length || 0), true)
   }
-  throw Error('Changed on disk or server. Compare the incoming copy, then save the original again.')
+  throw Error(t('Changed on disk or server. Compare the incoming copy, then save the original again.'))
 }
 async function save() {
   const {doc} = ensureEditor()
-  if (doc.conflict && !confirm('Reviewed the incoming copy? Replace that version with this buffer?')) return
+  if (doc.conflict && !confirm(t('Reviewed the incoming copy? Replace that version with this buffer?'))) return
   const tag = doc.conflict ? doc.conflict.tag : doc.tag
   if (doc.kind === 'http') {
-    if (!tag) throw Error('Saving requires a strong ETag. Use Export.')
+    if (!tag) throw Error(t('Saving requires a strong ETag. Use Export.'))
     if (!confirm('Send this buffer by PUT to ' + doc.path + '?')) return
   }
-  const trust = doc.path === INIT && confirm('Run this saved init.scm on future launches? Only enable trusted code.')
+  const trust = doc.path === INIT && confirm(t('Run this saved init.scm on future launches? Only enable trusted code.'))
   await space.save(doc, async text => {
     const data = encodeFile(doc, text)
     if (doc.kind === 'local') {
@@ -392,7 +394,7 @@ async function effect(doc, [kind, arg, value]) {
       if (window.Notification?.permission === 'granted') new Notification(arg, {body: value})
       return
     case 'store':
-      if (!space.store) throw Error('Storage unavailable')
+      if (!space.store) throw Error(t('Storage unavailable'))
       await space.store.set(arg, value)
       Object.defineProperty(space.settings, arg, {value, configurable: true, enumerable: true})
       return
@@ -429,30 +431,30 @@ async function scheme(doc, request, pane = null) {
   commands = response.commands
   if (request.action === 'profile') {
     doc.preview = request.text
-    message(pane ? 'Preview active · C-c , R reload saved settings' : 'Settings loaded')
+    message(pane ? t('Preview active · C-c , R reload saved settings') : t('Settings loaded'))
   } else message('⇒ ' + response.result)
   for (const item of response.effects) await effect(doc, item)
 }
 function preview() {
   const pane = ensureEditor()
-  if (![INIT, LESSON].includes(pane.doc.path)) throw Error('Open Learn Scheme or Edit init.scm')
-  mini.ask('Run trusted Scheme? Type yes', '', value => {
+  if (![INIT, LESSON, LESSON_ZH].includes(pane.doc.path)) throw Error(t('Open Learn Scheme or Edit init.scm'))
+  mini.ask(t('Run trusted Scheme? Type yes'), '', value => {
     if (value === 'yes') return scheme(pane.doc, {action: 'profile', text: pane.doc.text}, pane)
-    message('Cancelled')
+    message(t('Cancelled'))
   })
 }
 function recover() {
   const {doc} = ensureEditor()
-  if (![INIT, LESSON].includes(doc.path)) throw Error('Open Learn Scheme or Edit init.scm')
+  if (![INIT, LESSON, LESSON_ZH].includes(doc.path)) throw Error(t('Open Learn Scheme or Edit init.scm'))
   const text = doc.preview ?? doc.saved ?? space.defaults.get(doc.path)
-  if (!confirm('Restore the last working source in this buffer? C-x u undoes this edit.')) return
+  if (!confirm(t('Restore the last working source in this buffer? C-x u undoes this edit.'))) return
   space.edit(doc, text, 0)
   cursor(active, 0, 0, true)
 }
 async function reload(startup = false) {
   const doc = space.docs.get(INIT)
   if (startup && !doc.trusted) return
-  if (!startup && !doc.trusted && doc.version && !confirm('Run the saved init.scm once?')) return
+  if (!startup && !doc.trusted && doc.version && !confirm(t('Run the saved init.scm once?'))) return
   await scheme(doc, {action: 'profile', text: doc.saved})
 }
 
@@ -478,11 +480,11 @@ const actions = {
   'workbench': () => selectPage('workbench'),
   'scratch': () => visit(space.docs.get(SCRATCH)),
   'toggle-sidebar': () => { $('#rail').hidden = !$('#rail').hidden },
-  'new': () => mini.ask('New buffer', 'private:/', openPath),
+  'new': () => mini.ask(t('New buffer'), 'private:/', openPath),
   'open-file': () => picker(false),
   'open-directory': () => picker(true),
-  'find-file': () => mini.ask('Find file or URL', '', openPath, [...space.docs.keys()], true),
-  'switch-to-buffer': () => mini.ask('Buffer', '', openPath, [...space.docs.keys()]),
+  'find-file': () => mini.ask(t('Find file or URL'), '', openPath, [...space.docs.keys()], true),
+  'switch-to-buffer': () => mini.ask(t('Buffer'), '', openPath, [...space.docs.keys()]),
   'save-buffer': save,
   'export': download,
   'connect-editor': () => connectEditor(mini, openCopy),
@@ -494,7 +496,10 @@ const actions = {
     return cycleTask(doc, doc.text.slice(0, area.selectionStart).split('\n').length - 1)
   },
   'org-capture': capture,
-  'scheme-tutorial': () => visit(space.docs.get(LESSON)),
+  'scheme-tutorial': async () => {
+    const path = language === 'zh-CN' ? LESSON_ZH : LESSON
+    visit(await space.create(path, space.defaults.get(path)))
+  },
   'edit-user-init-file': () => visit(space.docs.get(INIT)),
   'preview-profile': preview,
   'reload-profile': () => reload(),
@@ -502,17 +507,17 @@ const actions = {
   'eval-expression': () => {
     const first = page === 'workbench' && !space.docs.get(SCRATCH).text
     const pane = ensureEditor()
-    const example = first ? '(insert! "你好，来自浏览器中的 Chez Scheme！")' : ''
+    const example = first ? t('(insert! "Hello from Chez Scheme in the browser!")') : ''
     mini.ask('M-:', example, text => scheme(pane.doc, {action: 'eval', text}, pane))
     if (example) $('#answer').select()
   },
   'eval-region': () => {
     const pane = ensureEditor()
     const text = pane.doc.text.slice(pane.area.selectionStart, pane.area.selectionEnd)
-    if (text && confirm('Evaluate the selected Scheme code?')) return scheme(pane.doc, {action: 'eval', text}, pane)
+    if (text && confirm(t('Evaluate the selected Scheme code?'))) return scheme(pane.doc, {action: 'eval', text}, pane)
   },
   'execute-extended-command': () => mini.ask('M-x', '', run, [...new Set([...commands, ...Object.keys(actions)])].sort()),
-  'describe-key': () => mini.ask('Key sequence', '', key => message(key + ' → ' + (keys[key] || bindings[key] || 'unbound'))),
+  'describe-key': () => mini.ask(t('Key sequence'), '', key => message(key + ' → ' + (keys[key] || bindings[key] || 'unbound'))),
   'split-window-below': () => split(true),
   'split-window-right': () => split(false),
   'other-window': () => { ensureEditor(); panes.find(p => p !== active)?.area.focus() },
@@ -520,10 +525,10 @@ const actions = {
   'undo': () => history('undo'),
   'redo': () => history('redo'),
   'isearch-forward': find,
-  'keyboard-quit': () => { tree.cancel(); prefix = ''; mini.finish(); message('Quit') }
+  'keyboard-quit': () => { tree.cancel(); prefix = ''; mini.finish(); message(t('Quit')) }
 }
 const run = attempt(async name => {
-  if (!space) throw Error('Editor is still starting')
+  if (!space) throw Error(t('Editor is still starting'))
   if (active?.doc.composing) return
   prefix = ''
   if (!$('#mini').hidden && name !== 'keyboard-quit') mini.finish()
@@ -542,7 +547,7 @@ document.addEventListener('click', event => {
   else if (narrow.matches && !event.target.closest('#rail')) $('#rail').hidden = true
 })
 document.addEventListener('keydown', e => {
-  if (!space || e.defaultPrevented || !$('#mini').hidden || active?.doc.composing) return
+  if (e.target.id === 'language' || !space || e.defaultPrevented || !$('#mini').hidden || active?.doc.composing) return
   const key = binding(e)
   if (!key) return
   const chord = !prefix || key === 'Escape' || key === 'C-g' ? key : prefix + ' ' + key
@@ -565,10 +570,24 @@ document.addEventListener('keydown', e => {
   }
 })
 function network() {
-  $('#network').textContent = !navigator.onLine ? 'Offline' :
-    navigator.serviceWorker?.controller ? 'Offline ready' : ''
+  $('#network').textContent = !navigator.onLine ? t('Offline') :
+    navigator.serviceWorker?.controller ? t('Offline ready') : ''
 }
 async function start() {
+  const translate = localize(document)
+  document.documentElement.lang = language
+  const selector = $('#language')
+  selector.value = language
+  selector.onchange = attempt(async () => {
+    chooseLanguage(selector.value)
+    document.documentElement.lang = language
+    translate()
+    for (const pane of panes) pane.translate()
+    network()
+    refresh()
+    if (page === 'org-agenda') await agenda()
+    if (!$('#notice').classList.contains('error')) message(t('M-x commands   ·   M-: evaluate Scheme'))
+  })
   decorate(document)
   landscape()
   $('#rail').hidden = narrow.matches
@@ -586,10 +605,10 @@ async function start() {
   if (!safe) await reload(true)
   const count = [...space.docs.values()].filter(dirty).length
   if (space.unavailable.length) message('Could not read ' + space.unavailable.join(', '), true)
-  else if (safe) message('Safe mode · skipped startup profile')
+  else if (safe) message(t('Safe mode · skipped startup profile'))
   else if (count) message('Recovered ' + count + ' unsaved buffer(s)')
-  else if (!space.store) message('Private storage unavailable. Export before closing.', true)
-  else message('M-x commands   ·   M-: evaluate Scheme')
+  else if (!space.store) message(t('Private storage unavailable. Export before closing.'), true)
+  else message(t('M-x commands   ·   M-: evaluate Scheme'))
 }
 start().catch(e => {
   fail(e)

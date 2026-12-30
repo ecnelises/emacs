@@ -1231,18 +1231,18 @@ checkSchemeLesson (void)
         key (w, @"\r", 36, 0);
         break;
       case 4:
-        if (![v.string containsString:@"山海经"]) return;
-        v.selectedRange = [v.string rangeOfString:@"山海经"];
+        if (![v.string containsString:@"hello"]) return;
+        v.selectedRange = [v.string rangeOfString:@"hello"];
         key (w, @"c", 8, ctrl);
         key (w, @"j", 38, 0);
         break;
       case 5:
-        if (![v.string containsString:@"《山海经》"]) return;
+        if (![v.string containsString:@"[hello]"]) return;
         key (w, @"z", 6, NSEventModifierFlagCommand);
         break;
       case 6:
-        if ([v.string containsString:@"《山海经》"]) return;
-        REQUIRE ([v.string containsString:@"山海经"]);
+        if ([v.string containsString:@"[hello]"]) return;
+        REQUIRE ([v.string containsString:@"hello"]);
         NSLog (@"Workbench, Scheme preview, bound command and undo passed");
         exit (0);
       }

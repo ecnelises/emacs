@@ -3,7 +3,7 @@
 ;; policy. Native widgets and terminal prompts stay at the edges.
 (library (cf lifecycle)
   (export make-lifecycle)
-  (import (chezscheme) (cf native) (only (cf customize) preview-source preview-error) (only (cf org-clock) make-clock-poller)
+  (import (chezscheme) (cf i18n) (cf native) (only (cf customize) preview-source preview-error) (only (cf org-clock) make-clock-poller)
           (only (cf org-timer-state) make-timer-poller) (cf files) (cf hooks)
           (only (cf runtime) explicit-buffer-modes) (only (cf dired) dired-state?) (only (cf term) term-state?)
           (only (cf eldoc) make-eldoc-poller) (only (cf tools) milliseconds))
@@ -44,8 +44,8 @@
               (ring 'reload)
               (pages 'reset)
               (install! next)
-              (if draft "Preview active   C-c , R reload disk   C-c z u restore text"
-                  "Reloaded Scheme profile")))))
+              (if draft (ui-text "Preview active   C-c , R reload disk   C-c z u restore text")
+                  (ui-text "Reloaded Scheme profile"))))))
     (lambda (op . args)
       (case op
         ((start)

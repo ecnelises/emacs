@@ -3,7 +3,7 @@
 ;; keep a second registry or evaluate strings from the filesystem.
 (library (cf workbench)
   (export workbench-commands)
-  (import (chezscheme) (cf interactive) (cf orderless) (cf files) (cf terminal-buffers))
+  (import (chezscheme) (cf i18n) (cf interactive) (cf orderless) (cf files) (cf terminal-buffers))
 
   (define (dashboard ctx)
     (define slots (iota (ctx 'count)))
@@ -30,16 +30,16 @@
         ("Test project" . "workbench-project-test")))
     (define entries
       (append
-        (map (lambda (row) (cons (string-append "Action  " (car row)) (cons 'call (cdr row))))
+        (map (lambda (row) (cons (string-append (ui-text "Action  ") (ui-text (car row))) (cons 'call (cdr row))))
              (filter (lambda (row) (ctx 'page-available? (cdr row))) actions))
         (map (lambda (i)
-               (cons (format "Buffer ~a ~a" (if (ctx 'dirty? i) "*" " ") (ctx 'buffer-label i))
+               (cons (format (ui-text "Buffer ~a ~a") (if (ctx 'dirty? i) "*" " ") (ctx 'buffer-label i))
                      (cons 'buffer i))) slots)
-        (map (lambda (s) (cons (string-append "Buffer  " (terminal-buffer-label s))
+        (map (lambda (s) (cons (string-append (ui-text "Buffer  ") (terminal-buffer-label s))
                                (cons 'terminal s))) (terminal-buffers))
-        (map (lambda (s) (cons (string-append "Project  " s) (cons 'project s))) projects)
-        (map (lambda (s) (cons (string-append "Recent  " s) (cons 'recent s))) recent)))
-    (let* ((picked (ctx 'pick "Workbench" (orderless-filter entries))) (target (cdr picked)))
+        (map (lambda (s) (cons (string-append (ui-text "Project  ") s) (cons 'project s))) projects)
+        (map (lambda (s) (cons (string-append (ui-text "Recent  ") s) (cons 'recent s))) recent)))
+    (let* ((picked (ctx 'pick (ui-text "Workbench") (orderless-filter entries))) (target (cdr picked)))
       (case (car picked)
         ((call) (ctx 'page 'call target))
         ((project) (ctx 'project 'file target))
