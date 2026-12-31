@@ -5,6 +5,7 @@
   (export rev-version rev-api-version rev-build-revision rev-platform rev-feature?
           rev-version-at-least? require-rev-api!
           define-interactive editor-command! define-minor-mode! commandp call-interactively current-prefix-argument
+          define-agent-capability! (rename (evaluate! evaluate-live-scheme!))
           define-keyboard-macro!
           advice-add! advice-remove! advice-member? advice-list
           evil-define-command! evil-define-state! evil-define-motion! evil-define-operator!
@@ -42,6 +43,7 @@
           (only (cf proposal) open-proposal!) (cf text-properties) (only (cf which-func) which-function-at)
           (only (cf evil-jumps) set-jump!) (only (cf eldoc) eldoc-at) (only (cf kmacro) define-keyboard-macro!)
           (only (cf completion-source) register-completion-source! completion-candidate completion-source-names)
+          (only (cf agent-runtime) register-agent-capability!)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks) (cf advice))
 
@@ -304,6 +306,20 @@
     (unless (current-scope)
       (error 'on-unload! "Expected an extension or package scope"))
     (scope-track! proc 'on-unload))
+
+  ;; Capture the registration's owner, but only acquire an interactive
+  ;; source context on explicit approval, after checking its identity.
+  (define define-agent-capability!
+    (case-lambda
+      ((name description proc) (define-agent-capability! name description 'none proc))
+      ((name description type proc)
+       (unless (and (procedure? proc)
+                    (bitwise-bit-set? (procedure-arity-mask proc) (if (eq? type 'none) 0 1)))
+         (error 'define-agent-capability! "Handler arity does not match the argument type"))
+       (let ((run (scope-procedure proc)))
+         (register-agent-capability! name description type
+           (lambda (ctx value)
+             (extension-call ctx (lambda () (if (eq? type 'none) (run) (run value))))))))))
 
   (define (result-text x)
     (parameterize ((print-level 5) (print-length 24) (print-graph #t))

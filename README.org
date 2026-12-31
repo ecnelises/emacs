@@ -83,6 +83,7 @@ See the [[file:scheme/WORKBENCH.md][migration guide]] for moving from Elisp and 
 * Explore
 
 - [[file:scheme/KEYS.md][Keyboard shortcuts]] and [[file:scheme/DAILY.md][everyday editing]]
+- [[file:scheme/DAILY.md#codex-and-region-proposals][Codex conversations and region proposals]]
 - [[file:scheme/ORG.md][Org outlines, tasks and notes]]
 - [[file:scheme/REMOTE.md][Remote projects over SSH]]
 - [[file:CHANGELOG.md][Release notes]] and [[file:ROADMAP.md][roadmap]]

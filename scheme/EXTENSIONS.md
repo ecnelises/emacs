@@ -927,6 +927,162 @@ still match at delivery. Otherwise the editor drops the result.
 recent pending local tool. A successful profile reload stops pending
 tasks. Undo and cancellation cannot reverse external side effects.
 
+## Model connections
+
+Existing profiles keep working. Run `M-x edit-user-init-file` and add
+the following after `(editor-defaults!)`. Replace the example model
+names and URLs. Reload with `C-c , R`. The functions are in `(cf hooks)`.
+
+```scheme
+(editor-agent-model! '(chat plan) 'anthropic
+  "https://api.anthropic.com/v1" "YOUR_PLANNER"
+  (lambda () (getenv "REV_PLANNER_KEY")))
+(editor-agent-model! 'execute 'openai
+  "https://api.openai.com/v1" "YOUR_EXECUTOR"
+  (lambda () (getenv "REV_EXECUTOR_KEY")))
+```
+
+Use `'(chat plan execute)` to share a single model, or configure each
+role separately. The last declaration for each role wins, including
+external adapters registered with `editor-agent-tool!`. `chat` is for
+`M-x agent-chat`. In an agent plan, `C-c C-p` uses `plan` and `C-c C-c`
+uses `execute`. You can skip planning and paste a plan with `C-y`.
+
+Model registrations stay unchanged. `M-x agent` resumes the last role
+for this project in the running editor. If your `init.scm` binds the
+former `ask-agent` alias, change that binding to `agent-ask` to prompt
+immediately, or to `agent` to resume. Existing `agent-ask` bindings now
+prompt for a question. Bind `agent-select-ask` to keep the previous
+behavior of opening Ask without a prompt. In the same project conversation,
+`M-x agent-ask` uses `chat`, `M-x agent-plan` uses `plan` and
+`M-x agent-act` uses `execute`. A role without an HTTP model falls
+back to `chat`. External programs remain scoped to region workflows.
+The three runtime roles use the chat transport with a fresh, limited
+[source snapshot](DAILY.md#ask-about-the-running-editor). Roles sharing
+one model registration can continue the same exchange. Across separate
+registrations, press `d` to review a handoff before sending it.
+
+To bind the project conversation in a personal `init.scm`, add the following after
+`(editor-defaults!)`. The same binding also works in live Scheme.
+
+```scheme
+(import (cf extensions))
+(global-set-key! "C-c I" 'agent)
+```
+
+Only Agent replies are parsed as proposals. For example,
+`{"message":"Use relative line numbers","changes":{"display-line-numbers":"relative"}}`
+or `{"message":"Split below","changes":{"window":"split-below"}}`.
+The other window values are `split-right` and `balance`. Unknown or
+duplicate fields, invalid values and mixed window and setting edits
+invalidate the entire proposal. Only an explicit review can apply it.
+
+See [Agent capabilities](#agent-capabilities) for custom actions and
+[Scheme review](DAILY.md#review-scheme-or-invoke-a-registered-capability)
+for a one-off draft. Plain chat is unchanged.
+
+| API style | Suffix added to the base URL | Authentication |
+| --- | --- | --- |
+| `'openai` | `/chat/completions` | Bearer |
+| `'openai-responses` | `/responses` | Bearer |
+| `'anthropic` | `/messages` | x-api-key and anthropic-version 2023-06-01 |
+
+The URL can also be the full endpoint. A bare host defaults to `/v1`.
+Use HTTPS, or HTTP on localhost, 127.0.0.1 or ::1 for local testing.
+Redirects, URL credentials, fragments and queries are disabled. The
+last argument is a string or a zero-argument procedure called at send
+time. Use an empty string to omit authentication for a local model.
+A missing environment variable stops the request. Apps opened from
+Finder may lack shell variables. Launch from the configured shell or
+provide a trusted key reader. Keep keys out of versioned profiles.
+
+Python 3 on PATH is required for the bundled adapters. Model requests
+use its standard library. Rev sends the key through stdin, never in
+arguments. Child processes inherit the editor's environment. Chat uses
+text streaming and accepts ordinary JSON replies. Region planning and execution use
+non-streaming responses and instruct the model to return exactly the
+JSON object described below. Review the diff before applying any change.
+
+### Agent capabilities
+
+Add trusted handlers after `(editor-defaults!)` in `init.scm` or
+evaluate these forms with `M-:`. Existing profiles need no migration.
+
+```scheme
+(import (cf extensions))
+
+(define-agent-capability! 'indent-guides
+  "Enable indent guides in this buffer at a spacing of 1 to 16 columns."
+  'integer
+  (lambda (n)
+    (unless (<= 1 n 16) (error 'indent-guides "Choose 1 to 16 columns"))
+    (set-local! 'indent-bars-spacing n)
+    (set-mode! 'indent-bars-mode #t)
+    "Indent guides enabled"))
+
+(define-agent-capability! 'hide-guides
+  "Hide indent guides in this buffer."
+  (lambda () (set-mode! 'indent-bars-mode #f)))
+```
+
+Use `M-x agent-act`, press `i` to inspect registered actions and ask
+“Use indent-guides with spacing 4.” A provider can propose
+`{"message":"Show guides","changes":{"capability":{"name":"indent-guides","argument":4}}}`.
+The user sees the registered name, argument and description before
+`y` invokes the procedure with the source buffer current. Only one
+capability may be proposed per turn. No callback runs during planning.
+
+The argument types are `'boolean`, `'integer` (signed 32-bit) and
+`'string` (up to 256 printable characters). Omit the type for a
+zero-argument handler. Its wire argument is `null`. Register inside
+`define-extension!` to tie a handler to the extension's lifetime.
+Re-registration or unloading invalidates outstanding proposals.
+
+Names, descriptions and argument types go to the provider. Keep private
+data out of descriptions. Validate arguments for your action, especially
+paths and ranges. Treat strings as data. Handlers have the privileges
+of interactive Scheme commands. Agent undo covers only built-in settings
+and window actions.
+
+### Confirming source text
+
+`M-x agent-ask` prompts in the minibuffer and attaches the active
+selection or the accessible buffer, including unsaved edits. The prompt
+names the source and model. To send on `RET` without typing `yes`, put
+these forms in `init.scm` after `(editor-defaults!)`, or in the
+`custom.scm` loaded by that profile. Reload with `C-c , R`.
+
+```scheme
+(import (cf extensions))
+(set-default! 'agent-confirm-send #f)
+```
+
+| Value | When Rev asks before sending text |
+| --- | --- |
+| `#t` (default) | Every nonempty attachment |
+| `'buffer` | When there is no active selection, including a narrowed buffer |
+| `#f` | Never. Pressing `RET` submits the question and text together |
+
+For a temporary exception, evaluate `(set-local! 'agent-confirm-send #f)`
+with `M-:` in the source. Rev reads this setting in the source buffer
+for direct questions, chat messages and message drafts. With `#f`, take
+care to exclude credentials and other private text. For a state-only
+message, use `M-x agent`, choose Ask, toggle `t` to “State only” and
+press `RET`. The toggle does not change the direct `agent-ask` command.
+This preference leaves proposal review, Scheme execution confirmation
+and the separate region editing workflow unchanged.
+
+### Codex connections
+
+`M-x codex` uses the Codex app-server protocol and its own account,
+provider and model configuration. The registrations above are independent.
+The default `(editor-codex-connection! 'auto)` checks the standard local
+Unix socket and can start a private server if the socket is unavailable.
+Use `'shared` to require that socket, or `'private` to skip detection.
+A custom `editor-codex-server!` command always takes precedence and
+must speak JSON Lines on stdio. A connected server's policy rejection
+never triggers a fallback or resubmission.
+
 ## Region proposal adapters
 
 [Codex and region proposals](DAILY.md#codex-and-region-proposals) are

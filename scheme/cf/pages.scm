@@ -310,10 +310,15 @@
                      "balance-windows" "winner-undo" "winner-redo")))
     ;; Only the dashboard has a full session context. Other pages run
     ;; their buttons in the restricted context below.
+    (define (conversation-command? name)
+      (member name '("agent" "agent-ask" "agent-plan" "agent-act" "agent-chat"
+                     "agent-chat-other-window" "agent-chat-region" "codex"
+                     "codex-other-window" "codex-compose-region" "codex-server-status")))
     (define (home-command? name)
       (let* ((entry (command name))
              (group (and entry (> (vector-length (car entry)) 4) (vector-ref (car entry) 4))))
-        (or (member group '("View" "Window" "Help"))
+        (or (conversation-command? name)
+            (member group '("View" "Window" "Help"))
             (and (or (equal? group "Modes") (equal? name "evil-local-mode"))
                  page-origin (workspace 'lookup page-origin))
             (member name '("quit-editor" "save-some-buffers" "scratch-mode" "evil-mode" "evil-mixed-mode" "generate-new-buffer" "describe-bindings"
@@ -418,6 +423,11 @@
              (let-values (((root found?) (project-root (base))))
                (cond (found? (project 'file root))
                      (else (open! (read-visit! "Find file" #f))))))))
+        ;; Never use the dashboard (including its recent paths) as context.
+        ((and (eq? (active) 'home) (conversation-command? name))
+         (if (and page-origin (workspace 'lookup page-origin))
+             (invoke-from-origin entry count)
+             (begin (call "new-buffer") (invoke entry count))))
         ;; Use the document that opened Workbench for major mode changes.
         ((and (eq? (active) 'home)
               (or (equal? name "evil-local-mode")
@@ -737,6 +747,7 @@
         (#\f "Find file" "workbench-find-file") (#\d "Dired" "dired")
         (#\p "Project file" "workbench-project-find-file") (#\t "Terminal" "workbench-project-terminal")
         (#\m "Git" "workbench-git-status")
+        (#\j "Agent" "agent")
         (#\h "Editing tutorial" "help-with-tutorial")
         (#\l "Learn Scheme" "scheme-tutorial") (#\i "Edit init.scm" "edit-user-init-file")))
     (define (history)
@@ -805,11 +816,15 @@
         (cond ((not item) "No action here")
               ((current-special) (call (vector-ref item 0)))
               ((pair? (active)) (error 'page "Page unavailable"))
-              ((vector? item) (run-action! (require-action (vector-ref item 0)) 1))
+              ((vector? item) (home-action! (vector-ref item 0)))
               ((string? item) (call item))
               ((eq? (car item) 'recent)
                (leave-on-success (lambda () (project 'visit-existing (cdr item)))))
               (else (leave-on-success (lambda () (project 'file (cdr item))))))))
+    (define (home-action! name)
+      (if (and (eq? (active) 'home) (conversation-command? name))
+          (call name)
+          (run-action! (require-action name) 1)))
     (define (refresh!)
       (cond ((current-special) => render!)
             (else (home!))))
@@ -878,7 +893,7 @@
                          ((eqv? key #\p) (move! -1))
                          (else (vector-ref page 2))))
                   ((eqv? key #\/) (call "workbench-search"))
-                  ((assv key home-overrides) => (lambda (a) (run-action! (require-action (caddr a)) 1)))
+                  ((assv key home-overrides) => (lambda (a) (home-action! (caddr a))))
                   ((assv key actions) => (lambda (a) (call (caddr a))))
                   (else "Workbench is read-only. Press / to search or q to return"))))
           result)))

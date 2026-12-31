@@ -16,6 +16,14 @@ target the document that opened Workbench. `M-x evil-mode` and
 [Mixed mode](EVIL.md#enabling-evil) keeps Emacs shortcuts in Insert. The dashboard remains
 read-only. No profile change is needed.
 
+Press `j` or run [M-x agent](DAILY.md#ask-about-the-running-editor) to
+resume the project's last role. Use `M-x agent-ask` to type a question
+directly in the minibuffer. Ask, Plan, Agent, plain model chat
+and Codex use the buffer that opened the dashboard. If it was closed,
+Rev opens a new buffer. The dashboard's recent files and project list
+stay local. Press `v` in the chat to preview the source. The default
+[confirmation policy](EXTENSIONS.md#confirming-source-text) asks before sharing text.
+
 From Workbench, press `l` to open the [editable lesson](EXTENSIONS.md#learn-scheme)
 or `i` for `edit-user-init-file`. This opens the active personal
 `init.scm`, its `init.ss` fallback or an explicit external

@@ -14,7 +14,7 @@
       ("Next seven days" . "未来七天") ("Notes" . "笔记") ("Capture" . "快速记录")
       ("Capture for today" . "记录今天") ("Scratch" . "草稿") ("Buffers" . "缓冲区")
       ("Find file" . "查找文件") ("Dired" . "目录") ("Project file" . "项目文件")
-      ("Editing tutorial" . "编辑入门")
+      ("Editing tutorial" . "编辑入门") ("Agent" . "Agent 助手")
       ("Terminal" . "终端") ("Learn Scheme" . "学习 Scheme") ("Edit init.scm" . "编辑 init.scm")
       ("Action  " . "操作  ") ("Buffer ~a ~a" . "缓冲区 ~a ~a") ("Buffer  " . "缓冲区  ")
       ("Project  " . "项目  ") ("Recent  " . "最近  ") ("Context actions" . "上下文操作")

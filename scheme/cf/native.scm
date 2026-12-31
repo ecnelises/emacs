@@ -635,6 +635,8 @@
                  ((1) (void))
                  (else (error 'desktop "Invalid saved position")))))
             ((slot) focus)
+            ((region-anchor) (vector-ref (cdr current) (car args)))
+            ((read-slot) (read-range (vector-ref (car current) (car args)) (cadr args) (caddr args)))
             ((point)
              (let ((doc (vector-ref (car current) (car args))))
                (+ (origin doc) (point doc))))

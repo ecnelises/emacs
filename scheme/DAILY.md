@@ -471,7 +471,173 @@ and ⌘V pastes. Control-C still interrupts the running program. ⌘B
 opens the buffer picker. The terminal uses the focused editor's theme
 and cursor shape. With `-nw`, use the host terminal's mouse selection.
 
-## Try an agent on a selection
+## Codex and region proposals
+
+### Talk to Codex
+
+From a local project, run `M-x codex` or `M-x codex-other-window`.
+Rev opens a searchable, read-only `*Codex: project*` buffer using
+the server's login and model settings. Wait for **Ready**. The same
+commands work in a window and in `-nw`. Run `M-x codex-server-status`
+to check for a shared server without starting one or opening a thread.
+
+On macOS and Linux, Rev first tries the existing Codex control socket
+under `CODEX_HOME` (default `~/.codex`) using Python 3. If unavailable,
+Rev starts a private `codex app-server --stdio` from PATH. Windows starts
+the private server directly. The heading shows the model and `shared`,
+`private` or `custom`. Other clients' stdio pipes are private to them.
+
+Windows on the same project reuse one conversation. Killing the chat,
+reloading the profile or quitting Rev releases its connection and stops
+its private child. An existing shared server manages its own lifetime.
+Interrupt an active turn before disconnecting to request cancellation.
+
+| In the conversation | Action |
+| --- | --- |
+| `RET` | Ask a question in the minibuffer |
+| `c` | Compose several lines in a draft. `C-c C-c` sends it and `C-c C-k` discards it |
+| `C-c C-k` | Interrupt the current turn |
+| `p`, `n` | Visit earlier or later questions |
+| `w` | Copy the last completed reply or plan without display wrapping. Yank with `C-y` |
+| `W` | Copy the last complete fenced code block from that reply |
+| `G` | Go to the latest reply and follow new output |
+| `?` | Show the project path, connection and keys. Return with `q` |
+| `q` | Return to source and keep the chat open |
+| `g` | After disconnection, start a fresh thread. Previous messages stay local |
+| `C-x k` | Close the conversation and release the connection |
+
+To include unsaved text, select it in the source and run
+`M-x codex-compose-region`. Edit the draft before sending. Opening
+the conversation sends the working directory to the local server.
+Rev does not attach buffer contents automatically. Codex can read files
+from disk and contact its configured services. Review project instructions,
+plugins and MCP settings before using it with sensitive data.
+
+This client uses app-server v2 with one ephemeral
+thread per local project, up to four connected chats. It checks for
+a read-only sandbox with escalation disabled and declines server requests
+for additional permissions. It supports one turn at a time, streaming
+answers, plan items, command summaries and interruption. It has no login
+UI, saved thread browser or approval UI.
+The transcript keeps up to 512 entries and 262144 characters of message
+text. Moving away from the end pauses following. An active region defers
+refresh until you clear it with `C-g`.
+
+### Chat directly with a model
+
+[Configure a chat model](EXTENSIONS.md#model-connections), reload the
+profile with `C-c , R`, then run `M-x agent-chat` or
+`M-x agent-chat-other-window`. Use the same keys as above. To include
+a selection, run `M-x agent-chat-region` from source and edit the draft.
+The separate `*Agent: project*` buffer uses the configured endpoint
+directly. Each send includes your draft and up to eight complete exchanges
+from this conversation (131072 history characters). Rev excludes the
+source file, project path and interrupted or failed turns. Kill the
+chat buffer to start over with an empty history.
+
+### Ask about the running editor
+
+Use `M-x agent` to open the project conversation beside the source.
+From Workbench press `j` to use the document that opened the dashboard.
+The first visit opens Ask. Rev remembers the project's last Ask, Plan
+or Agent role until you quit, even if you kill the conversation buffer.
+
+For a direct question, run `M-x agent-ask` in the source, type “What
+does this function do?” in the minibuffer and press `RET`. The prompt
+shows the scope, character count, source and model. An active selection
+provides the text. Otherwise Rev uses the whole accessible buffer,
+including unsaved edits. Clear a selection with `C-g` before asking to
+include the whole buffer. By default, type `yes` and press `RET` to
+confirm. The answer appears beside the source. Cancelling the prompt
+leaves the chat untouched.
+
+To skip the extra question, evaluate
+`(set-default! 'agent-confirm-send #f)` with `M-:`. Use `'buffer`
+instead of `#f` to confirm only when no selection is active.
+[Save this preference in your profile](EXTENSIONS.md#confirming-source-text).
+To preview the text first, open `M-x agent`, press `1` for Ask, then
+`v` to preview and `q` to return.
+
+Try `2` and ask “Plan how to show relative
+line numbers and indentation guides here.” To try the plan, press `d`,
+edit the draft and send it with `C-c C-c`. Check the source name and
+the values in the review before pressing `y`. Press `u` to restore them.
+
+| Key in the Agent buffer | Command | Effect |
+| --- | --- | --- |
+| `1` | `agent-select-ask` | Switch to Ask without prompting. Read-only |
+| `2` | `agent-plan` | Request a written plan. Read-only |
+| `3` | `agent-act` | Request a runtime change for review |
+| `TAB` | `agent-cycle` | Cycle roles in the same transcript |
+| `i` | `agent-inspect` | Show the source settings locally |
+| `v` | `agent-preview-text` | Preview source text locally |
+| `t` | `agent-toggle-text` | Include or omit source text for chat messages and drafts |
+| `d` | `agent-handoff` | Copy the last Ask or Plan reply to an unsent Agent draft |
+| `s` | `agent-scheme` | Request a Scheme draft from the Agent model |
+| `e` | `agent-review-scheme` | Open an editable copy of the pending Scheme proposal |
+| `y`, `r` | `agent-apply`, `agent-reject` | Apply the displayed changes together or discard them |
+| `u` | `agent-undo` | Undo the last applied runtime change |
+
+The selected role is in brackets. Switching roles sends nothing and
+discards a pending proposal. Interrupt a running turn first with
+`C-c C-k`. To change the target, return to source with `q`, select another
+buffer and run `M-x agent` there. `M-x agent-chat` resumes plain chat.
+You can also enter the three roles from plain chat with `1`, `2` or `3`.
+
+Ask offers to attach the current selection, or the accessible buffer
+when there is no selection. This includes unsaved edits and respects
+narrowing. Select a smaller region above 65536 characters. Declining
+confirmation cancels the entire request. For a state-only question use
+`t` in the chat until the footer reads “State only”, then press `RET`.
+The direct `M-x agent-ask` command always includes text, independently
+of this toggle. Avoid sending buffers containing credentials.
+Plan and Agent start with state only. Use `3 t s` if the Scheme writer
+needs to read the source. Source-bearing turns and Scheme drafts stay
+out of automatic conversation history. A reply can quote source text.
+Review what you hand off with `d` before sending it to a second model.
+
+Each role sends a fresh snapshot with your prompt. It includes major
+mode, point, selection length, visible character count, modified,
+read-only and narrowing flags, window count, registered capability names,
+types and descriptions and the settings below including which are
+buffer-local. The snapshot excludes file names and paths. Source text
+is a separate attachment. Anything you type or copy into a message draft
+is included when you send it. History resets on a change of source or
+model registration and when entering or leaving plain chat. Earlier
+turns remain visible locally.
+
+Agent can set buffer-local `display-line-numbers`,
+`display-line-numbers-width`, `fill-column`, `indent-tabs-mode`,
+`electric-indent-mode`, `electric-pair-mode`, `syntax-highlighting`,
+`show-paren-mode`, `indent-bars-mode`, `whitespace-mode`,
+`which-function-mode` and `auto-fill-mode`. A separate proposal can
+split the source window to the right or below, or balance the windows.
+For a hidden source the split shows it beside the conversation.
+The built-in settings and window actions have no file writes or shell access.
+Rev checks the source and layout again on approval. After a change,
+ask for a fresh proposal. Undo restores the previous local bindings
+or inheritance and refuses to overwrite subsequent manual changes.
+
+### Review Scheme or invoke a registered capability
+
+For frequent actions, [register a Scheme handler](EXTENSIONS.md#agent-capabilities)
+in your trusted profile. In Agent, request it with `RET`, check the name,
+argument and description, then press `y` to call the handler in the source
+buffer or `r` to reject it. A changed registration expires the proposal.
+
+For a one-off action press `s` in the conversation. Try “Draft Scheme
+that sets my local fill column to 83.” Press `e` to inspect and edit the
+entire draft. Use `C-c C-k` to discard it. To run it, press `C-c C-c` and
+type `yes`. Rev evaluates the reviewed text with the source buffer current.
+Ordinary replies cannot propose executable Scheme. The `y` key never
+evaluates a Scheme draft.
+
+**Read every form before confirming.** Scheme runs with the same access
+as `M-:`, including files, processes and the network. Registered handlers
+are trusted profile code too. Neither has general rollback through `u`.
+Results are local and are not automatically sent back to the model.
+
+### Try an agent on a selection
 
 1. In a writable local file, run `M-x agent-mode`. The mode line adds
    `Agent` and the source keeps its major mode. No tool starts.
