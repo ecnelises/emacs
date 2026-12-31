@@ -755,13 +755,14 @@ cf_gui_test (const char *scratch)
           case 116:
             CHECK (v.enclosingScrollView.superview.subviews.count == 2);
             CHECK (v.enclosingScrollView.rulersVisible && v.font.pointSize == 17);
-            CHECK (fabs (v.insertionPointColor.blueComponent - 172 / 255.0) < 0.01);
+            // The bundled profile starts in Lacold Rainbow Light (#356f9f).
+            CHECK (fabs (v.insertionPointColor.blueComponent - 0x9f / 255.0) < 0.01);
             CHECK ([v.layoutManager temporaryAttribute:NSForegroundColorAttributeName
                                        atCharacterIndex:1 effectiveRange:NULL]);
             key (w, @"L", 37, cmd | NSEventModifierFlagShift); break;
           case 117:
             CHECK (!w.documentEdited && v.backgroundColor.redComponent < 0.2);
-            CHECK (fabs (v.insertionPointColor.blueComponent - 194 / 255.0) < 0.01);
+            CHECK (fabs (v.insertionPointColor.blueComponent - 0xaf / 255.0) < 0.01);
             CHECK (fabs ([v.selectedTextAttributes[NSBackgroundColorAttributeName] redComponent]
                          - 52 / 255.0) < 0.01);
             [v setSelectedRange:NSMakeRange (0, 0)];
