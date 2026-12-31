@@ -16,10 +16,10 @@
 (automatic-completion! #t)
 (editor-display! 'light 'code #t "IBM Plex Mono" 17 "PingFang SC")
 ;; Store an explicit choice beside editor state. A fresh installation
-;; keeps the palette selected by editor-display! above until then.
+;; starts in Lacold Rainbow Light until then.
 (let* ((home (getenv "HOME"))
        (state (or (getenv "CHEZ_EDITOR_STATE") (and home (path-build home ".chez-editor")))))
-  (editor-theme! #f (and state (path-absolute? state) (path-build state "theme.local"))))
+  (editor-theme! 'lacold-rainbow-light (and state (path-absolute? state) (path-build state "theme.local"))))
 
 (editor-defaults!)
 

@@ -6,7 +6,7 @@
           recent-files! recent-file-limit anzu-mode! anzu-mode?
           kill-ring-limit! kill-ring-limit
           editor-display! automatic-completion! automatic-completion? focus-mode? display-options set-display-option!
-          focus-unit! focus-unit install-theme! theme-writer
+          focus-unit! focus-unit install-theme! theme-writer profile-theme
           editor-formatter! editor-runner! editor-server! editor-debug-adapter!
           editor-server-alternatives! editor-server-candidates
           editor-remote-server! editor-remote-helper! editor-ssh-config! editor-tool editor-file-mode!
@@ -119,9 +119,11 @@
                  (boolean? color?) (string? font) (string? han) (fixnum? size) (<= 9 size 42))
       (error 'editor-display! "Invalid palette, gutter, syntax or font setting"))
     (when (staged)
+      (runtime-set! 'theme-fallback palette)
       (registry-theme-writer-set! (staged) #f)
       (registry-display-set! (staged)
         (vector palette numbers color? (string->immutable-string font) size (string->immutable-string han) size #f))))
+  (define (profile-theme) (vector-ref (registry-display (or (staged) live)) 0))
   (define (install-theme! name writer)
     (when (staged)
       (let ((next (vector-copy (registry-display (staged)))))

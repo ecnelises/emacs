@@ -1352,12 +1352,16 @@ source characters. The editor never accepts unsolicited workspace edits.
 ## Display and input
 
 The bundled `(editor-display! 'light 'code #t "IBM Plex Mono" 17 "PingFang SC")`
-selects the Lacold Blue light palette, source gutters, syntax colors,
+sets source gutters, syntax colors,
 Cocoa font, size and CJK fallback. The native monospaced font is used
-when the named font is absent. Use `'dark` or `'system` for other
-palettes and `#t` or `#f` instead of `'code` for all or no gutters.
+when the named font is absent. Use `#t` or `#f` instead of `'code` for
+all or no gutters. The subsequent `editor-theme!` selects Lacold Rainbow
+Light by default. Lacold 0.2.0 includes Rainbow, Blue, Green, Orange,
+Pink and Purple in light and dark. Legacy `light` and `dark` still
+select Blue in existing profiles. See [user palettes](EXTENSIONS.md#user-palettes)
+for defining themes, previewing and resetting them.
 Use `M-x load-theme RET solarized-dark RET` or `M-x solarized-light`
-without a profile. `C-c ; T` switches between the two. The bundled
+without a profile. `C-c ; T` switches between paired light and dark themes. The bundled
 profile remembers a manual choice in `~/.chez-editor/theme.local`
 or the directory set by `CHEZ_EDITOR_STATE`. Set `CHEZ_EDITOR_STATE=off`
 to disable state. Launch with `CONFIG_THEME=solarized-dark` or
@@ -1366,7 +1370,8 @@ In graphical windows, both Solarized variants use a blue selection
 background to distinguish the region from the current line.
 Solarized sets the terminal text, background and Org accents. It uses
 RGB with `COLORTERM=truecolor` or `24bit` and indexed colors otherwise.
-Other palettes keep the terminal background. Fonts in a terminal are
+All color palettes set the terminal background in true color. In indexed mode,
+Lacold leaves the terminal background unchanged. Fonts in a terminal are
 controlled by the terminal application.
 
 Cocoa requests regular weight for the main font and the Han fallback by default. Line numbers use the document font and size,

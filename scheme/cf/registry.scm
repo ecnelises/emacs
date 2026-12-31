@@ -333,7 +333,9 @@
 
   (define display-commands
     '(("workbench-switch-theme" "Select Theme" theme "C-c ; t" "C-; t")
-      ("load-theme" "Load a Built-in Theme" load-theme)
+      ("load-theme" "Load Theme" load-theme)
+      ("preview-theme" "Preview Theme Without Saving" preview-theme)
+      ("reset-theme" "Restore Profile Theme" reset-theme)
       ("solarized-light" "Solarized Light" solarized-light)
       ("solarized-dark" "Solarized Dark" solarized-dark)
       ("set-frame-font" "Set Font Family and Size" font)

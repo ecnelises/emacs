@@ -14,7 +14,7 @@ def evaluate(form, expected):
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
-    color = b"\x1b[38;5;25mint"
+    color = b"\x1b[38;5;61mint"
     toggle = b"\x03;s"
     source = "int value = 42;\n" * 4096
     assert len(source) == 65536
@@ -190,7 +190,7 @@ with TemporaryDirectory() as tmp:
             assert f"\x1b[{fragment}\x1b[0m".encode() in frame, fragment
         changed = evaluate("(define-face! 'org-tag 'teal 'italic)", b"=> org-tag")
         assert "\x1b[3m\x1b[38;5;30m:group:项目:".encode() in changed
-        dark = send(b"\x03;T", b"Theme dark")
+        dark = send(b"\x03;T", b"Theme lacold-rainbow-dark")
         assert b"\x1b[1m\x1b[38;5;80m** Two" in dark
         check(b"", fixture)
     with editor(path, "#+begin_example\n** Child\n#+end_example\n") as (send, check):

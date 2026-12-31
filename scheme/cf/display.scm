@@ -2,7 +2,7 @@
 (library (cf display)
   (export font-families use-system-fonts! make-decoration-styler make-styler adjust-display! gutter? gutter-style span-at focus-range
           windowed-syntax? windowed-display? hi-lock-settings display-highlights make-paren-highlighter display-visible?
-          display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty
+          display-window display-window-start workbench-spans theme-appearance theme-rgb theme-tty theme-accents theme-paper?
           whitespace-marks line-whitespace-marks indent-bar-step pane-gutter-style gutter-digits)
   (import (chezscheme) (cf decorations) (cf runtime) (cf hooks) (cf syntax) (cf palette) (cf prose) (cf line-context)
           (only (cf orderless) orderless-filter orderless-exact-filter)
@@ -114,7 +114,7 @@
     (define (default name index)
       (cond ((assq name (runtime-ref 'defaults)) => cdr) (else (vector-ref options index))))
     (case op
-      ((theme toggle load-theme solarized-light solarized-dark) (choose-theme! ctx op))
+      ((theme toggle load-theme preview-theme reset-theme solarized-light solarized-dark) (choose-theme! ctx op))
       ((font) (frame-font! ctx options))
       ((weight)
        (let ((weight (ctx 'pick "Font weight"

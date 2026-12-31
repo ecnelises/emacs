@@ -467,14 +467,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert mixed.read_text() == "中"
     with editor(api) as tty:
         tty.send(b"\x03;T")
-        tty.expect(b"\x1b[38;5;67mdef")
-        tty.expect(b"Theme dark")
+        tty.expect(b"\x1b[38;5;140mdef")
+        tty.expect(b"Theme lacold-rainbow-dark")
         tty.send(b"\x1b[59;5un")
         tty.expect(b"Line numbers off")
         tty.send(b"\x03;s")
         tty.expect(b"Syntax colors off")
         tty.send(b"\x03;T")
-        tty.expect(b"Theme light")
+        tty.expect(b"Theme lacold-rainbow-light")
         tty.send(quit_keys)
     print("Chinese, combining characters, emoji clusters, theme and gutter passed")
 
@@ -1414,7 +1414,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # Point now precedes the inner expression. Its delimiters
         # have the matching face while the keyword keeps its color.
         match = b"\x1b[1m\x1b[48;5;30m"
-        tty.expect(b"(\x1b[38;5;25mnot\x1b[0m " + match + b"(\x1b[0mregistry-places? live"
+        tty.expect(b"(\x1b[38;5;61mnot\x1b[0m " + match + b"(\x1b[0mregistry-places? live"
                    + match + b")\x1b[0m)")
         tty.send(b"\x1f\x1b\x1f" + save)
         tty.expect(b"Saved")

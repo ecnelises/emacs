@@ -12,6 +12,47 @@ binding without executing it. Type q to leave Help. Open another file.
 The command still works through M-x stamp. The local key and line number
 override stayed in the first document.
 
+## User palettes
+
+Import `(cf palette)` in `init.scm`. Define palettes **before** the final
+`editor-theme!` call so saved names resolve on startup. In a profile
+that already loads `custom.scm` before selecting the theme, put the
+definition there. This example uses the new theme as the default and
+keeps interactive changes in memory.
+
+~~~scheme
+(import (cf palette))
+(define-theme! 'ink-light 'lacold-rainbow-light
+  '((background . "#FAFAF6") (keyword . #x704596)))
+(define-theme! 'ink-dark 'lacold-rainbow-dark
+  '((keyword . "#DCBEFF")))
+(editor-theme! 'ink-light)
+~~~
+
+To retain the bundled preference file, keep the original `editor-theme!`
+call with its path and change just its first argument. A theme is a copy
+of its parent palette with validated RGB overrides. Choose a parent
+other than `system`. Built-ins and aliases are reserved. Use names ending
+in `-light` and `-dark` for pairing. Available slots are `foreground`,
+`background`, `cursor`, `selection`, `comment`, `gutter`, `error`,
+`string`, `number`, `function`, `keyword`, `blue`, `teal`, `purple`,
+`ochre`, `magenta`, `green`, `indigo` and `red`. `(theme-names)` lists
+choices and `(current-theme)` reads the active name.
+
+`M-x load-theme` replaces the whole palette and saves its name if
+configured. It runs no theme code, stacks no faces and leaves fonts and
+editing settings alone. `M-x preview-theme` only changes the live display.
+`M-x reset-theme` restores the profile default immediately and writes
+`default` to a configured `theme.local` so later defaults take effect.
+A recognized `CONFIG_THEME` overrides startup and prevents preference
+writes. A conflicting external edit prevents the save. Profile reload
+(`C-c , R`) also discards a preview. These guarantees cover palette
+changes. A user's own Scheme code can have separate side effects.
+
+To refresh the bundled source table, run
+`ruby admin/import-lacold.rb ~/Developer/lacold-theme` and rebuild.
+The packaged editor uses the generated Scheme table directly.
+
 ## Learn Scheme
 
 Press `C-c W l` or run `M-x scheme-tutorial`. The lesson is an editable

@@ -61,7 +61,8 @@ with tempfile.TemporaryDirectory(prefix="palette ") as tmp:
     source = root / "syntax.py"
     source.write_text("def add(x): return x + 1\n")
     with session(root, source, COLORTERM="truecolor") as step:
-        step(b"", b"C-x C-s save")
+        initial = step(b"", b"C-x C-s save")
+        assert b"\x1b[38;2;111;85;163mdef" in initial and b"\x1b[48;2;247;247;247m" in initial
         screen = step(b"\x1bxload-theme\rsolarized-dark\r", b"Theme solarized-dark")
         assert b"\x1b[48;2;0;43;54m" in screen and b"\x1b[38;2;133;153;0mdef" in screen
         assert b"\x1b[38;2;131;148;150m" in screen
@@ -92,6 +93,39 @@ with tempfile.TemporaryDirectory(prefix="palette ") as tmp:
     with session(root, source, CHEZ_EDITOR_STATE=str(state), CONFIG_THEME="solarized-light") as step:
         assert b"\x1b[48;5;230m" in step(b"", b"C-x C-s save")
         assert (state / "theme.local").read_text() == "solarized-dark\n"
+    # Theme definitions are part of the staged profile. Failed reloads
+    # preserve the old colors and a preview never touches the state file.
+    custom = (scheme / init.name).read_text() + """
+(define-theme! 'test-light 'lacold-rainbow-light
+  '((background . "#f0e1d2") (keyword . #x123456)))
+(define-theme! 'test-dark 'lacold-rainbow-dark '((keyword . "#ddeeff")))
+"""
+    init.write_text(custom)
+    with session(root, source, CHEZ_EDITOR_STATE=str(state), COLORTERM="truecolor") as step:
+        step(b"", b"C-x C-s save")
+        screen = step(b"\x1bxpreview-theme\rtest-light\r", b"Theme test-light (preview)")
+        assert b"\x1b[38;2;18;52;86mdef" in screen and b"\x1b[48;2;240;225;210m" in screen
+        assert (state / "theme.local").read_text() == "solarized-dark\n"
+        step(b"\x03;T", b"Theme test-dark")
+        assert (state / "theme.local").read_text() == "test-dark\n"
+        init.write_text(custom.replace("#x123456", "#xfefefe") + "(define-theme! 'bad 'test-dark '((keyword . -1)))")
+        step(b"\x03,R", b"Invalid RGB")
+        screen = step(b"\x03;T", b"Theme test-light")
+        assert b"\x1b[38;2;18;52;86mdef" in screen
+        screen = step(b"\x1bxreset-theme\r", b"Theme lacold-rainbow-light")
+        assert b"\x1b[38;2;111;85;163mdef" in screen and b"\x1b[48;2;247;247;247m" in screen
+        assert (state / "theme.local").read_text() == "default\n"
+        init.write_text(custom.replace("editor-theme! 'lacold-rainbow-light", "editor-theme! 'solarized-light"))
+        screen = step(b"\x03,R", b"Reloaded Scheme profile")
+        assert b"\x1b[48;2;253;246;227m" in screen
+    # Legacy profiles may configure only editor-display!.
+    init.write_text((scheme / init.name).read_text() + """
+(editor-display! 'dark 'code #t "Menlo" 16 "PingFang SC")
+""")
+    with session(root, source) as step:
+        step(b"", b"C-x C-s save")
+        step(b"\x1bxpreview-theme\rsolarized-light\r", b"Theme solarized-light")
+        step(b"\x1bxreset-theme\r", b"Theme lacold-blue-dark")
     profile = (scheme / init.name).read_text() + """
 (import (cf palette))
 (editor-theme! 'lacold-green-light (path-build (path-parent (car (command-line))) "theme.local"))
