@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf hooks)
-  (export file-hook! command-hook! remember-positions! install-file-hooks!
+  (export evil-jump-hook! notify-jump file-hook! command-hook! remember-positions! install-file-hooks!
           standalone-profile? notify-file notify-command remember-positions?
           editor-options! editor-option? terminal-clipboard!
           recent-files! recent-file-limit anzu-mode! anzu-mode?
@@ -274,6 +274,15 @@
             (run-with-budget (lambda () (invoke (caddr entry))))
             (input-phase "hooked"))))
       (runtime-ref 'editor-hooks)))
+
+  (define (evil-jump-hook! event callback)
+    (unless (memq event '(evil-jumps-pre-jump-hook evil-jumps-post-jump-hook))
+      (error 'evil-jump-hook! "Unknown jump event"))
+    (unless (and (procedure? callback) (bitwise-bit-set? (procedure-arity-mask callback) 0))
+      (error 'evil-jump-hook! "Expected a zero-argument procedure"))
+    (register! event callback 0))
+  (define (notify-jump event)
+    (run-hooks event (lambda (callback) (callback))))
 
   (define (file-hook! event callback)
     (unless (memq event '(visit mode-activated before-save after-save before-close))

@@ -12,6 +12,14 @@ binding without executing it. Type q to leave Help. Open another file.
 The command still works through M-x stamp. The local key and line number
 override stayed in the first document.
 
+## Evil extensions
+
+See [Evil extension examples](EVIL.md#scheme-extension-api) for state maps,
+motions, operators, text objects, jump hooks and Ex commands. They share
+the same package scopes, unload behavior and callback budgets as other
+Scheme commands. Existing profiles keep their Emacs bindings until Evil
+is enabled.
+
 ## User palettes
 
 Import `(cf palette)` in `init.scm`. Define palettes **before** the final

@@ -2,7 +2,7 @@
 ;; Unlike project patterns, regular expressions typed in a buffer use
 ;; Emacs quoting. In particular unescaped parentheses and | are literals.
 (library (cf buffer-regexp)
-  (export regexp-find regexp-hits regexp-fold? regexp-extended? for-each-regexp-match)
+  (export regexp-find regexp-hits regexp-case-override regexp-fold? regexp-extended? for-each-regexp-match)
   (import (chezscheme) (cf regexp) (only (cf runtime) buffer-value))
 
   (define create (foreign-procedure "cf_regexp_new" (string int) void*))
@@ -10,7 +10,11 @@
   (define range (foreign-procedure "cf_regexp_range"
                   (void* u8* size_t u8* int int int int int) int))
   (define (regexp-extended?) (positive? ((foreign-procedure "cf_regexp_pcre" () int))))
+  ;; A caller with explicit case flags can bypass smart case locally.
+  (define regexp-case-override (make-parameter 'smart))
   (define (regexp-fold? s)
+    (if (boolean? (regexp-case-override)) (regexp-case-override) (smart-fold? s)))
+  (define (smart-fold? s)
     (and (buffer-value 'case-fold-search #t)
          (let loop ((i 0))
            (or (>= i (string-length s))
@@ -116,9 +120,10 @@
   ;; A replacement string returns edits. An integer returns the positions
   ;; of that capture, useful to align a column of matching lines.
   (define (regexp-hits pattern s from to replacement)
+    (define replace? (or (procedure? replacement) (string? replacement)))
     (define group (if (integer? replacement) replacement 0))
     (unless (<= 0 group 9) (error 'regexp "Choose a group from 0 to 9"))
-    (scan pattern s from to 0 (if (string? replacement) 10 (+ group 1))
+    (scan pattern s from to 0 (if replace? 10 (+ group 1))
       (lambda (n pos)
         (let loop ((i (- n 1)) (out '()) (total 0))
           (define (bounds j) (values (pos i (* 2 j)) (pos i (+ 1 (* 2 j)))))
@@ -128,8 +133,9 @@
           (if (< i 0) out
               (let-values (((a b) (bounds group)))
                 (cond ((= a #xffffffff) (loop (- i 1) out total))
-                      ((string? replacement)
-                       (let ((text (regexp-substitute replacement read-group i)))
+                      (replace?
+                       (let ((text (if (procedure? replacement) (replacement read-group i)
+                                       (regexp-substitute replacement read-group i))))
                          (loop (- i 1) (cons (vector a b text) out) (+ total (string-length text)))))
                       (else (loop (- i 1) (cons (vector a b) out) total)))))))))
 )

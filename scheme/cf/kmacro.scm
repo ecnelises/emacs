@@ -3,7 +3,8 @@
 ;; replayed through the live profile with its original prefix. Text commits
 ;; are relative to point and prompt replies are consumed in order.
 (library (cf kmacro)
-  (export kmacro-commands define-keyboard-macro! record-command! record-insert! macro-input
+  (export start-register-macro! finish-register-macro! register-recording register-macro-request
+          kmacro-commands define-keyboard-macro! record-command! record-insert! macro-input
           recording? abort-macro! playback? play-macro! macro-request? repeat-active? take-repeat!)
   (import (chezscheme) (cf interactive) (cf arguments) (cf runtime)
           (only (cf scope) scope-name) (only (cf hooks) standalone-profile?)
@@ -11,6 +12,8 @@
           (only (cf dabbrev) end-expansion!))
 
   (define recording #f)
+  (define register #f)
+  (define (register-recording) register)
   (define ring '())
   (define counter 0)
   (define recording-size 0)
@@ -25,7 +28,7 @@
     (let ((saved repeat-request))
       (set! repeat-request #f)
       (and z? saved)))
-  (define (abort-macro!) (set! recording #f) (set! repeat-request #f))
+  (define (abort-macro!) (set! register #f) (set! recording #f) (set! repeat-request #f))
   (define-record-type macro-request (fields events count first-row repeat?))
   (define limit 4194304)
   (define (event-size event)
@@ -51,7 +54,7 @@
         (set! last-event (list 'insert (if (and electric? (> n 1)) (substring text (- n 1) n) text) electric?))))
     (when recording (record! (list 'insert text electric?))))
   (define (control? name)
-    (member name '("kmacro-start-macro" "start-kbd-macro" "kmacro-end-macro" "end-kbd-macro"
+    (member name '("evil-record-macro" "kmacro-start-macro" "start-kbd-macro" "kmacro-end-macro" "end-kbd-macro"
                    "kmacro-end-and-call-macro" "call-last-kbd-macro" "kmacro-start-macro-or-insert-counter"
                    "kmacro-name-last-macro" "name-last-kbd-macro" "kmacro-cycle-ring-next"
                    "kmacro-cycle-ring-previous" "apply-macro-to-region-lines" "insert-kbd-macro"
@@ -90,6 +93,22 @@
       (set! recording-size (fold-left (lambda (sum e) (+ sum (event-size e))) 0 recording))
       (unless append? (set! counter 0))
       (if append? "Appending to keyboard macro" "Defining keyboard macro")))
+  ;; A register recording reuses the command/reply stream and playback
+  ;; limits, but does not rotate the Emacs macro ring.
+  (define (start-register-macro! key)
+    (parameterize ((current-prefix-argument #f)) (start #f))
+    (set! register key)
+    (format "Recording @~a" key))
+  (define (finish-register-macro!)
+    (unless register (error 'kmacro "No register recording"))
+    (let ((seq (reverse recording)))
+      (abort-macro!)
+      seq))
+  ;; Register calls may nest and can be recorded as calls. Ordinary
+  ;; Emacs macro commands keep their original non-nesting policy.
+  (define (register-macro-request seq count)
+    (unless (and (pair? seq) (<= 0 count 100000)) (error 'kmacro "Invalid macro or count"))
+    (make-macro-request seq count 'register #f))
   (define (finish!)
     (unless recording (error 'kmacro "Not defining a keyboard macro"))
     (let ((seq (reverse recording)))
@@ -221,7 +240,16 @@
                      (cons (car (last-pair ring)) (list-head ring (- (length ring) 1)))))
       (format "Keyboard macro: ~a events" (length (latest)))))
 
+  (define macro-depth (make-parameter 0))
+  (define macro-budget (make-parameter #f))
   (define (play-macro! request view selection handlers invoke run)
+    (when (>= (macro-depth) 32) (error 'kmacro "Macro nesting exceeds 32"))
+    (parameterize ((macro-budget (or (macro-budget) (box 100000)))
+                   (macro-depth (+ 1 (macro-depth)))
+                   (current-undo-group (or (current-undo-group)
+                                           (and (eq? (macro-request-first-row request) 'register) (box #f)))))
+      (play-stream! request view selection handlers invoke run)))
+  (define (play-stream! request view selection handlers invoke run)
     (define (command name count)
       (let ((entry (find (lambda (h) (equal? (vector-ref (car h) 0) name)) (handlers))))
         (unless entry (error 'kmacro "Recorded command unavailable" name))
@@ -230,11 +258,11 @@
       (parameterize ((self-inserting? electric?)) (run "insert-text" text)))
     (define seq (macro-request-events request))
     (define count (macro-request-count request))
-    (define first (macro-request-first-row request))
+    (define first (and (number? (macro-request-first-row request)) (macro-request-first-row request)))
     (define (position)
       (let-values (((p m) (selection))) (list (view 'slot) p (view 'stamp (view 'slot)))))
     (define (line-count) (vector-ref (view 'line-at 0) 1))
-    (define fuel 100000)
+    (define fuel (macro-budget))
     (define (finished n)
       (if (macro-request-repeat? request)
           (begin (set! repeat-request request) "Repeated   z repeat again")
@@ -253,8 +281,8 @@
                 (unless (null? (playback))
                   (let* ((event (car (playback))) (op (car event)))
                     (playback (cdr (playback)))
-                    (set! fuel (- fuel 1))
-                    (when (negative? fuel) (error 'kmacro "Interrupted after 100000 events"))
+                    (set-box! fuel (- (unbox fuel) 1))
+                    (when (negative? (unbox fuel)) (error 'kmacro "Interrupted after 100000 events"))
                     (case op
                       ((reply) (error 'kmacro "Command no longer reads the recorded input"))
                       ((insert) (insert! (cadr event) (caddr event)))

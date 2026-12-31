@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf coding)
-  (export coding-commands electric-insert! electric-key? electric-char? matching-pair? electric-literal)
+  (export coding-commands open-line-indent check-indent-mode! electric-insert! electric-key? electric-char? matching-pair? electric-literal)
   (import (chezscheme) (cf daily) (cf editor) (cf peer) (cf hooks) (cf source)
           (cf arguments) (cf indent) (only (cf c-indent) c-next-column)
           (only (cf runtime) buffer-value buffer-indent-width) (only (cf cells) columns)
@@ -217,6 +217,27 @@
             (else (insert! v (trailing v start a) (leading v b limit)
                            (string-append eol (indent-pad col)))))))
 
+  ;; Compute the margin for an empty logical line without splitting,
+  ;; trimming or rewriting either neighbor. Above uses the previous row.
+  (define (open-line-indent view p above?)
+    (cond ((or (not (buffer-value 'electric-indent-mode)) (and above? (zero? p))) "")
+          (else
+           (let* ((row (view 'line-at (if above? (- p 1) p)))
+                  (a (vector-ref row 2))
+                  (end (if above? (- p 1) p))
+                  (b (if (and (> end a) (equal? (view 'read (- end 1) end) "\r")) (- end 1) end))
+                  (text (view 'read a (min b (+ a 32768))))
+                  (mode (mode-name (current-edit-mode)))
+                  (start (vector-ref (view 'line-at (max 0 (- a 32768))) 2))
+                  (prior (if (> (- a start) 65536) "" (view 'read start a)))
+                  (column (and (<= (- b a) 32768)
+                               (if (c-mode?) (c-next-column mode prior text "" (unit))
+                                   (mode-indent-column mode (string-append prior text "\n") "" (unit))))))
+             (cond ((and column (<= 0 column 4096)) (indent-pad column))
+                   (else (let skip ((i 0))
+                           (if (and (< i (string-length text)) (space? (string-ref text i)))
+                               (skip (+ i 1)) (substring text 0 i)))))))))
+
   (define (newline-indent v p m . list-item)
     (let*-values (((a) (min p (or m p))) ((b) (max p (or m p)))
                   ((row n start end) (buffer-line-at v a))
@@ -349,16 +370,20 @@
     (unless (c-mode?) (error 'c-indent "Select a C family mode"))
     (source-indent v p m))
 
+  (define (contextual-indent? mode)
+    (or (sexp-reader-mode? mode) (memq mode '(ocaml scribble))))
+  (define (check-indent-mode!)
+    (unless (or (c-mode?) (contextual-indent? (mode-name (current-edit-mode))))
+      (error 'indent "Select a supported programming mode")))
   (define (source-indent v p m . closing)
     (indent-range v p m (min p (or m p)) (max p (or m p)) closing))
 
   (define (indent-range v p m lo hi closing)
     (define mode (mode-name (current-edit-mode)))
-    (define contextual? (or (sexp-reader-mode? mode) (memq mode '(ocaml scribble))))
+    (define contextual? (contextual-indent? mode))
     (define context (and contextual? (current-line-context)))
     (define width (unit))
-    (unless (or (c-mode?) contextual?)
-      (error 'indent "Select a supported programming mode"))
+    (check-indent-mode!)
     (let*-values (((first n a b) (buffer-line-at v lo))
                   ((last rows z end) (buffer-line-at v (max lo (- hi 1))))
                   ((start) (if context a

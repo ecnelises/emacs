@@ -1372,6 +1372,13 @@ unexpected replacement, overlapping range or file operation rejects the
 whole plan. The review limit is 128 files, 4,096 edits and 8,388,608
 source characters. The editor never accepts unsolicited workspace edits.
 
+## Modal editing
+
+`M-x evil-mode` enables Evil. Try `M-x evil-mixed-mode` to keep Emacs
+bindings in Insert. `C-z` switches a single buffer to Emacs state and
+back. The [Evil guide](EVIL.md) covers startup settings, per-mode
+exceptions, supported commands and current limitations.
+
 ## Display and input
 
 The bundled `(editor-display! 'light 'code #t "IBM Plex Mono" 17 "PingFang SC")`

@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf rectangle)
-  (export rectangle-commands rectangle-lines insert-rectangle! rectangle-columns rectangle-range rectangle-spans)
+  (export rectangle-commands rectangle-lines insert-rectangle! rectangle-columns rectangle-range rectangle-spans rectangle-slice)
   (import (chezscheme) (cf interactive) (cf arguments) (cf cells)
           (only (cf editing) line-end column-offset) (cf runtime))
 
@@ -32,7 +32,7 @@
             (loop (+ row 1) (if (< lo hi) (cons (vector lo hi 18) out) out))))))
   ;; Return the original span, its fragments at the two edges, and
   ;; extracted text (including virtual whitespace beyond EOL).
-  (define (slice s left right)
+  (define (rectangle-slice s left right)
     (define n (string-length s))
     (define out (open-output-string))
     (let loop ((i 0) (x 0) (start #f) (prefix ""))
@@ -86,7 +86,7 @@
       (error 'rectangle "Rectangle is too large"))
     (do ((row first (+ row 1))) ((> row last))
       (let*-values (((a text) (read-row view row count))
-                    ((from to prefix suffix saved end) (slice text left (if insert? left right)))
+                    ((from to prefix suffix saved end) (rectangle-slice text left (if insert? left right)))
                     ((pad) (if (< end left) (spaces (- left end)) ""))
                     ((body)
                      (case op
@@ -126,7 +126,7 @@
     (when (> (* (length lines) col) 16777216) (error 'rectangle "Rectangle is too large"))
     (let loop ((rest lines) (i row) (delta 0) (edits '()))
       (let*-values (((a text) (read-row view i count))
-                    ((from to prefix suffix saved end) (slice text col col))
+                    ((from to prefix suffix saved end) (rectangle-slice text col col))
                     ((padding) (if (< end col) (spaces (- col end)) ""))
                     ((more) (and (pair? (cdr rest)) (< (+ i 1) count)))
                     ;; New rows belong after the *whole* last line. Leave

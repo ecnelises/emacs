@@ -7,6 +7,8 @@
           define-interactive editor-command! define-minor-mode! commandp call-interactively current-prefix-argument
           define-keyboard-macro!
           advice-add! advice-remove! advice-member? advice-list
+          evil-define-command! evil-define-state! evil-define-motion! evil-define-operator!
+          evil-define-text-object! evil-ex-define-cmd! evil-state evil-define-key! evil-set-jump! evil-jump-hook!
           global-set-key! local-set-key! mode-set-key! minor-mode-set-key!
           mode-enabled? set-mode! active-minor-modes current-major-mode mode-hook! file-hook! command-hook!
           buffer-value default-value default-bound? set-local! set-default! mode-default! project-default! kill-local-variable! local-variable?
@@ -38,7 +40,7 @@
           extension-commands)
   (import (chezscheme) (cf version) (only (cf snippets) define-snippet!) (cf packages) (only (cf scope) scope-name) (cf budget) (cf model) (cf decorations) (only (cf files) load-source absolute-path) (cf runtime) (cf special) (cf interactive)
           (only (cf proposal) open-proposal!) (cf text-properties) (only (cf which-func) which-function-at)
-          (only (cf eldoc) eldoc-at) (only (cf kmacro) define-keyboard-macro!)
+          (only (cf evil-jumps) set-jump!) (only (cf eldoc) eldoc-at) (only (cf kmacro) define-keyboard-macro!)
           (only (cf completion-source) register-completion-source! completion-candidate completion-source-names)
           (only (cf command-reader) command-history choose-name) (only (cf arguments) current-prefix-argument)
           (cf orderless) (cf hooks) (cf advice))
@@ -205,6 +207,67 @@
       (scope-binding! 'origins #f s (cons s (cond ((current-scope) => scope-name)
                                                   ((standalone-profile?) 'init.scm) (else 'interactive))))
       name))
+  ;; State maps use the same scoped registry as other Rev commands.
+  ;; Motions return an endpoint, objects return a half-open pair, and
+  ;; operators return replacement text. Only the dispatcher commits it.
+  (define (evil-set-jump!) (set-jump! (context)))
+  (define (evil-define-command! name title proc) (editor-command! name title proc))
+  (define (evil-define-state! name tag)
+    (unless (and (symbol? name) (not (memq name '(insert replace normal visual operator emacs)))
+                 (string? tag) (> (string-length tag) 0))
+      (error 'evil-define-state! "Expected a new state name and tag"))
+    (let ((cmd (string->symbol (format "evil-~a-state" name))))
+      (editor-command! cmd (format "Enter Evil ~a state." name)
+        (lambda (ctx)
+          (unless (eq? (evil-state) 'normal) (error cmd "Enter Normal state first"))
+          (set-local! 'evil-custom-state name)
+          (format "Evil ~a" name)))
+      (scope-binding! 'evil-states #f name (cons name (string->immutable-string tag)))
+      cmd))
+  (define (evil-action! kind name key type proc)
+    (unless (and (string? key) (= 1 (string-length key))
+                 (char<=? #\! (string-ref key 0) #\~)
+                 (not (char-numeric? (string-ref key 0)))
+                 (procedure? proc)
+                 (bitwise-bit-set? (procedure-arity-mask proc) (if (eq? kind 'evil-operators) 2 3)))
+      (error 'evil "Expected one printable non-digit and a compatible procedure"))
+    (let ((k (string->immutable-string key)) (callback (scope-procedure proc)))
+      (editor-command! name (format "Evil ~a" name)
+        (lambda (ctx) ((runtime-ref 'evil-input) ctx k)))
+      (scope-binding! kind #f k
+        (list k type (lambda args (run-with-budget (lambda () (apply callback args))))))
+      (for-each (lambda (state) (evil-define-key! state k name))
+                (if (eq? kind 'evil-objects) '(operator visual) '(normal operator visual)))
+      name))
+  (define (evil-define-motion! name key type proc)
+    (unless (memq type '(inclusive exclusive line)) (error 'evil "Unknown motion type"))
+    (evil-action! 'evil-motions name key type proc))
+  (define (evil-define-operator! name key proc)
+    (evil-action! 'evil-operators name key #f proc))
+  (define (evil-define-text-object! name key proc)
+    (define arity (and (procedure? proc)
+                       (find (lambda (n) (bitwise-bit-set? (procedure-arity-mask proc) n)) '(5 4 3))))
+    (unless arity (error 'evil "Text objects take view, point, count and optional around? and visual"))
+    (evil-action! 'evil-objects name key #f
+      (lambda args (apply proc (list-head args arity)))))
+  (define (evil-ex-define-cmd! name proc)
+    (unless (and (string? name) (positive? (string-length name))
+                 (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 5))
+      (error 'evil-ex "Expected a command name and five-argument procedure"))
+    ;; A bracketed suffix, e.g. "up[per]", makes every prefix from
+    ;; "up" through "upper" available, with the same scope and callback.
+    (let* ((chars (string->list name)) (suffix (memv #\[ chars))
+           (required (if suffix (- (length chars) (length suffix)) (length chars)))
+           (full (if suffix (append (list-head chars required) (list-head (cdr suffix) (max 0 (- (length suffix) 2)))) chars))
+           (callback (scope-procedure proc)))
+      (unless (and (positive? required) (for-all char-alphabetic? full)
+                   (or (not suffix) (and (>= (length suffix) 3) (char=? (car (reverse suffix)) #\]))))
+        (error 'evil-ex "Invalid command abbreviation" name))
+      (do ((i required (+ 1 i))) ((> i (length full)))
+        (let ((k (string->immutable-string (list->string (list-head full i)))))
+          (scope-binding! 'evil-ex-commands #f k
+            (cons k (lambda (ctx a b type arg)
+                      (extension-call ctx (lambda () (callback ctx a b type arg))))))))))
   (define-syntax define-interactive
     (syntax-rules ()
       ((_ (name ctx) title body ...)

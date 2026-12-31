@@ -6,7 +6,7 @@ dir=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
 unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT CF_UI_SOURCE CF_UI_SEQUENCE CF_UI_COLORS
-unset CF_UI_MIXED CF_UI_ORG_COLORS CF_UI_LONG CF_UI_CAPTURE CF_UI_OUTLINE CF_UI_LESSON CF_UI_STARTED
+unset CONFIG_THEME CF_UI_EVIL CF_UI_PREEDIT CF_UI_MIXED CF_UI_ORG_COLORS CF_UI_LONG CF_UI_CAPTURE CF_UI_OUTLINE CF_UI_LESSON CF_UI_STARTED
 if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
@@ -51,6 +51,10 @@ printf '** Remote end :far:\nFar body\n\n\n* Peer heading\nAnother body\n' >>"$d
 cat "$3/init.scm" >"$dir/.ui.scm"
 cat >>"$dir/.ui.scm" <<'SCM'
 (import (cf extensions))
+(when (getenv "CF_UI_EVIL")
+  (set-default! 'evil-mode #t)
+  (evil-define-key! 'normal "Q" 'solarized-dark)
+  (evil-define-key! 'normal "K" 'reset-theme))
 (when (getenv "CF_UI_EDIT")
   (automatic-completion! #f)
   (define-completion-source! 'c 'dates
@@ -83,6 +87,17 @@ cat >>"$dir/.ui.scm" <<'SCM'
   (putenv "CF_UI_STARTED" "1")
   ((foreign-procedure "cf_ui_test" () void)))
 SCM
+if [ -n "${CHEZ_UI_ONLY_PREEDIT:-}" ] || [ -z "${CHEZ_UI_ONLY_MIXED:-}${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}${CHEZ_UI_ONLY_EDIT:-}" ]; then
+  printf '** Notes\n正文😀\n** Tail\n' >"$dir/lists.org"
+  for backend in metal appkit; do
+    if [ "$backend" = appkit ]; then export EMACS_COCOA_METAL=appkit; fi
+    HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_PREEDIT=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/lists.org"
+    printf 'a😀c' >"$dir/typing.txt"
+    HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_EVIL=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/typing.txt"
+    unset EMACS_COCOA_METAL
+  done
+  if [ -n "${CHEZ_UI_ONLY_PREEDIT:-}" ]; then exit 0; fi
+fi
 if [ -n "${CHEZ_UI_ONLY_MIXED:-}" ] || [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}${CHEZ_UI_ONLY_EDIT:-}" ]; then
   for backend in metal appkit; do
     if [ "$backend" = appkit ]; then export EMACS_COCOA_METAL=appkit; fi

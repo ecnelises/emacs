@@ -2,11 +2,12 @@
 ;; Installed defaults are shared by the bundled and personal profiles.
 (library (cf profile)
   (export editor-defaults! editor-commands bind-command)
-  (import (chezscheme) (cf peer) (cf editor) (cf daily) (cf hooks) (cf development) (cf motion)
+  (import (chezscheme) (cf peer) (cf editor) (cf evil-replace) (cf daily) (cf hooks) (cf development) (cf motion)
           (only (cf org-typing) org-self-insert!) (only (cf syntax) c-source-mode) (only (cf coding) electric-insert!) (only (cf text-flow) writing-input!))
 
   (define (editor-defaults!)
     ;; Later suffix rules override earlier ones. Zero keeps literal tabs.
+    (editor-mode! 'text '(".txt" ".text") #f 0)
     (editor-mode! 'scheme '(".ss" ".scm" ".sls" ".sps" ".sld") ";;" 2)
     (editor-mode! 'elisp '(".el") ";;" 2)
     (editor-mode! 'lisp '(".lisp" ".lsp" ".cl" ".asd") ";;" 2)
@@ -81,7 +82,8 @@
       (let* ((view (vector-ref views 0)) (point (peer-cursor view))
              (mark (or (vector-ref args 0) point)) (text (transform (vector-ref args 1)))
              (start (min point mark)))
-        (or (electric-insert! view point mark text)
+        (or (replace-input! view point mark text)
+            (electric-insert! view point mark text)
             (org-self-insert! view point mark text)
             (writing-input! view point mark text)
             (begin

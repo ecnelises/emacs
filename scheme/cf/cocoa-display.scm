@@ -191,7 +191,7 @@
       (define han-weight (buffer-value 'han-font-weight))
       (define variable (buffer-value 'variable-pitch-font))
       (define theme (theme-appearance))
-      (define config (list mode (and home #t) options (buffer-value 'syntax-highlighting)
+      (define config (list mode (and home #t) (theme-rgb) options (buffer-value 'syntax-highlighting)
                            variable weight han-weight (positive? style)))
       (define same-config? (and old (equal? config (snapshot-config old))))
       (define focus (focus-range view point mode))
@@ -230,7 +230,7 @@
       ;; expose headings thousands of physical lines further down.
       (define (layout!)
         (input-state id (cond ((buffer-value 'buffer-read-only) 1)
-                              ((buffer-value 'bind-printable-keys) 2)
+                              ((printable-keys?) 2)
                               (else 0))
                      (if terminal? 1 (case (buffer-value 'cursor-type) ((box) 1) ((hbar) 2) (else 0)))
                      (if emphasis 1 0) (if capture? 1 0))

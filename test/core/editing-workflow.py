@@ -22,6 +22,55 @@ switch, readonly = b"\x18b", b"\x18\x11"
 source = "one two three\nnext line\n"
 
 with TemporaryDirectory() as tmp:
+    path = Path(tmp) / "modal.txt"
+    with editor(path, "one two\nnext\n") as (send, check):
+        send(mx("evil-mode"), b"Evil normal")
+        send(b"Q", b"Unbound normal key")
+        check(b"wxiT" + cancel, "one Two\nnext\n")
+        check(b"ggyyjp", "one Two\nnext\none Two\n")
+        check(b"dd", "one Two\nnext\n")
+        check(b"u", "one Two\nnext\none Two\n")
+        send(b"ggA!", b"[I]")
+        send(b"\x1b", b"Evil normal")
+        check(b"oNew" + cancel, "one Two!\nNew\nnext\none Two\n")
+        send(mx("evil-mode"), b"Evil off")
+        check(b"h", "one Two!\nNehw\nnext\none Two\n")
+    with editor(path, "😀中文ab\r\ncd", "(import (cf runtime)) (set-default! 'evil-mode #t)") as (send, check):
+        check(b"x", "中文ab\r\ncd")
+        check(b"xx", "ab\r\ncd")
+        check(b"GyyP", "ab\r\ncd\r\ncd")
+        check(b"ggdw", "\r\ncd\r\ncd")
+        check(b"dd", "cd\r\ncd")
+        send(b"\x03W", b"Workbench")
+        send(b"q", b"Cancelled")
+        check(b"i!" + cancel, "!cd\r\ncd")
+    with editor(path, "abc") as (send, check):
+        send(mx("evil-mode"), b"Evil normal")
+        send(switch + b"peer\r", b"New buffer")
+        send(b"i", b"Evil insert")
+        send(cancel + mx("evil-local-mode"), b"Evil off")
+        check(switch + b"modal.txt\ri!" + cancel, "!abc")
+    for keys, before, after in [
+        (b"/one\rn", "one two one\none", "one two one\n@one"),
+        (b"*n", "one two one\none", "one two one\n@one"),
+        (b"#", "one two one\none", "one two one\n@one"),
+        (b":%s/one/x/g\r", "one two one\none", "x two x\n@x"),
+        (b"\x16jld", "abc\ndef", "@c\nf"),
+        (b"\x16jlyp", "abc\ndef", "a@abbc\nddeef"),
+        (b"d" + cancel, "abc\ndef", "@abc\ndef"),
+        (b"cwX" + cancel + b"u", "one two", "@one two"),
+        (b"2d2w", "one two three four five", "@five"),
+        (b"wdi(", "(foo bar)", "(@)"),
+        (b"dw.", "one two three", "@three"),
+        (b"xx2u2\x12", "abcd", "@cd"),
+        (b"qaxq2@a", "abcdef", "@def"),
+        (b"qbiX" + cancel + b"qj@b", "abc\ndef", "Xabc\n@Xdef"),
+    ]:
+        with editor(path, before, "(import (cf runtime)) (set-default! 'evil-mode #t)") as (send, check):
+            check(keys + b"i@" + cancel, after)
+    print("Evil states, operators, search, substitution, registers, repeat and Unicode passed")
+
+with TemporaryDirectory() as tmp:
     root = Path(tmp)
     text = root / "notes.txt"
 

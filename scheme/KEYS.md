@@ -10,6 +10,9 @@ Use `M-X` for mode-specific commands. Pause after a prefix such as
 Use `F1` in place of `C-h` for Help, including `F1 m` for the current
 mode, `F1 k` to inspect a binding and `F1 i` for the Info directory.
 
+See the [GNU key inventory](GNU-KEYS.md) for individual commands and
+the [editor comparison](EDITOR-COMPARISON.md) for workflow differences.
+
 ### Win32 and GTK
 
 Use Alt for Meta. The same program starts in a terminal with `-nw`.
@@ -84,20 +87,64 @@ Ctrl+G cancels the count. Ctrl+Shift+U still starts GTK Unicode input.
 | Transpose neighboring words | M-t | `transpose-words` |
 | Undo and redo | C-x u / C-M-_ | ⌘Z / ⌘⇧Z or C-x u / C-M-_ |
 
-In a Cocoa document, Home and End scroll directly to the top and bottom
-and leave point and the selection in place. Use `C-a` and `C-e` to move
-within the line. Existing `init.scm` bindings and the Org setting
-`org-special-ctrl-a/e` still apply.
+In ordinary documents on Cocoa, GTK, Win32 and the terminal, Home and End
+move to the beginning and end of the logical line. Ctrl+Home and Ctrl+End
+move to the beginning and end of accessible text, respecting narrowing.
+Add Shift to extend the selection. Cocoa previously scrolled the viewport
+without moving point. The Scheme key names are `home`, `end`, `S-home`,
+`S-end`, `C-home`, `C-end`, `C-S-home` and `C-S-end`. A terminal must
+send distinct sequences for the modified keys. Org's `org-special-ctrl-a/e`
+still controls its own `C-a` and `C-e` bindings.
 
 On Win32, GTK and terminals that send modified cursor keys, Ctrl with
 Left or Right moves by word. Ctrl with Up or Down moves by paragraph.
-Add Shift to extend the selection. Ctrl+Home and Ctrl+End move to the
-edges of accessible text. Shift+Home and Shift+End extend to a line
-edge. Ctrl+Delete and Ctrl+Backspace cut a word.
-
+Add Shift to extend the selection. Ctrl+Delete and Ctrl+Backspace cut a word.
 Ctrl+Meta with Left or Right steps over expressions. Ctrl+Meta with
 Up or Down leaves or enters a list. Major modes can override these
 bindings. In Org, Ctrl+Shift with Left or Right changes TODO workflows.
+
+## Additional GNU editing keys
+
+| Keys | Effect |
+| --- | --- |
+| `C-l` | Cycle the current line through center, top and bottom without moving point. A numeric prefix specifies a row. |
+| `M-g g`, `M-g M-g` | Go to a line. |
+| `M-g c`, `M-g TAB` | Go to a one-based character position or a zero-based display column. Supply a prefix to skip the prompt. |
+| `C-x 8 RET` | Insert a hexadecimal Unicode scalar, e.g. `U+4E2D`. A numeric prefix repeats it. |
+| `M-(` | Insert parentheses, wrap the region or wrap a prefix count of expressions. |
+| `C-x DEL`, `C-M-w` | Kill the previous sentence, or append the next kill to the previous one. |
+| `C-x TAB` | Shift nonblank lines in the region by a signed number of columns. Supply a prefix or enter the number when prompted. |
+| `C-x [`, `C-x ]` | Go to the previous or next page delimiter (form feed at the start of a line). |
+| `C-x C-p`, `C-x n p`, `C-x n w` | Mark the page, narrow to it or widen. |
+| `C-x 4 f`, `C-x 4 C-f`, `C-x 4 r` | Visit a file in another pane, read-only with `r`. |
+| `C-x 4 d`, `C-x 4 C-j` | Open Dired in another pane or locate the current file there. |
+| `C-x O`, `C-x o` | Select the previous or next pane. |
+| `M-x windmove-left`, `windmove-right`, `windmove-up`, `windmove-down` | Focus the adjacent pane. In Evil Normal state use `C-w h/l/k/j`. |
+| `C-x x i`, `C-x x r` | Insert another buffer's accessible text, or visit a file read-only in this pane. `C-x C-r` retains Consult recent files. |
+| `M-&`, `M-\|` | Run a background shell command or send the region to a shell command. `C-u M-\|` replaces the unchanged selection with successful output. |
+
+Existing profiles inherit the keys unless they override them. To use GNU's
+read-only shortcut and document-wide Home/End in a personal `init.scm`, put
+these overrides after `(editor-defaults!)` and before `profile-serve`.
+This replaces the corresponding Elisp `global-set-key` calls.
+
+```scheme
+(import (only (cf extensions) global-set-key!))
+(global-set-key! "C-x C-r" 'find-file-read-only)
+(global-set-key! "home" 'beginning-of-buffer)
+(global-set-key! "end" 'end-of-buffer)
+```
+
+## Experimental Evil mode
+
+`M-x evil-mode` toggles modal editing across editable buffers.
+`M-x evil-mixed-mode` keeps Emacs shortcuts while typing in Insert.
+`M-x evil-local-mode` changes just the current buffer. `C-z` switches
+to Emacs state (`[E]`) and back. The mode line shows
+`[N]` Normal, `[I]` Insert, `[R]` Replace, `[V]` Visual or `[O]` Operator-Pending.
+Use `R` to overwrite, `C-o` and `TAB` to retrace jumps, `i`
+to type and Escape or `C-g` to return to Normal. See the [Evil guide](EVIL.md)
+for key sequences, profile settings, upstream comparisons and gaps.
 
 ## Shared editing commands
 

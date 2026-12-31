@@ -2,7 +2,7 @@
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
   (export call-with-editor call-with-editor-view load-profile load-editor-profile startup-editor-profile preview-editor-profile)
-  (import (chezscheme) (only (cf arguments) typing-context) (cf edit-history) (cf edit-drafts) (cf decorations) (cf runtime) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
+  (import (chezscheme) (only (cf arguments) typing-context current-undo-group) (cf edit-history) (cf edit-drafts) (cf decorations) (cf runtime) (cf peer) (cf editor) (cf hooks) (cf coding) (cf interactive) (cf registry)
           (only (cf customize) personal-profile run-preview!)
           (only (cf tools) format-edits-point) (only (cf text-properties) rebase-properties!)
           (only (cf line-context) current-line-context make-command-context))
@@ -312,6 +312,12 @@
       ;; Keep at most twenty adjacent self-inserts in one undo group.
       ;; The normal transaction and hooks still run for every input event.
       (define typing #f)
+      ;; Group only adjacent single-writer transactions. Recheck history
+      ;; identity so undo, intervening edits and slot changes break a group.
+      (define last-group #f)
+      (define (group-key changed)
+        (and (equal? changed (list focus)) (null? indirect) (not (revert-op))
+             (or (current-undo-group) (and (editor-buffer-id) (buffer-value 'edit-undo-group #f)))))
       (define join-typing? (make-parameter #f))
       (define revert-op (make-parameter #f))
       (define (writer-id index i)
@@ -546,6 +552,13 @@
             ((undo-boundary)
              (when (pair? (runtime-ref 'org-table-target)) (runtime-set! 'org-table-target '()))
              (set! typing #f))
+            ;; Let a command that just replaced a range start a typing
+            ;; group. Ordinary frame, slot, writer and point checks still
+            ;; break it on navigation, undo or a different transaction.
+            ((continue-typing)
+             (when (and (car args) (eq? (car args) (undo-id)))
+               (set! typing (make-typing-run current focus (writer-id layout focus)
+                                             (point d) 0 #f))))
             ((undo-id) (undo-id))
             ((undo-buffer redo-buffer) (step! (eq? op 'undo-buffer) focus))
             ((undo-workspace redo-workspace) (step! (eq? op 'undo-workspace) #f))
@@ -931,12 +944,18 @@
                   ;; The archive writer must succeed before deleting the original.
                   (precommit)
                   (when (pair? changed)
-                    (if (and (join-typing?) (history-token history))
-                        (for-each
-                          (lambda (i) (join-edits! (vector-ref (car current) i) (draft-read tx i)))
-                          changed)
-                        (history-record! history (and (not (revert-op)) (owner focus))
-                                         (map remember changed)))))
+                    (let ((group (group-key changed)) (token (history-token history)))
+                      (if (and token
+                               (if group
+                                   (and last-group (eq? group (car last-group)) (= focus (cadr last-group))
+                                        (eq? token (cddr last-group)))
+                                   (join-typing?)))
+                          (for-each
+                            (lambda (i) (join-edits! (vector-ref (car current) i) (draft-read tx i)))
+                            changed)
+                          (history-record! history (and (not (revert-op)) (owner focus))
+                                           (map remember changed)))
+                      (set! last-group (and group (cons* group focus (history-token history)))))))
                 state)))))
       (dynamic-wind
         (lambda () (unless live (error 'native "expired session")))

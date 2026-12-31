@@ -128,7 +128,8 @@ file(GLOB libraries CONFIGURE_DEPENDS RELATIVE "${PROJECT_SOURCE_DIR}/scheme"
   "${PROJECT_SOURCE_DIR}/scheme/cf/*.scm")
 set(chez_resources org-tex.py org-odf.py ssh-file.py babel-python.py babel-ruby.rb
   evaluate.scm native.scm mcp.scm attach.scm init.scm DAILY.md WORKBENCH.md
-  KEYS.md EXTENSIONS.md review.scm todo-notes.scm imenu-list.scm nxml-tools.scm EDITING-NOTES.md METAL.md WEB.md
+  KEYS.md GNU-KEYS.md EDITOR-COMPARISON.md EVIL.md EXTENSIONS.md
+  review.scm todo-notes.scm imenu-list.scm nxml-tools.scm EDITING-NOTES.md METAL.md WEB.md
   REMOTE.md REMOTE-BENCH.md ORG.md)
 set(chez_frontends tty.scm)
 if(APPLE)
@@ -483,6 +484,9 @@ if(BUILD_TESTING AND UNIX)
     chez_workflow(commands commands --embedded)
     chez_workflow(mouse mouse --embedded)
     chez_workflow(editing editing --embedded)
+    chez_workflow(evil evil --embedded)
+    # Each upstream case starts a fresh editor to isolate modal state.
+    chez_pty_timeout(core.evil 180)
     chez_workflow(electric electric --embedded)
     chez_workflow(whitespace whitespace --embedded)
     chez_workflow(registers registers --embedded)

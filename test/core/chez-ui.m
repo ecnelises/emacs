@@ -1673,6 +1673,128 @@ dragEvent (NSTextView *view, NSEventType type, NSUInteger index)
       context:nil eventNumber:1 clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
 }
 
+static void
+checkOrgPreedit (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+    static int step;
+    if (++step > 50) exit (2);
+    for (NSWindow *w in NSApp.windows)
+      if ([w.firstResponder isKindOfClass:NSTextView.class])
+        {
+          NSTextView *v = (id)w.firstResponder;
+          if (![v.string hasPrefix:@"** Notes"]) continue;
+          // The trailing paragraph has no character to carry an indent.
+          CGFloat expected = glyphPosition (v, [v.string rangeOfString:@"正文"].location).x;
+          v.selectedRange = NSMakeRange (v.string.length, 0);
+          NSRect screen = [v firstRectForCharacterRange:v.selectedRange actualRange:NULL];
+          CGFloat x = [v convertRect:[w convertRectFromScreen:screen] fromView:nil].origin.x
+            - v.textContainerOrigin.x;
+          REQUIRE (fabs (x - expected) < 1);
+          [v setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0) replacementRange:v.selectedRange];
+          REQUIRE (fabs (glyphPosition (v, v.markedRange.location).x - expected) < 1);
+          [v insertText:@"" replacementRange:v.markedRange];
+          // The second transient character overlaps the *old* hidden star.
+          NSUInteger at = [v.string rangeOfString:@"\n** Tail"].location;
+          v.selectedRange = NSMakeRange (at, 0);
+          [v setMarkedText:@"n" selectedRange:NSMakeRange (1, 0) replacementRange:v.selectedRange];
+          [v setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0) replacementRange:v.markedRange];
+          NSLayoutManager *layout = v.layoutManager;
+          NSUInteger second = [layout glyphIndexForCharacterAtIndex:at + 1];
+          REQUIRE ([layout glyphAtIndex:second] == [layout glyphAtIndex:
+            [layout glyphIndexForCharacterAtIndex:[v.string rangeOfString:@"i" options:NSBackwardsSearch].location]]);
+          [v setMarkedText:@"正文" selectedRange:NSMakeRange (2, 0) replacementRange:v.markedRange];
+          NSUInteger body = [v.string rangeOfString:@"正文"].location;
+          REQUIRE ([layout glyphAtIndex:[layout glyphIndexForCharacterAtIndex:at + 1]] ==
+                   [layout glyphAtIndex:[layout glyphIndexForCharacterAtIndex:body + 1]]);
+          REQUIRE (glyphPosition (v, at + 1).x > glyphPosition (v, at).x);
+          [v insertText:@"" replacementRange:v.markedRange];
+          REQUIRE ([v.string isEqual:@"** Notes\n正文😀\n** Tail\n"]);
+          NSLog (@"Org empty paragraph and second IME glyph passed");
+          exit (0);
+        }
+  }];
+}
+
+// Exercise AppKit's committed-text path as well as command-key dispatch.
+static void
+checkEvilReplace (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    static NSColor *initialBackground;
+    if (++attempts > 50) { NSLog (@"Replace timeout at %d", step); exit (2); }
+    for (NSWindow *w in NSApp.windows)
+      if ([w.firstResponder isKindOfClass:NSTextView.class])
+        {
+          NSTextView *v = (id)w.firstResponder;
+          NSTextView *bar = find (w.contentView, @"ChezModeLine");
+          if (!bar || v.isFieldEditor) continue;
+          switch (step)
+            {
+            case 0:
+              if (![v.string isEqual:@"a😀c"] || ![bar.string containsString:@"[N]"]) return;
+              key (w, @"R", 15, NSEventModifierFlagShift);
+              break;
+            case 1:
+              if (![bar.string containsString:@"[R]"] && ![bar.string containsString:@"Evil replace"]) return;
+              [v setMarkedText:@"nihao" selectedRange:NSMakeRange (5, 0) replacementRange:v.selectedRange];
+              [v insertText:@"你好" replacementRange:v.markedRange];
+              break;
+            case 2:
+              if (![v.string isEqual:@"你好c"]) return;
+              REQUIRE (!v.hasMarkedText && v.selectedRange.location == 2);
+              key (w, @"\177", 51, 0);
+              break;
+            case 3:
+              if (![v.string isEqual:@"你😀c"]) return;
+              REQUIRE (v.selectedRange.location == 1);
+              key (w, @"g", 5, NSEventModifierFlagControl);
+              break;
+            case 4:
+              if (![bar.string containsString:@"[N]"] && ![bar.string containsString:@"Evil normal"]) return;
+              key (w, @"u", 32, 0);
+              break;
+            case 5:
+              if (![v.string isEqual:@"a😀c"]) return;
+              REQUIRE (!w.documentEdited);
+              initialBackground = v.backgroundColor;
+              key (w, @"Q", 12, NSEventModifierFlagShift);
+              break;
+            case 6:
+              if ([v.backgroundColor isEqual:initialBackground]) return;
+              REQUIRE ([v.string isEqual:@"a😀c"] && !w.documentEdited);
+              key (w, @"K", 40, NSEventModifierFlagShift);
+              break;
+            case 7:
+              if (![v.backgroundColor isEqual:initialBackground]) return;
+              REQUIRE ([v.string isEqual:@"a😀c"] && !w.documentEdited);
+              key (w, @"v", 9, 0);
+              break;
+            case 8:
+              if (!NSEqualRanges (v.selectedRange, NSMakeRange (0, 1))) return;
+              key (w, @"\uf703", 124, NSEventModifierFlagFunction);
+              break;
+            case 9:
+              if (!NSEqualRanges (v.selectedRange, NSMakeRange (0, 3))) return;
+              key (w, @"d", 2, 0);
+              break;
+            case 10:
+              if (![v.string isEqual:@"c"]) return;
+              key (w, @"u", 32, 0);
+              break;
+            case 11:
+              if (![v.string isEqual:@"a😀c"]) return;
+              REQUIRE (!w.documentEdited);
+              NSLog (@"Evil Replace commit, restore, undo, theme reset and Visual arrow passed");
+              exit (0);
+            }
+          ++step;
+          return;
+        }
+  }];
+}
+
 // Repainting a live PTY must preserve focus and partially composed text.
 static void
 checkMixedPanes (void)
@@ -1772,7 +1894,9 @@ checkMixedPanes (void)
         {
           __block id monitor;
           monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
-            if (event.window != w || event.keyCode != 53) return event;
+            // An offscreen test window can have number zero and no event.window.
+            if (event.keyCode != 53 || (event.window != w && (event.window || event.windowNumber || w.windowNumber)))
+              return event;
             [NSEvent removeMonitor:monitor];
             monitor = nil;
             [v insertText:@"" replacementRange:v.markedRange];
@@ -2019,6 +2143,8 @@ cf_ui_project (int paths, int rounds, double launch)
 void
 cf_ui_test (void)
 {
+  if (getenv ("CF_UI_EVIL")) { checkEvilReplace (); return; }
+  if (getenv ("CF_UI_PREEDIT")) { checkOrgPreedit (); return; }
   if (getenv ("CF_UI_MIXED")) { checkMixedPanes (); return; }
   if (getenv ("CF_UI_EDIT")) { checkEditingUI (); return; }
   if (getenv ("CF_UI_SEQUENCE")) { checkSequenceUI (); return; }

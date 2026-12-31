@@ -1,8 +1,9 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf arguments)
-  (export universal-prefix? make-argument-reader current-prefix-argument repeat-input argument-keys self-inserting? typing-context read-quoted)
+  (export current-undo-group universal-prefix? make-argument-reader current-prefix-argument repeat-input argument-keys self-inserting? typing-context read-quoted)
   (import (chezscheme))
   ;; #f distinguishes "no argument" from an explicit one for C-k, etc.
+  (define current-undo-group (make-parameter #f))
   (define universal-prefix? (make-parameter #f))
   (define current-prefix-argument (make-parameter #f))
   ;; A typed key may invoke electric editing. Pasted or programmatically
