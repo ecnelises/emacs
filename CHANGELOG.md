@@ -1,5 +1,37 @@
 # Rev Emacs
 
+## 0.1.3
+
+- Run `M-x agent-ask` and type a question in the minibuffer. Rev
+  attaches the selection or the accessible buffer, including unsaved
+  edits. [Choose when to confirm](scheme/EXTENSIONS.md#confirming-source-text)
+  before sending text to your configured model.
+
+- Use `M-x agent` to resume a conversation. Switch between Ask, Plan
+  and Agent with `1`, `2` and `3`. Review changes to editor settings,
+  register your own capabilities or inspect a Scheme draft before
+  running it. Approved Scheme runs with your editor's permissions.
+
+- Configure [model endpoints](scheme/EXTENSIONS.md#model-connections)
+  for OpenAI Chat Completions, Responses or Anthropic Messages.
+  With `agent-mode`, use separate planners and executors to suggest
+  edits to a selection and review the diff before applying it.
+
+- Open [Codex](scheme/DAILY.md#talk-to-codex) in an editor buffer with
+  `M-x codex`. Check for an existing app-server with
+  `M-x codex-server-status`. Rev starts a private server when needed.
+
+- Paste several Scheme forms into `M-:` and evaluate them together.
+  On macOS and GTK, press Shift-Return to insert a line break.
+
+- Try [Evil and mixed editing](scheme/EVIL.md) or keep the default
+  Emacs bindings. Home and End now move within a line on macOS.
+  Workbench can run session commands and infer modes for new buffers.
+
+- Try the new Lacold Rainbow themes, follow system appearance and
+  switch back to a previous theme. Terminal sessions also work better
+  in split windows.
+
 ## 0.1.2
 
 - Press `C-h t` to practice editing in a temporary buffer. Check your
