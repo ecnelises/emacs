@@ -1,10 +1,16 @@
 # Extending Rev Emacs while it runs
 
 Open a document, or press q to leave Workbench. Press M-: (Option-Shift-; on
-a US Mac keyboard) or C-c z : and enter this single line.
+a US Mac keyboard) or C-c z : and paste the following forms together.
+Press Return to evaluate them in order or C-g to cancel. On macOS
+and GTK, Shift-Return inserts a newline. In a terminal, use bracketed
+paste so embedded line breaks stay inside the prompt. Evaluate only
+trusted input. Existing profiles need no changes.
 
 ~~~scheme
-(begin (define-interactive (stamp ctx) "Insert lambda" (insert! "λ")) (local-set-key! "C-c j" 'stamp) (set-local! 'display-line-numbers 'relative))
+(define-interactive (stamp ctx) "Insert lambda" (insert! "λ"))
+(local-set-key! "C-c j" 'stamp)
+(set-local! 'display-line-numbers 'relative)
 ~~~
 
 Try C-c j, then C-x u. Press C-h k and **press** C-c j to inspect the
@@ -806,7 +812,7 @@ Custom faces work too. Explicit overlays and diagnostics take precedence.
 
 ## Faces and overlays
 
-In a document, evaluate the following with M-: as one line. Select text
+In a document, evaluate the following with M-:. Select text
 and run M-x review-region. Use C-g to clear the selection. Run M-x
 clear-overlays to remove all user highlights from that buffer.
 

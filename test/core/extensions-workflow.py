@@ -40,6 +40,10 @@ with TemporaryDirectory() as tmp:
       (define-interactive (label ctx) "Mark" (insert! "λ"))
       (mode-set-key! 'scheme "j" 'label)"""
     with editor(source, "seed", binding) as (send, check):
+        send(b"\x1b:", b"Eval Scheme")
+        forms = "(define step 19) ; 中文\n(+ step\n   23)\n"
+        send(b"\x1b[200~" + forms.encode() + b"\x1b[201~", b"step 19")
+        send(b"\r", b"=> 42")
         check(b"j", "jseed")
         check(undo, "seed")
         lines("code", "(set-local! 'bind-printable-keys #t)")

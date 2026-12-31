@@ -694,22 +694,42 @@ void rev_picker_model_init (RevPickerModel *) {}
 struct Dialog
 {
   GtkWidget *window;
-  GtkWidget *entry = gtk_entry_new ();
+  GtkWidget *entry;
   GtkWidget *list = nullptr;
   GtkWidget *matches = nullptr;
   bool updating = false;
   bool scanning = false;
   int pending = GTK_RESPONSE_NONE;
 
-  explicit Dialog (const char *title)
+  explicit Dialog (const char *title, bool multiline = false)
   {
     window = gtk_dialog_new_with_buttons (title, GTK_WINDOW (editor->window), GTK_DIALOG_MODAL,
                                            "_Cancel", GTK_RESPONSE_CANCEL, "_OK", GTK_RESPONSE_OK, nullptr);
     auto *body = gtk_dialog_get_content_area (GTK_DIALOG (window));
     gtk_container_set_border_width (GTK_CONTAINER (body), 12);
     gtk_box_set_spacing (GTK_BOX (body), 8);
-    gtk_box_pack_start (GTK_BOX (body), entry, false, true, 0);
-    gtk_entry_set_activates_default (GTK_ENTRY (entry), true);
+    if (multiline)
+      {
+        entry = gtk_text_view_new ();
+        gtk_text_view_set_monospace (GTK_TEXT_VIEW (entry), true);
+        gtk_text_view_set_wrap_mode (GTK_TEXT_VIEW (entry), GTK_WRAP_WORD_CHAR);
+        auto *scroll = gtk_scrolled_window_new (nullptr, nullptr);
+        gtk_widget_set_size_request (scroll, -1, 140);
+        gtk_container_add (GTK_CONTAINER (scroll), entry);
+        gtk_box_pack_start (GTK_BOX (body), scroll, true, true, 0);
+        g_signal_connect (entry, "key-press-event", G_CALLBACK (+[] (GtkWidget *, GdkEventKey *e, Dialog *d) -> gboolean {
+          if ((e->keyval != GDK_KEY_Return && e->keyval != GDK_KEY_KP_Enter)
+              || (e->state & GDK_SHIFT_MASK)) return FALSE;
+          d->respond (GTK_RESPONSE_OK);
+          return TRUE;
+        }), this);
+      }
+    else
+      {
+        entry = gtk_entry_new ();
+        gtk_box_pack_start (GTK_BOX (body), entry, false, true, 0);
+        gtk_entry_set_activates_default (GTK_ENTRY (entry), true);
+      }
     gtk_dialog_set_default_response (GTK_DIALOG (window), GTK_RESPONSE_OK);
     gtk_window_set_default_size (GTK_WINDOW (window), 480, -1);
     gtk_widget_grab_focus (entry);
@@ -822,12 +842,21 @@ std::unique_ptr<Dialog> picker;
 
 extern "C" {
 intptr_t
-cf_desktop_prompt (const char *title)
+cf_desktop_prompt (const char *title, int multiline)
 {
-  Dialog dialog (title);
+  Dialog dialog (title, multiline);
   gtk_widget_show_all (dialog.window);
   if (gtk_dialog_run (GTK_DIALOG (dialog.window)) != GTK_RESPONSE_OK) return -1;
-  editor->payload = dialog.text ();
+  if (multiline)
+    {
+      GtkTextBuffer *buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (dialog.entry));
+      GtkTextIter start, end;
+      gtk_text_buffer_get_bounds (buffer, &start, &end);
+      auto *text = gtk_text_buffer_get_text (buffer, &start, &end, true);
+      editor->payload = text;
+      g_free (text);
+    }
+  else editor->payload = dialog.text ();
   return intptr_t (editor->payload.size ());
 }
 

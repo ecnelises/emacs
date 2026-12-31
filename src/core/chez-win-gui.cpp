@@ -996,11 +996,12 @@ try
 catch (...) { return -1; }
 
 intptr_t
-cf_desktop_prompt (const char *title) noexcept
+cf_desktop_prompt (const char *title, int multiline) noexcept
 try
 {
   Dialog data {wide (title)};
-  if (DialogBoxParamW (GetModuleHandleW (nullptr), MAKEINTRESOURCEW (ID_GUI_PROMPT),
+  int resource = multiline ? ID_GUI_MULTILINE_PROMPT : ID_GUI_PROMPT;
+  if (DialogBoxParamW (GetModuleHandleW (nullptr), MAKEINTRESOURCEW (resource),
                       editor->hwnd, dialog_proc, reinterpret_cast<LPARAM> (&data)) != IDOK)
     return -1;
   editor->payload = utf8 (data.result);

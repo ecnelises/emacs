@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf interactive)
   (export read-command switch-buffer make-invoker session-command counted-command session-action? session-action-proc binding command-error
-          auxiliary-directory minor-mode-toggle)
+          auxiliary-directory minor-mode-toggle multiline-prompt?)
   (import (chezscheme) (cf command-reader) (cf runtime) (cf hooks) (cf orderless) (cf anzu) (cf kill-ring)
           (cf arguments) (cf terminal-buffers) (only (cf recovery) content-id)
           (only (cf files) absolute-path)
@@ -13,6 +13,9 @@
   ;; The default directory of the next auxiliary buffer, e.g. a Dired root.
   ;; #f inherits the directory of the focused buffer.
   (define auxiliary-directory (make-parameter #f))
+  ;; Prompt labels are display text. Front ends need the input policy
+  ;; before constructing a native control, independent of the label.
+  (define multiline-prompt? (make-parameter #f))
   (define (session-command name doc keys proc)
     (unless (and (procedure? proc) (bitwise-bit-set? (procedure-arity-mask proc) 1))
       (error 'session-command "Expected one session argument" name))

@@ -18,7 +18,7 @@ static NSString *modified_key (NSEvent *, BOOL, BOOL, BOOL);
 @property CGFloat lineHeight;
 @property int action, capture;
 @property NSString *token;
-@property BOOL path, keyMenu, scanning;
+@property BOOL path, keyMenu, scanning, multiline;
 @property BOOL direct;
 @property (readonly) NSDictionary *metalMetrics;
 @property (readonly) NSData *metalReadback;
@@ -146,7 +146,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   BOOL failed;
 }
 
-- (instancetype)initWithTitle:(NSString *)title
+- (instancetype)initWithTitle:(NSString *)title multiline:(BOOL)multiline
 {
   if ((self = [super initWithFrame:NSZeroRect]))
     {
@@ -166,7 +166,14 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
       self.field.bordered = NO;
       self.field.drawsBackground = NO;
       self.field.focusRingType = NSFocusRingTypeNone;
-      self.field.usesSingleLineMode = YES;
+      self.multiline = multiline;
+      self.field.usesSingleLineMode = !multiline;
+      if (multiline)
+        {
+          self.field.cell.wraps = YES;
+          self.field.cell.scrollable = NO;
+          self.field.lineBreakMode = NSLineBreakByCharWrapping;
+        }
       self.field.delegate = self;
       self.field.font = editor_font (NO, 0, NO);
       self.field.textColor = host.syntaxColors.firstObject ?: host.view.textColor ?: NSColor.textColor;
@@ -239,11 +246,6 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   NSInteger top = MAX (0, MIN ((NSInteger)self.used, self.selected + 1) - visible);
   visibleRows = NSMakeRange (top, visible);
   CGFloat height = 12 + (visible + 1) * h;
-  if (self.keyMenu)
-    self.frame = NSMakeRect (floor ((size.width - w) / 2),
-                             MAX (0, floor ((size.height - height) / 2)), w, height);
-  else self.frame = NSMakeRect (0, 0, w, height);
-  surface.frame = self.bounds;
   CGFloat right = w - 14 - ceil (self.count.intrinsicContentSize.width) - 6;
   // The two text cells both inset their first glyph by two points. Place
   // the input at the typographic end of the prompt, including a trailing
@@ -256,14 +258,44 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   CGFloat x = 14 + round (advance * scale) / scale;
   if (!self.path && ![self.prompt.stringValue hasSuffix:@" "]) x += 8;
   CGFloat promptY = 6 + (self.keyMenu ? visible * h : 0);
-  CGFloat y = floor (promptY + (h - self.field.intrinsicContentSize.height) / 2);
-  self.field.frame = NSMakeRect (x, y, MAX (1, right - x - 6), self.field.intrinsicContentSize.height);
+  NSTextView *input = (NSTextView *)self.field.currentEditor;
+  CGFloat fieldHeight = self.multiline ? self.prompt.intrinsicContentSize.height
+                                        : self.field.intrinsicContentSize.height;
+  CGFloat y = floor (promptY + (h - fieldHeight) / 2);
+  CGFloat width = MAX (1, right - x - 6);
+  if (self.multiline && input)
+    {
+      // Retain real line endings, including a blank final line. Keep the
+      // shared field editor alive while resizing so IME and undo survive.
+      if (NSWidth (self.field.frame) != width)
+        [self.field setFrameSize:NSMakeSize (width, NSHeight (self.field.frame))];
+      NSLayoutManager *manager = input.layoutManager;
+      [manager ensureLayoutForTextContainer:input.textContainer];
+      CGFloat used = MAX (NSMaxY ([manager usedRectForTextContainer:input.textContainer]),
+                          NSMaxY (manager.extraLineFragmentRect));
+      CGFloat extra = MAX (0, MIN (ceil (used) - fieldHeight,
+                                   MIN (9 * h, floor (size.height * .45) - height)));
+      height += extra;
+      fieldHeight += extra;
+      promptY += extra;
+    }
+  if (self.keyMenu)
+    self.frame = NSMakeRect (floor ((size.width - w) / 2),
+                             MAX (0, floor ((size.height - height) / 2)), w, height);
+  else self.frame = NSMakeRect (0, 0, w, height);
+  surface.frame = self.bounds;
+  self.field.frame = NSMakeRect (x, y, width, fieldHeight);
   CGFloat baseline = y + self.field.lastBaselineOffsetFromBottom;
   // Keep the path stationary when the field editor substitutes a taller
   // font for Han or marked text. The cell alone doesn't know its baseline.
-  NSTextView *input = (NSTextView *)self.field.currentEditor;
   [self restoreInputFont:input];
-  if (input.string.length)
+  if (self.multiline)
+    {
+      baseline = floor (promptY + (h - self.prompt.intrinsicContentSize.height) / 2)
+                 + self.prompt.lastBaselineOffsetFromBottom;
+      if (input && !input.hasMarkedText) [input scrollRangeToVisible:input.selectedRange];
+    }
+  else if (input.string.length)
     {
       NSLayoutManager *manager = input.layoutManager;
       [manager ensureLayoutForTextContainer:input.textContainer];
@@ -414,8 +446,8 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
   if (sel == @selector(cancelOperation:)) self.action = -1;
   else if (sel == @selector(insertNewline:)) self.action = 1;
   else if (sel == @selector(insertTab:)) self.action = 2;
-  else if (sel == @selector(moveDown:)) self.action = 3;
-  else if (sel == @selector(moveUp:)) self.action = 4;
+  else if (!self.multiline && sel == @selector(moveDown:)) self.action = 3;
+  else if (!self.multiline && sel == @selector(moveUp:)) self.action = 4;
   else if (sel == @selector(insertBacktab:)) self.action = 7;
   else return NO;
   return YES;
@@ -432,7 +464,7 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
           return;
         }
     }
-  if (event.window == host.window && event.type == NSEventTypeKeyDown)
+  if (event.type == NSEventTypeKeyDown && event.windowNumber == host.window.windowNumber)
     {
       NSString *key = event.charactersIgnoringModifiers.lowercaseString;
       NSEventModifierFlags flags = event.modifierFlags & (NSEventModifierFlagControl
@@ -471,6 +503,12 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
       else if (!editor.hasMarkedText)
         {
           if (event.keyCode == 53) self.action = -1;
+          else if (self.multiline && !flags && (event.modifierFlags & NSEventModifierFlagShift)
+                   && (event.keyCode == 36 || event.keyCode == 76))
+            {
+              [editor insertText:@"\n" replacementRange:editor.selectedRange];
+              return;
+            }
           else if (self.keyMenu && event.keyCode == 51) self.action = 8;
           else if (self.keyMenu && (event.keyCode == 36 || event.keyCode == 76)) self.action = 1;
           else if (self.keyMenu && event.keyCode == 125) self.action = 3;
@@ -532,8 +570,8 @@ mini_fill (CFTextFrame *frame, NSRect rect, NSColor *color)
               && (flags == NSEventModifierFlagOption
                   || (!flags && (!editor.string.length || [editor.string hasSuffix:@"/"]))))
             self.action = 8;
-          else if (ctrl && [key isEqualToString:@"n"]) self.action = 3;
-          else if (ctrl && [key isEqualToString:@"p"]) self.action = 4;
+          else if (!self.multiline && ctrl && [key isEqualToString:@"n"]) self.action = 3;
+          else if (!self.multiline && ctrl && [key isEqualToString:@"p"]) self.action = 4;
           else if ((ctrl && [key isEqualToString:@"l"])
                    || (flags == NSEventModifierFlagOption && event.keyCode == 126))
             self.action = 5;
@@ -593,11 +631,11 @@ cf_gui_mini_set (const char *input)
 }
 
 void
-cf_gui_mini_open (const char *title, const char *initial)
+cf_gui_mini_open (const char *title, const char *initial, int multiline)
 {
   @autoreleasepool
     {
-      mini = [[CFMiniBuffer alloc] initWithTitle:[NSString stringWithUTF8String:title]];
+      mini = [[CFMiniBuffer alloc] initWithTitle:[NSString stringWithUTF8String:title] multiline:multiline != 0];
       cf_gui_mini_set (initial);
     }
 }

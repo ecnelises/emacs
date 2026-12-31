@@ -234,12 +234,19 @@ cf_gui_test (const char *scratch)
                 key (w, @"\r", 36, 0);
                 break;
               case 20:
-                CHECK ([title hasPrefix:@"Eval Scheme"]);
-                [v insertText:@"(begin (define-interactive (glyph ctx) \"Glyph\" (insert! \"Q\")) "
-                               "(local-set-key! \"C-c j\" 'glyph))"
-             replacementRange:NSMakeRange (0, v.string.length)];
-                key (w, @"\r", 36, 0);
-                break;
+                {
+                  CHECK ([title hasPrefix:@"Eval Scheme"]);
+                  NSString *forms = @"(define-interactive (glyph ctx) \"Glyph\" (insert! \"Q\")) ; bind below\n"
+                                     "(local-set-key! \"C-c j\" 'glyph)\n";
+                  NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+                  [board clearContents];
+                  [board setString:forms forType:NSPasteboardTypeString];
+                  CHECK ([v readSelectionFromPasteboard:board type:NSPasteboardTypeString]);
+                  [board releaseGlobally];
+                  CHECK ([v.string isEqual:forms]);
+                  key (w, @"\r", 36, 0);
+                  break;
+                }
               case 21:
                 CHECK ([title hasPrefix:@"Eval Scheme"]);
                 [v insertText:@"(local-set-key! \"C-a\" 'glyph)" replacementRange:NSMakeRange (0, v.string.length)];

@@ -197,7 +197,7 @@ main (void)
       [host.window.contentView addSubview:host.view];
       [host.window makeFirstResponder:host.view];
       [host.window orderBack:nil];
-      cf_gui_mini_open ("Find file: ~/文档/", "");
+      cf_gui_mini_open ("Find file: ~/文档/", "", 0);
       cf_gui_mini_path ();
       NSTextView *input = (NSTextView *)mini.field.currentEditor;
       CHECK (input && input.isFieldEditor && input == host.window.firstResponder);
@@ -299,10 +299,35 @@ main (void)
       quitPending = NO;
       cf_gui_mini_close ();
       CHECK (!mini && host.window.firstResponder == host.view);
+      // Use a private pasteboard so this test never changes the system
+      // clipboard. Flattening LF to spaces would extend the comment.
+      cf_gui_mini_open ("Eval Scheme: ", "", 1);
+      input = (NSTextView *)mini.field.currentEditor;
+      CHECK (input && !mini.field.usesSingleLineMode);
+      CGFloat initialHeight = NSHeight (mini.frame);
+      NSString *forms = @"(define n 19) ; 中文\n(+ n\n   23)\n";
+      NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+      [board clearContents];
+      [board setString:forms forType:NSPasteboardTypeString];
+      CHECK ([input readSelectionFromPasteboard:board type:NSPasteboardTypeString]);
+      [board releaseGlobally];
+      [mini updateLayout];
+      CHECK ([input.string isEqual:forms] && NSHeight (mini.frame) > initialHeight);
+      CHECK (mini.action == 0 && host.window.firstResponder == input);
+      [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+          modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+          windowNumber:host.window.windowNumber context:nil characters:@"\r"
+          charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36] atStart:YES];
+      NSData *expected = [forms dataUsingEncoding:NSUTF8StringEncoding];
+      CHECK (cf_gui_mini_read (0, -1) == expected.length && cf_gui_mini_action () == 1);
+      CHECK ([host.payload isEqual:expected]);
+      cf_gui_mini_close ();
+      CHECK (host.window.firstResponder == host.view);
       // With Metal enabled, the capture menu must be visible on the
       // first read, even if a template shortcut is already queued.
       CFMetalTextView.rendererMode = 1;
-      cf_gui_mini_open ("Org capture", "");
+      cf_gui_mini_open ("Org capture", "", 0);
+      CHECK (mini.field.usesSingleLineMode);
       cf_gui_mini_keys (6);
       cf_gui_mini_row ("[t] Task");
       cf_gui_mini_row ("[n] 笔记");

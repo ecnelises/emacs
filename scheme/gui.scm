@@ -44,7 +44,7 @@
 (define status (foreign-procedure "cf_gui_status" (string string string int) void))
 (define clear-menu (foreign-procedure "cf_gui_clear_commands" () void))
 (define menu (foreign-procedure "cf_gui_command" (string string string int) void))
-(define mini-open (foreign-procedure "cf_gui_mini_open" (string string) void))
+(define mini-open (foreign-procedure "cf_gui_mini_open" (string string boolean) void))
 (define mini-title (foreign-procedure "cf_gui_mini_title" (string) void))
 (define mini-row (foreign-procedure "cf_gui_mini_row" (string) void))
 (define mini-read (foreign-procedure "cf_gui_mini_read" (int int) int))
@@ -114,7 +114,7 @@
                                    forward backward exit cancel history-prev history-next yank-word) action))
                 reply))))
   (if (project-exchange) (run (project-exchange))
-      (dynamic-wind (lambda () (mini-open title "")) (lambda () (run exchange)) mini-close)))
+      (dynamic-wind (lambda () (mini-open title "" (multiline-prompt?))) (lambda () (run exchange)) mini-close)))
 
 (call-with-project-scan
   (lambda (title run)
