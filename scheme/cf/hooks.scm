@@ -8,6 +8,8 @@
           editor-display! automatic-completion! automatic-completion? focus-mode? display-options set-display-option!
           focus-unit! focus-unit install-theme! theme-writer profile-theme
           editor-formatter! editor-runner! editor-server! editor-debug-adapter!
+          editor-codex-server! editor-codex-connection! editor-agent-tool! editor-agent-model!
+          agent-model? agent-model-style agent-model-name agent-model-endpoint agent-model-key
           editor-server-alternatives! editor-server-candidates
           editor-remote-server! editor-remote-helper! editor-ssh-config! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
@@ -208,6 +210,30 @@
     (let ((entry (assoc (cons 'server mode) (registry-tools live))))
       (and entry (server-choices? (cdr entry)) (server-choices-names (cdr entry)))))
   (define (editor-debug-adapter! mode . argv) (tool! 'debug-adapter mode argv))
+  (define (editor-codex-server! . argv) (tool! 'codex 'server argv))
+  (define (editor-codex-connection! policy)
+    (unless (memq policy '(auto shared private))
+      (error 'codex "Expected auto, shared or private"))
+    (register-tool! 'codex 'connection policy))
+  (define-record-type agent-model (fields style endpoint name key))
+  (define (editor-agent-model! stages style endpoint name key)
+    (define roles (if (symbol? stages) (list stages) stages))
+    (unless (and (list? roles) (pair? roles)
+                 (for-all (lambda (s) (memq s '(chat plan execute))) roles)
+                 (memq style '(openai openai-responses anthropic))
+                 (for-all (lambda (s)
+                            (and (string? s) (<= 1 (string-length s) 2048)
+                                 (for-all (lambda (c) (char>? c #\space)) (string->list s))))
+                          (list endpoint name))
+                 (or (string? key) (not key)
+                     (and (procedure? key) (bitwise-bit-set? (procedure-arity-mask key) 0))))
+      (error 'agent "Check the roles, API style, endpoint, model and key source"))
+    (let ((model (make-agent-model style (string->immutable-string endpoint)
+                                   (string->immutable-string name) key)))
+      (for-each (lambda (s) (register-tool! 'agent s model)) roles)))
+  (define (editor-agent-tool! stage . argv)
+    (unless (memq stage '(plan execute)) (error 'agent "Expected plan or execute"))
+    (tool! 'agent stage argv))
   (define (editor-remote-server! mode . argv) (tool! 'remote-server mode argv))
   ;; Save-time execution must always be scoped to explicitly trusted roots.
   ;; An empty list disables the rule for a mode on this profile.

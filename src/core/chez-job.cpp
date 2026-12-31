@@ -322,9 +322,9 @@ cf_job_cancel (const char *key)
 
 // Channel 0 is reserved for synchronous tools, 1..8 for resident language
 // servers, 9..29 for async tasks, 30 for remote jobs, 31 for remote files
-// and 32 for the interactive debug adapter.
+// 32 for the interactive debug adapter and 33..36 for Codex threads.
 namespace {
-constexpr unsigned tool_count = 33;
+constexpr unsigned tool_count = 37;
 struct Tool : Job {
 #ifdef _WIN32
   Handle input;
