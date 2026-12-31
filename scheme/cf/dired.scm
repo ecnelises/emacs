@@ -437,6 +437,10 @@
   (define (dired-commands)
     (define (cmd name doc proc) (session-command name doc '#() proc))
     (list
+      (session-command "dired-other-window" "Visit a local directory in another pane." '#("C-x 4 d")
+        (lambda (ctx) (dired-visit ctx (ctx 'read-directory "Dired other window") #f #t)))
+      (session-command "dired-jump-other-window" "Show this file in Dired in another pane." '#("C-x 4 C-j")
+        (lambda (ctx) (dired-visit ctx (ctx 'default-directory) (ctx 'path) #t)))
       (cmd "dired-find-file" "Visit the file or directory on this line." (find-file #f))
       (cmd "dired-find-file-other-window" "Visit this line's file in another pane." (find-file #t))
       (cmd "dired-find-alternate-file" "Replace this Dired buffer with the directory on this line." find-alternate)

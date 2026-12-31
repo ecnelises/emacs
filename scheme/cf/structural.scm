@@ -282,6 +282,16 @@
                  (ctx 'kill (min p q) (max p q) (< q p)) "Expression cut"))
               (else (ctx 'move (walk tree p n action) m) ""))))))
     (list
+      (counted-command "insert-parentheses" "Insert a pair or wrap the region or counted expressions."
+        '#("M-(")
+        (lambda (ctx)
+          (let*-values (((p m) (ctx 'selection))
+                        ((q) (cond (m m) ((current-prefix-argument) (walk (get ctx) p (ctx 'argument) 'sexp))
+                                   (else p)))
+                        ((a) (min p q)) ((b) (max p q)))
+            (ctx 'apply (if (= a b) (vector (vector a a "()"))
+                            (vector (vector a a "(") (vector b b ")"))) (+ a 1) #f)
+            "")))
       (cmd "forward-sexp" "C-M-f" 'sexp 1 "C-M-right")
       (cmd "backward-sexp" "C-M-b" 'sexp -1 "C-M-left")
       (cmd "forward-list" "C-M-n" 'list 1)

@@ -1214,8 +1214,6 @@
             (abort-macro!)
             (let ((result (life 'cancel)))
               (if result (set! message result) (view 'seek p #f))))
-           ((home) (record-command! "move-beginning-of-line") (view 'seek a m))
-           ((end) (record-command! "move-end-of-line") (view 'seek end m))
            ((left shift-left right shift-right)
             (record-command! (if (memq key '(left shift-left)) "backward-char" "forward-char"))
             (view 'seek (character-target view p (* (if (memq key '(left shift-left)) -1 1)

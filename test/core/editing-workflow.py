@@ -274,3 +274,46 @@ with TemporaryDirectory() as tmp:
     edit(b"\x1bh\x17", "\nc\n", "a\nb\n\nc\n")
     edit(down * 2 + b"\x1bh\x17", "a\n\nd\n", "a\n\nb\nc\n\nd\n")
     print("zap-to-char, C-u C-y, C-u N C-y, I-search C-w, C-x z and delete-horizontal-space, M-/, C-M-o and M-h matched GNU")
+
+with TemporaryDirectory() as tmp:
+    path = Path(tmp) / "keys.txt"
+    def exercise(keys, before, after):
+        with editor(path, before) as (send, check):
+            check(keys, after)
+    exercise(b"\x0e\x1b[F!\x1b[H?", "a\nbc\nd", "a\n?bc!\nd")
+    exercise(b"\x1b[1;5F!\x1b[1;5H?", "a\nbc\nd", "?a\nbc\nd!")
+    exercise(b"\x0e\x1b[1;2F\x17", "a\nbc\nd", "a\n\nd")
+    exercise(b"\x0e\x1b[1;6F\x17", "a\nbc\nd", "a\n")
+    exercise(b"\x1bgc3\r!", "a中d", "a中!d")
+    exercise(b"\x158\x1bgc!", "abcdefghi","abcdefg!hi")
+    exercise(b"\x188\rU+1F600\r", "abc","😀abc")
+    exercise(b"\x18h\x152\x18\t","a\n\n b\n","  a\n\n   b\n")
+    exercise(b"\x18h\x1b-2\x18\t","  a\n\n b\n","a\n\nb\n")
+    exercise(b"\x18]!", "a\n\f\nb", "a\n\f!\nb")
+    exercise(b"\x18]a\x18]b\x18[c", "a\n\f\nb\n\f\nc", "a\n\fa\nb\n\fcb\nc")
+    exercise(b"\x18\x10\x17", "a\n\f\nb", "\f\nb")
+    exercise(b"\x18np\x1b>!\x18nw", "a\n\f\nb", "a\n!\f\nb")
+    exercise(b"\x0c\x0c\x0c!", "a\nb\nc", "!a\nb\nc")
+    other = path.with_name("other.txt")
+    other.write_text("peer")
+    with editor(path, "abc") as (send, check):
+        send(b"\x184fother.txt\r", b"Visited in other window")
+        check(b"!", "!peer", other)
+        check(b"\x18o\x18xiother.txt\r", "!peerabc")
+    with editor(path, "abc") as (send, check):
+        send(b"\x184rother.txt\r", b"Visited read-only")
+        send(b"\x18\x11", b"Buffer is writable")
+        check(b"?", "?!peer", other)
+    with editor(path, "abc") as (send, check):
+        send(b"\x18h\x15\x1b|tr a-z A-Z\r", b"Inserted 3 characters")
+        check(b"", "ABC")
+    exercise(b"\x1bg\t2\r!", "abc", "ab!c")
+    exercise(b"\x1b(!", "abc", "(!)abc")
+    exercise(b"\x18h\x1b(!", "abc", "(!abc)")
+    exercise(b"\x1b2\x1b(!", "one two three", "(!one two) three")
+    exercise(b"\x1bd\x06\x1b\x17\x1bd\x19", "one two three", " onetwo three")
+    for keys in (b"\x184d.\r", b"\x184\n"):
+        with editor(path, "abc") as (send, check):
+            send(keys, b"Dired   ")
+            check(b"\x18O!", "!abc")
+    print("GNU region, viewport, page, Unicode and other-window keys passed")

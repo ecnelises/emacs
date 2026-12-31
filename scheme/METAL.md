@@ -216,6 +216,13 @@ The two texture scales do not exercise physical cross-display dragging.
 
 ## Chinese input on macOS
 
+Run `CHEZ_UI_ONLY_PREEDIT=1 cmake --build --preset daily --target check-emacs-ui`
+to check the empty Org body margin and the second marked glyph before
+a heading with hidden stars, with both `ni` and `正文` as marked text.
+The probe uses AppKit's marked-text API
+with both renderer settings. It does not drive the system candidate
+window. Committed display offsets must never hide a new marked glyph.
+
 Use a temporary Org file containing `** Test` followed by `正文😀` on
 the next line. Enable line numbers and Solarized Light. With Apple
 Shuangpin, type `ni` at the start of the body, then press Escape.
@@ -426,6 +433,12 @@ display drops were not measured.
 
 ## Home, End and line motion
 
+The timings below predate the switch to Scheme line motion for Home and
+End. Historical Home and End samples measured viewport-only jumps. New
+runs of the `scroll` cases use Ctrl+End and Ctrl+Home and check both the
+viewport and point. Use `--case edges-emoji --case edges-daily` to check
+plain End and Home on the first line. The probe checks UTF-16 offsets.
+
 For an image-heavy test, use `--case scroll-images --visible --rounds 5
 --warmup 6 --pairs 100 --period-ms 40 --require-presentation`. The probe
 requires all 32 local PNG previews to be present before starting.
@@ -458,9 +471,9 @@ python3 test/core/cocoa-bench.py out/daily/revemacs \
 python3 test/core/cocoa-bench.py --summarize cocoa-motion.jsonl --require-presentation
 ```
 
-The `scroll` cases send End then Home. `change` measures the first clip
+The `scroll` cases send Ctrl+End then Ctrl+Home. `change` measures the first clip
 change, `arrival` the first notification within one point of the edge,
-and `moves` counts bounds changes. Point stays at zero. The `motion`
+and `moves` counts bounds changes. Point moves between the document ends. The `motion`
 cases send C-e then C-a on line one and check the UTF-16 line end and
 start. AppKit may reuse a cached viewport or move the native insertion
 point without drawing the text view. Only Metal reports presentation.

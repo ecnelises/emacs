@@ -199,6 +199,7 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
   metal = direct;
   const char *keys = getenv ("CF_INPUT_MOTION");
   motion = keys != NULL;
+  BOOL lineEdges = motion && !strcmp (keys, "edges");
   scroll = motion && !strcmp (keys, "scroll");
   count = pairs * 2;
   period = periodMS / 1000;
@@ -278,8 +279,7 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
         if (frames) v.inputTimer = trial;
         if (motion)
           {
-            // Home and End scroll the clip view without moving point.
-            // C-e and C-a publish a selection through the Scheme command loop.
+            // Control-Home/End and C-a/C-e all publish a Scheme selection.
             NSClipView *clip = v.enclosingScrollView.contentView;
             clip.postsBoundsChangedNotifications = YES;
             [NSNotificationCenter.defaultCenter
@@ -307,7 +307,13 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
     if (current)
       {
         double age = now - current->post;
-        if (age > 5) fail (!current->change ? "missing change" : "incomplete dispatch");
+        if (age > 5)
+          {
+            fprintf (stderr, "dequeued=%d dispatched=%d done=%d point=%lu top=%.1f\n",
+                     !!current->dequeue, !!current->dispatched, !!current->done,
+                     (unsigned long)v.selectedRange.location, NSMinY (v.visibleRect));
+            fail (!current->change ? "missing change" : "incomplete dispatch");
+          }
         if (age < period || !current->change || (scheme && !current->done)) return;
         NSUInteger point = indexNext & 1;
         if (motion)
@@ -315,11 +321,8 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
             current->point = v.selectedRange.location;
             current->top = NSMinY (v.visibleRect);
             if (w.documentEdited || v.selectedRange.length
-                || current->point != (!scroll && point ? lineEnd : 0)) fail ("wrong motion");
+                || current->point != (point ? (scroll ? trial.originalLength : lineEnd) : 0)) fail ("wrong motion");
             if (scroll && (!current->arrival || !atEdge (v, point))) return;
-            // A viewport-only action skips command dispatch. An idle
-            // tick here means we waited for the event loop timeout.
-            if (scroll && scheme && current->dispatched) fail ("expected viewport notification");
           }
         else if (!NSEqualRanges (v.selectedRange, NSMakeRange (point, 0))
             || v.string.length != trial.originalLength + point
@@ -344,10 +347,11 @@ cf_input_test (int pairs, double periodMS, int level, int direct)
       }
     if (!indexNext || now - lastFootprint >= 10) sample_footprint (now);
     current = rows + indexNext++;
-    if (scroll)
+    if (scroll || lineEdges)
       {
         BOOL end = indexNext & 1;
-        post (w, end ? @"\uf72b" : @"\uf729", end ? 119 : 115, NSEventModifierFlagFunction, current);
+        post (w, end ? @"\uf72b" : @"\uf729", end ? 119 : 115,
+              NSEventModifierFlagFunction | (scroll ? NSEventModifierFlagControl : 0), current);
       }
     else if (motion)
       {

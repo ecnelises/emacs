@@ -615,7 +615,7 @@
     (define (add-keys h)
       (let* ((spec (vector-copy (car h)))
              (more (case (string->symbol (vector-ref spec 0))
-                     ((duplicate) '("C-c d")) ((goto-line) '("M-g g"))
+                     ((duplicate) '("C-c d")) ((goto-line) '("M-g g" "M-g M-g"))
                      ((find-next) '("s-f")) ((replace) '("s-r")) (else '()))))
         (vector-set! spec 2 (list->vector
           (append (vector->list (vector-ref spec 2))

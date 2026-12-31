@@ -24,6 +24,7 @@
 @property NSRange workbenchHover, workbenchPoint;
 - (void)highlightWorkbench:(NSRange)hover;
 @property (copy) NSArray<NSValue *> *preeditRules;
+@property NSRange pendingPreedit;
 @end
 
 @interface CFEditingWindow : NSObject
@@ -546,7 +547,7 @@ long_input_line (NSString *text, NSUInteger point)
 // newline and tab. Paste and marked-text commits remain literal input.
 @implementation CFCodeView
 - (NSTextInputContext *)inputContext { return self.terminalInput.inputContext ?: super.inputContext; }
-// Keep AppKit's key interpretation and scroll-only Home/End semantics.
+// Explicit AppKit scroll selectors remain viewport-only.
 // Animating a long jump asks TextKit and the syntax engine to visit every
 // intervening viewport. Scroll once, without changing the selection.
 - (void)jumpToVerticalPosition:(CGFloat)y
@@ -835,6 +836,9 @@ void cf_gui_scroll_to (int pane, size_t index)
   for (NSUInteger i = 0; i < range.length; ++i)
     {
       NSUInteger pos = indices[i];
+      // Folds, links and hidden stars are indexed in the committed
+      // document. A growing IME run can overlap any of those offsets.
+      if (NSLocationInRange (pos, self.pendingPreedit)) continue;
       if (![hidden containsIndex:pos])
         {
           if ([suppressed containsIndex:pos])
@@ -1068,6 +1072,7 @@ void cf_gui_scroll_to (int pane, size_t index)
       [self.layoutManager removeTemporaryAttribute:NSUnderlineStyleAttributeName
                                 forCharacterRange:value.rangeValue];
   self.preeditRules = nil;
+  self.pendingPreedit = NSMakeRange (0, 0);
 }
 - (void)unmarkText
 {
@@ -1082,15 +1087,22 @@ void cf_gui_scroll_to (int pane, size_t index)
   // At the beginning of an Org body line, typing attributes can still
   // describe the preceding heading or the unindented default paragraph.
   // Preserve the target line's geometry for both plain and styled input.
+  NSUInteger at = range.location;
+  if (at == NSNotFound)
+    at = self.hasMarkedText ? self.markedRange.location : self.selectedRange.location;
   if (self.hasOrgLayout)
     {
-      NSUInteger at = range.location;
-      if (at == NSNotFound)
-        at = self.hasMarkedText ? self.markedRange.location : self.selectedRange.location;
-      if (at < self.textStorage.length)
+      BOOL trailing = at && at == self.string.length && [self.string characterAtIndex:at - 1] == '\n';
+      if (at < self.textStorage.length || trailing)
         {
           NSParagraphStyle *style = [self.textStorage attribute:NSParagraphStyleAttributeName
-                                                        atIndex:at effectiveRange:NULL];
+                                                        atIndex:trailing ? at - 1 : at effectiveRange:NULL];
+          if (trailing && style.firstLineHeadIndent != style.headIndent)
+            {
+              NSMutableParagraphStyle *body = [style mutableCopy];
+              body.firstLineHeadIndent = style.headIndent;
+              style = body;
+            }
           if (style && ![style isEqual:self.typingAttributes[NSParagraphStyleAttributeName]])
             {
               NSMutableDictionary *typing = [self.typingAttributes mutableCopy];
@@ -1112,7 +1124,10 @@ void cf_gui_scroll_to (int pane, size_t index)
       [marked addAttribute:NSFontAttributeName value:self.fixedFace range:all];
       text = marked;
     }
+  // AppKit can synchronously generate glyphs before updating markedRange.
+  self.pendingPreedit = NSMakeRange (at, [text length]);
   [super setMarkedText:text selectedRange:selection replacementRange:range];
+  self.pendingPreedit = self.markedRange;
   if (!self.hasMarkedText) return;
   NSMutableArray *rules = [NSMutableArray array];
   NSRange marked = self.markedRange;
@@ -2794,6 +2809,9 @@ modified_key (NSEvent *event, BOOL ctrl, BOOL option, BOOL shift)
     case 48: name = @"TAB"; break;
     case 49: name = @"SPC"; break;
     case 51: name = shift ? @"S-DEL" : @"DEL"; break;
+    case 117: name = shift ? @"S-delete" : @"delete"; break;
+    case 115: name = shift ? @"S-home" : @"home"; break;
+    case 119: name = shift ? @"S-end" : @"end"; break;
     case 123: case 124: case 125: case 126:
       name = @[@"left", @"right", @"down", @"up"][event.keyCode - 123];
       if (shift) name = [@"S-" stringByAppendingString:name];
@@ -3005,12 +3023,16 @@ cf_gui_next (unsigned char *result)
         // with Shift held. Dispatch history and reload explicitly.
         NSString *key = event.type == NSEventTypeKeyDown
           ? event.charactersIgnoringModifiers.lowercaseString : nil;
+        // A single offscreen window can have number zero. AppKit then
+        // leaves the window of a posted key event unset.
+        BOOL documentKey = key && (event.window == host.window
+          || (!event.window && !event.windowNumber && !host.window.windowNumber && frames.count == 1));
         // Globe-F can arrive as an ordinary function-modified F. Catch
         // it before the terminal or an editor prefix consumes the key.
         NSEventModifierFlags mods = event.modifierFlags
           & (NSEventModifierFlagControl | NSEventModifierFlagCommand | NSEventModifierFlagShift
              | NSEventModifierFlagOption | NSEventModifierFlagFunction);
-        if ([key isEqualToString:@"f"] && event.window == host.window
+        if (documentKey && [key isEqualToString:@"f"]
             && (mods == NSEventModifierFlagFunction
                 || mods == (NSEventModifierFlagControl | NSEventModifierFlagCommand)))
           {
@@ -3033,7 +3055,7 @@ cf_gui_next (unsigned char *result)
         BOOL termPrefix = host.termSession && !host.terminal
           && (((mods & NSEventModifierFlagControl) && ([key isEqualToString:@"x"] || [key isEqualToString:@"c"]))
               || (mods == NSEventModifierFlagOption && [key isEqualToString:@"x"] && [roots containsObject:@"M-x"]));
-        if (terminal.hasMarkedText && key && event.window == host.window
+        if (terminal.hasMarkedText && documentKey
             && !(mods & NSEventModifierFlagCommand))
           {
             if (termPrefix)
@@ -3044,7 +3066,7 @@ cf_gui_next (unsigned char *result)
                 continue;
               }
           }
-        if (host.terminal && key && event.window == host.window)
+        if (host.terminal && documentKey)
           {
             BOOL cmd = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
             if (mods == NSEventModifierFlagCommand && [key isEqualToString:@"a"])
@@ -3070,13 +3092,13 @@ cf_gui_next (unsigned char *result)
                 return 40;
               }
           }
-        BOOL editorCommand = event.type == NSEventTypeKeyDown && event.window == host.window
+        BOOL editorCommand = documentKey
             && host.window.firstResponder == v && !v.hasMarkedText
             && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
                                        | NSEventModifierFlagOption)) == NSEventModifierFlagCommand;
         // Capture only explicit prefixes and active suggestions. AppKit
         // still owns composition, ordinary Tab, and unmodified editing.
-        if (key && event.window == host.window && host.window.firstResponder == v
+        if (documentKey && host.window.firstResponder == v
             && !v.hasMarkedText && !host.terminal)
           {
             BOOL ctrl = (event.modifierFlags & NSEventModifierFlagControl) != 0;
@@ -3118,9 +3140,12 @@ cf_gui_next (unsigned char *result)
                 if (!ctrl && !option && host.window.firstResponder == v
                     && (!v.editable || (v.bindPrintableKeys && !v.hasMarkedText)))
                   {
-                    NSString *token = (event.keyCode == 36 || event.keyCode == 76) ? (shift ? @"S-RET" : @"RET")
-                      : event.keyCode == 49 ? @"SPC"
-                      : event.charactersIgnoringModifiers;
+                    // Keymaps use symbolic names for navigation keys. Keep
+                    // the original case of ordinary printable characters.
+                    NSString *token = (event.keyCode == 36 || event.keyCode == 76
+                                       || event.keyCode == 49 || event.keyCode == 117
+                                       || (event.keyCode >= 123 && event.keyCode <= 126))
+                      ? modified_key (event, NO, NO, shift) : event.charactersIgnoringModifiers;
                     if ([host.keyRoots containsObject:token])
                       return publish_key (token, result, 45);
                   }
@@ -3151,7 +3176,8 @@ cf_gui_next (unsigned char *result)
                 // Read-only projections can bind plain arrows, for example
                 // moving a field in the Org property grid. Keep ordinary
                 // document navigation and input methods in AppKit.
-                if ((ctrl || option || ((shift || !v.editable) && event.keyCode >= 123 && event.keyCode <= 126))
+                BOOL edge = !host.pageMode && (event.keyCode == 115 || event.keyCode == 119);
+                if ((edge || ctrl || option || ((shift || !v.editable) && event.keyCode >= 123 && event.keyCode <= 126))
                     && host.window.firstResponder == v && roots.count)
                   {
                     NSString *token = modified_key (event, ctrl, option, shift);
@@ -3205,8 +3231,9 @@ cf_gui_next (unsigned char *result)
               {
                 NSString *token = ctrl || option ? modified_key (event, ctrl, option, shift)
                   : event.keyCode == 49 ? @"SPC" : event.keyCode == 36 ? @"RET"
-                  : event.keyCode == 48 ? @"TAB"
-                  : event.keyCode == 123 ? @"left" : event.keyCode == 124 ? @"right"
+                  : event.keyCode == 48 ? @"TAB" : event.keyCode == 51 ? @"DEL"
+                  : (event.keyCode >= 123 && event.keyCode <= 126)
+                    ? modified_key (event, NO, NO, shift)
                   : shift ? event.charactersIgnoringModifiers.uppercaseString : event.charactersIgnoringModifiers;
                 return publish_key (token, result, 45);
               }
@@ -3228,10 +3255,10 @@ cf_gui_next (unsigned char *result)
             // Let the input source consume Escape. Apple Chinese can
             // delete a selection along with the marked run. Scheme can
             // distinguish that deletion from a real commit.
-            BOOL escape = key && event.keyCode == 53 && !mods && event.window == host.window
+            BOOL escape = documentKey && event.keyCode == 53 && !mods
               && host.window.firstResponder == v && host.composed && host.inputAnchor && v.hasMarkedText;
             NSUInteger start = escape ? v.markedRange.location : NSNotFound;
-            if (key && event.window == host.window && host.window.firstResponder == v
+            if (documentKey && host.window.firstResponder == v
                 && v.hasMarkedText && !(mods & NSEventModifierFlagCommand) && event.keyCode != 53)
               [v revealComposition];
             [NSApp sendEvent:event];

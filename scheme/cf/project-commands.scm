@@ -17,20 +17,23 @@
     (ctx 'project-buffers root))
   ;; M-! and C-x p ! share the editor task transport, so a command can
   ;; be cancelled. C-x p & uses the long-running project job and its log.
-  (define (shell-command project?)
+  (define (shell-command project? . region)
     (lambda (ctx)
       (let*-values (((dir) (if project? (local-root ctx) (ctx 'default-directory)))
                     ((insert?) (current-prefix-argument))
                     ((p m) (ctx 'selection))
+                    ((from) (if (pair? region) (min p (or m (error 'shell "Set the mark first"))) p))
+                    ((to) (if (pair? region) (max p m) p))
                     ((line) (ctx 'prompt (format "Shell command in ~a: " dir))))
         (define (finish fresh output)
           (cond
-            ((zero? (string-length output)) "Shell command succeeded without output")
+            ((and (zero? (string-length output)) (not (and insert? (pair? region))))
+             "Shell command succeeded without output")
             (insert?
              ;; The transport already checks document, revision and scope.
              (let-values (((point mark) (fresh 'selection)))
                (unless (and (= point p) (eqv? mark m)) (error 'shell "Selection changed. Output not inserted"))
-               (fresh 'apply (vector (vector p p output)) (+ p (string-length output)) p)
+               (fresh 'apply (vector (vector from to output)) (+ from (string-length output)) from)
                (format "Inserted ~a characters" (string-length output))))
             (else
              (let ((rows (build-output-lines (string->utf8 output) #f)))
@@ -40,7 +43,8 @@
                      (lambda (page) (map page-text (vector->list rows)))
                      '() "Latest 1000 lines   n/p move   q return"))))))
         (when (for-all char-whitespace? (string->list line)) (error 'shell "Enter a shell command"))
-        (ctx 'process "Shell command" dir (list "/bin/sh" "-c" line) "" 120000 4194304 #f finish))))
+        (ctx 'process "Shell command" dir (list "/bin/sh" "-c" line)
+                     (ctx 'view 'read from to) 120000 4194304 #f finish))))
   (define (buffer-label ctx i)
     (format "~a ~a   ~a   ~a" (if (ctx 'dirty? i) "*" "-")
             (ctx 'buffer-name i) (ctx 'buffer-mode i) (ctx 'buffer-label i)))
@@ -138,6 +142,11 @@
       (command "project-dired" "Dired at Project Root" '#("C-x p D")
                (lambda (ctx) (ctx 'open-path (local-root ctx))))
       (command "project-shell-command" "Run Project Shell Command" '#("C-x p !") (shell-command #t))
+      (command "async-shell-command" "Run a background job in this buffer's directory." '#("M-&")
+        (lambda (ctx)
+          (parameterize ((project-override (ctx 'default-directory))) (ctx 'project 'shell))))
+      (command "shell-command-on-region" "Pipe the region to a shell command. With prefix replace it."
+               '#("M-|") (shell-command #f 'region))
       (command "shell-command" "Run Shell Command in Buffer Directory" '#("M-!") (shell-command #f))
       (command "project-any-command" "Run Command at Project Root"
                '#("C-x p o")

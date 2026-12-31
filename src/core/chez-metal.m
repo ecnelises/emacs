@@ -207,6 +207,23 @@ composition_anchor (NSTextView *view)
 @end
 
 @implementation CFMetalLayoutManager
+// TextKit creates a separate fragment after the last newline. There is
+// no character there to carry the Org body's first-line paragraph style.
+// Use the preceding paragraph's continuation margin for the empty row.
+- (void)setExtraLineFragmentRect:(NSRect)fragment usedRect:(NSRect)used
+                   textContainer:(NSTextContainer *)container
+{
+  NSUInteger n = self.textStorage.length;
+  if (n && container && [self.textStorage.string characterAtIndex:n - 1] == '\n')
+    {
+      NSParagraphStyle *style = [self.textStorage attribute:NSParagraphStyleAttributeName
+                                                   atIndex:n - 1 effectiveRange:NULL];
+      if (style.headIndent > 0)
+        used.origin.x = style.headIndent;
+    }
+  [super setExtraLineFragmentRect:fragment usedRect:used textContainer:container];
+}
+
 // TextKit splits on temporary style boundaries, but the glyph callback
 // supplies the underlying storage attributes. Resolve each run against
 // the actual layout, including bidirectional runs and fallback fonts.

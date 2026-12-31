@@ -25,7 +25,7 @@ FIXTURES = {
     "scroll-images": ("org", "#+STARTUP: inlineimages\n" +
                       ("正文 😀\n" * 110).join(f"[[file:preview{i}.png]]\n" for i in range(32))),
 }
-for action in ("motion", "scroll"):
+for action in ("motion", "edges", "scroll"):
     FIXTURES[action + "-org"] = ("org", "\n".join(["** TODO 测试 example project 😀 [#A] :tag:"] * 3500))
     FIXTURES[action + "-emoji"] = ("txt", "\n".join(["测试 example 😀 👩🏽‍💻 project"] * 3500))
     FIXTURES[action + "-daily"] = ("md", None)
@@ -138,7 +138,7 @@ def run(args, case, profile, level, renderer, trial):
             for i in range(32):
                 (home / f"preview{i}.png").write_bytes(png)
             env["CF_INPUT_IMAGES"] = "32"
-        if case.startswith(("motion-", "scroll-")):
+        if case.startswith(("motion-", "edges-", "scroll-")):
             env["CF_INPUT_MOTION"] = case.split("-")[0]
         if args.visible:
             env["CF_INPUT_VISIBLE"] = "1"
@@ -153,7 +153,7 @@ def run(args, case, profile, level, renderer, trial):
         settings, rows = values[0], values[1:]
         session = dict(case=case, profile=profile, level=level, renderer=renderer, trial=trial,
                        period_ms=args.period_ms, warmup=args.warmup, pairs=args.pairs,
-                       settings=settings, inputs=rows)
+                       settings=settings, inputs=rows, scroll_moves_point=scroll)
         validate(session, args.require_presentation)
         return session
 
@@ -173,11 +173,12 @@ def validate(session, require_presentation):
             or footprint[1] != max(footprint)):
         raise ValueError("invalid physical footprint samples")
     scroll = session["case"].startswith("scroll-")
-    motion = session["case"].startswith("motion-")
+    motion = session["case"].startswith(("motion-", "edges-"))
     for i, row in enumerate(rows):
         if row["id"] != i or (i and row["post_ns"] <= rows[i - 1]["post_ns"]):
             raise ValueError("unexpected input ID or posting order")
-        if scroll and (row["point"] != 0 or (row["top"] > 1) != (i % 2 == 0)
+        if scroll and ((row["point"] > 0) != (session.get("scroll_moves_point", False) and i % 2 == 0)
+                       or (row["top"] > 1) != (i % 2 == 0)
                        or row["arrival"] < row["change"] or row["moves"] < 1):
             raise ValueError("unexpected viewport or point")
         if motion and ((row["point"] > 0) != (i % 2 == 0)
@@ -220,7 +221,8 @@ def summarize(group):
     results["sample_span_seconds"] = [
         round((run["inputs"][-1]["post_ns"] - run["inputs"][2 * run["warmup"]]["post_ns"]) / 1e9, 3)
         for run in group]
-    actions = {"motion": ("C-e", "C-a"), "scroll": ("End", "Home")}
+    edges = ("C-End", "C-Home") if group[0].get("scroll_moves_point") else ("End", "Home")
+    actions = {"motion": ("C-e", "C-a"), "edges": ("End", "Home"), "scroll": edges}
     for i, action in enumerate(actions.get(group[0]["case"].split("-")[0], ("insert", "delete"))):
         rows = [row for run in group for row in run["inputs"][2 * run["warmup"] + i::2]]
         times = {key: stats(row[key] for row in rows if row.get(key, 0) > 0)
@@ -263,6 +265,8 @@ def replay(path, require_presentation):
             group = groups[spec]
             if run["trial"] != len(group) + 1:
                 raise ValueError("duplicate or missing round")
+            if group and run.get("scroll_moves_point", False) != group[0].get("scroll_moves_point", False):
+                raise ValueError("cannot pool viewport-only and point motion samples")
             if group and (run["period_ms"] != group[0]["period_ms"] or run["warmup"] != group[0]["warmup"]
                           or len(run["inputs"]) != len(group[0]["inputs"])):
                 raise ValueError("cannot pool sessions with different pacing or sample counts")

@@ -493,6 +493,11 @@ URL as its sole argument. HTTP hosts use ASCII names without user info.
 
 ### Indenting and joining lines
 
+With Org virtual indentation enabled, Cocoa places the caret at the body
+margin immediately after a final newline, even before you type the first
+character. The empty row and input method preedit use the same margin.
+This display adjustment adds no spaces to the file.
+
 Use `TAB` in prose or a source body to indent the line, and
 `C-M-\` to indent a selected region. `org-indent-block` and
 `org-indent-drawer` work on a complete element. `org-unindent-buffer`

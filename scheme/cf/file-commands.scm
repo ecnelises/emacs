@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf file-commands)
   (export file-commands)
-  (import (chezscheme) (cf interactive) (cf arguments) (cf files) (cf runtime))
+  (import (chezscheme) (cf interactive) (cf arguments) (cf orderless) (cf files) (cf runtime))
 
   ;; The file may have changed since the visitor opened it. Show the
   ;; current on-disk version here. The writer repeats its own checks.
@@ -37,6 +37,16 @@
                     ((#\d) (ask (difference (or (ctx 'disk-text i) "") (ctx 'buffer-text i))))
                     (else (ask "y save, n skip, ! all, . last, q stop, d diff. ")))))))))
 
+  (define (insert-buffer ctx)
+    (let*-values (((p m) (ctx 'selection))
+                  ((j) (ctx 'pick "Insert buffer"
+                            (orderless-filter (map (lambda (i) (cons (ctx 'buffer-name i) i))
+                                                   (ctx 'buffer-order)))))
+                  ((text) (ctx 'visible j)))
+      (ctx 'apply (vector (vector p p text)) p #f)
+      (ctx 'remember-mark (+ p (string-length text)))
+      (format "Inserted ~a characters" (string-length text))))
+
   (define (insert-file ctx)
     (let*-values (((p m) (ctx 'selection)) ((path) (ctx 'read-file "Insert file"))
                   ((s) (or (load-text path) (error 'insert-file "No such file")))
@@ -58,11 +68,22 @@
         (if global? (set-default! 'global-auto-revert-mode on?) (set-local! 'auto-revert-mode on?))
         (format "~aAuto Revert ~a" (if global? "Global " "") (if on? "on" "off")))))
   (define (file-commands)
+    (define (visit other? readonly?)
+      (lambda (ctx)
+        (ctx 'visit-file (ctx 'read-file (if readonly? "Find file read-only" "Find file other window"))
+             other? readonly?)))
     (define (clone other?)
       (lambda (ctx)
         (ctx 'clone-indirect
              (and (current-prefix-argument) (ctx 'prompt "Indirect buffer name: ")) #f other?)))
     (list
+      (session-command "insert-buffer" "Insert another buffer's accessible text." '#("C-x x i") insert-buffer)
+      (session-command "find-file-other-window" "Visit a file in another pane."
+        '#("C-x 4 f" "C-x 4 C-f") (visit #t #f))
+      (session-command "find-file-read-only-other-window" "Visit a file read-only in another pane."
+        '#("C-x 4 r") (visit #t #t))
+      (session-command "find-file-read-only" "Visit a file read-only."
+        '#("C-x x r") (visit #f #t))
       (counted-command "clone-indirect-buffer-other-window" "Edit the same text with an independent window and restriction."
         '#("C-x 4 c") (clone #t))
       (counted-command "clone-indirect-buffer" "Edit this text through a new indirect buffer." '#() (clone #f))

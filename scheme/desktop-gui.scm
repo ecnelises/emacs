@@ -476,7 +476,8 @@
                          (else
                           (case name
                             ((left C-b) "C-b") ((right C-f) "C-f")
-                            ((home C-a) "C-a") ((end C-e) "C-e")
+                            ((home end) (symbol->string name))
+                            ((C-a) "C-a") ((C-e) "C-e")
                             ((up C-p) "C-p") ((down C-n) "C-n")
                             ((page-up) "M-v") ((page-down) "C-v"))))))
       (view 'undo-boundary)
