@@ -305,8 +305,30 @@
     ;; dispose of a read-only page shown in another pane.
     (define (pane-command? name)
       (member name '("split-window" "split-window-below" "split-window-right"
-                     "other-window" "delete-window" "delete-other-windows"
+                     "windmove-left" "windmove-right" "windmove-up" "windmove-down"
+                     "other-window" "other-window-backward" "delete-window" "delete-other-windows"
                      "balance-windows" "winner-undo" "winner-redo")))
+    ;; Only the dashboard has a full session context. Other pages run
+    ;; their buttons in the restricted context below.
+    (define (home-command? name)
+      (let* ((entry (command name))
+             (group (and entry (> (vector-length (car entry)) 4) (vector-ref (car entry) 4))))
+        (or (member group '("View" "Window" "Help"))
+            (and (or (equal? group "Modes") (equal? name "evil-local-mode"))
+                 page-origin (workspace 'lookup page-origin))
+            (member name '("quit-editor" "save-some-buffers" "scratch-mode" "evil-mode" "evil-mixed-mode" "generate-new-buffer" "describe-bindings"
+                           "describe-build" "emacs-version" "org-version" "list-extensions"
+                           "list-packages" "load-bundled-package" "load-package" "reload-package"
+                           "unload-package" "which-key-mode" "xterm-mouse-mode" "term"
+                           "global-auto-revert-mode" "global-eldoc-mode" "global-hi-lock-mode"
+                           "global-whitespace-mode" "global-whitespace-newline-mode"
+                           "global-subword-mode" "global-superword-mode" "find-file-with-coding-system"
+                           "dired-other-window" "dired-jump-other-window"
+                           "find-file-other-window" "find-file-read-only" "find-file-read-only-other-window"
+                           "project-open-ssh" "project-list-builds" "project-root" "project-search"
+                           "project-remember-project" "project-forget-project" "project-remember-projects-under"
+                           "workbench-directory-search" "workbench-mail" "workbench-sidebar-find"
+                           "workbench-sidebar-refresh" "workbench-project-diagnostics")))))
     (define (allowed? name)
       (or (not (page-active?))
           (pane-command? name)
@@ -337,9 +359,7 @@
                          "bookmark-jump" "bookmark-bmenu-list" "list-bookmarks" "jump-to-register"
                          "magit-status" "magit-dispatch" "workbench-git-status" "project-vc-dir"
                          "renderer-status" "metal-mode"))
-          (and (eq? (active) 'home) (workspace 'untitled? (focused))
-               (let ((h (command name)))
-                 (and h (> (vector-length (car h)) 4) (equal? (vector-ref (car h) 4) "Modes"))))
+          (and (eq? (active) 'home) (home-command? name))
           (and (eq? (active) 'home)
                (member name '("workbench-search" "workbench-project-terminal"
                               "scheme-tutorial" "edit-user-init-file"
@@ -398,10 +418,10 @@
              (let-values (((root found?) (project-root (base))))
                (cond (found? (project 'file root))
                      (else (open! (read-visit! "Find file" #f))))))))
-        ;; A mode command from the startup dashboard targets its
-        ;; untitled document. Keep Workbench itself read-only.
-        ((and (eq? (active) 'home) (> (vector-length (car entry)) 4)
-              (equal? (vector-ref (car entry) 4) "Modes"))
+        ;; Use the document that opened Workbench for major mode changes.
+        ((and (eq? (active) 'home)
+              (or (equal? name "evil-local-mode")
+                  (and (> (vector-length (car entry)) 4) (equal? (vector-ref (car entry) 4) "Modes"))))
          (invoke-from-origin entry count))
         ((or (pane-command? name) (member name '("next-buffer" "previous-buffer" "proposal-append")))
          (invoke entry count))

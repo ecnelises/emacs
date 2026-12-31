@@ -11,7 +11,7 @@
           editor-server-alternatives! editor-server-candidates
           editor-remote-server! editor-remote-helper! editor-ssh-config! editor-tool editor-file-mode!
           editor-project! project-commands editor-format-on-save!
-          editor-mode! editor-interpreter! registered-modes mode-for-file mode-name mode-indent mode-comment current-edit-mode)
+          editor-mode! editor-interpreter! registered-modes mode-for-file matching-mode mode-name mode-indent mode-comment current-edit-mode)
   (import (chezscheme) (cf scope) (cf budget) (cf timing) (only (cf programs) make-program-finder))
 
   ;; Publish a complete profile only after loading and validation succeed.
@@ -101,6 +101,8 @@
                  ((or (>= i 4096) (char=? #\nul (string-ref text i))) #f)
                  (else (loop (+ i 1)))))))
   (define (mode-for-file path . prefix)
+    (or (apply matching-mode path prefix) plain))
+  (define (matching-mode path . prefix)
     (let* ((n (string-length path))
            (sample (and (pair? prefix) (delay (string->immutable-string ((car prefix))))))
            (detect (registry-interpreter live))
@@ -111,7 +113,7 @@
                                (let ((i (- n (string-length s))))
                                  (and (>= i 0) (string-ci=? s (substring path i n)))))))
                            (registry-modes live)))))
-      (if rule (cdr rule) plain)))
+      (and rule (cdr rule))))
 
   (define (editor-display! palette numbers color? font size han)
     (unless (and (memq palette '(system light dark solarized solarized-light solarized-dark))

@@ -366,11 +366,34 @@ The editor rejects conversions that lose information.
 
 `C-x b RET` offers `*scratch*` when the current file is the only
 buffer. Killing the final document also leaves a fresh scratch buffer.
-Scratch starts in Scheme mode. Other named buffers start in Fundamental
-mode and inherit the current local directory for opening and saving.
-Use `C-x 4 b` to switch or create in another window. `M-x rename-buffer`
-changes only the name, and `M-x generate-new-buffer` creates a unique
-name even if the original is already open.
+Scratch starts in Scheme mode by default. `M-x scratch-mode` opens or
+reuses the untitled `*scratch*` without clearing its contents and switches
+it to Lisp Interaction. Type `(+ 19 23)` and press `C-j` to insert
+`;; => 42`. This runs trusted Chez Scheme inside the editor. The dashboard
+scratch shortcut still honors `initial-major-mode`.
+
+Try `C-x b notes.org RET` or `C-x 4 b demo.py RET`. A new buffer inherits
+the local directory and uses the profile's filename and suffix rules
+without creating a file. Unmatched names use `default-major-mode`
+(Fundamental by default). `M-x generate-new-buffer` matches the requested
+name before adding a unique suffix such as `<2>`. Renaming alone keeps
+the mode. Use `M-x normal-mode` to detect it again.
+
+Existing profiles inherit this behavior. To port a Lisp Interaction
+`initial-major-mode` setting and a YAML entry from Elisp's `auto-mode-alist`,
+put the following after `(editor-defaults!)` and before `profile-serve` in
+`init.scm`. The bundled profile already imports `(cf hooks)`.
+
+```scheme
+(import (only (cf extensions) set-default!))
+(set-default! 'initial-major-mode 'lisp-interaction)
+(editor-mode! 'yaml '(".pipeline") "#" 2)
+```
+
+YAML highlights mapping keys, including quoted keys, nested mappings
+and keys in sequences. The built-in scanner works without a grammar.
+Both display paths use the Scheme key scanner, including when a
+Tree-sitter grammar is available.
 
 `C-x 4 c` opens an indirect buffer in the other window. Supply a prefix
 to name it. Use `M-x clone-indirect-buffer` in the current window.

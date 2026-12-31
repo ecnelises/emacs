@@ -7,6 +7,15 @@ and `user-lisp/workbench`. The command implementations live in [cf/](cf/).
 Use `C-c W` for the dashboard, `M-x` to find a command, `C-c , R` to
 reload the profile and `-Q` at startup to load the bundled profile.
 
+Change appearance directly on the dashboard with `M-x load-theme` or
+`C-c ; T` for the paired variant. View, window, help and selected project
+and package commands also work here. `M-x scratch-mode` opens a live
+[Scheme scratch buffer](DAILY.md). Major mode changes and `M-x evil-local-mode`
+target the document that opened Workbench. `M-x evil-mode` and
+`M-x evil-mixed-mode` toggle the session default for editable documents.
+[Mixed mode](EVIL.md#enabling-evil) keeps Emacs shortcuts in Insert. The dashboard remains
+read-only. No profile change is needed.
+
 From Workbench, press `l` to open the [editable lesson](EXTENSIONS.md#learn-scheme)
 or `i` for `edit-user-init-file`. This opens the active personal
 `init.scm`, its `init.ss` fallback or an explicit external
@@ -93,7 +102,7 @@ variables need new Scheme code.
 | `magit` | `C-x g` opens status. `C-x M-g` filters Git actions. |
 | `projectile` | `C-c p f` finds a file, `C-c p b` switches buffers, and `C-c p p` switches projects. |
 | `startup-support`, `workbench-core`, `workbench` | `(cf profile)` installs editing and language defaults. `C-c W` opens Workbench. `/` searches the combined list. `q` returns to the document. |
-| `editor-ui`, `focus-mode`, `themes/lacold-*` | `C-; t` chooses a theme, `C-; T` switches between paired variants, `C-; f` focuses text. Ten Lacold palettes, Solarized and system appearance are available. |
+| `editor-ui`, `focus-mode`, `themes/lacold-*` | `C-; t` chooses a theme, `C-; T` switches between paired variants, `C-; f` focuses text. Twelve Lacold palettes, Solarized and system appearance are available. |
 | `macos-keys`, `editor-tools` | [Movement and selection](KEYS.md), `C-c d` duplicate, undo/redo, contextual help and kill history share the Scheme command table. AppKit handles native input and pasteboard operations. |
 | `completion-stack`, `navigation-tools` | `M-s l` lines, `M-s r` project search, `M-g i` symbols, `M-g g` go to line, `M-g e` diagnostics. `C-.` lists context actions. `C-h B` searches bindings. |
 | `file-actions`, `file-tools` | [Find file](DAILY.md#opening-files-and-directories) completes paths. `C-x d` chooses a directory. `C-x C-j` locates the current file in [Dired](#files-and-git). `C-; b` toggles the sidebar. |
@@ -154,7 +163,7 @@ fresh top-level environment. Keep it out of version control.
 
 ```scheme
 (define config-dir (path-parent (absolute-path (car (command-line)))))
-(define workbench-theme 'lacold-blue-light)
+(define workbench-theme 'lacold-rainbow-light)
 (let ((local (path-build config-dir "custom.scm")))
   (when (file-exists? local) (load local)))
 (editor-theme! workbench-theme (path-build config-dir "theme.local"))
@@ -168,7 +177,9 @@ Use `(set! workbench-theme 'lacold-green-dark)` in `custom.scm` to set
 a local default. A recognized `CONFIG_THEME` overrides `theme.local`,
 which overrides this default. Omit the path from `editor-theme!` to keep
 interactive theme changes in memory. A modified or unsafe preference
-file is protected from replacement.
+file is protected from replacement. `M-x preview-theme` changes the
+live display without saving. `M-x reset-theme` restores the configured
+default and lets future changes to it take effect. See [user palettes](EXTENSIONS.md#user-palettes).
 
 Select options in one `editor-options!` call. `keep-selection` keeps the selection
 after `M-w`. Clipboard programs run on explicit terminal copy, cut
