@@ -16,6 +16,7 @@
                   (char-general-category ch) bytes (if (= bytes 1) "byte" "bytes")))))
   (define (mode-line-name mode)
     (let ((label (string-append (symbol->string mode)
+                                (if (buffer-value 'agent-mode #f) " Agent" "")
                                 (case (evil-state) ((emacs) " [E]") ((normal) " [N]") ((insert) " [I]") ((replace) " [R]") ((visual) " [V]") ((operator) " [O]")
                                   (else (cond ((assq (evil-state) (runtime-ref 'evil-states))
                                                => (lambda (r) (string-append " [" (cdr r) "]")))

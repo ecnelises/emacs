@@ -927,6 +927,70 @@ still match at delivery. Otherwise the editor drops the result.
 recent pending local tool. A successful profile reload stops pending
 tasks. Undo and cancellation cannot reverse external side effects.
 
+## Region proposal adapters
+
+[Codex and region proposals](DAILY.md#codex-and-region-proposals) are
+independent. Existing profiles need no changes. To migrate an Elisp
+`global-set-key` or a custom program path, use the following forms in
+`init.scm` after `(editor-defaults!)`. Choose free keys. The last form is
+only needed when the desktop cannot find the regular Codex executable.
+
+```scheme
+(import (cf hooks) (cf extensions))
+(global-set-key! "C-c J" 'codex-other-window)
+(minor-mode-set-key! 'agent-mode "C-c j" 'agent-plan-region)
+;; (editor-codex-server! "/path/to/codex" "app-server" "--stdio")
+```
+
+`M-x codex-mode` changes the major mode only. Use `M-x codex` to start
+the client. The program must speak the app-server protocol on standard
+input and output. A launcher script may also need its runtime on PATH.
+
+For a local experiment with no account or model, add these two adapters
+to the profile and reload with `C-c , R`. Try a lowercase selection.
+Ask for a plan with `C-c C-p`, then request the proposal with `C-c C-c`.
+After confirmation, the first program drafts an instruction. The second
+uppercases the selection when the plan contains `uppercase`.
+
+```scheme
+(editor-agent-tool! 'plan "python3" "-I" "-c"
+  "import json, sys
+x = json.load(sys.stdin)
+print(json.dumps(dict(plan='uppercase ' + x['instruction'])))")
+(editor-agent-tool! 'execute "python3" "-I" "-c"
+  "import json, sys
+x = json.load(sys.stdin)
+s = x['context']['text']
+print(json.dumps(dict(replacement=s.upper() if 'uppercase' in x['plan'] else s)))")
+```
+
+Each registration takes a program and literal arguments. Replace either
+program independently, or omit the planner and write the plan yourself.
+Each invocation reads one UTF-8 JSON object on stdin through EOF and
+writes one UTF-8 JSON object to stdout. Keep diagnostics off stdout.
+
+| Stage | Request | Only accepted response |
+| --- | --- | --- |
+| `plan` | `{"stage":"plan","instruction":"shorten","context":…}` | `{"plan":"Keep the first sentence."}` |
+| `execute` | `{"stage":"execute","plan":"Keep the first sentence.","context":…}` | `{"replacement":"Hello."}` |
+
+For example, `context` can be
+`{"mode":"text","point":9,"modified":false,"text":"Hello. Hi"}`.
+Point counts Unicode scalars from the start of the selection. Both stages
+use the same snapshot. The draft and response strings are limited to
+65536 characters, stdout to 512 KiB and each invocation to 120 seconds.
+An empty replacement proposes deletion. A new plan in the same source
+or switching off `agent-mode` revokes a pending plan. Changes to the
+source, its on-disk version or a pending draft invalidate results.
+
+**Trust the executable before configuring it.** It runs in the buffer
+directory with the user's process permissions and inherited environment.
+The protocol limits what Rev sends and accepts. It cannot confine the
+program's own file access or network traffic. Keep credentials out of
+the draft, output and command line. The editor supplies the target
+identity and offsets, rejects extra response fields and never evaluates
+returned code. Applying an already opened review is a separate user action.
+
 ## Typed model API
 
 New extensions should prefer the typed records exported from `(cf extensions)`

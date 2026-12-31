@@ -471,6 +471,25 @@ and ⌘V pastes. Control-C still interrupts the running program. ⌘B
 opens the buffer picker. The terminal uses the focused editor's theme
 and cursor shape. With `-nw`, use the host terminal's mouse selection.
 
+## Try an agent on a selection
+
+1. In a writable local file, run `M-x agent-mode`. The mode line adds
+   `Agent` and the source keeps its major mode. No tool starts.
+2. Select up to 65536 characters in the widened buffer. Use
+   `M-x agent-plan-region` and write an instruction or a plan.
+   `C-c C-v` previews the region and metadata. Press `q` to return.
+3. Optionally press `C-c C-p` to request a plan. Edit the result or
+   use `C-y` to bring in a plan from elsewhere, including a Codex reply.
+4. Press `C-c C-c` to request a replacement. Each stage asks before
+   sending the selected text, metadata and current draft to its configured
+   program. Stay in the plan until the response arrives. `C-g` cancels a
+   pending process. `C-c C-k` discards the plan.
+5. In `*Proposal*`, inspect the diff. Press `q` to reject it or
+   `C-c C-c` to apply it as one unsaved edit. `C-x u` undoes that edit.
+
+Both programs are optional and off by default. See the
+[adapter example and permission boundaries](EXTENSIONS.md#region-proposal-adapters).
+
 ## Offline manuals
 
 Use `C-h i` to browse the bundled Rev guides or `C-h r` for the editor

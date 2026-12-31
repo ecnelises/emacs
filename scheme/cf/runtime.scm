@@ -114,7 +114,7 @@
   (define (minor-modes)
     (cons* 'evil-mode 'subword-mode 'superword-mode 'abbrev-mode 'auto-fill-mode
            'delete-trailing-whitespace-mode 'whitespace-mode 'whitespace-newline-mode 'indent-bars-mode
-           'which-function-mode 'hi-lock-mode 'show-paren-mode 'eldoc-mode 'build-status-mode
+           'which-function-mode 'hi-lock-mode 'show-paren-mode 'eldoc-mode 'build-status-mode 'agent-mode
            (runtime-ref 'minors)))
   (define (validate name value)
     (define (control? c) (eq? 'Cc (char-general-category c)))
@@ -403,6 +403,8 @@
     (scope-binding! 'mode-values (major mode) name (cons name value)))
   (define (set-local! name value)
     (validate name value)
+    (when (and (eq? name 'agent-mode) (not value))
+      (kill-local-variable! 'agent-active-plan))
     (scope-binding! 'locals (here) name (cons name value)))
   (define (kill-local-variable! name)
     (scope-binding! 'locals (here) name #f))
@@ -421,6 +423,7 @@
           (list (cons 'display-line-numbers (display-default 1))
                 '(display-line-numbers-width . 1)
                 '(build-status-mode . #t)
+                '(agent-mode . #f)
                 (cons 'uniquify-buffer-name-style uniquify-default)
                 '(imenu-create-index-function . #f)
                 '(imenu-generic-expression)
