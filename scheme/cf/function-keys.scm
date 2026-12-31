@@ -14,6 +14,17 @@
     (let ((s (hashtable-ref encoded key #f))) (and s (string->utf8 s))))
 
   (do ((m 0 (+ m 1))) ((= m 8))
+    ;; In char mode, round-trip the modified cursor keys decoded by
+    ;; (cf tty) through the nested PTY, including the Shift aliases.
+    (when (positive? m)
+      (for-each
+        (lambda (name final)
+          (let ((key (string->symbol (string-append (vector-ref modifiers m) (symbol->string name))))
+                (seq (format "\x1b;[1;~a~a" (+ m 1) final)))
+            (hashtable-set! encoded key seq)
+            (when (and (= m 1) (memq name '(up down right left)))
+              (hashtable-set! encoded (string->symbol (format "shift-~a" name)) seq))))
+        '(up down right left home end) '(A B C D H F)))
     (do ((i 0 (+ i 1))) ((= i 12))
       (let* ((key (string->symbol (format "~aF~a" (vector-ref modifiers m) (+ i 1))))
              (modifier (if (zero? m) "" (format ";~a" (+ m 1))))

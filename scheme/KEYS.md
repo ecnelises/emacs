@@ -31,7 +31,9 @@ See [desktop editing](DAILY.md#win32-and-gtk) for mouse and menu actions.
 | Split below / right / select next pane | C-x 2 / C-x 3 / C-x o |
 | Close pane / keep only current pane | C-x 0 / C-x 1 |
 | Balance / undo layout / redo layout | C-c w b / C-c w u / C-c w r |
-| Workbench / terminal / Scheme REPL | C-c W / C-c t / C-c z z |
+| Workbench / full-screen terminal / Scheme REPL | C-c W / C-c t / C-c z z |
+| Terminal in another pane / new independent shell | C-x 4 t / C-u C-x 4 t |
+| Return from a terminal buffer / redraw shell | C-c C-z / C-c C-l |
 | Zoom in / out / reset | Ctrl+plus / Ctrl+minus / Ctrl+0 |
 
 Ctrl+C copies text selected with the mouse, Shift and the arrow keys,

@@ -173,8 +173,22 @@ fresh top-level environment. Keep it out of version control.
   (terminal-clipboard! "/usr/bin/pbcopy" "/usr/bin/pbpaste"))
 ```
 
-Use `(set! workbench-theme 'lacold-green-dark)` in `custom.scm` to set
-a local default. A recognized `CONFIG_THEME` overrides `theme.local`,
+To use adaptive Rainbow with Evil motions, Emacs Insert bindings
+and ordinary Emacs keys in Org, add these forms to `custom.scm`.
+They assume the `init.scm` above loads it before `editor-theme!`.
+
+```scheme
+(import (only (cf extensions) set-default! mode-default!))
+(set! workbench-theme 'lacold-rainbow-auto)
+(set-default! 'evil-mode #t)
+(set-default! 'evil-disable-insert-state-bindings #t)
+(mode-default! 'org 'evil-initial-state 'emacs)
+```
+
+Reload with `C-c , R` and use `M-x reset-theme` to clear an older
+saved override. See [adaptive themes](DAILY.md#display-and-input)
+for platform support. Replace `lacold-rainbow-auto` with
+`lacold-green-dark` for a fixed theme. A recognized `CONFIG_THEME` overrides `theme.local`,
 which overrides this default. Omit the path from `editor-theme!` to keep
 interactive theme changes in memory. A modified or unsafe preference
 file is protected from replacement. `M-x preview-theme` changes the

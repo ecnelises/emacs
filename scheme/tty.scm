@@ -13,7 +13,18 @@
 (import (cf terminal-buffers) (cf term) (only (cf org-speed) org-speed-entry) (cf kmacro) (cf isearch) (cf arguments) (cf editing) (cf rectangle) (only (cf motion) word-range)
         (only (cf navigator) call-with-project-scan sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-index sidebar-row-label sidebar-row-path)
         (only (cf coding) electric-key? electric-char?))
-(import (only (cf development) windows-host?) (cf tty-graphics))
+(import (only (cf development) windows-host?) (cf tty-graphics)
+        (only (cf palette) update-system-theme!))
+
+;; COLORFGBG ends in the background index. Use the conventional dark
+;; and light terminal backgrounds without querying the keyboard stream.
+(let ((hint (getenv "COLORFGBG")))
+  (when hint
+    (let loop ((i (string-length hint)))
+      (if (or (zero? i) (char=? (string-ref hint (- i 1)) #\;))
+          (let ((bg (string->number (substring hint i (string-length hint)))))
+            (when (memv bg '(0 1 2 3 4 5 6 8)) (update-system-theme! #t)))
+          (loop (- i 1))))))
 
 ;; Only a directly attached byte-stream terminal owns the keyboard stack.
 ;; Windows reads native console events. A daemon can change clients.
@@ -1343,8 +1354,10 @@
                                            (not (eq? key 'execute))
                                            s)))
                                => (lambda (s)
-                                    (let ((bytes (term-key->bytes key)))
-                                      (when bytes (term-send! s bytes)))
+                                    (if (and (pair? key) (eq? (car key) 'paste))
+                                        (term-paste! s (cdr key))
+                                        (let ((bytes (term-key->bytes key)))
+                                          (when bytes (term-send! s bytes))))
                                     (set! message "")))
                               (else (set! drag #f) (set! last-click #f)
                                     (if (pages 'page) (page-key key) (step key))))

@@ -530,6 +530,9 @@
           ((eq? name 'mark) #vu8(0))
           ((eq? name 'escape) #vu8(27))
           ((and shift? (eq? name 'tab)) (term-key->bytes 'backtab))
+          ((and (or ctrl? shift?) (memq name '(left right up down home end)))
+           (term-key->bytes
+             (string->symbol (string-append (if ctrl? "C-" "") (if shift? "S-" "") (symbol->string name)))))
           (else (term-key->bytes name))))
   (define (paste-terminal! s)
     (let ((n (paste-text #f)))

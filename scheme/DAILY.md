@@ -1390,6 +1390,19 @@ Light by default. Lacold 0.2.0 includes Rainbow, Blue, Green, Orange,
 Pink and Purple in light and dark. Legacy `light` and `dark` still
 select Blue in existing profiles. See [user palettes](EXTENSIONS.md#user-palettes)
 for defining themes, previewing and resetting them.
+
+Use `M-x auto-theme` to follow the host's appearance with the current
+Lacold or Solarized family. Other themes switch to Rainbow Auto.
+On macOS, Cocoa updates open windows on idle after composition ends.
+The terminal uses the background index in `COLORFGBG` at startup
+and falls back to light without a hint. Other graphical hosts use
+the light variant. A fixed theme or manual toggle suspends automatic
+switching. Run `auto-theme` to resume. System changes never rewrite
+`theme.local`. To make this the default in a personal profile, use
+`(editor-theme! 'lacold-rainbow-auto)` or select the pair with
+`M-x load-theme RET lacold-rainbow-auto RET`. A configured preference
+file stores the pair name, so it can reopen in either appearance.
+
 Use `M-x load-theme RET solarized-dark RET` or `M-x solarized-light`
 without a profile. `C-c ; T` switches between paired light and dark themes. The bundled
 profile remembers a manual choice in `~/.chez-editor/theme.local`
@@ -2722,11 +2735,19 @@ See the [Org and input method checks](METAL.md#chinese-input-on-macos).
 
 For a terminal that behaves like an ordinary buffer (split panes, `C-x o`,
 `C-x b`, `C-s` scrollback search), run `M-x term` (`ansi-term` or `vterm`).
-Use `C-u M-x term` for a second terminal in the same directory. In char mode
+Use `C-x 4 t` (`term-other-window`) to put a terminal in another pane.
+It splits a single pane or selects the existing terminal for this
+directory. Press `C-c C-z` to return to the document you came from.
+The shell keeps running. Use `C-u C-x 4 t` or `C-u M-x term` for a
+second independent terminal in the same directory. In char mode
 ordinary keys go straight to the PTY while `C-x`, `C-c` and `M-x` stay with
 the editor. Use `C-c C-j` for read-only line mode, `C-c C-k` to resume char
 mode, `C-c C-c` to send Ctrl-C, `C-c C-x` for Ctrl-X, `C-c C-d` for EOF,
-`C-c C-y` to paste, and `C-x k` to close the buffer and kill its process.
+`C-c C-l` to send Ctrl-L for a redraw, `C-c C-y` to paste from the kill
+ring, and `C-x k` to close the buffer and kill its process. Cocoa
+Command-V and terminal bracketed paste respect the child application's
+paste mode. A shell without bracketed paste may execute pasted lines
+immediately. Modified arrow keys go to the PTY in char mode.
 The legacy full-screen terminal (`C-x p s` / `⌘4`) remains available.
 
 On macOS both the `term` buffer in char mode and the full-screen

@@ -53,6 +53,7 @@ cat >>"$dir/.ui.scm" <<'SCM'
 (import (cf extensions))
 (when (getenv "CF_UI_EVIL")
   (set-default! 'evil-mode #t)
+  (evil-define-key! 'normal "B" 'auto-theme)
   (evil-define-key! 'normal "Q" 'solarized-dark)
   (evil-define-key! 'normal "K" 'reset-theme))
 (when (getenv "CF_UI_EDIT")

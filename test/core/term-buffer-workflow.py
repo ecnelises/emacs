@@ -13,15 +13,18 @@ with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     doc = root / "note.txt"
     function_keys = b"\x1bOP\x1b[23;2~\x1b[24;5~"
+    modified = b"\x1b[1;5D\x1b[1;2C\x1bb\x1bf\x1b\x7f"
+    paste = b"\x1b[200~" + "中文\nabc".encode() + b"\x1b[201~"
+    expected = function_keys + modified + paste
     (root / "keys.py").write_text(f"""import os, termios, tty
 old = termios.tcgetattr(0)
 try:
     tty.setraw(0)
-    print("keys-ready", flush=True)
+    print("\\x1b[?2004hkeys-ready", flush=True)
     keys = bytearray()
-    while len(keys) < {len(function_keys)}:
+    while len(keys) < {len(expected)}:
         keys.extend(os.read(0, 1))
-    print(keys.hex(), flush=True)
+    print("\\x1b[?2004l" + keys.hex(), flush=True)
 finally:
     termios.tcsetattr(0, termios.TCSANOW, old)
 """)
@@ -47,7 +50,7 @@ finally:
         send(b"printf 'buf-%s\\n' ok\r", b"buf-ok")
         send(b"python3 keys.py\r", b"keys-ready")
         # The child receives F1, Shift+F11 and Ctrl+F12 in char mode.
-        send(b"\x1b[11~\x1b[23;2~\x1b[24;5~", function_keys.hex().encode())
+        send(b"\x1b[11~\x1b[23;2~\x1b[24;5~" + modified + paste, expected.hex().encode())
         # ANSI color/style sequences flow through VT into buffer decorations.
         colored = send(b"printf '\\033[31;1mRED-%s\\033[0m\\n' ANSI\r", b"RED-ANSI")
         assert b"\x1b[1m" in colored or b"\x1b[38;" in colored, colored[-400:]
@@ -77,5 +80,20 @@ finally:
         send(b"\x18k", b"Buffer closed")
         send(b"\x181", b"One pane")
         check(b"", "!hello", doc)
+
+    # A split terminal keeps its process and remembers the originating
+    # document. A prefix allocates a second shell, even in the same folder.
+    with editor(doc, "main", "(import (cf runtime)) (set-default! 'evil-mode #t)") as (send, check):
+        send(b"\x184t", b"Term char mode")
+        send(b"export REVTEST=first; printf 'ready-%s\\n' one\r", b"ready-one")
+        send(b"\x03\x1a", b"Returned to source")
+        check(b"i!\x07", "!main")
+        send(b"\x184t", b"Switched to terminal buffer")
+        send(b"printf 'session-%s\\n' $REVTEST\r", b"session-first")
+        send(b"\x03\x1a", b"Returned to source")
+        send(b"\x15\x184t", b"Term char mode")
+        send(b"printf 'new-%s\\n' ${REVTEST:-fresh}\r", b"new-fresh")
+        send(b"\x03\x1a", b"Returned to source")
+        check(b"A?\x07", "!main?")
 
 print("Terminal buffer workflow passed")

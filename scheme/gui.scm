@@ -15,7 +15,8 @@
 
 (import (only (cf org-speed) org-speed-entry) (only (cf org-typing) org-input-line?) (only (cf text-flow) writing-mode?) (cf kmacro) (cf isearch) (cf arguments))
 (import (cf terminal-buffers) (cf term))
-(import (cf timing))
+(import (cf timing) (only (cf palette) update-system-theme!))
+(define system-dark (foreign-procedure "cf_gui_system_dark" () int))
 (import (only (cf navigator) call-with-project-scan))
 (define term-session (foreign-procedure "cf_gui_term_mode" (unsigned) void))
 (define page-mode (foreign-procedure "cf_gui_page_mode" (int) void))
@@ -426,7 +427,7 @@
     (unless (memv action '(12 19 37 45 59)) (argument 'clear))
     (unless (memv action '(12 50 51)) (dismiss!))
     (unless (or (memv action '(12 37 45)) (>= action 100)) (ring 'reset))
-    (when (and console-size (not (memv action '(12 39 40 48 49)))) (hide-terminal))
+    (when (and console-size (not (memv action '(12 39 40 48 49 67)))) (hide-terminal))
     ;; AppKit delivers selection changes (7) before a queued click (54).
     ;; Acknowledge the range even when the buffer is read-only.
     (when (and (pages 'page) (< action 100)
@@ -455,11 +456,17 @@
        (when (= -1 (terminal-scroll! (if (= action 48) 1 -1)))
          (terminal-input! (string->utf8 (if (= action 48) "\x1b;[5;2~" "\x1b;[6;2~")))))
       ((51) (set! hint (project 'cycle-suggestion 1)) (report (or hint "")))
-      ((40)
+      ((66)
        (let ((s (workspace 'auxiliary slot)))
-         (cond (console-size (terminal-input! (payload-bytes (field 4))))
-               ((and (not (pages 'page)) (term-char-mode? s))
-                (term-send! s (payload-bytes (field 4)))))))
+         (when (and (not (pages 'page)) (term-char-mode? s))
+           (term-paste! s (payload (field 4))))))
+      ((40 67)
+       (let ((s (workspace 'auxiliary slot))
+             (bytes (if (= action 67) (term-key->bytes (string->symbol (payload (field 4))))
+                        (payload-bytes (field 4)))))
+         (when bytes
+           (cond (console-size (terminal-input! bytes))
+                 ((and (not (pages 'page)) (term-char-mode? s)) (term-send! s bytes))))))
       ((2 35)
        (let ((msg
                (cond ((pages 'page) (pages 'call "save-buffer"))
@@ -472,6 +479,8 @@
       ((36) (let ((result (life 'save-all))) (show) (report result)))
       ((12)
        (workspace 'idle)
+       ;; Cocoa defers idle work until marked text has been committed.
+       (when (update-system-theme! (positive? (system-dark))) (show))
        (show-key-hints!)
        (when (and (not console-size) (not (pages 'page)) (positive? (scrolled?)))
          (refresh-visible!))
@@ -750,7 +759,9 @@
   (life 'stop))
 
 (dynamic-wind
-  (lambda () (when (zero? (open-gui)) (error 'gui "requires the AppKit main thread")))
+  (lambda ()
+    (when (zero? (open-gui)) (error 'gui "requires the AppKit main thread"))
+    (update-system-theme! (positive? (system-dark))))
   (lambda ()
     (call-with-editor-view (cons edit handlers)
                            initial session))

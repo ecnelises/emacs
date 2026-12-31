@@ -1882,6 +1882,17 @@ font_weight (int weight)
     }
 }
 
+// Query the application, since an editor window may have a fixed palette.
+int
+cf_gui_system_dark (void)
+{
+  @autoreleasepool
+    {
+      return [[NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
+        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+    }
+}
+
 // Display settings never modify the Scheme document or its undo state.
 void
 cf_gui_appearance (int pane, int theme, int numbers, const char *family, int size, const char *han,
@@ -3066,6 +3077,17 @@ cf_gui_next (unsigned char *result)
                 continue;
               }
           }
+        // Forward modified navigation as symbolic keys. Scheme encodes
+        // the same terminal sequences for both kinds of PTY.
+        if (documentKey && (host.terminal || (host.termSession && !host.pendingKey
+                                               && host.window.firstResponder == v))
+            && !(mods & NSEventModifierFlagCommand)
+            && (mods & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift))
+            && ((event.keyCode >= 123 && event.keyCode <= 126)
+                || event.keyCode == 115 || event.keyCode == 119))
+          return publish_key (modified_key (event, (mods & NSEventModifierFlagControl) != 0,
+                                             (mods & NSEventModifierFlagOption) != 0,
+                                             (mods & NSEventModifierFlagShift) != 0), result, 67);
         if (host.terminal && documentKey)
           {
             BOOL cmd = (event.modifierFlags & NSEventModifierFlagCommand) != 0;
@@ -3102,11 +3124,18 @@ cf_gui_next (unsigned char *result)
             && !v.hasMarkedText && !host.terminal)
           {
             BOOL ctrl = (event.modifierFlags & NSEventModifierFlagControl) != 0;
+            if (editorCommand && host.termSession && [key isEqualToString:@"v"])
+              {
+                NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
+                if (text) return publish_key (text, result, 66);
+                continue;
+              }
             if (editorCommand && [key isEqualToString:@"+"]) return 46;
             if (host.suggestion && event.keyCode == 48 && !ctrl
                 && !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagOption)))
               return event.modifierFlags & NSEventModifierFlagShift ? 51 : 50;
-            if (event.keyCode == 53 || (ctrl && [key isEqualToString:@"g"])) return 47;
+            if ((event.keyCode == 53 || (ctrl && [key isEqualToString:@"g"]))
+                && (!host.termSession || host.pendingKey)) return 47;
             BOOL option = (event.modifierFlags & NSEventModifierFlagOption) != 0;
             BOOL shift = (event.modifierFlags & NSEventModifierFlagShift) != 0;
             BOOL command = (event.modifierFlags & NSEventModifierFlagCommand) != 0;

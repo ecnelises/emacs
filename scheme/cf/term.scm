@@ -79,14 +79,30 @@
          ((page-down) (string->utf8 "\x1b;[6~"))
          ((delete) (string->utf8 "\x1b;[3~"))
          ((backtab) (string->utf8 "\x1b;[Z"))
+         ((C-delete) (string->utf8 "\x1b;[3;5~"))
+         ((cancel escape) #vu8(27))
+         ((M-DEL) #vu8(27 127))
+         ((M-RET) #vu8(27 13))
+         ((M-SPC) #vu8(27 32))
+         ((copy) #vu8(27 119))
+         ((yank-pop) #vu8(27 121))
+         ((meta-search) #vu8(27 115))
+         ((meta-goto) #vu8(27 103))
          ((return) #vu8(13))
          ((tab) #vu8(9))
          ((backspace) #vu8(127))
-         (else (function-key-bytes key))))))
+         (else
+          (or (function-key-bytes key)
+              (and (symbol? key)
+                   (let ((name (symbol->string key)))
+                     (and (= 3 (string-length name)) (string=? "M-" (substring name 0 2))
+                          (string->utf8 (string #\x1b (string-ref name 2))))))))))))
 
   (define (term-send! s bytes)
     (when (and (term-state? s) (not (term-state-exited? s)) (> (bytevector-length bytes) 0))
-      (send-id (term-state-id s) bytes (bytevector-length bytes))))
+      (let ((result (send-id (term-state-id s) bytes (bytevector-length bytes))))
+        (when (zero? result) (error 'term "Terminal closed or input queue full"))
+        result)))
 
   (define (term-close-buffer! s)
     (when (and (term-state? s) (not (term-state-exited? s)))
@@ -125,16 +141,25 @@
       ("C-c C-c" . term-send-interrupt)
       ("C-c C-x" . term-send-ctrl-x)
       ("C-c C-d" . term-send-eof)
+      ("C-c C-l" . term-send-clear)
+      ("C-c C-z" . term-switch-to-source)
       ("C-c C-y" . term-paste)))
 
   (define (open-term ctx)
     (open-terminal-buffer! ctx (canonical-dir (ctx 'buffer-directory (ctx 'slot))) #f))
 
   (define (open-terminal-buffer! ctx dir kind)
-    (open! ctx dir kind #f #f))
+    (open! ctx dir kind (source-id ctx) #f #f))
+
+  (define (source-id ctx)
+    (let ((s (ctx 'auxiliary)))
+      (if (term-state? s) (term-state-origin s) (ctx 'buffer-id (ctx 'slot)))))
+
+  (define (open-other ctx)
+    (open! ctx (canonical-dir (ctx 'buffer-directory (ctx 'slot))) #f (source-id ctx) #f #t))
 
   (define (open-inferior-buffer! ctx dir mode argv input)
-    (open! ctx dir (cons mode argv) (ctx 'buffer-id (ctx 'slot)) input))
+    (open! ctx dir (cons mode argv) (ctx 'buffer-id (ctx 'slot)) input #f))
 
   (define (switch-to-source ctx)
     (let* ((origin (term-state-origin (state ctx)))
@@ -143,11 +168,11 @@
       (ctx 'jump slot #f)
       "Returned to source"))
 
-  (define (open! ctx dir kind origin input)
+  (define (open! ctx dir kind origin input other?)
     (define (activate s message)
-      (if origin
+      (when origin (term-state-origin-set! s origin))
+      (if (pair? kind)
           (begin
-            (term-state-origin-set! s origin)
             (when input
               (unless (positive? (term-send! s input)) (error 'term "REPL input queue full")))
             "REPL   C-c C-z return to source   C-c C-j line mode   C-x k close")
@@ -157,24 +182,26 @@
       (cond
         (existing
          (let ((s (ctx 'auxiliary existing)))
-           (ctx 'jump existing #f)
+           (if (and other? (not (= existing (ctx 'slot))))
+               (ctx 'other-buffer existing)
+               (ctx 'jump existing #f))
            (activate s "Switched to terminal buffer")))
         (else
          (let*-values (((cols rows) (values 80 24))
                        ((cwd argv) (terminal-command dir kind))
                        ((id) (start-id cwd cols rows argv (bytevector-length argv))))
            (when (zero? id) (error 'term "Cannot open terminal PTY"))
-           (let ((s (make-term-state id (string->immutable-string dir) kind 'char #f cols rows origin))
-                 (local (if origin (cons '("C-c C-z" . term-switch-to-source) keys) keys)))
+           (let ((s (make-term-state id (string->immutable-string dir) kind 'char #f cols rows origin)))
              (let-values (((text pt) (term-snapshot id)))
                (parameterize ((auxiliary-directory cwd))
                  (guard (e (else (term-close-buffer! s) (raise e)))
-                   (ctx 'make-auxiliary (buffer-name dir kind) text s local #t pt 'term)))
+                   (ctx (if other? 'make-auxiliary-other 'make-auxiliary)
+                        (buffer-name dir kind) text s keys #t pt 'term)))
                (ctx 'follow
                  (lambda (fresh)
                    (store! (fresh 'buffer-id (fresh 'slot)) (fresh 'stamp) (fresh 'view 'scope)
                            (term-marks id) '())
-                   (activate s "Term char mode   C-c C-j line mode   C-x k close"))))))))))
+                   (activate s "Term char mode   C-c C-z return   C-c C-j line mode   C-x k close"))))))))))
 
   (define (line-mode ctx)
     (let ((s (state ctx)))
@@ -281,7 +308,10 @@
       (cmd "term" "Open an interactive terminal buffer." open-term)
       (cmd "ansi-term" "Open an interactive terminal buffer." open-term)
       (cmd "vterm" "Open an interactive terminal buffer." open-term)
-      (cmd "term-switch-to-source" "Switch back to the source buffer of this REPL." switch-to-source)
+      (session-command "term-other-window" "Open a terminal in another pane. A prefix starts a new shell."
+                       '#("C-x 4 t") open-other)
+      (cmd "term-switch-to-source" "Return to the source of this terminal or REPL." switch-to-source)
+      (cmd "term-send-clear" "Send Ctrl-L to redraw the terminal." (send-byte 12))
       (cmd "term-line-mode" "Switch terminal buffer to read-only line mode." line-mode)
       (cmd "term-char-mode" "Switch terminal buffer to interactive char mode." char-mode)
       (cmd "term-send-interrupt" "Send Ctrl-C to the terminal process." (send-byte 3))

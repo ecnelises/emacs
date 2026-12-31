@@ -2,7 +2,7 @@
 ;; Built-in themes are immutable templates. Profile definitions live in
 ;; the staged runtime, never in the process-wide table.
 (library (cf palette)
-  (export editor-theme! define-theme! theme-names current-theme choose-theme!
+  (export editor-theme! define-theme! theme-names current-theme choose-theme! update-system-theme!
           theme-appearance theme-rgb theme-tty theme-accents theme-paper?)
   (import (chezscheme) (cf hooks) (cf files) (cf lacold-themes)
           (only (cf scope) runtime-ref runtime-set! scope-binding!)
@@ -12,7 +12,23 @@
                   string number function keyword blue teal purple ochre magenta green indigo red))
   (define builtins
     (append '(system) (map car lacold-themes) '(solarized-light solarized-dark)))
-  (define (theme-names) (append builtins (map car (reverse (runtime-ref 'user-themes)))))
+  ;; Keep the selected pair in the profile and on disk. Only resolve
+  ;; it to a concrete palette at display time, including during preview.
+  (define automatic
+    (map (lambda (family)
+           (map (lambda (suffix) (string->symbol (format "~a-~a" family suffix)))
+                '(auto light dark)))
+         '(lacold-rainbow lacold-blue lacold-green lacold-orange lacold-pink lacold-purple solarized)))
+  (define (theme-names)
+    (append builtins (map car automatic) (map car (reverse (runtime-ref 'user-themes)))))
+  (define dark? #f)
+  (define (update-system-theme! dark)
+    (and (not (eq? dark? dark))
+         (begin (set! dark? dark)
+                (and (assq (current-theme) automatic) #t))))
+  (define (resolve name)
+    (let ((pair (assq name automatic)))
+      (if pair (if dark? (caddr pair) (cadr pair)) name)))
   (define choices (make-eq-hashtable))
   (define (solarized? name) (memq name '(solarized-light solarized-dark)))
   (define (pack rgb)
@@ -57,7 +73,7 @@
       ((solarized) 'solarized-light)
       (else name)))
   (define (lookup name)
-    (or (hashtable-ref choices (canonical name) #f)
+    (or (hashtable-ref choices (resolve (canonical name)) #f)
         (cond ((assq name (runtime-ref 'user-themes)) => cdr) (else #f))))
   (define (current-theme)
     (let ((name (canonical (vector-ref (display-options) 0))))
@@ -99,6 +115,7 @@
                  (for-all (lambda (c) (or (char-alphabetic? c) (char-numeric? c) (memv c '(#\- #\_))))
                           (string->list (symbol->string name)))
                  (not (hashtable-contains? choices (canonical name)))
+                 (not (assq name automatic)) (not (assq parent automatic))
                  base (not (eq? parent 'system)) (not (eq? name parent))
                  (list? overrides) (for-all (lambda (r) (and (pair? r) (memq (car r) slots))) overrides))
       (error 'define-theme! "Expected a new name, a color theme and a list of slot/color pairs"))
@@ -179,6 +196,9 @@
     (define labels (list->vector (map symbol->string names)))
     (define choice
       (cond ((solarized? op) op)
+            ((eq? op 'auto-theme)
+             (cond ((find (lambda (row) (memq current row)) automatic) => car)
+                   (else 'lacold-rainbow-auto)))
             ((eq? op 'reset-theme)
              (let ((fallback (runtime-ref 'theme-fallback)))
                (if (lookup fallback) (canonical fallback) 'system)))
@@ -187,7 +207,7 @@
                   (orderless-filter (map cons (vector->list labels) names))))
             ((eq? op 'theme)
              (list-ref names (ctx 'choose "Theme" labels (- (length names) (length (memq current names))))))
-            (else (paired current))))
+            (else (paired (resolve current)))))
     (let* ((writer (theme-writer))
            (status (cond ((eq? op 'preview-theme) " (preview)")
                          (writer (writer (if (eq? op 'reset-theme) 'default choice)))

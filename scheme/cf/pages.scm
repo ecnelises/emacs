@@ -319,7 +319,7 @@
             (member name '("quit-editor" "save-some-buffers" "scratch-mode" "evil-mode" "evil-mixed-mode" "generate-new-buffer" "describe-bindings"
                            "describe-build" "emacs-version" "org-version" "list-extensions"
                            "list-packages" "load-bundled-package" "load-package" "reload-package"
-                           "unload-package" "which-key-mode" "xterm-mouse-mode" "term"
+                           "unload-package" "which-key-mode" "xterm-mouse-mode" "term" "term-other-window"
                            "global-auto-revert-mode" "global-eldoc-mode" "global-hi-lock-mode"
                            "global-whitespace-mode" "global-whitespace-newline-mode"
                            "global-subword-mode" "global-superword-mode" "find-file-with-coding-system"

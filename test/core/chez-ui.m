@@ -1786,7 +1786,23 @@ checkEvilReplace (void)
             case 11:
               if (![v.string isEqual:@"a😀c"]) return;
               REQUIRE (!w.documentEdited);
-              NSLog (@"Evil Replace commit, restore, undo, theme reset and Visual arrow passed");
+              // Change just the test application's appearance. A fixed
+              // palette must stay light until the user selects Auto.
+              NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+              break;
+            case 12:
+              REQUIRE ([v.backgroundColor isEqual:initialBackground]);
+              key (w, @"B", 11, NSEventModifierFlagShift);
+              break;
+            case 13:
+              if ([v.backgroundColor isEqual:initialBackground]) return;
+              REQUIRE ([v.string isEqual:@"a😀c"] && !w.documentEdited);
+              NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+              break;
+            case 14:
+              if (![v.backgroundColor isEqual:initialBackground]) return;
+              REQUIRE ([v.string isEqual:@"a😀c"] && !w.documentEdited);
+              NSLog (@"Evil Replace, Visual arrows, undo and live light/dark theme switching passed");
               exit (0);
             }
           ++step;
@@ -1822,13 +1838,11 @@ checkMixedPanes (void)
         if (![v.string hasPrefix:@"** Notes"]) return;
         [w setContentSize:NSMakeSize (960, 720)];
         key (w, @"x", 7, ctrl);
-        key (w, @"2", 19, 0);
-        key (w, @"x", 7, NSEventModifierFlagOption);
+        key (w, @"4", 21, 0);
+        key (w, @"t", 17, 0);
         break;
       case 1:
-        if (!v.isFieldEditor) return;
-        [v insertText:@"term" replacementRange:v.selectedRange];
-        key (w, @"\r", 36, 0);
+        if (v.editable || ![w.title containsString:@"term"]) return;
         break;
       case 2:
         if (v.editable || ![w.title containsString:@"term"]) return;
@@ -1864,8 +1878,8 @@ checkMixedPanes (void)
         NSLog (@"Terminal preedit stayed local, cancel and two UTF-8 commits passed");
         [preedit setMarkedText:@"pending" selectedRange:NSMakeRange (7, 0)
              replacementRange:preedit.selectedRange];
-        key (w, @"x", 7, ctrl);
-        key (w, @"o", 31, 0);
+        key (w, @"c", 8, ctrl);
+        key (w, @"z", 6, ctrl);
         break;
       case 7:
         if (v == term || ![v.string hasPrefix:@"** Notes"]) return;
@@ -2022,11 +2036,24 @@ checkMixedPanes (void)
              replacementRange:preedit.selectedRange];
         key (w, @"]", 30, NSEventModifierFlagCommand);
         break;
-      default:
+      case 23:
         if ([v.string containsString:@"你好"] || !find (v, @"ChezTerminalInput")) return;
         REQUIRE (v == term && !preedit.superview && !preedit.string.length);
         REQUIRE (![v.string containsString:@"pending"] && ![find (v, @"ChezTerminalInput") hasMarkedText]);
         NSLog (@"Two PTYs reused one pane without sharing preedit");
+        preedit = find (v, @"ChezTerminalInput");
+        [preedit insertText:@"stty raw -echo; printf 'nav-%s\\r\\n' ready; dd bs=1 count=13 2>/dev/null | od -An -tx1 | tr -d '[:space:]'; stty sane\r"
+           replacementRange:preedit.selectedRange];
+        break;
+      case 24:
+        if (![v.string containsString:@"nav-ready"]) return;
+        key (w, @"\uf702", 123, ctrl | NSEventModifierFlagFunction);
+        key (w, @"\uf703", 124, NSEventModifierFlagShift | NSEventModifierFlagFunction);
+        key (w, @"\033", 53, 0);
+        break;
+      default:
+        if (![v.string containsString:@"1b5b313b35441b5b313b32431b"]) return;
+        NSLog (@"Modified arrows and Escape reached the PTY");
         [timer invalidate];
         key (w, @"q", 12, NSEventModifierFlagCommand);
         return;

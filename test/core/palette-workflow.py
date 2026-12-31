@@ -93,6 +93,23 @@ with tempfile.TemporaryDirectory(prefix="palette ") as tmp:
     with session(root, source, CHEZ_EDITOR_STATE=str(state), CONFIG_THEME="solarized-light") as step:
         assert b"\x1b[48;5;230m" in step(b"", b"C-x C-s save")
         assert (state / "theme.local").read_text() == "solarized-dark\n"
+    # Auto persists the pair. Changing the host background resolves the
+    # same preference to different palettes without touching theme.local.
+    auto = root / "auto"
+    with session(root, source, CHEZ_EDITOR_STATE=str(auto), COLORFGBG="15;0", COLORTERM="truecolor") as step:
+        step(b"", b"C-x C-s save")
+        screen = step(b"\x1bxauto-theme\r", b"Theme lacold-rainbow-auto")
+        assert b"\x1b[48;2;30;31;32m" in screen
+        step(b"\x1bxpreview-theme\rsolarized-light\r", b"Theme solarized-light (preview)")
+        assert (auto / "theme.local").read_text() == "lacold-rainbow-auto\n"
+    with session(root, source, CHEZ_EDITOR_STATE=str(auto), COLORFGBG="0;15", COLORTERM="truecolor") as step:
+        assert b"\x1b[48;2;247;247;247m" in step(b"", b"C-x C-s save")
+        assert (auto / "theme.local").read_text() == "lacold-rainbow-auto\n"
+        step(b"\x03;T", b"Theme lacold-rainbow-dark")
+        step(b"\x1bxload-theme\rsolarized-auto\r", b"Theme solarized-auto")
+    with session(root, source, CHEZ_EDITOR_STATE=str(auto), COLORFGBG="15;default;0") as step:
+        assert b"\x1b[48;5;234m" in step(b"", b"C-x C-s save")
+        step(b"\x03;T", b"Theme solarized-light")
     # Theme definitions are part of the staged profile. Failed reloads
     # preserve the old colors and a preview never touches the state file.
     custom = (scheme / init.name).read_text() + """

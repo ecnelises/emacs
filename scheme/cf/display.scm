@@ -114,7 +114,7 @@
     (define (default name index)
       (cond ((assq name (runtime-ref 'defaults)) => cdr) (else (vector-ref options index))))
     (case op
-      ((theme toggle load-theme preview-theme reset-theme solarized-light solarized-dark) (choose-theme! ctx op))
+      ((theme toggle load-theme auto-theme preview-theme reset-theme solarized-light solarized-dark) (choose-theme! ctx op))
       ((font) (frame-font! ctx options))
       ((weight)
        (let ((weight (ctx 'pick "Font weight"
