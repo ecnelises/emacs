@@ -631,7 +631,11 @@
       (if (and (at i) (char-whitespace? (at i))) (skip (+ i step) step) i))
     (define left (skip (- a 1) -1))
     (define before (at left))
-    (define after (at (skip b 1)))
+    ;; A name on the next line is weak evidence for a declaration.
+    ;; Keep the local hint consistent across viewport boundaries.
+    (define after
+      (let loop ((i b))
+        (if (memv (at i) '(#\space #\tab)) (loop (+ i 1)) (at i))))
     (define (member-call?)
       (or (eqv? before #\.) (and (eqv? before #\>) (eqv? (at (- left 1)) #\-))))
     (define (upper-name?)

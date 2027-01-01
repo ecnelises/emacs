@@ -213,6 +213,9 @@
   (let-values (((defs refs issue) (language-index 'cpp s "find")))
     (check (equal? refs (list (find-string s "find" 0))) refs)
     (check (equal? defs (syntax-definitions data)) defs)))
+(let ((spans (syntax-styles (analyze-source 'cpp "f?Zirst\nsecond\n"))))
+  (check (not (exists (lambda (v) (= (vector-ref v 2) type-face))
+                      (vector->list spans))) spans))
 ;; LSP modifier positions come from the server, not the client legend.
 (let ((legend (json-object "tokenTypes" '#("method" "class" "parameter" "macro" "function")
                            "tokenModifiers" '#("deprecated" "definition" "declaration")))
