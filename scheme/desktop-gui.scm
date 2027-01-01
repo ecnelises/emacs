@@ -14,7 +14,9 @@
         (cf editor) (cf daily) (cf editing) (cf motion) (cf interactive) (cf registry)
         (cf orderless) (cf desktop-picker) (cf panes) (cf pages) (cf project)
         (cf lifecycle) (cf isearch)
-        (only (cf minibuffer) pick-initial-query pick-initial-index pick-result!)
+        (only (cf dired) dired-entry-at?)
+        (only (cf minibuffer) pick-initial-query pick-initial-index pick-result!
+              pick-preview-enabled? pick-highlight!)
         (only (cf navigator) call-with-project-scan)
         (cf kmacro) (cf term) (only (cf terminal) terminal-live? terminal-close-all!)
         (only (cf mode-line) mode-line-name mode-line-caption)
@@ -62,6 +64,7 @@
 ;; Keep the same native entry (including any IME preedit) when the
 ;; results arrive. A submitted query waits for its first matching row.
 (define scan-picker (make-parameter #f))
+(define picker-redraw (make-parameter void))
 (call-with-project-scan
   (lambda (title run)
     (call-with-desktop-picker (string-append title "   C-g cancel")
@@ -73,6 +76,7 @@
 ;; Native dialogs only display the current candidates. Ask the Scheme
 ;; matcher again after every edit, including a final IME commit on Return.
 (define (pick title candidates . options)
+  (define preview? (pick-preview-enabled? options))
   (define complete (and (pair? options) (eq? (car options) 'command) (cadr options)))
   (define literal (and (pair? options) (eq? (car options) 'literal) (cadr options)))
   (define (show publish select-row initial)
@@ -81,7 +85,8 @@
                     ((n) (vector-length choices)))
         (publish labels total)
         (let select ((index (pick-initial-index options query n)))
-          (let*-values (((action size i) (select-row query index))
+          (when (pick-highlight! options choices index) ((picker-redraw)))
+          (let*-values (((action size i) (select-row query index preview?))
                         ((input) (payload size)))
             (cond ((and literal (= action 4) (not (string=? input ""))) (literal input))
                   ((not (string=? input query))
@@ -232,7 +237,10 @@
       ((scroll-peer) (apply scroll-peer! view pane-viewport args))
       (else #f)))
   (define-values (dispatch search ring)
-    (make-invoker run workspace view selection (lambda () slot) prompt confirm choose pick project
+    (make-invoker run workspace view selection (lambda () slot) prompt confirm choose
+                  (lambda args
+                    (parameterize ((picker-redraw show!)) (apply pick args)))
+                  project
                   (lambda () base-handlers) pages geometry quoted-key))
   (define isearch (make-isearch workspace view selection (lambda () slot)))
   (define life
@@ -339,8 +347,10 @@
                                         highlights parens)))
              (outline (and (eq? (major) 'org) (org-layout-for slot)))
              (issues (and (memv numbers '(1 2)) (project 'build-marks slot)))
+             (highlight-line (and active? (eq? (major) 'dired)
+                                  (dired-entry-at? (workspace 'auxiliary slot) p) line))
              (next (list (id) (view 'stamp slot) (view 'scope) top height slice spans folds
-                         active? whitespace bar-step outline issues)))
+                         active? whitespace bar-step outline issues highlight-line)))
         (unless (equal? (pane-state-frame s) next)
           (begin-rows)
           (do ((v top (+ v 1))) ((>= v stop))
@@ -365,8 +375,9 @@
                    (faces (row-faces spans from to)))
               (when (zero? (set-row i from b preview (bytevector-length preview)
                                     faces (div (bytevector-length faces) 12)
-                                    ;; Fold, whitespace, 14 bits of virtual indent, diagnostic, 5 bits of bar spacing.
+                                    ;; Fold, whitespace, virtual indent, diagnostic, bar spacing and current entry.
                                     (+ (* 16 (min 8192 pad)) (* marks 2) (if folded? 1 0)
+                                       (if (eqv? highlight-line i) (bitwise-arithmetic-shift-left 1 25) 0)
                                        (if (and (= from a) (zero? hidden))
                                            (bitwise-arithmetic-shift-left bar-step 20) 0)
                                        (if issues (bitwise-arithmetic-shift-left (hashtable-ref issues i 0) 18) 0))))

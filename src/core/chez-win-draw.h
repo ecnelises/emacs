@@ -70,7 +70,7 @@ class EditorSurface
   std::optional<CaretFrame> painted;
 
   Canvas &canvas;
-  std::array<Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>, 19> inks;
+  std::array<Microsoft::WRL::ComPtr<ID2D1SolidColorBrush>, desktop::Palette::count> inks;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> font;
   std::vector<Row> rows;
   desktop::RowBatch<Row> staged;

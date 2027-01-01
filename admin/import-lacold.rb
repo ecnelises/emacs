@@ -14,6 +14,7 @@ File.open(target, "w") do |io|
   io.puts "(library (cf lacold-themes)", "  (export lacold-themes)", "  (import (chezscheme))"
   io.puts "  (define lacold-themes", "    '("
   themes.each do |t|
+    next if t.color == "rainbow" # Imported from the current VS Code extension.
     rgb = [t.fg, t.bg, t.caret, t.selection, t.muted, t.line_nr, t.red,
            t.syntax_color(:string, t.fg), t.syntax_color(:number, t.fg),
            t.syntax_color(:function, t.fg), t.syntax_color(:keyword, t.primary),

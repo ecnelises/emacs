@@ -610,7 +610,10 @@ EditorSurface::paint_pane (HWND window, bool selected, bool caret_only)
       auto &row = rows[i];
       decorate (row);
       bool focused = selected && active && *active == i;
-      if (focused)
+      if (row.current_entry)
+        fill ({0, y, dims.width, std::min (bottom, y + row_height)},
+              blend (paper, D2D1::ColorF (colors[3]), 0.72f));
+      else if (focused)
         fill ({numbers ? gutter () : 0, y, dims.width, std::min (bottom, y + row_height)},
               blend (paper, ink, 0.045f));
       if (numbers && numbers != 3 && !caret_only)

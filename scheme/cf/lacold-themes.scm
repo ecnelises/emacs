@@ -56,10 +56,4 @@
       (lacold-purple-dark 2
         #xcacbcc #x1e1f20 #xa18bcf #x493c5d #x6c6e70 #x4f5256 #xd57171 #xcacbcc #xcacbcc #xcacbcc #xa18bcf
         #xa18bcf #x75a7af #xa18bcf #xd58446 #xcca643 #x71a482 #xad9bcb #xd57171)
-      (lacold-rainbow-light 1
-        #x46484a #xf7f7f7 #x356f9f #xd8e8ec #x878a8d #xaeb1b3 #xaa4949 #x2f7653 #x9a4d16 #x3f747d #x6f55a3
-        #x356f9f #x4d7d86 #x705b9d #x9d5419 #x7e6000 #x2f7653 #x3874ac #xa64050)
-      (lacold-rainbow-dark 2
-        #xcacbcc #x1e1f20 #x75a7af #x344a4f #x6c6e70 #x4f5256 #xd57171 #x75ac8d #xd78a50 #x75a7af #xa18bcf
-        #x75a7af #x75a7af #xa18bcf #xd58446 #xcca643 #x75ac8d #x6899c2 #xd97a86)
       )))

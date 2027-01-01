@@ -37,7 +37,9 @@ keeps interactive changes in memory.
 ~~~scheme
 (import (cf palette))
 (define-theme! 'ink-light 'lacold-rainbow-light
-  '((background . "#FAFAF6") (keyword . #x704596)))
+  '((background . "#FAFAF6") (keyword . #x704596)
+    (function . "#477500") (method . "#1F7329")
+    (type . "#006E83") (parameter . "#B44909") (macro . "#365DA8")))
 (define-theme! 'ink-dark 'lacold-rainbow-dark
   '((keyword . "#DCBEFF")))
 (editor-theme! 'ink-light)
@@ -50,10 +52,16 @@ other than `system`. Built-ins and aliases are reserved. Use names ending
 in `-light` and `-dark` for pairing. Available slots are `foreground`,
 `background`, `cursor`, `selection`, `comment`, `gutter`, `error`,
 `string`, `number`, `function`, `keyword`, `blue`, `teal`, `purple`,
-`ochre`, `magenta`, `green`, `indigo` and `red`. `(theme-names)` lists
+`ochre`, `magenta`, `green`, `indigo`, `red`, `method`, `type`,
+`parameter` and `macro`.
+Existing profiles inherit the new colors from the parent theme.
+To keep both kinds of calls the same color, give `function` and `method`
+the same value. `(theme-names)` lists
 choices and `(current-theme)` reads the active name.
 
-`M-x load-theme` replaces the whole palette and saves its name if
+`M-x load-theme` previews the highlighted palette as you browse.
+`C-g` restores the original theme, including an Auto setting.
+`RET` applies the selected palette and saves its name if
 configured. It runs no theme code, stacks no faces and leaves fonts and
 editing settings alone. `M-x preview-theme` only changes the live display.
 `M-x reset-theme` restores the profile default immediately and writes
@@ -63,8 +71,12 @@ writes. A conflicting external edit prevents the save. Profile reload
 (`C-c , R`) also discards a preview. These guarantees cover palette
 changes. A user's own Scheme code can have separate side effects.
 
-To refresh the bundled source table, run
-`ruby admin/import-lacold.rb ~/Developer/lacold-theme` and rebuild.
+To refresh the bundled palettes from unpacked VS Code extensions, run
+`python3 admin/import-vscode-themes.py "$LACOLD_EXTENSION" "$CATPPUCCIN_EXTENSION"`
+with the Lacold 0.3.2 and Catppuccin 3.19.0 extension directories.
+Use `ruby admin/import-lacold.rb "$LACOLD_020_SOURCE"` for legacy palettes.
+Rebuild after either command. If a new built-in name conflicts with
+a profile's `define-theme!`, rename the custom theme and its references.
 The packaged editor uses the generated Scheme table directly.
 
 ## Learn Scheme

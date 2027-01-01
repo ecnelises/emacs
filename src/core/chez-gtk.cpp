@@ -698,6 +698,7 @@ struct Dialog
   GtkWidget *list = nullptr;
   GtkWidget *matches = nullptr;
   bool updating = false;
+  bool preview = false;
   bool scanning = false;
   int pending = GTK_RESPONSE_NONE;
 
@@ -804,6 +805,10 @@ struct Dialog
     g_signal_connect (list, "row-activated", G_CALLBACK (+[] (GtkTreeView *, GtkTreePath *,
                                                               GtkTreeViewColumn *, Dialog *d) {
       d->respond (GTK_RESPONSE_OK);
+    }), this);
+    g_signal_connect (gtk_tree_view_get_selection (GTK_TREE_VIEW (list)), "changed",
+                      G_CALLBACK (+[] (GtkTreeSelection *, Dialog *d) {
+      if (d->preview && !d->updating && d->index () >= 0) d->respond (highlight_pick);
     }), this);
     g_signal_connect (entry, "changed", G_CALLBACK (+[] (GtkEditable *, Dialog *d) {
       if (!d->updating) d->respond (edit_pick);
@@ -913,9 +918,10 @@ cf_desktop_pick_model (PickerReader reader, size_t count, size_t total)
 
 // Return on edits as well as acceptance. Scheme owns filtering and history.
 int
-cf_desktop_pick (const char *query, int selected, uint8_t *fields)
+cf_desktop_pick (const char *query, int selected, bool preview, uint8_t *fields)
 {
   auto &d = *picker;
+  d.preview = preview;
   d.updating = true;
   if (std::strcmp (query, d.text ()))
     {

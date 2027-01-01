@@ -461,6 +461,32 @@ composition_anchor (NSTextView *view)
     }];
 }
 
+- (void)drawBackgroundForGlyphRange:(NSRange)glyphs atPoint:(NSPoint)origin
+{
+  CFMetalTextView *view = (CFMetalTextView *)self.textContainers.firstObject.textView;
+  if ([view isKindOfClass:CFMetalTextView.class] && view.highlightedLinePosition
+      && view.highlightedLinePosition <= self.textStorage.length + 1)
+    {
+      NSRange line = [view.string lineRangeForRange:NSMakeRange (view.highlightedLinePosition - 1, 0)];
+      NSRange visible = NSIntersectionRange (glyphs,
+        [self glyphRangeForCharacterRange:line actualCharacterRange:NULL]);
+      if (visible.length)
+        {
+          NSRect first = [self lineFragmentRectForGlyphAtIndex:visible.location effectiveRange:NULL];
+          NSRect last = [self lineFragmentRectForGlyphAtIndex:NSMaxRange (visible) - 1 effectiveRange:NULL];
+          NSRect rect = NSUnionRect (first, last), viewport = view.visibleRect;
+          rect.origin.x = NSMinX (viewport);
+          rect.origin.y += origin.y;
+          rect.size.width = NSWidth (viewport);
+          NSColor *accent = view.selectedTextAttributes[NSBackgroundColorAttributeName]
+            ?: NSColor.selectedTextBackgroundColor;
+          NSColor *color = [view.backgroundColor blendedColorWithFraction:0.72 ofColor:accent] ?: accent;
+          [self fillBackgroundRectArray:&rect count:1 forCharacterRange:line color:color];
+        }
+    }
+  [super drawBackgroundForGlyphRange:glyphs atPoint:origin];
+}
+
 - (void)fillBackgroundRectArray:(const NSRect *)rects count:(NSUInteger)count
               forCharacterRange:(NSRange)range color:(NSColor *)color
 {
@@ -850,6 +876,13 @@ static int requested = -1;
   if (_emphasizeCaret == value) return;
   _emphasizeCaret = value;
   [self setNeedsDisplayInRect:self.visibleRect];
+}
+
+- (void)setHighlightedLinePosition:(NSUInteger)position
+{
+  if (_highlightedLinePosition == position) return;
+  _highlightedLinePosition = position;
+  [self setNeedsDisplayInRect:self.visibleRect avoidAdditionalLayout:YES];
 }
 
 - (void)setCursorStyle:(NSInteger)value

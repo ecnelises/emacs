@@ -30,6 +30,8 @@ void CFCompositionMoved (NSTextView *client);
 // An emphasized insertion site stays visible while the view retains
 // first responder, including across changes of key window.
 @property (nonatomic) BOOL emphasizeCaret;
+// One-based UTF-16 position, or zero for no highlighted line.
+@property (nonatomic) NSUInteger highlightedLinePosition;
 @property (nonatomic) BOOL captureDraft;
 @property (nonatomic) NSInteger cursorStyle; // 0 bar, 1 outlined box, 2 horizontal bar
 - (void)applyRendererMode;

@@ -99,6 +99,7 @@
 (define mini-keys (foreign-procedure "cf_gui_mini_keys" (int) void))
 (define mini-path (foreign-procedure "cf_gui_mini_path" () void))
 (define project-exchange (make-parameter #f))
+(define picker-redraw (make-parameter void))
 (define (with-minibuffer title run)
   (define previous "")
   (define (exchange label input labels i total)
@@ -150,6 +151,7 @@
         (let*-values (((labels targets total) (search query))
                       ((n) (vector-length labels)) ((size) (min n 8)))
           (let select ((index (pick-initial-index initial query n)))
+            (when (pick-highlight! initial targets index) ((picker-redraw)))
             (let* ((start (min (- n size) (max 0 (- index 4))))
                    (rows (make-vector size)))
               (do ((k 0 (+ k 1))) ((= k size))
@@ -619,7 +621,10 @@
           text))))
   (define-values (invoke search ring)
     (make-invoker run workspace view selection (lambda () slot) prompt
-                  confirm choose pick project
+                  confirm choose
+                  (lambda args
+                    (parameterize ((picker-redraw show)) (apply pick args)))
+                  project
                   (lambda () base-handlers) pages pane-geometry quoted-key))
   (define life (make-lifecycle root workspace view (lambda () slot) project pages ring edit
                                (lambda (next) (set! base-handlers next) (sync-commands!))))

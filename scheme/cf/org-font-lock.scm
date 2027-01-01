@@ -309,15 +309,18 @@
               (hashtable-set! memo key value)
               (set! cost (+ cost (string-length line)))
               value))))
+    ;; Use the language's syntax colors inside source blocks. Honor
+    ;; explicit Org overrides from profiles that styled these runs.
     (define (code text mode face)
-      (let ((runs (syntax-styles (analyze-source mode text))))
-        (map (lambda (v)
-               (vector (vector-ref v 0) (vector-ref v 1)
-                       (case (vector-ref v 2)
-                         ((1) (face 'org-keyword)) ((2) (face 'org-value))
-                         ((3) (face 'org-comment)) ((4) (face 'org-verbatim))
-                         ((5) (face 'org-block)) (else (face 'red)))))
-             (vector->list runs))))
+      (map (lambda (v)
+             (let* ((style (vector-ref v 2))
+                    (key (case style
+                           ((1) 'org-keyword) ((2) 'org-value) ((3) 'org-comment)
+                           ((4) 'org-verbatim) ((5) 'org-block) ((6) 'red) (else #f))))
+               (cond ((assq key styles) =>
+                      (lambda (entry) (vector (vector-ref v 0) (vector-ref v 1) (cdr entry))))
+                     (else v))))
+           (vector->list (syntax-styles (analyze-source mode text)))))
     (lambda (text offset overrides . region)
       (let ((dir (syntax-grammar-directory 'org)))
         (unless (and (eq? styles overrides) (equal? dir grammars))

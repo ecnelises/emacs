@@ -9,7 +9,7 @@
     (define open (foreign-procedure "cf_desktop_pick_begin" (string) int))
     (define close (foreign-procedure "cf_desktop_pick_end" () void))
     (define model (foreign-procedure "cf_desktop_pick_model" (uptr size_t size_t) int))
-    (define wait (foreign-procedure "cf_desktop_pick" (string int u8*) int))
+    (define wait (foreign-procedure "cf_desktop_pick" (string int boolean u8*) int))
     (define labels '#())
     ;; A callback may allocate and collect while the native dialog is
     ;; running. Pin the entry and reply storage through dialog teardown.
@@ -31,8 +31,8 @@
       (set! labels rows)
       (when (zero? (model (foreign-callable-entry-point reader) (vector-length labels) total))
         (error 'gui "Cannot display picker results")))
-    (define (select query index)
-      (let ((action (wait query index fields)))
+    (define (select query index preview?)
+      (let ((action (wait query index preview? fields)))
         (when (zero? action) (error 'gui "Cancelled"))
         (values action (bytevector-s64-native-ref fields 0) (bytevector-s64-native-ref fields 8))))
     (dynamic-wind

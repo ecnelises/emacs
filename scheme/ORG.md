@@ -20,7 +20,10 @@ Headlines use eight colors, starting again at level nine. Tags, task
 states, priorities, checkboxes, table rows, progress cookies, dates and
 planning labels have separate faces. Property drawers distinguish their
 boundaries, keys and values. Directives such as `#+TITLE:` are
-case-insensitive. The title text has its own face.
+case-insensitive. The title text has its own face. Rev maps the
+theme's eight accents to heading levels. In Lacold Rainbow these use
+the macro, type, number, parameter, keyword, function, cursor and
+error colors in order.
 
 Use `*bold*`, `/italic/`, `_underline_`, `+strike+`, `~code~` and
 `=verbatim=` on one line. Text can touch Chinese characters on either
@@ -30,7 +33,10 @@ terminal needs support for the corresponding ANSI styles.
 
 Completed source blocks within a 65,536-character scan, including the
 closing marker, reuse the syntax scanner for common languages including
-Scheme, C++, Python, Rust and shell. Both delimiters can be offscreen.
+Scheme, C++, Python, Rust and shell. Tokens use the same palette slots
+as in standalone source files. Explicit overrides of `org-keyword`,
+`org-value`, `org-comment`, `org-verbatim`, `org-block` and `red` still
+take precedence for the corresponding tokens. Both delimiters can be offscreen.
 Highlighting never executes code. Longer blocks, unrecognized languages
 and unfinished blocks use a single face. An incomplete drawer does not
 disable highlighting on the rest of the file.

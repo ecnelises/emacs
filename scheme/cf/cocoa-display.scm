@@ -5,7 +5,7 @@
   (export make-cocoa-display)
   (import (chezscheme) (cf runtime) (cf hooks) (cf display) (cf decorations) (cf timing)
           (cf inline) (cf org-inline) (cf org-layout) (only (cf source) find-string) (cf org-table-guide) (only (cf term) term-char-mode?)
-          (only (cf mode-line) mode-line-guides)
+          (only (cf mode-line) mode-line-guides) (only (cf dired) dired-entry-at?)
           (cf rectangle) (only (cf syntax) syntax-issue syntax-grammar-directory))
 
   ;; Only text layout and style inputs determine whether spans can be
@@ -63,6 +63,7 @@
     (define table-guides (foreign-procedure "cf_gui_table_guides" (int string string) void))
     (define reveal-caret (foreign-procedure "cf_gui_reveal_caret" (int int) void))
     (define input-state (foreign-procedure "cf_gui_input_state" (int int int int int) void))
+    (define highlight-line (foreign-procedure "cf_gui_highlight_line" (int size_t) void))
     (define set-marks (foreign-procedure "cf_gui_whitespace_marks" (int int) void))
     (define styles (foreign-procedure "cf_gui_styles" (int int u8* int iptr iptr iptr iptr) void))
 
@@ -304,6 +305,9 @@
           (let ((info (view 'line-at point)))
             (line-numbers id style (buffer-value 'display-line-numbers-width)
                           (+ 1 (vector-ref info 0)) (vector-ref info 1))))
+      (highlight-line id (if (and focused? (eq? mode 'dired)
+                                  (dired-entry-at? (workspace 'auxiliary slot) point))
+                             (+ 1 (view 'to-utf16 (vector-ref (view 'line-at point) 2))) 0))
       (unless (and old (eq? issues (snapshot-issues old))) (send-issues id issues))
       ;; The key chooser has released its field editor by this point.
       ;; Hand focus back after installing the draft, its header and folds.

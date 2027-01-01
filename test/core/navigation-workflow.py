@@ -12,6 +12,19 @@ home = b"\x03W"
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
+    entries = root / "entries"
+    entries.mkdir()
+    (entries / "a.txt").touch()
+    (entries / "b.txt").touch()
+    with editor(root / "origin.txt", "", initial=entries, greeting=b"Dired   ~/entries") as (send, _):
+        screen = send(b"nD", b"Type yes")
+        assert re.search(rb"\x1b\[7m[^\x1b]*b\.txt +\x1b\[0m", screen), screen
+        assert b'Move 1 file(s) to .rev-trash? ("b.txt")' in screen, screen
+        send(b"yes\r", b"Moved 1 files")
+        assert (entries / "a.txt").exists() and not (entries / "b.txt").exists()
+
+with TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
     source = root / "origin.txt"
     folder = root / "docs 中文"
     sub = folder / "subfolder"

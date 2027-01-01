@@ -14,7 +14,7 @@ def evaluate(form, expected):
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
-    color = b"\x1b[38;5;61mint"
+    color = b"\x1b[38;5;161mint"
     toggle = b"\x03;s"
     source = "int value = 42;\n" * 4096
     assert len(source) == 65536
@@ -25,6 +25,19 @@ with TemporaryDirectory() as tmp:
         assert color in send(toggle, b"Syntax colors on")
         check(undo, source)
         assert color in send(b"\x1b>", b"  4097:1  ")
+    # The viewport lexer must keep C++ calls colored inside function
+    # bodies, including qualified names and explicit template arguments.
+    source = ("namespace sample {\n" + "// filler\n" * 7200
+              + "void Writer::emit() {\n  ns::combine(table.find(x), ptr->read<Vec<int>>());\n}\n}\n")
+    with editor(root / "calls.cpp", source, COLORTERM="truecolor") as (send, check):
+        frame = send(b"\x1b>", b"7206:1")
+        for name in (b"emit", b"combine"):
+            assert b"\x1b[38;2;71;117;0m" + name in frame, name
+        for name in (b"find", b"read"):
+            assert b"\x1b[38;2;31;115;41m" + name in frame, name
+        dark = send(b"\x03;T", b"Theme lacold-rainbow-dark")
+        assert b"\x1b[38;2;167;204;105mcombine" in dark
+        assert b"\x1b[38;2;138;201;144mread" in dark
     # Walk into a comment starting thousands of lines above the visible
     # group, remove the opener, then undo across the cached checkpoints.
     source = "/* 😀\n" + "ignored content\n" * 5000 + "int inside;\n*/\nint outside;\n"
@@ -175,56 +188,56 @@ with TemporaryDirectory() as tmp:
         assert b"* TODO " in plain and b"\x1b[38;5;" not in plain
         frame = send(toggle, b"Syntax colors on")
         for index, fragment in (
-            (25, "日程📖"), (25, "* "), (30, "** Two"), (97, "*** Three"),
-            (130, "**** Four"), (125, "***** Five"), (28, "****** Six"),
-            (61, "******* Seven"), (160, "******** Eight"), (97, "#+Title:"),
-            (61, ":PROPERTIES:"), (30, ":ID:"), (61, ":END:"),
-            (160, "TODO"), (130, "[#A]"), (28, "[X]"), (130, "DEADLINE:"),
+            (61, "日程📖"), (61, "* "), (24, "** Two"), (97, "*** Three"),
+            (130, "**** Four"), (161, "***** Five"), (64, "****** Six"),
+            (67, "******* Seven"), (131, "******** Eight"), (97, "#+Title:"),
+            (67, ":PROPERTIES:"), (24, ":ID:"), (67, ":END:"),
+            (131, "TODO"), (130, "[#A]"), (64, "[X]"), (130, "DEADLINE:"),
         ):
             assert f"\x1b[1m\x1b[38;5;{index}m{fragment}".encode() in frame, fragment
-        for fragment in ("38;5;125m:group:项目:", "38;5;28mABC", "1m*加粗*",
-                         "3m/italic/", "4m_line_", "9m+strike+", "38;5;28m~code~",
-                         "38;5;130m=mono=", "4m\x1b[38;5;25m[[file:abc][link]]",
-                         "38;5;61m[1/2]", "38;5;97m<2026-12-20 Sun>",
-                         "38;5;30m* pseudo *no*"):
+        for fragment in ("38;5;161m:group:项目:", "38;5;64mABC", "1m*加粗*",
+                         "3m/italic/", "4m_line_", "9m+strike+", "38;5;64m~code~",
+                         "38;5;130m=mono=", "4m\x1b[38;5;61m[[file:abc][link]]",
+                         "38;5;67m[1/2]", "38;5;97m<2026-12-20 Sun>",
+                         "38;5;24m* pseudo *no*"):
             assert f"\x1b[{fragment}\x1b[0m".encode() in frame, fragment
         changed = evaluate("(define-face! 'org-tag 'teal 'italic)", b"=> org-tag")
-        assert "\x1b[3m\x1b[38;5;30m:group:项目:".encode() in changed
+        assert "\x1b[3m\x1b[38;5;24m:group:项目:".encode() in changed
         dark = send(b"\x03;T", b"Theme lacold-rainbow-dark")
         assert b"\x1b[1m\x1b[38;5;80m** Two" in dark
         check(b"", fixture)
     with editor(path, "#+begin_example\n** Child\n#+end_example\n") as (send, check):
         # A change on a preceding line invalidates the cached lexical state.
-        assert b"\x1b[1m\x1b[38;5;30m * Child" in send(b"!", b"1:2")
+        assert b"\x1b[1m\x1b[38;5;24m * Child" in send(b"!", b"1:2")
         restored = send(undo, b"1:1")
-        assert b"\x1b[38;5;30m** Child" in restored and b"\x1b[1m\x1b[38;5;30m** Child" not in restored
+        assert b"\x1b[38;5;24m** Child" in restored and b"\x1b[1m\x1b[38;5;24m** Child" not in restored
     with editor(path, "#+BEGIN_SRC python :results silent\nprint('Hi') # *not emphasis*\n"
                       "#+END_SRC\n*real* 2*3*4 snake_case_more \\*escaped* *unfinished\n"
                       ":PROPERTIES:\n** Still visible\n") as (send, check):
         send(toggle, b"Syntax colors off")
         frame = send(toggle, b"Syntax colors on")
-        assert b"\x1b[38;5;28m'Hi'" in frame and b"# *not emphasis*" in frame
+        assert b"\x1b[38;5;94m'Hi'" in frame and b"# *not emphasis*" in frame
         assert b"2*3*4 snake_case_more \\*escaped* *unfinished" in frame
-        assert b"\x1b[1m\x1b[38;5;30m * Still visible" in frame
+        assert b"\x1b[1m\x1b[38;5;24m * Still visible" in frame
     with editor(path, "* Intro\n" + "lorem 字 🙂\n" * 55000 + "** Last\n") as (send, check):
-        assert b"\x1b[1m\x1b[38;5;30m * Last" in send(b"\x1b>", b"55003:1")
-        assert b"\x1b[1m\x1b[38;5;25m* Intro" in send(b"\x1b<", b"1:1")
+        assert b"\x1b[1m\x1b[38;5;24m * Last" in send(b"\x1b>", b"55003:1")
+        assert b"\x1b[1m\x1b[38;5;61m* Intro" in send(b"\x1b<", b"1:1")
     # Both delimiters are outside the paint window. Language coloring in
     # the middle of the block must survive a local edit and undo.
     source = ("#+BEGIN_SRC Python\r\n" + "print('value')\r\n" * 1450
               + "print('Target')\r\n" + "print('x')\r\n" * 950 + "#+END_SRC\r\n** Real")
     with editor(path, source) as (send, check):
-        assert b"\x1b[38;5;28m'Target'" in send(b"\x1bgg1452\r", b"1452:1")
-        assert b"xprint(\x1b[38;5;28m'Target'" in send(b"x", b"1452:2")
+        assert b"\x1b[38;5;94m'Target'" in send(b"\x1bgg1452\r", b"1452:1")
+        assert b"xprint(\x1b[38;5;94m'Target'" in send(b"x", b"1452:2")
         check(undo, source)
     source = "#+BeGiN_Example\r\n" + "a🙂b\r\n" * 13500 + "** Pseudo\r\n#+END_example\r\n** Real\r\n"
     with editor(path, source) as (send, check):
         end = send(b"\x1b>", b"13505:1")
-        assert b"\x1b[2K\x1b[38;5;30m** Pseudo" in end and b"\x1b[1m\x1b[38;5;30m * Real" in end
+        assert b"\x1b[2K\x1b[38;5;24m** Pseudo" in end and b"\x1b[1m\x1b[38;5;24m * Real" in end
         send(b"\x1b<!", b"1:2")
-        assert b"\x1b[1m\x1b[38;5;30m * Pseudo" in send(b"\x1b>", b"13505:1")
+        assert b"\x1b[1m\x1b[38;5;24m * Pseudo" in send(b"\x1b>", b"13505:1")
         send(undo, b"1:1")
-        assert b"\x1b[2K\x1b[38;5;30m** Pseudo" in send(b"\x1b>", b"13505:1")
+        assert b"\x1b[2K\x1b[38;5;24m** Pseudo" in send(b"\x1b>", b"13505:1")
     print("Org faces, inline styles, blocks, live customization, theme and large file passed")
     with editor(root / "scratch.txt", "红😀xyz") as (send, check):
         paint = evaluate("""(begin (define-face! 'review 'warning 'underline 'background)

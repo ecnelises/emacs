@@ -398,7 +398,10 @@ Surface::paint (cairo_t *cr, const desktop::Panes<Surface> &panes) const
       if (y >= bottom) break;
       auto &row = rows[i];
       bool here = tabs && active && i == *active;
-      if (here) fill (cr, gutter (), y, w - gutter (), std::min (bottom - y, row_height), ink, .045);
+      if (row.current_entry)
+        fill (cr, 0, y, w, std::min (bottom - y, row_height), colors[3], .72);
+      else if (here)
+        fill (cr, gutter (), y, w - gutter (), std::min (bottom - y, row_height), ink, .045);
       if (numbers && numbers != 3)
         {
           auto color = row.diagnostic ? colors[row.diagnostic == 2 ? 6 : 8] : here ? accent : colors[4];

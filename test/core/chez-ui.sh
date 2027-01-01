@@ -11,8 +11,9 @@ if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
-trap 'rm -f "$dir/capture.org" "$dir/lists.org" "$dir/hints.c" "$dir/input.c" "$dir/window.cpp" "$dir/typing.txt" "$dir/git-rebase-todo" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$long"; rmdir "$dir/folder" "$dir"' EXIT
-mkdir "$dir/folder"
+trap 'rm -f "$dir/capture.org" "$dir/lists.org" "$dir/hints.c" "$dir/input.c" "$dir/window.cpp" "$dir/typing.txt" "$dir/git-rebase-todo" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$dir/entries/a.txt" "$dir/entries/b.txt" "$long"; rmdir "$dir/folder" "$dir/entries" "$dir"' EXIT
+mkdir "$dir/folder" "$dir/entries"
+touch "$dir/entries/a.txt" "$dir/entries/b.txt"
 cp "$(dirname "$0")/../../doc/lispintro/cons-3.png" "$dir/folder/preview.png"
 for i in $(seq 1 40); do touch "$dir/folder/row-$i.txt"; done
 touch "$long"
@@ -88,6 +89,13 @@ cat >>"$dir/.ui.scm" <<'SCM'
   (putenv "CF_UI_STARTED" "1")
   ((foreign-procedure "cf_ui_test" () void)))
 SCM
+if [ -n "${CHEZ_UI_ONLY_DIRED:-}" ] || [ -z "${CHEZ_UI_ONLY_PREEDIT:-}${CHEZ_UI_ONLY_MIXED:-}${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}${CHEZ_UI_ONLY_EDIT:-}" ]; then
+  for backend in metal appkit; do
+    HOME="$dir" XDG_CONFIG_HOME="$dir" EMACS_COCOA_METAL="$backend" CF_UI_DIRED=1 \
+      "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/entries"
+  done
+  if [ -n "${CHEZ_UI_ONLY_DIRED:-}" ]; then exit 0; fi
+fi
 if [ -n "${CHEZ_UI_ONLY_PREEDIT:-}" ] || [ -z "${CHEZ_UI_ONLY_MIXED:-}${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}${CHEZ_UI_ONLY_EDIT:-}" ]; then
   printf '** Notes\n正文😀\n** Tail\n' >"$dir/lists.org"
   for backend in metal appkit; do
@@ -116,7 +124,7 @@ if [ -z "${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPT
   printf 'pick abcd123 中文😀\npick bcde123 Second\n' >"$dir/git-rebase-todo"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_SEQUENCE=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/git-rebase-todo"
   printf 'pick abcd123 中文😀\nfixup bcde123 Second\n' | cmp - "$dir/git-rebase-todo"
-  awk 'BEGIN {print "int first = 42; /* 中文😀"; for(i=0;i<5000;i++) print "ignored content"; print "FinalComment\n*/\nint last = 7491;"}' > "$dir/window.cpp"
+  awk 'BEGIN {print "int first = 42; /* 中文😀"; for(i=0;i<32000;i++) print "ignored content"; print "FinalComment\n*/\nint last = 7491;"}' > "$dir/window.cpp"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_SOURCE=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/window.cpp"
   awk 'BEGIN { print "int sample = 314;"; for (i=0; i<1536; i++) print "int item = 27;"; print "// finish */\nint tail = 971;" }' > "$dir/window.cpp"
   HOME="$dir" XDG_CONFIG_HOME="$dir" CF_UI_COLORS=1 "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/window.cpp"

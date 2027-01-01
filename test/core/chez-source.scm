@@ -4,7 +4,7 @@
 (library-directories (cons (caddr (command-line)) (library-directories)))
 (load-shared-object (and (not (equal? (cadr (command-line)) "@embedded")) (cadr (command-line))))
 (import (only (cf build) build-offset build-column-unit build-location)
-        (cf json) (cf syntax) (cf source) (cf function-keys) (cf fold-index) (cf hi-lock)
+        (cf json) (only (cf lsp-render) semantic-runs) (cf syntax) (cf source) (cf function-keys) (cf fold-index) (cf hi-lock)
         (cf org-archive) (cf org-outline) (cf org-startup) (cf org-calendar) (cf org-layout)
         (cf org-font-lock) (cf org-inline) (cf org-preview) (cf arguments) (cf uri) (cf markdown-links)
         (only (cf runtime) with-buffer fresh-runtime forget-buffer! runtime-ref runtime-set! mode-default!
@@ -200,6 +200,27 @@
         (for-each (lambda (command) (check (eq? 'scalar (build-column-unit command)) command))
                   '("" "make CC=clang" "my-clang" "echo swift" "swift-format"))
         (check (eq? 'racket (build-column-unit "raco test foo.rkt")))))))
+(let* ((s (string-append "void run() {\n"
+                         "  if (ready) ns::combine(obj.find(x), p->read<Vec<int>>());\n"
+                         "  const char *s = \"ignore()\"; // skip()\n"
+                         "  bool ok = a < b && c > d;\n}\n"))
+       (data (analyze-source 'cpp s))
+       (calls (filter (lambda (v) (memv (vector-ref v 2) (list 5 method-face)))
+                      (vector->list (syntax-styles data)))))
+  (check (equal? (map (lambda (v) (substring s (vector-ref v 0) (vector-ref v 1))) calls)
+                 '("run" "combine" "find" "read")) calls)
+  (check (equal? (map cdr (syntax-definitions data)) '("run")))
+  (let-values (((defs refs issue) (language-index 'cpp s "find")))
+    (check (equal? refs (list (find-string s "find" 0))) refs)
+    (check (equal? defs (syntax-definitions data)) defs)))
+;; LSP modifier positions come from the server, not the client legend.
+(let ((legend (json-object "tokenTypes" '#("method" "class" "parameter" "macro" "function")
+                           "tokenModifiers" '#("deprecated" "definition" "declaration")))
+      (result (json-object "data" '#(0 0 1 0 0   0 1 1 0 2   0 1 1 0 4   0 1 1 1 0
+                                     0 1 1 2 0   0 1 1 3 1   0 1 1 4 0))))
+  (check (equal? (map (lambda (span) (vector-ref span 2))
+                      (semantic-runs "abcdefg" legend result))
+                 '(#x900 5 5 #xa00 #xb00 #xc80 5))))
 ;; Compare independently rendered slices with the same range in a
 ;; complete lexical scan. Reuse the same checkpoints in reverse order.
 (let ()

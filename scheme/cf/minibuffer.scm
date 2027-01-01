@@ -3,7 +3,8 @@
 ;; Keep paths separate from display labels, including on mouse selection.
 (library (cf minibuffer)
   (export read-path remote-path-completer make-confirmation read-key-menu
-          make-pick-state pick-query pick-action? pick-initial-query pick-initial-index pick-result!)
+          make-pick-state pick-query pick-action? pick-initial-query pick-initial-index pick-result!
+          make-pick-preview pick-preview-enabled? pick-highlight!)
   (import (chezscheme) (only (cf paths) native-path slash-path ssh-path?))
 
   ;; Keep a query and an index only for the lifetime of a command. A
@@ -17,10 +18,21 @@
   (define (make-pick-state) (new-pick-state "" 0 #f))
   (define (state options)
     (and (pair? options) (pick-state? (car options)) (car options)))
+  (define-record-type pick-preview (fields index highlight))
+  (define (preview options)
+    (and (pair? options) (pick-preview? (car options)) (car options)))
+  (define (pick-preview-enabled? options) (and (preview options) #t))
+  ;; The owner handles cancellation. A missing match supplies #f and
+  ;; the callback reports whether the underlying editor needs repainting.
+  (define (pick-highlight! options targets index)
+    (let ((p (preview options)))
+      (and p ((pick-preview-highlight p)
+               (and (< index (vector-length targets)) (vector-ref targets index))))))
   (define (pick-initial-query options)
     (cond ((state options) => pick-query) (else "")))
   (define (pick-initial-index options query n)
-    (let ((i (cond ((state options) => pick-index) ((pair? options) (car options)) (else #f))))
+    (let ((i (cond ((state options) => pick-index) ((preview options) => pick-preview-index)
+                   ((pair? options) (car options)) (else #f))))
       (if (and (fixnum? i) (<= 0 i) (< i n) (equal? query (pick-initial-query options))) i 0)))
   (define (pick-result! options input targets index action?)
     (let ((s (state options)))

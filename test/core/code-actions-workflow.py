@@ -280,7 +280,9 @@ with TemporaryDirectory(prefix="rev-actions-") as tmp:
 
     with editor(current, source, profile) as (send, check):
         send(lsp + b"s", b"ready  1 documents")
-        send(lsp + b"T", b"Semantic tokens on   2 styled ranges")
+        colors = send(lsp + b"T", b"Semantic tokens on   2 styled ranges")
+        # The diagnostic overrides the final two letters of foo.
+        assert b"\x1b[38;5;64mf\x1b[0m" in colors, colors[-750:]
         hints = send(lsp + b"H", b"Inlay hints on")
         assert b": Hint! " in hints and "注 ".encode() in hints, hints[-750:]
         # Column 4 after the gutter, then 5 source and 9 hint cells.

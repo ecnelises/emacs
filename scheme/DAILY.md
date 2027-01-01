@@ -1571,13 +1571,26 @@ sets source gutters, syntax colors,
 Cocoa font, size and CJK fallback. The native monospaced font is used
 when the named font is absent. Use `#t` or `#f` instead of `'code` for
 all or no gutters. The subsequent `editor-theme!` selects Lacold Rainbow
-Light by default. Lacold 0.2.0 includes Rainbow, Blue, Green, Orange,
-Pink and Purple in light and dark. Legacy `light` and `dark` still
-select Blue in existing profiles. See [user palettes](EXTENSIONS.md#user-palettes)
+Light by default. Rainbow now uses the Paper background and syntax
+colors from Lacold 0.3.2.
+Air, Paper, Pure, Sage, Blue, Green, Orange, Pink and Purple are also
+available. Legacy `light` and `dark` still select Blue.
+
+Choose `github-light`, `github-dark` or `github-dark-dimmed` for GitHub
+colors, or `xcode-light` and `xcode-dark` for Xcode Default. Use
+`(editor-theme! 'github-auto)` or `(editor-theme! 'xcode-auto)` in
+`init.scm` to follow the system. Dimmed is a separate fixed theme.
+Existing profiles keep their chosen theme.
+
+Try `catppuccin-latte`, `catppuccin-frappe`, `catppuccin-macchiato`,
+`catppuccin-mocha`, `gruvbox-light`, `gruvbox-dark`, `nord`, `dracula`
+or `monokai`. To follow the system with Latte and Mocha, add
+`(editor-theme! 'catppuccin-auto)` to `init.scm`. See [user palettes](EXTENSIONS.md#user-palettes)
 for defining themes, previewing and resetting them.
 
 Use `M-x auto-theme` to follow the host's appearance with the current
-Lacold or Solarized family. Other themes switch to Rainbow Auto.
+Lacold, GitHub, Xcode, Solarized or Gruvbox family, or the Latte/Mocha pair.
+Other themes switch to Rainbow Auto.
 On macOS, Cocoa updates open windows on idle after composition ends.
 The terminal uses the background index in `COLORFGBG` at startup
 and falls back to light without a hint. Other graphical hosts use
@@ -1588,8 +1601,11 @@ switching. Run `auto-theme` to resume. System changes never rewrite
 `M-x load-theme RET lacold-rainbow-auto RET`. A configured preference
 file stores the pair name, so it can reopen in either appearance.
 
-Use `M-x load-theme RET solarized-dark RET` or `M-x solarized-light`
-without a profile. `C-c ; T` switches between paired light and dark themes. The bundled
+Use `M-x load-theme` to browse themes. Filtering or moving the selection
+previews the highlighted theme in the editor. Press `RET` to keep it
+or `C-g` to restore your previous theme, including an Auto setting.
+`M-x solarized-light` applies a theme directly. `C-c ; T` switches
+between paired light and dark themes. The bundled
 profile remembers a manual choice in `~/.chez-editor/theme.local`
 or the directory set by `CHEZ_EDITOR_STATE`. Set `CHEZ_EDITOR_STATE=off`
 to disable state. Launch with `CONFIG_THEME=solarized-dark` or
@@ -1631,6 +1647,16 @@ over 262,144 characters can also interrupt multiline context.
 `C-c l i` reports the full analysis backend and adds `Scheme viewport`
 when incremental display is active. Window fragments contribute no
 diagnostics. Above 524,288 characters, narrow first for full analysis.
+
+C and C++ use the function color for free calls and the method color
+for calls through a dot or arrow, including common template calls.
+The local scanner recognizes simple type declarations, typed parameters
+and macro names by their spelling and context. These are display hints
+and do not change the definition index. With semantic coloring enabled,
+server tokens distinguish methods from functions, identify parameter
+uses and resolve types and macros. Method declarations and definitions
+use the function color. See [user palettes](EXTENSIONS.md#user-palettes)
+to customize these colors in `init.scm`.
 
 Use `C-c ; t` for palette selection, `C-c ; T` to toggle, `C-c ; n` for
 buffer-local numbers, C-c ; R for relative numbers and C-c ; s for
@@ -3134,7 +3160,10 @@ definitions in a fresh environment and checks command names, signatures
 and argument declarations before replacing handlers. A load error keeps
 the previous commands. Buffers, undo, drafts and panes survive reload.
 Profiles run with your permissions. Side effects from trusted Scheme code
-cannot be rolled back. Restart to pick up changes in imported libraries.
+cannot be rolled back. Use `M-x restart-emacs` on macOS or Linux to
+start a fresh standalone editor with the original launch arguments.
+Save modified buffers and finish pending commands first. Enable
+`desktop-save-mode` to restore the current layout on startup.
 
 ### Standalone mode rules and command hooks
 

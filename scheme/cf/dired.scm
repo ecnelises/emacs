@@ -5,7 +5,7 @@
 ;; Marks keep the file identity observed when the row was marked.
 (library (cf dired)
   (export dired-commands dired-visit dired-state? dired-state-root dired-state-origin
-          dired-buffer-selection directory-selection-override)
+          dired-buffer-selection dired-entry-at? directory-selection-override)
   (import (chezscheme) (cf interactive) (cf files) (cf navigator) (cf orderless)
           (cf buffer-regexp) (cf actions) (cf text-flow)
           (only (cf runtime) set-local! local-set-key! with-buffer)
@@ -130,9 +130,18 @@
   (define (row-path row) (if (vector? row) (vector-ref row 0) row))
   (define (row-of s p)
     (let ((starts (dired-state-starts s)))
-      (let loop ((i (- (vector-length starts) 1)))
-        (if (or (<= i 0) (<= (vector-ref starts i) p)) (max i 0) (loop (- i 1))))))
+      (let loop ((lo 0) (hi (vector-length starts)))
+        (if (<= (- hi lo) 1) lo
+            (let ((mid (div (+ lo hi) 2)))
+              (if (<= (vector-ref starts mid) p) (loop mid hi) (loop lo mid)))))))
   (define (current-row ctx s) (let-values (((p m) (ctx 'selection))) (row-of s p)))
+  (define (dired-entry-at? s point)
+    (and (dired-state? s) (not (dired-state-wdired s))
+         ;; Read-only listing offsets match the action target. Wdired
+         ;; has a different projection and uses the normal editing caret.
+         (positive? (vector-length (dired-state-rows s)))
+         (vector-ref (dired-state-rows s) (row-of s point))
+         #t))
   (define (target ctx s) (row-path (vector-ref (dired-state-rows s) (current-row ctx s))))
   (define (first-entry s) (min (- (vector-length (dired-state-rows s)) 1)
                                (if (equal? (dired-state-root s) "/") 1 2)))

@@ -110,7 +110,7 @@ variables need new Scheme code.
 | `magit` | `C-x g` opens status. `C-x M-g` filters Git actions. |
 | `projectile` | `C-c p f` finds a file, `C-c p b` switches buffers, and `C-c p p` switches projects. |
 | `startup-support`, `workbench-core`, `workbench` | `(cf profile)` installs editing and language defaults. `C-c W` opens Workbench. `/` searches the combined list. `q` returns to the document. |
-| `editor-ui`, `focus-mode`, `themes/lacold-*` | `C-; t` chooses a theme, `C-; T` switches between paired variants, `C-; f` focuses text. Twelve Lacold palettes, Solarized and system appearance are available. |
+| `editor-ui`, `focus-mode`, `themes/lacold-*` | `C-; t` chooses a theme, `C-; T` switches between paired variants, `C-; f` focuses text. Browse Lacold, GitHub, Xcode, Catppuccin, Gruvbox, Nord, Dracula, Monokai, Solarized and system appearance. |
 | `macos-keys`, `editor-tools` | [Movement and selection](KEYS.md), `C-c d` duplicate, undo/redo, contextual help and kill history share the Scheme command table. AppKit handles native input and pasteboard operations. |
 | `completion-stack`, `navigation-tools` | `M-s l` lines, `M-s r` project search, `M-g i` symbols, `M-g g` go to line, `M-g e` diagnostics. `C-.` lists context actions. `C-h B` searches bindings. |
 | `file-actions`, `file-tools` | [Find file](DAILY.md#opening-files-and-directories) completes paths. `C-x d` chooses a directory. `C-x C-j` locates the current file in [Dired](#files-and-git). `C-; b` toggles the sidebar. |
@@ -698,7 +698,9 @@ never extracted or opened.
 Dired is an ordinary read-only buffer named after its directory, with the
 `dired` major mode. Its text is the listing, so `C-s`, `C-x 2`, `C-x b`,
 `M-w` and mouse clicks work as in any buffer, and each directory keeps its
-own buffer. In local Dired use `n`/`p` to move to the next file name and
+own buffer. In the focused pane, the current entry is highlighted as
+you move or click. Commands such as `D` and `R` use that entry when
+there are no marks. Use `n`/`p` to move between entries and
 Return or `f` to visit a file or open a directory in another Dired buffer.
 `o` uses the other pane, `a` replaces this listing instead. `^` or the
 `../` row goes up. Tab expands or collapses a subdirectory inline. `q`

@@ -22,7 +22,7 @@ namespace rev::desktop {
 enum EventKind { idle, insert, key, point, scroll, refresh, quit, buffer, open_path, focus_pane,
                  grab_divider, move_divider };
 enum PickerAction { cancel_pick, edit_pick, accept_pick, complete_pick, literal_pick,
-                    previous_pick, next_pick };
+                    previous_pick, next_pick, highlight_pick };
 
 // Labels are supplied by the live Scheme picker on the UI thread.
 // Copy at most 260 UTF-8 encoded scalars. No pointer into the Scheme
@@ -483,6 +483,7 @@ struct RowSource
   unsigned indent = 0; // Virtual spaces, excluded from source offsets.
   unsigned diagnostic = 0; // 1 warning, 2 error. No effect on glyph layout.
   unsigned bar_step = 0; // Leading source indentation in display columns.
+  bool current_entry = false;
   std::string utf8, faces;
   size_t previous = std::string::npos;
   bool reused () const { return previous != std::string::npos; }
@@ -534,6 +535,7 @@ public:
     row.indent = (flags >> 4) & 0x3fff;
     row.diagnostic = (flags >> 18) & 3;
     row.bar_step = (flags >> 20) & 31;
+    row.current_entry = flags & (1u << 25);
     auto ranges = bytes (faces, count * 3 * sizeof (uint32_t));
     if (valid)
       {
@@ -565,6 +567,7 @@ public:
           old.marks = row.marks;
           old.diagnostic = row.diagnostic;
           old.bar_step = row.bar_step;
+          old.current_entry = row.current_entry;
           row = std::move (old);
         }
     rows.swap (next);
@@ -577,28 +580,23 @@ public:
 // and (cf decorations), and are also consumed by the Cocoa renderer.
 struct Palette
 {
-  std::array<uint32_t, 19> rgb {};
+  static constexpr size_t count = 23;
+  std::array<uint32_t, count> rgb {};
 
   void set (int theme, const uint8_t *data)
   {
     if (theme && data) std::memcpy (rgb.data (), data, sizeof rgb);
     else rgb = {0x33383e, 0xf7f7f7, 0x245b8f, 0xdce8f3, 0x626b73, 0x707880,
-                0xb53330, 0x187548, 0xa64b00, 0x245b8f, 0x175baf};
-    if (!rgb[11])
-      {
-        constexpr uint32_t day[] = {0x175baf, 0x006d69, 0x7041aa, 0x935310,
-                                    0xa12a71, 0x337230, 0x4843ae, 0xb53330};
-        constexpr uint32_t night[] = {0x83bdff, 0x55d6c7, 0xc2a1ff, 0xf3bc68,
-                                      0xf297ce, 0x91d080, 0x9aaaff, 0xff887f};
-        std::copy_n (theme == 2 ? night : day, 8, rgb.begin () + 11);
-      }
+                0xb53330, 0x187548, 0xa64b00, 0x245b8f, 0x175baf,
+                0x175baf, 0x006d69, 0x7041aa, 0x935310, 0xa12a71, 0x337230, 0x4843ae, 0xb53330,
+                0x245b8f, 0x006d69, 0x33383e, 0x175baf};
   }
   uint32_t operator[] (size_t index) const { return rgb[index]; }
   unsigned index (uint32_t face) const
   {
     constexpr unsigned syntax[] = {0, 10, 7, 4, 8, 9, 6, 0};
     auto level = face >> 8;
-    return level && level <= 8 ? 10 + level : syntax[face & 7];
+    return level && level < count - 10 ? 10 + level : syntax[face & 7];
   }
 };
 

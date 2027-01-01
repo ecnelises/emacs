@@ -19,6 +19,11 @@ check (bool value)
 int
 main ()
 {
+  rev::desktop::Palette palette;
+  palette.set (0, nullptr);
+  check (palette.index (0x820) == 18 && palette.index (0x900) == 19);
+  check (palette.index (0xa00) == 20 && palette.index (0xb00) == 21);
+  check (palette.index (0xc80) == 22 && palette.index (0xd00) == 0);
   using rev::desktop::match_count;
   using rev::desktop::PickerLabel;
   check (match_count (0, 0) == "0 matches" && match_count (1, 1) == "1 match");

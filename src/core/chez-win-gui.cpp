@@ -709,8 +709,18 @@ try
           picker.supply (reinterpret_cast<NMLVDISPINFOW *> (lp)->item);
           return TRUE;
         }
-      if (code != NM_DBLCLK || reinterpret_cast<NMITEMACTIVATE *> (lp)->iItem < 0) return FALSE;
-      picker.action = accept_pick;
+      if (code == LVN_ITEMCHANGED && picker.preview && !picker.updating)
+        {
+          const auto &change = *reinterpret_cast<NMLISTVIEW *> (lp);
+          if (!(change.uChanged & LVIF_STATE) || !(change.uNewState & LVIS_SELECTED)
+              || (change.uOldState & LVIS_SELECTED)) return FALSE;
+          picker.action = highlight_pick;
+        }
+      else
+        {
+          if (code != NM_DBLCLK || reinterpret_cast<NMITEMACTIVATE *> (lp)->iItem < 0) return FALSE;
+          picker.action = accept_pick;
+        }
     }
   else if (msg == WM_CLOSE || (msg == WM_COMMAND && LOWORD (wp) == IDCANCEL)) picker.action = cancel_pick;
   else if (msg != WM_COMMAND) return FALSE;
@@ -1042,7 +1052,7 @@ try { return picker.rows (reader, count, total); }
 catch (...) { return 0; }
 
 int
-cf_desktop_pick (const char *query, int selected, uint8_t *fields) noexcept
+cf_desktop_pick (const char *query, int selected, bool preview, uint8_t *fields) noexcept
 try
 {
   auto input = GetDlgItem (picker.hwnd, ID_GUI_INPUT);
@@ -1052,7 +1062,10 @@ try
       SetWindowTextW (input, text.c_str ());
       SendMessageW (input, EM_SETSEL, text.size (), text.size ());
     }
+  picker.preview = preview;
+  picker.updating = true;
   picker.select (selected);
+  picker.updating = false;
   if (picker.action != accept_pick && picker.action != literal_pick)
     picker.action.reset ();
   show_picker ();

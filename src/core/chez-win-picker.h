@@ -15,6 +15,7 @@ struct Picker
   std::optional<desktop::PickerAction> action;
   desktop::PickerReader read = nullptr;
   int length = 0;
+  bool preview = false, updating = false;
 
   bool rows (desktop::PickerReader reader, size_t count, size_t total)
   {

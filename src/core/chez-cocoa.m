@@ -14,7 +14,7 @@
 @property CGFloat documentLineHeight, documentBaseline;
 @property NSArray<NSFont *> *styleFonts;
 @property NSUInteger styledEnd;
-@property BOOL prepareFonts;
+@property BOOL prepareFonts, estimateHeight;
 @property BOOL foregroundOnly;
 @property BOOL bindPrintableKeys;
 @property (weak) NSTextView *terminalInput;
@@ -659,6 +659,12 @@ void cf_gui_input_state (int pane, int inputMode, int cursor, int emphasis, int 
       v.selectable = YES;
       v.needsDisplay = YES;
     }
+}
+
+void cf_gui_highlight_line (int pane, size_t position)
+{
+  CFCodeView *v = host.panes[@(pane)].documentView;
+  v.highlightedLinePosition = position;
 }
 
 void cf_gui_whitespace_marks (int pane, int flags)
@@ -1921,7 +1927,7 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       if (code.styledEnd)
         [v.textStorage removeAttribute:styledFace range:NSMakeRange (0, v.string.length)];
       code.styledEnd = 0;
-      code.prepareFonts = YES;
+      code.prepareFonts = code.estimateHeight = YES;
       code.foregroundOnly = NO;
       v.font = code.fixedFace;
       NSMutableParagraphStyle *style = [NSParagraphStyle.defaultParagraphStyle mutableCopy];
@@ -1937,9 +1943,9 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
       NSMutableDictionary *attributes = [v.typingAttributes mutableCopy];
       attributes[NSFontAttributeName] = code.fixedFace;
       attributes[NSParagraphStyleAttributeName] = style;
-      // Matches store! in (cf palette). Copy into AppKit values before
+      // Matches pack in (cf palette). Copy into AppKit values before
       // returning to Chez. Rendering another keystroke needs no decoding.
-      uint32_t p[19];
+      uint32_t p[23];
       memcpy (p, colors, sizeof p);
       // An empty draft has no storage run to recolor. Give the first
       // insertion the new foreground even when the previous pane was dark.
@@ -1959,14 +1965,17 @@ cf_gui_appearance (int pane, int theme, int numbers, const char *family, int siz
             NSColor.systemOrangeColor, NSColor.systemBlueColor, NSColor.systemRedColor];
       BOOL night = theme ? dark : [[v.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
-      code.orgColors = p[11]
+      code.orgColors = theme
         ? @[v.textColor, rgb (p[11]), rgb (p[12]), rgb (p[13]), rgb (p[14]),
-            rgb (p[15]), rgb (p[16]), rgb (p[17]), rgb (p[18])]
+            rgb (p[15]), rgb (p[16]), rgb (p[17]), rgb (p[18]),
+            rgb (p[19]), rgb (p[20]), rgb (p[21]), rgb (p[22])]
         : night
         ? @[v.textColor, rgb (0x83bdff), rgb (0x55d6c7), rgb (0xc2a1ff), rgb (0xf3bc68),
-            rgb (0xf297ce), rgb (0x91d080), rgb (0x9aaaff), rgb (0xff887f)]
+            rgb (0xf297ce), rgb (0x91d080), rgb (0x9aaaff), rgb (0xff887f),
+            host.syntaxColors[5], rgb (0x55d6c7), v.textColor, rgb (0x83bdff)]
         : @[v.textColor, rgb (0x175baf), rgb (0x006d69), rgb (0x7041aa), rgb (0x935310),
-            rgb (0xa12a71), rgb (0x337230), rgb (0x4843ae), rgb (0xb53330)];
+            rgb (0xa12a71), rgb (0x337230), rgb (0x4843ae), rgb (0xb53330),
+            host.syntaxColors[5], rgb (0x006d69), v.textColor, rgb (0x175baf)];
       if (v == host.view && host.terminal)
         [host.terminal applyTheme:code accents:code.orgColors];
       CFLineRuler *ruler = (CFLineRuler *)scroll.verticalRulerView;

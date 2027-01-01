@@ -1723,17 +1723,20 @@ checkEvilReplace (void)
   [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
     static int step, attempts;
     static NSColor *initialBackground;
-    if (++attempts > 50) { NSLog (@"Replace timeout at %d", step); exit (2); }
+    static NSColor *previewBackground;
+    static NSTextView *document;
+    if (++attempts > 90) { NSLog (@"Replace timeout at %d", step); exit (2); }
     for (NSWindow *w in NSApp.windows)
       if ([w.firstResponder isKindOfClass:NSTextView.class])
         {
           NSTextView *v = (id)w.firstResponder;
           NSTextView *bar = find (w.contentView, @"ChezModeLine");
-          if (!bar || v.isFieldEditor) continue;
+          if (!bar || (step < 15 && v.isFieldEditor)) continue;
           switch (step)
             {
             case 0:
               if (![v.string isEqual:@"a😀c"] || ![bar.string containsString:@"[N]"]) return;
+              document = v;
               key (w, @"R", 15, NSEventModifierFlagShift);
               break;
             case 1:
@@ -1802,7 +1805,34 @@ checkEvilReplace (void)
             case 14:
               if (![v.backgroundColor isEqual:initialBackground]) return;
               REQUIRE ([v.string isEqual:@"a😀c"] && !w.documentEdited);
-              NSLog (@"Evil Replace, Visual arrows, undo and live light/dark theme switching passed");
+              key (w, @"x", 7, NSEventModifierFlagOption);
+              break;
+            case 15:
+              if (!v.isFieldEditor) return;
+              [v insertText:@"load-theme" replacementRange:v.selectedRange];
+              key (w, @"\r", 36, 0);
+              break;
+            case 16:
+              if (!v.isFieldEditor || v.string.length) return;
+              [v insertText:@"solarized" replacementRange:v.selectedRange];
+              break;
+            case 17:
+              if (!v.isFieldEditor || [document.backgroundColor isEqual:initialBackground]) return;
+              previewBackground = document.backgroundColor;
+              key (w, @"\uf701", 125, NSEventModifierFlagFunction);
+              break;
+            case 18:
+              if (!v.isFieldEditor || [document.backgroundColor isEqual:previewBackground]) return;
+              key (w, @"g", 5, NSEventModifierFlagControl);
+              break;
+            case 19:
+              if (v != document || ![v.backgroundColor isEqual:initialBackground]) return;
+              NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+              break;
+            case 20:
+              if (v != document || [v.backgroundColor isEqual:initialBackground]) return;
+              REQUIRE ([v.string isEqual:@"a😀c"] && !w.documentEdited);
+              NSLog (@"Evil Replace, Visual arrows, undo and live theme preview with Auto restoration passed");
               exit (0);
             }
           ++step;
@@ -2167,9 +2197,68 @@ cf_ui_project (int paths, int rounds, double launch)
   }];
 }
 
+static BOOL
+diredRowColors (NSTextView *v, BOOL composite, BOOL second)
+{
+  NSInteger width, height;
+  NSData *frame = pixels (v, &width, &height, composite);
+  if (!width || !height || frame.length != 4 * width * height) return NO;
+  NSColor *paper = [v.backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+  int rgb[] = {lround (paper.blueComponent * 255), lround (paper.greenComponent * 255),
+               lround (paper.redComponent * 255)};
+  for (int i = 0; i < 2; ++i)
+    {
+      NSRange label = [v.string rangeOfString:i ? @"b.txt" : @"a.txt"];
+      if (!label.length) return NO;
+      NSLayoutManager *layout = v.layoutManager;
+      NSRange glyphs = [layout glyphRangeForCharacterRange:label actualCharacterRange:NULL];
+      NSRect row = [layout lineFragmentRectForGlyphAtIndex:glyphs.location effectiveRange:NULL];
+      NSInteger y = floor ((NSMidY (row) + v.textContainerOrigin.y - NSMinY (v.visibleRect))
+                           * v.window.backingScaleFactor);
+      if (y < 0 || y >= height) return NO;
+      const unsigned char *pixel = (const unsigned char *)frame.bytes + 4 * (y * width + width * 3 / 4);
+      int delta = abs (pixel[0] - rgb[0]) + abs (pixel[1] - rgb[1]) + abs (pixel[2] - rgb[2]);
+      if (i == second ? delta < 35 : delta > 8) return NO;
+    }
+  return YES;
+}
+
+static void
+checkDiredHighlight (void)
+{
+  [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+    static int step, attempts;
+    if (++attempts > 60) { NSLog (@"Dired highlight timeout at %d", step); exit (2); }
+    for (NSWindow *w in NSApp.windows)
+      if ([w.firstResponder isKindOfClass:NSTextView.class])
+        {
+          NSTextView *v = (id)w.firstResponder;
+          if (v.editable || ![v.string containsString:@"b.txt"]) continue;
+          BOOL composite = !strcmp (getenv ("EMACS_COCOA_METAL") ?: "", "appkit");
+          if (!diredRowColors (v, composite, step & 1)) return;
+          if (step == 3)
+            {
+              NSLog (@"Dired current entry paints the whole row and follows n/p and clicks");
+              exit (0);
+            }
+          if (step == 0) key (w, @"n", 45, 0);
+          else if (step == 1) key (w, @"p", 35, 0);
+          else
+            {
+              NSUInteger at = [v.string rangeOfString:@"b.txt"].location;
+              [NSApp postEvent:dragEvent (v, NSEventTypeLeftMouseUp, at) atStart:YES];
+              [v mouseDown:dragEvent (v, NSEventTypeLeftMouseDown, at)];
+            }
+          ++step;
+          return;
+        }
+  }];
+}
+
 void
 cf_ui_test (void)
 {
+  if (getenv ("CF_UI_DIRED")) { checkDiredHighlight (); return; }
   if (getenv ("CF_UI_EVIL")) { checkEvilReplace (); return; }
   if (getenv ("CF_UI_PREEDIT")) { checkOrgPreedit (); return; }
   if (getenv ("CF_UI_MIXED")) { checkMixedPanes (); return; }
