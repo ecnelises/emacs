@@ -1,5 +1,23 @@
 # Rev Emacs
 
+## 0.1.4
+
+- Browse themes with `M-x load-theme`. Press Return to keep the preview
+  or `C-g` to restore the previous theme, including automatic switching.
+  Try GitHub, Xcode, Catppuccin, Gruvbox, Nord, Dracula or Monokai.
+
+- Lacold Rainbow now uses the colors from Lacold 0.3.2. Org source
+  blocks share their language's palette. C and C++ distinguish member
+  calls, types, parameters and macros.
+
+- On macOS, drag the scrollbar across large source files without
+  waiting for every intervening paragraph to be laid out. Large C++
+  files also retain syntax colors when jumping to distant lines.
+
+- Dired highlights the entry that commands act on when nothing is
+  marked. Use `M-x restart-emacs` in a standalone macOS or Linux
+  session after saving changes and finishing pending commands.
+
 ## 0.1.3
 
 - Run `M-x agent-ask` and type a question in the minibuffer. Rev
