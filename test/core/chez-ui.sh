@@ -3,6 +3,8 @@
 # Dedicated production renderer test. No personal profile or notes.
 set -eu
 dir=$(mktemp -d)
+# Keep the Dired fixture out of the sidebar workspace.
+entries=$(mktemp -d)
 export CHEZ_EDITOR_STATE=off CHEZ_EDITOR_TEST_BACKGROUND=1 CHEZ_TEST_GPU_READBACK=1
 export CF_UI_PROBE="$2"
 unset EMACS_COCOA_METAL CHEZ_EDITOR_PROFILE CF_UI_LSP CF_UI_ORG_EDIT CF_UI_EDIT CF_UI_SOURCE CF_UI_SEQUENCE CF_UI_COLORS
@@ -11,9 +13,9 @@ if command -v latex >/dev/null && command -v dvipng >/dev/null; then
   export CHEZ_TEST_LATEX=1
 fi
 long="$dir/Weekly-项目讨论材料-2026-very-long-filename-for-the-directory-layout-check.org"
-trap 'rm -f "$dir/capture.org" "$dir/lists.org" "$dir/hints.c" "$dir/input.c" "$dir/window.cpp" "$dir/typing.txt" "$dir/git-rebase-todo" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$dir/entries/a.txt" "$dir/entries/b.txt" "$long"; rmdir "$dir/folder" "$dir/entries" "$dir"' EXIT
-mkdir "$dir/folder" "$dir/entries"
-touch "$dir/entries/a.txt" "$dir/entries/b.txt"
+trap 'rm -f "$dir/capture.org" "$dir/lists.org" "$dir/hints.c" "$dir/input.c" "$dir/window.cpp" "$dir/typing.txt" "$dir/git-rebase-todo" "$dir/daily.org" "$dir/.ui.scm" "$dir/folder/preview.png" "$dir/folder"/row-*.txt "$entries/a.txt" "$entries/b.txt" "$long"; rmdir "$dir/folder" "$entries" "$dir"' EXIT
+mkdir "$dir/folder"
+touch "$entries/a.txt" "$entries/b.txt"
 cp "$(dirname "$0")/../../doc/lispintro/cons-3.png" "$dir/folder/preview.png"
 for i in $(seq 1 40); do touch "$dir/folder/row-$i.txt"; done
 touch "$long"
@@ -92,7 +94,7 @@ SCM
 if [ -n "${CHEZ_UI_ONLY_DIRED:-}" ] || [ -z "${CHEZ_UI_ONLY_PREEDIT:-}${CHEZ_UI_ONLY_MIXED:-}${CHEZ_UI_ONLY_LANGUAGE:-}${CHEZ_UI_ONLY_ORG_EDIT:-}${CHEZ_UI_ONLY_CAPTURE:-}${CHEZ_UI_ONLY_EDIT:-}" ]; then
   for backend in metal appkit; do
     HOME="$dir" XDG_CONFIG_HOME="$dir" EMACS_COCOA_METAL="$backend" CF_UI_DIRED=1 \
-      "$1" --gui --scheme-init="$dir/.ui.scm" "$dir/entries"
+      "$1" --gui --scheme-init="$dir/.ui.scm" "$entries"
   done
   if [ -n "${CHEZ_UI_ONLY_DIRED:-}" ]; then exit 0; fi
 fi
