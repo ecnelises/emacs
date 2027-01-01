@@ -317,10 +317,17 @@ rulers_visible (NSScrollView *scroll, BOOL numbers)
   if (scroll.rulersVisible != visible) scroll.rulersVisible = visible;
 }
 
+// Save the line containing each 4K UTF-16 boundary. A distant drag
+// then needs one linear scan of new blocks, not one NSString search
+// per intervening line on each reversal.
+enum { rulerStride = 4096 };
+typedef struct { NSUInteger start, row; } RulerCheckpoint;
+
 // Draw only visible logical lines. Wrapped fragments never receive
 // additional numbers. Keep a nearby line start as the scroll anchor.
 @interface CFLineRuler : NSRulerView
 @property NSUInteger anchor, row, diagnostic;
+@property NSMutableData *checkpoints;
 @property NSUInteger numberStyle, currentLine, digits;
 @property (copy) NSDictionary<NSNumber *, NSNumber *> *buildLines;
 @property NSFont *labelFont, *currentFont;
@@ -448,6 +455,30 @@ rulers_visible (NSScrollView *scroll, BOOL numbers)
                                  p.y + (NSHeight (r) - size.height) / 2)
      withAttributes:attrs];
 }
+- (void)seekNear:(NSUInteger)start text:(NSString *)text
+{
+  NSUInteger target = start / rulerStride;
+  NSUInteger count = self.checkpoints.length / sizeof (RulerCheckpoint);
+  RulerCheckpoint mark = {0, 0};
+  if (target)
+    {
+      if (!self.checkpoints) self.checkpoints = [NSMutableData data];
+      if (count)
+        mark = ((const RulerCheckpoint *)self.checkpoints.bytes)[MIN (count, target) - 1];
+      unichar buffer[rulerStride];
+      for (NSUInteger block = count; block < target; ++block)
+        {
+          NSUInteger at = block * rulerStride;
+          [text getCharacters:buffer range:NSMakeRange (at, rulerStride)];
+          for (NSUInteger i = 0; i < rulerStride; ++i)
+            if (buffer[i] == '\n') { mark.start = at + i + 1; ++mark.row; }
+          [self.checkpoints appendBytes:&mark length:sizeof mark];
+        }
+    }
+  self.anchor = mark.start;
+  self.row = mark.row;
+}
+
 - (void)drawHashMarksAndLabelsInRect:(NSRect)rect
 {
   if (!self.numberStyle) return;
@@ -470,7 +501,10 @@ rulers_visible (NSScrollView *scroll, BOOL numbers)
     && NSIntersectsRect (visible, layout.extraLineFragmentRect);
   if (!glyphs.length && !extra) return;
   NSUInteger start = glyphs.length ? [layout characterIndexForGlyphAtIndex:glyphs.location] : s.length;
-  if (self.anchor > s.length || start < self.anchor / 2)
+  if (layout.allowsNonContiguousLayout
+      && (start < self.anchor || start - self.anchor >= rulerStride))
+    [self seekNear:start text:s];
+  else if (self.anchor > s.length || start < self.anchor / 2)
     self.anchor = self.row = 0;
   NSUInteger pos = self.anchor, line = self.row;
   while (pos > start)
@@ -517,6 +551,8 @@ invalidate_lines (NSTextView *view, NSUInteger start)
   if (![ruler isKindOfClass:CFLineRuler.class]) return;
   if (start <= ruler.anchor)
     ruler.anchor = ruler.row = 0;
+  NSUInteger valid = start / rulerStride * sizeof (RulerCheckpoint);
+  if (ruler.checkpoints.length > valid) ruler.checkpoints.length = valid;
   ruler.needsDisplay = YES;
 }
 
@@ -575,7 +611,9 @@ long_input_line (NSString *text, NSUInteger point)
 - (void)scrollToEndOfDocument:(id)sender
 {
   // Background layout may still be growing the view on the first End.
-  if (self.layoutManager.firstUnlaidCharacterIndex < self.string.length)
+  if (self.layoutManager.allowsNonContiguousLayout && self.string.length)
+    [self.layoutManager ensureLayoutForCharacterRange:NSMakeRange (self.string.length - 1, 1)];
+  else if (self.layoutManager.firstUnlaidCharacterIndex < self.string.length)
     [self.layoutManager ensureLayoutForTextContainer:self.textContainer];
   [self jumpToVerticalPosition:NSMaxY (self.bounds)];
 }
@@ -2058,6 +2096,61 @@ cf_gui_build_lines (int pane, const uint32_t *data, int count)
     }
 }
 
+// TextKit initially sizes a large document to its laid-out prefix.
+// Seed the scroll range once, after the gutter has its final width.
+// Counting fixed-pitch cells avoids shaping the entire file at open.
+static void
+seed_scroll_height (CFCodeView *view)
+{
+  if (!view.estimateHeight) return;
+  view.estimateHeight = NO;
+  NSString *text = view.string;
+  NSUInteger n = text.length;
+  if (view.layoutManager.allowsNonContiguousLayout)
+    {
+      // TextKit owns the estimated geometry of gaps. Giving it a
+      // different frame height creates blank regions. Lay out just the
+      // tail so dragging to 100% reaches the final line on the first try.
+      NSUInteger tail = MIN (n, 4096);
+      if (tail) [view.layoutManager ensureLayoutForCharacterRange:NSMakeRange (n - tail, tail)];
+      return;
+    }
+  if (n <= 262144 || view.hiddenCharacters.count || view.hasOrgLayout
+      || view.hasVirtualLabels || view.documentLineHeight <= 0
+      || view.layoutManager.firstUnlaidCharacterIndex >= n) return;
+  NSTextContainer *container = view.textContainer;
+  CGFloat width = MIN (container.containerSize.width, NSWidth (view.bounds))
+    - 2 * container.lineFragmentPadding;
+  CGFloat cell = [@"0" sizeWithAttributes:@{NSFontAttributeName:view.fixedFace}].width;
+  if (cell <= 0 || width < cell) return;
+  NSUInteger columns = floor (width / cell), rows = 1, col = 0;
+  unichar buf[4096], previous = 0;
+  for (NSUInteger at = 0; at < n; )
+    {
+      NSUInteger count = MIN (n - at, 4096);
+      [text getCharacters:buf range:NSMakeRange (at, count)];
+      for (NSUInteger i = 0; i < count; ++i)
+        {
+          unichar c = buf[i];
+          if (c == '\r' || c == '\n' || c == 0x2028 || c == 0x2029)
+            {
+              if (c != '\n' || previous != '\r') ++rows;
+              col = 0;
+            }
+          else
+            {
+              if (col >= columns) { ++rows; col = 0; }
+              col += c == '\t' ? 8 - col % 8 : 1;
+            }
+          previous = c;
+        }
+      at += count;
+    }
+  NSSize size = view.frame.size;
+  size.height = rows * view.documentLineHeight + 2 * view.textContainerInset.height;
+  if (size.height > NSHeight (view.frame)) [view setFrameSize:size];
+}
+
 void
 cf_gui_line_numbers (int pane, int style, int digits, int currentLine, int lineCount)
 {
@@ -2072,17 +2165,19 @@ cf_gui_line_numbers (int pane, int style, int digits, int currentLine, int lineC
       NSUInteger line = MAX (1, currentLine);
       NSUInteger kind = style == 3 ? 3 : style == 2 ? 2 : style == 1 ? 1 : 0;
       if (kind == 3) width = ruler.digits;
-      if (ruler.numberStyle == kind && ruler.currentLine == line && ruler.digits == width)
-        return;
-      ruler.numberStyle = kind;
-      ruler.currentLine = line;
-      if (ruler.digits != width)
+      if (ruler.numberStyle != kind || ruler.currentLine != line || ruler.digits != width)
         {
-          ruler.digits = width;
-          [ruler measure];
+          ruler.numberStyle = kind;
+          ruler.currentLine = line;
+          if (ruler.digits != width)
+            {
+              ruler.digits = width;
+              [ruler measure];
+            }
+          rulers_visible (scroll, kind != 0);
+          ruler.needsDisplay = YES;
         }
-      rulers_visible (scroll, kind != 0);
-      ruler.needsDisplay = YES;
+      seed_scroll_height ((CFCodeView *)scroll.documentView);
     }
 }
 
@@ -2711,6 +2806,10 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
                   code.workbenchTracking = nil;
                   code.workbenchPoint = code.workbenchHover = NSMakeRange (0, 0);
                 }
+              // Let TextKit map the viewport directly to a distant
+              // paragraph. Idle prefix layout would keep moving the thumb.
+              code.layoutManager.allowsNonContiguousLayout = (flags & 4) != 0;
+              code.layoutManager.backgroundLayoutEnabled = !code.layoutManager.allowsNonContiguousLayout;
               code.hiddenCharacters = nil;
               code.maskedStars = nil;
               code.inlineHidden = code.inlineLabels = nil;
@@ -2719,7 +2818,7 @@ cf_gui_show_pane (const void *bytes, size_t length, int pane, int flags, NSUInte
               code.hasInlayHints = NO;
               code.hasVirtualLabels = NO;
               code.styledEnd = 0;
-              code.prepareFonts = YES;
+              code.prepareFonts = code.estimateHeight = YES;
               code.foregroundOnly = NO;
               // A pane may be switching away from a styled heading or
               // selection. Don't inherit its font, color or private tags.

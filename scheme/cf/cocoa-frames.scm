@@ -4,6 +4,7 @@
 (library (cf cocoa-frames)
   (export make-cocoa-frames)
   (import (chezscheme) (cf cocoa-display) (cf hooks) (cf runtime)
+          (only (cf syntax) code-mode?)
           (only (cf decorations) reveal-point!))
   (import (only (cf navigator) sidebar-tree-root sidebar-tree-rows sidebar-tree-reveal sidebar-row-label sidebar-row-path))
 
@@ -142,8 +143,14 @@
                     ((last) (hashtable-ref versions id #f))
                     ((delta) (and last (assoc (car last) updates))))
         (define (send full start end s)
-          (let ((data (string->utf8 s)))
-            (when (zero? (send-text data (bytevector-length data) id (+ full (if reveal? 2 0)) start end
+          ;; Decide on replacement, before TextKit tries to reveal a
+          ;; restored point. Single giant paragraphs cannot be paged.
+          (let* ((data (string->utf8 s))
+                 (paged? (and (= full 1) (> (string-length s) 262144)
+                              (code-mode? (mode-name (workspace 'mode slot)))
+                              (> (vector-ref (view 'line-at 0) 1) 4096)))
+                 (flags (+ full (if reveal? 2 0) (if paged? 4 0))))
+            (when (zero? (send-text data (bytevector-length data) id flags start end
                                     (view 'to-utf16 (if rect? p (or m p))) (view 'to-utf16 p)))
               (error 'gui "invalid text or selection"))))
         (when (or reselect? reveal? (not (equal? version last)))

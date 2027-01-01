@@ -874,6 +874,7 @@ checkSourceUI (void)
 {
   [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *timer) {
     static int step, attempts;
+    static CGFloat openingHeight;
     static NSColor *comment;
     NSWindow *w = nil;
     for (NSWindow *candidate in NSApp.windows)
@@ -887,8 +888,24 @@ checkSourceUI (void)
         comment = attribute (v, @"/*", NSForegroundColorAttributeName);
         NSColor *keyword = attribute (v, @"int", NSForegroundColorAttributeName);
         if (!comment || !keyword || !hasInk (v, @"int", keyword)) return;
-        REQUIRE (v.string.length > 65536 && ![comment isEqual:keyword]);
-        [v scrollRangeToVisible:[v.string rangeOfString:@"FinalComment\n*/\nint last = 7491;"]];
+        REQUIRE (v.string.length > 262144 && ![comment isEqual:keyword]);
+        // Exercise the same geometric jumps as the scrollbar. A range
+        // reveal would give TextKit the destination character for free.
+        REQUIRE (v.layoutManager.allowsNonContiguousLayout);
+        REQUIRE (!v.layoutManager.backgroundLayoutEnabled);
+        for (NSNumber *fraction in @[@0.45, @0.88, @0.22])
+          {
+            CGFloat extent = NSHeight (v.bounds) - NSHeight (v.visibleRect);
+            [v scrollPoint:NSMakePoint (0, extent * fraction.doubleValue)];
+            NSRect visible = NSOffsetRect (v.visibleRect, -v.textContainerOrigin.x,
+                                           -v.textContainerOrigin.y);
+            NSRange glyphs = [v.layoutManager glyphRangeForBoundingRect:visible
+                                                        inTextContainer:v.textContainer];
+            REQUIRE (glyphs.length > 0);
+            REQUIRE (v.layoutManager.firstUnlaidCharacterIndex < v.string.length / 4);
+          }
+        openingHeight = NSHeight (v.bounds);
+        [v scrollPoint:NSMakePoint (0, openingHeight - NSHeight (v.visibleRect))];
       }
     else
       {
@@ -898,6 +915,9 @@ checkSourceUI (void)
         REQUIRE ([tail isEqual:comment] && ![tail isEqual:number]);
         if (step == 1)
           {
+            REQUIRE (fabs (openingHeight - NSHeight (v.bounds)) < NSHeight (v.visibleRect));
+            REQUIRE (v.selectedRange.location == 0);
+            REQUIRE (v.layoutManager.firstUnlaidCharacterIndex < v.string.length / 4);
             v.selectedRange = NSMakeRange (v.string.length, 0);
             [v insertText:@"文😀" replacementRange:v.selectedRange];
           }

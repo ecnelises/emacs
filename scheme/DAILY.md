@@ -2853,6 +2853,13 @@ the build targets and pass `gui.scm` in place of `tty.scm`.
 
 The editor uses one AppKit window, a tree of scrolling plain-text views
 and a status line. It loads the Scheme Workbench commands.
+For source files over 262,144 characters and 4,096 lines, TextKit lays
+out the visible region and the end of the file on demand. Dragging the
+scrollbar can skip intervening paragraphs. The estimated height can
+change as you visit new regions, but idle layout no longer moves the thumb.
+For other large plain-text files, the scrollbar starts with an estimate based
+on line lengths and the available width. TextKit refines the height as
+it lays out wrapped lines and fallback fonts in the background.
 Open additional files from the File menu or with ⌘O. Prompts and
 filtered lists use the bottom minibuffer. Click a candidate to accept
 it or press Escape to cancel. Both front ends use the minibuffer for
