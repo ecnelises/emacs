@@ -14,6 +14,17 @@ def mx(name):
 
 
 with TemporaryDirectory() as tmp:
+    path = Path(tmp).resolve() / "restart with spaces.txt"
+    with editor(path, "before\n", initial=path.name) as (send, check):
+        send(b"!" + mx("restart-emacs"), b"Save or discard modified buffers")
+        assert path.read_text() == "before\n"
+        check(b"", "!before\n")
+        send(mx("restart-emacs"), b"\x1b[?1049l")
+        send(b"", b"C-x C-s save")
+        check(b"\x1b<+", "+!before\n")
+
+
+with TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     with editor(root / "health.cpp", "int x;\n", PATH="") as (send, check):
         send(mx("list-packages"), b"Bundled with Rev Emacs")

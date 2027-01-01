@@ -320,6 +320,8 @@
           (lambda (ctx) (switch-buffer ctx "Switch buffer" #f)))
         (session-command "next-buffer" "Next buffer." '#("C-x right")
           (lambda (ctx) 'next-buffer))
+        (session-command "restart-emacs" "Restart the standalone editor with its startup arguments." '#()
+          (lambda (ctx) 'restart-emacs))
         (session-command "previous-buffer" "Previous buffer." '#("C-x left")
           (lambda (ctx) (ctx 'jump (modulo (- (ctx 'slot) 1) (ctx 'count)) #f) "")))
       (map (lambda (row)

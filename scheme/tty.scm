@@ -1016,6 +1016,7 @@
         ((terminal repl) (terminal! (eq? result 'repl)))
         ((undo) (view 'undo-buffer)) ((redo) (view 'redo-buffer))
         ((quit-editor) (quit!))
+        ((restart-emacs) (life 'restart) (set! running #f))
         ((kill-buffer)
          (when (or (not (dirty? slot)) (confirm "Discard this buffer?"))
            (panes 'close) (set! message "Buffer closed")))

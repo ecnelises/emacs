@@ -75,6 +75,16 @@ print_version (std::string_view format)
 
 namespace fs = std::filesystem;
 
+static bool restart_allowed, restart_requested;
+
+static int
+request_restart (int commit)
+{
+  if (!restart_allowed) return 0;
+  if (commit) restart_requested = true;
+  return 1;
+}
+
 #ifdef _WIN32
 // With the embedded detached policy Explorer starts us without a console.
 // Older Windows releases can still give us a private one. Detach only in
@@ -384,6 +394,9 @@ static int
 run_editor (int argc, const char **argv)
 try
   {
+#ifndef _WIN32
+    const auto startup_directory = fs::current_path ();
+#endif
     const auto exe = executable (argv[0]);
     auto dir = exe.parent_path ();
 #ifdef __APPLE__
@@ -531,6 +544,7 @@ try
         set_env ("REV_EMACS_DAEMON", mode.c_str ());
         if (mode == "tty") cf_tty_detached (1);
       }
+    restart_allowed = !daemon && script.empty () && (mode == "gui" || mode == "tty");
 #endif
 #ifdef __APPLE__
     const bool gui_session = script.empty () && mode == "gui";
@@ -613,8 +627,22 @@ try
     Sregister_boot_file (path_string (boot).c_str ());
     Sbuild_heap (path_string (exe).c_str (), nullptr);
     Sforeign_symbol ("rev_build_info", reinterpret_cast<void *> (build_info));
+    Sforeign_symbol ("rev_request_restart", reinterpret_cast<void *> (request_restart));
     const int result = Sscheme_script (path_string (script).c_str (), int (args.size ()), args.data ());
     Sscheme_deinit ();
+#ifndef _WIN32
+    if (!result && restart_requested)
+      {
+        // Resolve relative startup arguments from the original directory.
+        // Scheme has already closed the editor and restored the terminal.
+        fs::current_path (startup_directory);
+        std::vector<char *> original {const_cast<char *> (exe.c_str ())};
+        for (int j = 1; j < argc; ++j) original.push_back (const_cast<char *> (argv[j]));
+        original.push_back (nullptr);
+        execv (exe.c_str (), original.data ());
+        throw std::runtime_error ("Cannot restart the editor");
+      }
+#endif
 #ifdef __APPLE__
     if (!result && gui_session) cf_gui_terminate ();
 #endif

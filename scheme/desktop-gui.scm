@@ -556,6 +556,7 @@
           ((save-all) (life 'save-all))
           ((kill-buffer) (discard-buffer!))
           ((quit-editor) (quit!))
+          ((restart-emacs) (life 'restart) (set! running? #f) "")
           ((undo) (if (pages 'page) (pages 'key 'undo) (begin (view 'undo-buffer) "Undo")))
           ((redo) (view 'redo-buffer) "Redo")
           ((buffers) (select-buffer))
